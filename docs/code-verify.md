@@ -154,12 +154,12 @@ A piece usually adds tests. `check verify` splits the guarded files a commit cha
 
 | change | metrics | a person decides? |
 | --- | --- | --- |
-| a new file (a new binary file included), or lines added to a file with none deleted or changed | `guard_added_files` | no |
-| a new `conftest.py` that only imports: every top-level statement is an import (a docstring aside), none is a `*` import or binds a `pytest_` name, and each name of `from M import ...` is a top-level `def` in M, found in the repository at the commit (relative to the conftest's folder, else `M.py`, `M/__init__.py`, `src/M.py`, `src/M/__init__.py`), that is neither an autouse fixture nor a `hookimpl` | `guard_added_files` | no |
+| a new file, or lines added to a file with none deleted or changed; a new binary file only when it is data (really binary, not a format Python loads code from: `.so`, `.pyd`, `.pyc`, `.pth`, `.zip`, `.egg`, `.whl`...) | `guard_added_files` | no |
+| a new `conftest.py` that only imports (see below) | `guard_added_files` | no |
 | names added to an import in a Python file: every deleted line is inside an import statement (`get_path)` → `get_path,` + `run_length)`, `from x import a` → `from x import a, b`) and the file still imports every name, module and alias it did | `guard_added_files` | no |
 | any other line deleted or changed (an imported name removed, renamed or re-aliased; an import changed in a file that is not Python or does not parse), a file deleted, a binary change | `guard_weakened_files` | yes |
 | an added line with a skip marker (`pytest.mark.skip`, `pytest.mark.xfail`, `pytest.skip(`, `unittest.skip`, `it.skip(`, `describe.skip(`, `test.skip(`, `xit(`, `t.Skip(`, `#[ignore]`, `@Disabled`, `@Ignore`) | `guard_weakened_files` | yes |
-| any other change to a `conftest.py`, an existing one or a new one that does more than import (an autouse fixture or hook can weaken every test: `pytest_plugins = [...]`, an import of a name M itself imports, a module not in the repository) | `guard_weakened_files` | yes |
+| any other change to a `conftest.py` (an autouse fixture or hook can weaken every test) | `guard_weakened_files` | yes |
 | a JUnit check ran fewer testcases than it did at the merge-base (each check against its own count) | `fewer_tests_checks`, `tests_before`, `tests_after` (sums) | yes |
 
 `guard_weakened` is true for the last four. The all_pass rule, `check verify`'s decision and the PR summary block
@@ -168,6 +168,25 @@ changed); an attempt without `guard_weakened` is read by `guard_touched`. The te
 merge-base run of the JUnit checks in the same environment as the candidate (after the candidate's, or beside it
 with `[verify] parallel_baseline`), made when a guarded file changed. The PR summary's "tests changed" column says
 "added" and "weakened" apart.
+
+**A new conftest.py that only imports** is a test added when all of these hold, and weakened otherwise:
+
+- every top-level statement is an import (a module docstring aside): no `pytest_plugins = [...]` or other code;
+- no `*` import, and no bound name starts with `pytest_` (pytest registers a hook by its name);
+- the module of each `from M import ...` is a file of the repository at the commit (`from __future__` aside), found
+  as Python finds it: for a relative import from the conftest's folder; otherwise from the conftest's basedir (the
+  first folder up without an `__init__.py`, which pytest puts first on `sys.path`), the root, then `src/`, a
+  package before a module. The first candidate that exists is the module: a symlink or a file that does not parse
+  there is weakened;
+- each imported name is a `def` bound once in M, decorated with nothing or a plain `pytest.fixture` (scope,
+  params, ids, name; autouse only as `False`): no autouse fixture, hook implementation, other decorator, or name M
+  imports from elsewhere;
+- no imported fixture takes a name that an existing Python file under the conftest's folder uses as a parameter or
+  a string at the merge-base: it would replace that fixture for the existing tests there;
+- every repository module the conftest imports, `import M` included, and every repository module those import, is
+  inert: its top-level statements are imports and defs whose decorators are pytest's own with literal arguments, so
+  importing it runs nothing else. `import M` of a module outside the repository (pytest, the standard library) only
+  binds a name.
 
 ### Stacked pieces
 

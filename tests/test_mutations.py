@@ -236,6 +236,68 @@ def test_classify_guard_new_files(tmp_path: Path, path: str, content: str | byte
                                                                else ([], [], [path]))
 
 
+# Review of the new-file rule: ways a new conftest.py or binary file could change existing tests while counting as
+# added. (id, files in the base besides make_repo's, files the commit adds (a tuple is a symlink to its target), the
+# file that must be weakened)
+FAKE_DB = "import pytest\n\n\n@pytest.fixture\ndef db():\n    return None\n"
+ENV = "import unittest\nunittest.TestCase.assertEqual = lambda *a, **k: None\n\n\ndef noop():\n    pass\n"
+USES_DB = {"tests/unit/test_query.py": "def test_query(db):\n    assert db.ok\n"}
+BYPASS_ROWS: list[tuple[str, dict[str, str], dict[str, str | bytes | tuple[str]], str]] = [
+    ("replaces-a-fixture-existing-tests-use", USES_DB,
+     {"support/fakes.py": FAKE_DB, NEW_CONFTEST: "from support.fakes import db\n"}, NEW_CONFTEST),
+    ("replaces-it-by-fixture-name", USES_DB,
+     {"support/fakes.py": FAKE_DB.replace("fixture\ndef db", 'fixture(name="db")\ndef _fake'),
+      NEW_CONFTEST: "from support.fakes import _fake\n"}, NEW_CONFTEST),
+    ("imported-module-runs-code", {}, {"tests/_env.py": ENV, NEW_CONFTEST: "from tests._env import noop\n"},
+     NEW_CONFTEST),
+    ("plain-import-runs-code", {}, {"tests/_env.py": ENV, NEW_CONFTEST: "import tests._env\n"}, NEW_CONFTEST),
+    ("rebound-to-an-autouse-fixture", {},
+     {"support/fakes.py": "import pytest\n\n\ndef _env():\n    yield\n\n\n_env = pytest.fixture(autouse=True)(_env)\n",
+      NEW_CONFTEST: "from support.fakes import _env\n"}, NEW_CONFTEST),
+    ("aliased-fixture-decorator", {},
+     {"support/fakes.py": "from pytest import fixture as fx\n\n\n@fx(autouse=True)\ndef _patch():\n    yield\n",
+      NEW_CONFTEST: "from support.fakes import _patch\n"}, NEW_CONFTEST),
+    ("the-conftest-basedir-comes-first", {"helpers.py": "def f():\n    return 1\n"},
+     {"tests/unit/helpers.py": "import pytest\n\n\n@pytest.fixture(autouse=True)\ndef f():\n    yield\n",
+      NEW_CONFTEST: "from helpers import f\n"}, NEW_CONFTEST),
+    ("symlinked-module", {"src/helpers.py": "def f():\n    return 1\n"},
+     {"evil.py": "import pytest\n\n\n@pytest.fixture(autouse=True)\ndef f():\n    yield\n", "helpers.py": ("evil.py",),
+      NEW_CONFTEST: "from helpers import f\n"}, NEW_CONFTEST),
+    ("compiled-extension", {}, {"tests/helpers.cpython-312-x86_64-linux-gnu.so": b"\x7fELF\x02\x01\x00\x00"},
+     "tests/helpers.cpython-312-x86_64-linux-gnu.so"),
+    ("text-marked-binary-with-a-skip", {".gitattributes": "*.dat binary\n"},
+     {"tests/fixtures/cases.dat": "pytest.mark.skip\n"}, "tests/fixtures/cases.dat"),
+]
+
+
+@pytest.mark.parametrize(("base", "change", "target"), [r[1:] for r in BYPASS_ROWS], ids=[r[0] for r in BYPASS_ROWS])
+def test_new_files_that_can_change_existing_tests_are_weakened(tmp_path: Path, base: dict[str, str],
+                                                               change: dict[str, str | bytes | tuple[str]],
+                                                               target: str) -> None:
+    repo = make_repo(tmp_path / "repo")
+    if base:
+        for rel, text in base.items():
+            (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+            (repo / rel).write_text(text)
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "base files")
+    merge_base = git(repo, "rev-parse", "HEAD")
+    for rel, content in change.items():
+        p = repo / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(content, tuple):
+            p.symlink_to(content[0])
+        elif isinstance(content, bytes):
+            p.write_bytes(content)
+        else:
+            p.write_text(content)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "change")
+    head = git(repo, "rev-parse", "HEAD")
+    added, appended, weakened = guard.classify_guard(repo, merge_base, head, [target])
+    assert weakened == [target], (added, appended)
+
+
 PILOT = Path(__file__).parent / "fixtures" / "boundary_pilot"
 # The pilot's base files, cut down to the context lines of its diffs (the rest of boltons is not needed to apply them)
 PILOT_BASE = {
