@@ -28,7 +28,7 @@ benchbook install --no-cli          # the marketplace and the hook plugin; --mcp
 ```
 
 `benchbook install [--harness claude-code|codex|cursor|gemini] [--mcp] [--no-cli] [--dry-run]` installs the CLI at its
-own version under the Python it runs on (`uv tool install --python 3.X benchbook==<version>` for a release; a development build from the git repository and
+own version under the interpreter it runs on, by path (`uv tool install --python /path/to/python3.X benchbook==<version>` for a release; a development build from the git repository and
 commit it was installed from, and left as it is when that source is unknown, such as a local checkout), adds the `Jake-Network/benchbook` marketplace and installs the hook plugin `benchbook@benchbook`.
 `--mcp` adds `benchbook-mcp@benchbook` and `--dry-run` prints the steps. Without a `claude` command it prints the
 plugin steps for you to run. For `codex`, `cursor` and `gemini` it merges that harness's packaged manifest into the
@@ -97,7 +97,7 @@ Merge `integrations/claude-code/manual/settings.hooks.json` into `.claude/settin
 Run `benchbook doctor` in the project directory. It prints the build (`benchbook build`, as `benchbook --version`),
 `python` (3.11 or newer), the database lines (`connect`, `postgres >= 15`, `pgvector (optional)`,
 `benchbook_reader role`, `db schema` next to `build schema head`, the newest revision this build knows), `project
-config` and, in a code project whose config.toml is not committed, `checks pin`, then what Claude Code needs. Each failing check prints the command that fixes it:
+config` and, in a code project whose config.toml is not committed at the base `check verify` reads (`[guard] base`, else `origin/main`), `checks pin`, then what Claude Code needs. Each failing check prints the command that fixes it:
 
 | check | fails when |
 |---|---|

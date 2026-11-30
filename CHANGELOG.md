@@ -63,7 +63,7 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
 - `benchbook get <id>` prints at most 400 tokens (status, `checked:` label, links, last decisions); lookups go to
   `lookups.jsonl`. `benchbook task claim <id>` claims one task.
 - `benchbook install [--harness claude-code|codex|cursor|gemini] [--mcp] [--no-cli] [--dry-run]` (the CLI from PyPI for
-  a release, from the git commit and subdirectory a development build was installed from, or left as it is when that is unknown, always with `--python` set to the running interpreter's version) and `benchbook uninstall [--purge] [--dry-run]`; uninstall keeps `.benchbook/` when git cannot say whether it is tracked, and `--purge` removes only a
+  a release, from the git commit and subdirectory a development build was installed from, or left as it is when that is unknown, always with `--python` set to the running interpreter's path, since a version alone can resolve to a free-threaded build) and `benchbook uninstall [--purge] [--dry-run]`; uninstall keeps `.benchbook/` when git cannot say whether it is tracked, and `--purge` removes only a
   cluster `benchbook db stop` confirmed stopped.
 - `benchbook mcp` (stdio) and `benchbook serve` (HTTP at `/mcp`, a token for non-loopback binds) with worker and
   orchestrator tool sets and `benchbook://schema`; it starts before the project is initialized, and a worktree finds the
@@ -95,7 +95,7 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
   `BENCHBOOK_APPROACH` names the approach; a lead records its own with `benchbook discard <piece> --approach NAME --why
   "..."`.
 - A run on a pin that the working tree's config.toml no longer matches says so and names `benchbook --agent lead check
-  pin` (in `check verify` and in the re-run's line to the lead), records `checks_pin_stale`, and leaves no discarded
+  pin [PIECE]`, with the piece when the pin that ran was a piece's (in `check verify` and in the re-run's line to the lead), records `checks_pin_stale`, and leaves no discarded
   approach; `benchbook doctor` reports the mismatch as `checks pin`, and `check pin` without an agent names the lead.
 - `benchbook check run <name>` runs a declared check from the checkout with its own output and exit code and records it
   through the hook spool.

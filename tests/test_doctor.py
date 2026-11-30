@@ -99,6 +99,16 @@ def test_checks_pin_follows_the_working_trees_config(env: dict[str, Any]) -> Non
     assert failing(out, "checks pin").endswith("fix: benchbook --agent lead check pin")
     assert cli("--agent", "lead", "check", "pin").returncode == 0
     assert doctor(env)[2]["checks pin"]["ok"]
+    # Review of #35: staging config.toml hid the line while check verify, with no config.toml at the base, still ran
+    # the stale pin. Only a config.toml committed at the base (origin/main here) makes verify read it instead.
+    cfg.write_text(cfg.read_text() + '\n[checks.lint]\ncmd = "true"\n')
+    subprocess.run(["git", "add", "-f", str(cfg)], cwd=repo, check=True)
+    assert not doctor(env)[2]["checks pin"]["ok"]
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "config"], cwd=repo,
+                   check=True)
+    assert not doctor(env)[2]["checks pin"]["ok"]  # committed on a branch that is not the base
+    subprocess.run(["git", "update-ref", "refs/remotes/origin/main", "HEAD"], cwd=repo, check=True)
+    assert "checks pin" not in doctor(env)[2]
 
 
 def test_benchbook_not_on_claude_codes_path(env: dict[str, Any]) -> None:

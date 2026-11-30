@@ -16,7 +16,7 @@ from benchbook.checks import proposals
 from benchbook.cli import doctor, install
 
 ROOT = Path(__file__).resolve().parent.parent
-UV = ["uv", "tool", "install", "--python", f"{sys.version_info.major}.{sys.version_info.minor}"]
+UV = ["uv", "tool", "install", "--python", install.running_python()]
 SHIM = ROOT / "integrations" / "claude-code" / "bin" / "benchbook-hook"
 
 
@@ -136,9 +136,23 @@ def test_a_development_build_from_a_subdirectory_is_reinstalled_from_that_subdir
 ])
 def test_every_reinstall_names_the_running_python(v: str, source: dict[str, object] | None) -> None:
     # uv may pick a free-threaded Python (cp314t) on its own, for which pixeltable-pgserver has no wheel: the CLI is
-    # installed again under the Python version running now, the one whose ABI is known to work.
+    # installed again under the interpreter running now, the one whose ABI is known to work.
     cmd = install.cli_install_command(v, source)
-    assert cmd is not None and cmd[:5] == UV and cmd[4] == f"{sys.version_info.major}.{sys.version_info.minor}"
+    assert cmd is not None and cmd[:5] == UV
+    assert Path(cmd[4]).is_file() and cmd[4] == getattr(sys, "_base_executable", sys.executable)
+
+
+def test_a_reinstall_names_the_interpreter_not_its_version(tmp_path: Path) -> None:
+    # A GIL 3.14 and a free-threaded 3.14t both answer --python 3.14, and uv takes the first it finds; the path names
+    # the one running. Its venv's interpreter is not it (the reinstall replaces that venv): the base one is.
+    venv = tmp_path / "venv"
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True)
+    py = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    out = subprocess.run([str(py), "-c", "from benchbook.cli.install import running_python as r; print(r())"],
+                         capture_output=True, text=True, check=True,
+                         env={**os.environ, "PYTHONPATH": str(ROOT / "src")}).stdout.strip()
+    assert Path(out).is_file() and not Path(out).is_relative_to(venv)
+    assert Path(out).resolve() == Path(getattr(sys, "_base_executable", sys.executable)).resolve()
 
 
 def test_a_build_without_a_source_keeps_the_current_cli(path_with_fakes: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -86,10 +86,13 @@ approach, and the output says so instead of the usual `checks_changed` line:
 checks from pin c:1a2b3c4d; .benchbook/config.toml changed after it; run benchbook --agent lead check pin
 ```
 
-`benchbook doctor` shows the same mismatch as its `checks pin` line, before anything runs. A pin needs an agent name;
+When the pin that ran is a piece's, the command names the piece (`check pin media`): verify reads a piece's own pin
+before the project's, so pinning the project again would leave it in use. `benchbook doctor` shows the project pin's
+mismatch as its `checks pin` line, before anything runs. A pin needs an agent name;
 the lead's is `benchbook --agent lead check pin`.
 
-A commit that adds its own config.toml still counts as a `[checks]` change. In local mode the lead and the
+A commit that adds its own config.toml still counts as a `[checks]` change; on a pinned run the metrics say so apart
+from the pin (`checks_config_changed = true`). In local mode the lead and the
 implementer are often the same person under two names, so a pin protects against an agent's mistake, not against
 its user; the team mode (a committed config, CI as the verifier) is the stronger one.
 

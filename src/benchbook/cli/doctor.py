@@ -453,9 +453,9 @@ def check_pin(url: str, root: Path) -> Check | None:
     """The project's newest pin against the working tree's config.toml. check verify runs that pin when the merge-base
     has no config.toml, so a config.toml edited after it (a [verify] copy added, say) is not what runs, and a failure
     it causes reads like the piece's. None outside a code project with [checks], or when the newest pin was not taken
-    from config.toml, or when config.toml is committed (check verify then reads the merge-base's)."""
-    import subprocess
-
+    from config.toml, or when config.toml is committed at the base check verify reads ([guard] base, else
+    origin/main): verify then reads the merge-base's. Staging or committing it on a branch alone changes nothing for
+    verify, so it does not hide the line."""
     import psycopg
     from psycopg.rows import dict_row
 
@@ -465,9 +465,16 @@ def check_pin(url: str, root: Path) -> Check | None:
     cfg = config.load(root)
     if not cfg.project or not cfg.checks or cfg.path is None:
         return None
-    tracked = subprocess.run(["git", "-C", str(cfg.path.parent), "ls-files", "--error-unmatch", cfg.path.name],
-                             capture_output=True, stdin=subprocess.DEVNULL, timeout=10)
-    if tracked.returncode == 0:
+    from ..checks.gitrepo import _Unreadable, config_at, toplevel
+    from ..checks.verify import DEFAULT_BASE
+    from ..errors import BenchbookError
+
+    try:
+        if config_at(toplevel(cfg.path.parent), cfg.guard_base or DEFAULT_BASE) is not None:
+            return None
+    except BenchbookError:  # not a git repository: check verify cannot run here
+        return None
+    except _Unreadable:  # committed but not TOML: check verify reports that itself
         return None
     sql, params = pin_query(cfg.project, PROJECT_PIN)
     with psycopg.connect(url, connect_timeout=10, row_factory=dict_row) as c:
