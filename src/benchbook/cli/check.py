@@ -178,8 +178,10 @@ def render(v: Verification, rec: Recorded) -> str:
         lines.append(f"tests added (not a weakening): {', '.join(added[:10])}" + (" ..." if len(added) > 10 else ""))
     pin = short("claim", v.base.pin_id) if v.base.pin_id is not None else None
     if v.pin_stale and pin:
-        lines.append(f"checks from pin {pin}; .benchbook/config.toml changed after it; run benchbook --agent lead "
-                     "check pin")
+        from ..checks.declarations import pin_command
+
+        lines.append(f"checks from pin {pin}; .benchbook/config.toml changed after it; run "
+                     f"{pin_command(v.base.pin_piece)}")
     if v.integrity.checks_changed and pin is None:
         lines.append("checks_changed: the commit's [checks] differ from the merge-base's (the merge-base's ran)")
     elif v.integrity.checks_changed and v.integrity.config_changed:

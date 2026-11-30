@@ -38,7 +38,7 @@ from ..core.runner import Interrupted, _trap_signals
 from ..errors import BenchbookError, InvalidTransition
 from . import failures, rerun
 from .baseline import EarlyBaseline, classify_environment, count_tests, passed_elsewhere
-from .declarations import DEFAULT_GUARD_PATHS, PIECE, Base, pin_changed, pin_stale, pinned, read_base
+from .declarations import DEFAULT_GUARD_PATHS, PIECE, Base, Pin, pin_changed, pin_command, pin_stale, pinned, read_base
 from .gitrepo import changed_paths, merged_from, path_prefixes, paths_of, resolve_commit, toplevel, trailer_pieces
 from .guard import MAX_GUARD_FILES, Integrity, integrity
 from .rerun import STATUSES, CheckResult, Prepared, _signals_held, check_env, failure_signature
@@ -136,7 +136,10 @@ class Verification:
 
             pin = {"checks_source": "pin", "checks_sha256": self.base.checks_sha256 or "",
                    "checks_pin": short("claim", self.base.pin_id) if self.base.pin_id else "",
-                   **({"checks_pin_stale": True} if self.pin_stale else {})}
+                   **({"checks_pin_stale": True} if self.pin_stale else {}),
+                   # whether the commit itself changed config.toml [checks], which checks_changed alone does not
+                   # tell apart from a moved pin on a pinned run
+                   **({"checks_config_changed": True} if self.integrity.config_changed else {})}
         return {
             **pin,
             "checks_passed": self.passed,
@@ -327,17 +330,22 @@ def verify(lg: Ledger, piece: str, commit: str, *, repo: Path, base: str | None 
             raise BenchbookError(f"the verifier ({lg.agent}) cannot verify its own report: --claim "
                                  f"{claim} was reported by {reported_by}")
     impl = implementers_of(lg, piece, sha, reported_by)
-    b = read_base(repo, base or localcfg.load(repo).guard_base or DEFAULT_BASE, sha,
-                  lambda: pinned(lg, piece, impl))
+    ran: list[Pin] = []  # the pin read_base took, judged below: a second lookup could find a pin made since
+
+    def pin_in_use() -> Pin | None:
+        ran[:] = [p] if (p := pinned(lg, piece, impl)) is not None else []
+        return p
+
+    b = read_base(repo, base or localcfg.load(repo).guard_base or DEFAULT_BASE, sha, pin_in_use)
     names = list(b.checks) if not only else list(dict.fromkeys(only))
     if unknown := [n for n in names if n not in b.checks]:
         raise BenchbookError(f"--checks: {', '.join(unknown)} not declared at the merge-base "
                              f"(declared: {', '.join(b.checks)})")
     report = None if report_file is None else read_report(report_file, list(b.checks))
     moved = stale = False
-    if b.source == "pin" and (pin := pinned(lg, piece, impl)) is not None:
-        stale = pin_stale(pin, repo)
-        moved = stale or pin_changed(lg, pin, piece, repo, impl)
+    if b.source == "pin" and ran:
+        stale = pin_stale(ran[0], repo)
+        moved = stale or pin_changed(lg, ran[0], piece, repo, impl)
     changed = changed_paths(repo, b.merge_base, sha)
     scope = path_prefixes(changed)
     own = own_files(lg, repo, piece, b.merge_base, sha) or changed
@@ -508,7 +516,8 @@ def _from_stored(row: dict[str, Any], piece: str, commit: str, b: Base, scope: l
                       guard_weakened_files=list(m.get("guard_weakened_files") or []),
                       tests_before=m.get("tests_before"), tests_after=m.get("tests_after"),
                       fewer_tests_in=list(m.get("fewer_tests_checks") or []),
-                      config_changed=m.get("checks_changed") is True and m.get("checks_source") != "pin")
+                      config_changed=m.get("checks_changed") is True
+                      and (m.get("checks_source") != "pin" or m.get("checks_config_changed") is True))
     if m.get("guard_weakened") is True and not integ.guard_weakened:
         integ.fewer_tests_in = ["(recorded)"]  # an attempt that recorded only the flag still needs review
     environment = None
@@ -720,7 +729,7 @@ def _decide(lg: Ledger, v: Verification, rec: Recorded) -> Outcome:
                             + (["[checks]"] if changed else []))
         if v.pin_stale and not files and not v.integrity.config_changed:  # only the lead's config.toml moved
             return Outcome(None, "no decision: the checks ran from a pin that .benchbook/config.toml no longer "
-                                 "matches, so a re-run cannot verify it; run benchbook --agent lead check pin, then "
+                                 f"matches, so a re-run cannot verify it; run {pin_command(v.base.pin_piece)}, then "
                                  f"verify again, and a person decides ({human})", [a["id"] for a in touched],
                            person=True, checks_changed=changed)
         return Outcome(None, f"no decision: the commit changed {what or 'its tests (fewer ran)'}, so a re-run cannot "
