@@ -618,6 +618,33 @@ def test_a_stale_piece_pin_names_the_piece_to_pin_again(tmp_path: Path, vtmp: Pa
     assert not v2.pin_stale and v2.base.pin_id == new.id
 
 
+def test_a_pin_made_during_verify_does_not_clear_the_stale_one_that_ran(
+        tmp_path: Path, vtmp: Path, lead_lg: Ledger, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review of #35: verify chose its checks from one lookup of the pin and judged staleness from a second; the lead
+    pinning again in between made the old checks' failure look current, and it was recorded as a discarded approach."""
+    from benchbook.checks import verify as verify_mod
+
+    repo = make_pinned_repo(tmp_path / "repo")
+    pin_from_config(lead_lg, repo)
+    bad = piece(repo, "bad", {"impl.txt": "no\n"})
+    cfg = repo / ".benchbook" / "config.toml"
+    cfg.write_text(cfg.read_text().replace("grep -qx ok value.txt", "true"))  # edited after the pin
+    real = verify_mod.pinned
+    calls: list[int] = []
+
+    def then_repin(*a: Any, **k: Any) -> Any:
+        found = real(*a, **k)
+        if not calls:
+            pin_from_config(lead_lg, repo)  # the lead pins the edited file while this verify starts
+        calls.append(1)
+        return found
+
+    monkeypatch.setattr(verify_mod, "pinned", then_repin)
+    v, rec = checks.verify(lead_lg, "media", bad, repo=repo, reported_by="impl")
+    assert not v.all_passed and v.pin_stale and v.integrity.checks_changed
+    assert rec.discarded_id is None
+
+
 def test_check_pin_without_an_agent_names_the_command(tmp_path: Path, vtmp: Path, cli_env: dict[str, str]) -> None:
     repo = make_pinned_repo(tmp_path / "repo")
     assert run_cli(repo, cli_env, "init", "--project", f"t-{uuid.uuid4().hex[:10]}", "--pack", "code").returncode == 0

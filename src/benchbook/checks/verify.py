@@ -38,7 +38,7 @@ from ..core.runner import Interrupted, _trap_signals
 from ..errors import BenchbookError, InvalidTransition
 from . import failures, rerun
 from .baseline import EarlyBaseline, classify_environment, count_tests, passed_elsewhere
-from .declarations import DEFAULT_GUARD_PATHS, PIECE, Base, pin_changed, pin_command, pin_stale, pinned, read_base
+from .declarations import DEFAULT_GUARD_PATHS, PIECE, Base, Pin, pin_changed, pin_command, pin_stale, pinned, read_base
 from .gitrepo import changed_paths, merged_from, path_prefixes, paths_of, resolve_commit, toplevel, trailer_pieces
 from .guard import MAX_GUARD_FILES, Integrity, integrity
 from .rerun import STATUSES, CheckResult, Prepared, _signals_held, check_env, failure_signature
@@ -327,17 +327,22 @@ def verify(lg: Ledger, piece: str, commit: str, *, repo: Path, base: str | None 
             raise BenchbookError(f"the verifier ({lg.agent}) cannot verify its own report: --claim "
                                  f"{claim} was reported by {reported_by}")
     impl = implementers_of(lg, piece, sha, reported_by)
-    b = read_base(repo, base or localcfg.load(repo).guard_base or DEFAULT_BASE, sha,
-                  lambda: pinned(lg, piece, impl))
+    ran: list[Pin] = []  # the pin read_base took, judged below: a second lookup could find a pin made since
+
+    def pin_in_use() -> Pin | None:
+        ran[:] = [p] if (p := pinned(lg, piece, impl)) is not None else []
+        return p
+
+    b = read_base(repo, base or localcfg.load(repo).guard_base or DEFAULT_BASE, sha, pin_in_use)
     names = list(b.checks) if not only else list(dict.fromkeys(only))
     if unknown := [n for n in names if n not in b.checks]:
         raise BenchbookError(f"--checks: {', '.join(unknown)} not declared at the merge-base "
                              f"(declared: {', '.join(b.checks)})")
     report = None if report_file is None else read_report(report_file, list(b.checks))
     moved = stale = False
-    if b.source == "pin" and (pin := pinned(lg, piece, impl)) is not None:
-        stale = pin_stale(pin, repo)
-        moved = stale or pin_changed(lg, pin, piece, repo, impl)
+    if b.source == "pin" and ran:
+        stale = pin_stale(ran[0], repo)
+        moved = stale or pin_changed(lg, ran[0], piece, repo, impl)
     changed = changed_paths(repo, b.merge_base, sha)
     scope = path_prefixes(changed)
     own = own_files(lg, repo, piece, b.merge_base, sha) or changed
