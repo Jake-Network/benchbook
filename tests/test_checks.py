@@ -593,6 +593,10 @@ def test_a_stale_pin_does_not_hide_a_commit_that_changes_the_checks(tmp_path: Pa
     text = render(v, rec)
     assert "checks from pin" in text and "the commit adds or changes .benchbook/config.toml" in text
     assert rec.outcome is not None and rec.outcome.person and "the commit changed [checks]" in rec.outcome.reason
+    from benchbook.checks.verify_requests import _result_line
+
+    line = _result_line(v, rec)  # review of #35: the lead's line named only the stale pin
+    assert "tests weakened or check declarations changed" in line and "lead check pin)" in line
 
 
 def test_a_replayed_receipt_keeps_the_commits_checks_change_under_a_stale_pin(tmp_path: Path, vtmp: Path,
@@ -646,6 +650,29 @@ def test_a_stale_piece_pin_names_the_piece_to_pin_again(tmp_path: Path, vtmp: Pa
     assert not v2.pin_stale and v2.base.pin_id == new.id
 
 
+def test_a_replayed_receipt_names_the_pin_it_ran_not_a_newer_one(tmp_path: Path, vtmp: Path,
+                                                                   lead_lg: Ledger) -> None:
+    """Review of #35: a receipt recorded under a stale project pin, replayed after a media pin was made, named the new
+    media pin as stale and told the lead to pin media."""
+    from benchbook.cli.check import render
+    from benchbook.core.ids import short
+
+    repo = make_pinned_repo(tmp_path / "repo")
+    old = pin_from_config(lead_lg, repo)
+    bad = piece(repo, "bad", {"impl.txt": "no\n"})
+    cfg = repo / ".benchbook" / "config.toml"
+    cfg.write_text(cfg.read_text().replace("grep -qx ok value.txt", "true"))  # edited after the pin
+    receipt = uuid.uuid4()
+    v, rec = checks.verify(lead_lg, "media", bad, repo=repo, reported_by="impl", receipt_id=receipt)
+    assert v.pin_stale and v.base.pin_id == old.id
+    pin_from_config(lead_lg, repo, "media")  # a newer pin, for the piece
+    v2, rec2 = checks.verify(lead_lg, "media", bad, repo=repo, reported_by="impl", receipt_id=receipt)
+    assert rec2.experiment_id == rec.experiment_id
+    assert v2.base.pin_id == old.id and v2.base.pin_piece == "*" and v2.pin_stale
+    text = render(v2, rec2)
+    assert f"checks from pin {short('claim', old.id)};" in text and "check pin media" not in text
+
+
 def test_a_pin_made_during_verify_does_not_clear_the_stale_one_that_ran(
         tmp_path: Path, vtmp: Path, lead_lg: Ledger, monkeypatch: pytest.MonkeyPatch) -> None:
     """Review of #35: verify chose its checks from one lookup of the pin and judged staleness from a second; the lead
@@ -671,6 +698,23 @@ def test_a_pin_made_during_verify_does_not_clear_the_stale_one_that_ran(
     v, rec = checks.verify(lead_lg, "media", bad, repo=repo, reported_by="impl")
     assert not v.all_passed and v.pin_stale and v.integrity.checks_changed
     assert rec.discarded_id is None
+
+
+def test_the_pin_command_for_a_piece_runs_as_printed(tmp_path: Path, vtmp: Path, cli_env: dict[str, str],
+                                                    lead_lg: Ledger) -> None:
+    """Review of #35: -media is a valid piece name, and check pin -media failed as an unknown option."""
+    import shlex
+
+    from benchbook.checks.declarations import PIECE, pin_command
+
+    assert PIECE.fullmatch("-media")
+    assert pin_command("-media") == "benchbook --agent lead check pin -- -media"
+    assert pin_command("a$b") == "benchbook --agent lead check pin 'a$b'"
+    assert pin_command("media") == "benchbook --agent lead check pin media"
+    repo = make_pinned_repo(tmp_path / "repo")
+    assert run_cli(repo, cli_env, "init", "--project", f"t-{uuid.uuid4().hex[:10]}", "--pack", "code").returncode == 0
+    r = run_cli(repo, cli_env, *shlex.split(pin_command("-media"))[1:])
+    assert r.returncode == 0 and "piece -media" in r.stdout, r.stderr
 
 
 def test_check_pin_without_an_agent_names_the_command(tmp_path: Path, vtmp: Path, cli_env: dict[str, str]) -> None:

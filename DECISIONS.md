@@ -254,8 +254,8 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   piece's implementers, and refuses without one. A config.toml there (at either path) must declare valid `[checks]`: a pin
   does not stand in for an empty or broken table. Default `[guard] paths`: `tests/**`, `**/conftest.py`,
   `.benchbook/config.toml`.
-- **Pins (T01).** `checks_source`, `checks_pin` and `checks_sha256` are written only on pinned runs, so other runs keep
-  exactly their metrics. The newest pin is in effect; a re-pin counts as a `[checks]` change only when the pin in effect
+- **Pins (T01).** `checks_source`, `checks_pin`, `checks_pin_id`, `checks_pin_piece` and `checks_sha256` are written
+  only on pinned runs, so other runs keep exactly their metrics. The newest pin is in effect; a re-pin counts as a `[checks]` change only when the pin in effect
   at the first attempt is missing or has another sha256, so re-pinning the same declarations sends no piece to a person.
   Only a pin taken from config.toml is compared with the working tree. When it no longer matches, the run is marked
   `checks_pin_stale` and says to re-pin, and `doctor` checks the same before any run: the field case was a `[verify]
