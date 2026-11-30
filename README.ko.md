@@ -1,7 +1,8 @@
 # benchbook: 에이전트 swarm을 위한 Postgres 원장
 
-**benchbook은 subagent가 done이라고 보고한 커밋을 깨끗한 worktree에서 다시 실행해 확인한 뒤에야 완료로 센다. 여러
-agent의 실험, 검사 실행, 완료 보고를 Postgres 원장 한곳에 남기고, 리드는 subagent의 보고 대신 SQL로 꺼내 읽는다.**
+**benchbook은 subagent가 done이라고 보고한 커밋을 깨끗한 worktree에서 다시 실행해 확인한 뒤에야 완료로 센다. Claude
+Code plugin에서는 저절로, 다른 하네스에서는 `benchbook check verify`로 한다. agent가 기록한 실험과 hook이 본 검사
+실행, 완료 보고는 Postgres 원장 한곳에 남고, 리드는 subagent의 보고 대신 SQL로 꺼내 읽는다.**
 
 수십 개의 subagent에게 일을 나눠 주는 리드 에이전트는 모든 결과를 자연어 텍스트로 돌려받는다. worker가 많아지면 그
 보고가 context window를 채우고, 다음 compaction이나 세션에서 그 내용은 사라진다. benchbook은 저장소 옆에 원장을 둔다.

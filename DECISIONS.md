@@ -11,7 +11,9 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   title present benchbook as a Postgres ledger for agent swarms: subagents write their results to the database
   instead of the lead's context, and the lead reads them back as a budgeted brief and by SQL. The README's first two
   sentences name what someone asking for a multi-agent coding setup looks for: a subagent's "done" is re-run before
-  it counts, and every agent's results stay in one Postgres ledger. Why: an opening that promised a smaller lead
+  it counts (on its own only with the Claude Code plugin, by `check verify` in other harnesses), and what agents
+  record and the hooks see stays in one Postgres ledger. They name those limits because a lede that promises more
+  than a harness does is the first claim a user tests. Why: an opening that promised a smaller lead
   context claimed what the measurements do not show yet, while the strongest measurement (17.9% of reported
   completions failed a re-run, SWE-bench Verified) sat further down. The README states H5 as measured: report tokens
   to the lead fell by more than half, peak lead context did not.
