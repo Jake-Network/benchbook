@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -40,7 +41,7 @@ class Plan:
 
     def run(self, argv: list[str], *, optional: bool = False) -> bool:
         """Run argv (or, dry or without the program, print it). optional: a failure is reported, not raised."""
-        shown = " ".join(argv)
+        shown = shlex.join(argv)  # pasted into a shell: a path with a space stays one argument
         if self.dry_run:
             self.done.append(f"would run: {shown}")
             return True
@@ -99,15 +100,15 @@ def install_source() -> dict[str, Any] | None:
 def running_python() -> str:
     """The interpreter a reinstall asks uv for: the base interpreter of this environment by path, the one whose ABI is
     known to work. A version alone (3.14) lets uv choose a free-threaded 3.14t found earlier on PATH. The tool's own
-    venv interpreter is not it: the reinstall replaces that venv. When the path is gone, the version, with its
-    free-threaded suffix when this build has one."""
+    venv interpreter is not it: the reinstall replaces that venv. When the path is gone, the version with its variant
+    named, 3.14+gil or 3.14t, since 3.14 alone accepts either."""
     import sysconfig
 
     base = getattr(sys, "_base_executable", None) or sys.executable
     if base and os.path.isfile(base):
         return str(base)
-    t = "t" if sysconfig.get_config_var("Py_GIL_DISABLED") else ""
-    return f"{sys.version_info.major}.{sys.version_info.minor}{t}"
+    variant = "t" if sysconfig.get_config_var("Py_GIL_DISABLED") else "+gil"
+    return f"{sys.version_info.major}.{sys.version_info.minor}{variant}"
 
 
 def cli_install_command(v: str | None = None, source: Any = _UNREAD) -> list[str] | None:
