@@ -220,7 +220,8 @@ verdict, or none within 30 s, denies the call once with the verdict or the wait 
 verdicts of the commits before it in the same command. Merging or
 cherry-picking the same commit again goes through. The ref is looked up where the command can run it: after a `cd`
 earlier in the command (`cd integration && git cherry-pick part`), and also where the command started, since a `cd`
-can fail (`cd missing || git merge a` merges there); `git -C` is followed too. Newlines separate commands as `;` does. A cherry-picked range (`a..b`)
+can fail (`cd missing || git merge a` merges there); `git -C` is followed too, but only in a command the hook runs
+for: one that starts with `git -C <dir> merge` or `git -C <dir> cherry-pick` matches neither `if`, so it is not held. Newlines separate commands as `;` does. A cherry-picked range (`a..b`)
 names no single commit and is not held. The pending marks are
 `pending/<sha>.json` in the session's notes directory (`verify_requests.enqueue` writes them, with the reporting
 agent's type).

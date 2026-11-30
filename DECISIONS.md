@@ -465,7 +465,9 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   command can run it: after a `cd` earlier in the command (`cd integration && git cherry-pick part`, which the `if`
   matches too) and `git -C`, since two checkouts can hold the same branch name at different commits, and also where
   the command started, since a `cd` can fail (`cd missing || git merge a`). Holding when either place names a pending
-  commit costs at most one extra hold; following only the `cd` let a failed one through. A command the parser
+  commit costs at most one extra hold; following only the `cd` let a failed one through. A command
+  that starts with `git -C <dir> merge` or `git -C <dir> cherry-pick` matches neither `if` and is not held: an `if`
+  per `-C` form would start the hook for every `git -C` call. A command the parser
   misses or a cherry-picked range (`a..b`, no single commit) is not held.
 - **The spool's lanes.** Re-runs have their own lane, processor and lock (`.verify.lock`), so a worker's attempt is
   recorded at once instead of waiting behind every re-run. The verify lane drains the records lane once before each
