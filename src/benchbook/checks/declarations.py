@@ -232,10 +232,8 @@ def _piece_bases(lg: Ledger, piece: str, *, only: UUID | None = None) -> list[Pi
     return out
 
 
-def record_piece_base(lg: Ledger, piece: str, ref: str, sha: str) -> tuple[PieceBase, bool]:
-    """Record SHA (what REF resolved to) as the guard base of PIECE in lg's name. Returns the record in effect and
-    whether it is new: recording the sha the newest record by the same agent holds records nothing, as for a pin."""
-    from ..core.dedup import statement_hash
+def can_record_base(lg: Ledger, piece: str) -> None:
+    """Raise unless lg may record PIECE's guard base: checked before `piece start --base` takes any paths."""
     from ..core.ledger import DECIDERS
 
     if not PIECE.fullmatch(piece):
@@ -243,6 +241,25 @@ def record_piece_base(lg: Ledger, piece: str, ref: str, sha: str) -> tuple[Piece
     if lg.role not in DECIDERS:
         raise BenchbookError(f"a piece's guard base is the lead's: {lg.agent} has role {lg.role}, and only a record by "
                              "an orchestrator or human counts (benchbook --agent lead piece base PIECE REF)")
+
+
+def stored_guard_base(metrics: Any) -> GuardBase | None:
+    """The base an attempt in the ledger ran against (guard_base_sha and guard_base_source), None when it does not
+    say (recorded before they were). A request resumed from its stored attempt finishes against that base, not one
+    recorded since: the stored guard columns were computed there, and its retry runs the checks declared there."""
+    m = metrics if isinstance(metrics, dict) else {}
+    sha, source = m.get("guard_base_sha"), m.get("guard_base_source")
+    if isinstance(sha, str) and _SHA.fullmatch(sha) and source in BASE_SOURCES:
+        return GuardBase(sha, str(source), sha)
+    return None
+
+
+def record_piece_base(lg: Ledger, piece: str, ref: str, sha: str) -> tuple[PieceBase, bool]:
+    """Record SHA (what REF resolved to) as the guard base of PIECE in lg's name. Returns the record in effect and
+    whether it is new: recording the sha the newest record by the same agent holds records nothing, as for a pin."""
+    from ..core.dedup import statement_hash
+
+    can_record_base(lg, piece)
     if not _SHA.fullmatch(sha):
         raise BenchbookError(f"not a full commit sha: {sha!r}")
     latest = _piece_bases(lg, piece)

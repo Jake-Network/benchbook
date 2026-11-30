@@ -212,7 +212,9 @@ role records one (on an owner connection, `--agent lead`); output and notes show
 4. `origin/main` (`"default"`).
 
 `check verify`, the hook's automatic re-run, `check run` and the Bash hook's attempts all use it, and each attempt
-records `guard_base_source` and `guard_base_sha` (the commit the base resolved to). The re-run and the implementer's
+records `guard_base_source` and `guard_base_sha` (the commit the base resolved to). A re-run request processed again
+after it stored an attempt (an interrupted retry) keeps the base that attempt recorded, so its guard columns and the
+checks its retry runs come from one base. The re-run and the implementer's
 runs must agree: one attempt of the piece at the commit that weakened a test sends the completion to a person,
 whichever run it was.
 

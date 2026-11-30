@@ -43,7 +43,12 @@ def start(
         from ..checks.declarations import parse_check_options
 
         specs = parse_check_options(check)  # a malformed --check fails before the piece is started
-    base_sha = _resolve_base(base) if base else None  # so does a ref that is not a commit
+    base_sha = None
+    if base:  # a ref that is not a commit, or an agent that may not record it, fails before the piece is started
+        from ..checks.declarations import can_record_base
+
+        can_record_base(lg, piece)
+        base_sha = _resolve_base(base)
     s = run_start(lg, piece, paths or [], Path.cwd(), lease_seconds=lease, tags=csv(tags))
     if s.note is not None:
         import sys

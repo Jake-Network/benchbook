@@ -634,16 +634,51 @@ def test_a_recorded_base_that_cannot_be_the_base_is_not_used(repo: Path, vtmp: P
     commit the repository does not have made every run fail. Both leave the record out."""
     a, b = stacked(repo)
     lead = open_as(db_url, code_project, "lead")
-    declarations.record_piece_base(lead, "piece-b", "piece-b", b)
-    v, _ = checks.verify(lead, "piece-b", b, repo=repo, reported_by="impl")
-    assert v.metrics()["guard_base_source"] == "config" and v.integrity.guard_weakened
-    declarations.record_piece_base(lead, "piece-b", "gone", "f" * 40)
-    v, _ = checks.verify(lead, "piece-b", b, repo=repo, reported_by="impl")
-    assert v.metrics()["guard_base_source"] == "config" and v.integrity.guard_weakened
-    declarations.record_piece_base(lead, "piece-b", "piece-a", a)
-    v, _ = checks.verify(lead, "piece-b", b, repo=repo, reported_by="impl")
-    assert v.metrics()["guard_base_source"] == "piece" and v.base.ref == "piece-a"  # shown as the lead typed it
+    # one record per piece name (the same commit under three names), so no case depends on which record is newest
+    for name, ref, sha, source in [("own-tip", "piece-b", b, "config"), ("pruned", "gone", "f" * 40, "config"),
+                                   ("good", "piece-a", a, "piece")]:
+        declarations.record_piece_base(lead, name, ref, sha)
+        v, _ = checks.verify(lead, name, b, repo=repo, reported_by="impl")
+        assert v.metrics()["guard_base_source"] == source and v.integrity.guard_weakened is (source == "config")
+    assert v.base.ref == "piece-a"  # shown as the lead typed it
     assert declarations._SHA.fullmatch("a" * 64)  # a sha-256 repository's commit ids
+
+
+def test_a_resumed_request_keeps_the_base_its_first_run_had(tmp_path: Path, vtmp: Path, db_url: str,
+                                                            code_project: str,
+                                                            monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review of #42: the first run of an automatic re-run is recorded against piece-a, its retry is interrupted, the
+    lead records main as the base, and the request is processed again. The retry must keep piece-a's base: the
+    stored guard columns were computed there (and the checks it runs are the ones declared there)."""
+    import shlex
+
+    from benchbook.checks import rerun
+    from tests.conftest import CONFIG
+
+    marker = shlex.quote(str(tmp_path / "ran-once"))
+    flaky = f"sh -c 'if test -e {marker}; then exit 0; else touch {marker}; exit 1; fi'"
+    repo = make_repo(tmp_path / "flaky", CONFIG.replace("grep -qx ok value.txt", flaky))
+    a, b = stacked(repo)
+    lead = open_as(db_url, code_project, "lead")
+    declarations.record_piece_base(lead, "piece-b", "piece-a", a)
+    receipt, real, calls = uuid.uuid4(), rerun.run_checks, []
+
+    def stopped_on_the_retry(*args: Any, **kwargs: Any) -> Any:
+        calls.append(1)
+        results, interrupted = real(*args, **kwargs)
+        return (results, KeyboardInterrupt()) if len(calls) == 2 else (results, interrupted)
+
+    monkeypatch.setattr(rerun, "run_checks", stopped_on_the_retry)
+    with pytest.raises(KeyboardInterrupt):
+        checks.verify(lead, "piece-b", b, repo=repo, reported_by="impl", retry=True, receipt_id=receipt)
+    monkeypatch.setattr(rerun, "run_checks", real)
+    declarations.record_piece_base(lead, "piece-b", "main", git(repo, "rev-parse", "main"))
+    v, rec = checks.verify(lead, "piece-b", b, repo=repo, reported_by="impl", retry=True, receipt_id=receipt)
+    assert v.retry == checks.RETRY_PASSED and rec.experiment_id == receipt
+    [first, retried] = lead.sql_internal("SELECT metrics FROM benchbook.experiments WHERE project_id = %s"
+                                         " AND code_ref = %s ORDER BY created_at, id", (code_project, b))
+    for m in (first["metrics"], retried["metrics"]):
+        assert (m["guard_base_sha"], m["guard_weakened"]) == (a, False)
 
 
 def test_an_explicit_base_comes_before_the_recorded_one(repo: Path, vtmp: Path, db_url: str,
