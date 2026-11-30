@@ -116,8 +116,11 @@ def _check_first(lg: Ledger, config: dict[str, Any], code_ref: str | None, seed:
     from .main import STATE, emit
 
     tried = lg.check_tried(config, code_ref)  # also validates the config, so a bad one never runs
-    same = [(e, False) for e in tried.exact if e.seed == seed]
-    same += [(e, True) for e in tried.invalidated if e.seed == seed]
+    # Every run of this seed, newest first: tried.exact holds only the 20 latest runs of the key, whatever their seed.
+    runs = sorted((e for e in lg.experiments(config, code_ref, include_invalidated=True) if e.seed == seed),
+                  key=lambda e: e.created_at, reverse=True)
+    same: list[tuple[ExperimentSummary, bool]] = [(e, False) for e in runs if not e.invalidated]
+    same += [(e, True) for e in runs if e.invalidated and e.run_status == "ok"]
     valid = [x for x in same if not x[1]]  # an invalidated run does not hold its seed
     ok_same = [x for x in valid if x[0].run_status == "ok"]
     if valid and lg.pack.dedup_mode != "notify" and (ok_same or not retry_failed):

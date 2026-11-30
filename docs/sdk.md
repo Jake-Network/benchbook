@@ -19,7 +19,8 @@ Workers:
 | `claim_task(task_id, lease_seconds=None)` | `Task`; raises `Conflict` when that task is not claimable by you |
 | `heartbeat(task_id, lease_seconds=None)` | new expiry (default lease as above); raises `LeaseLost` (also once the lease has run out) |
 | `brief(task_id=None, budget_tokens=2000, partition=None, tags=None, repo=None, max_chars=None)` | markdown; `tags`, `repo` and `max_chars` are for the code pack's brief ([code-brief.md](code-brief.md#the-brief)) |
-| `check_tried(config, code_ref=None)` | `TriedResult(exact, replicates, best_value, dedup_key)` |
+| `check_tried(config, code_ref=None)` | `TriedResult(exact, replicates, best_value, dedup_key)`; the check before running, so `exact` and `invalidated` hold the 20 latest runs each: read every row with `experiments` |
+| `experiments(config, code_ref=None, include_invalidated=False)` | every run of that config and code_ref by seed, then recording time, with no limit: `ExperimentRecord(id, author, seed, run_status, outcome, primary_value, metrics, notes, trace_ref, duplicate_of, invalidated, created_at)`; invalidated runs only with `include_invalidated=True`; unlike `check_tried` it is not counted as a repeat-check match |
 | `record_experiment(config, metrics, run_status="ok", seed=None, code_ref=None, notes=None, artifacts=None, task_id=None, trace_ref=None, duration_ms=None, tokens=None, cost_usd=None)` | `RecordResult(id, outcome, is_new_best, duplicate_of, notice)`; an exact duplicate has `id=None`, or a new `id` plus `duplicate_of` and `notice` in a `dedup_mode = "notify"` pack ([concepts.md](concepts.md#duplicates-and-replicates)) |
 | `propose_claim(kind, statement, payload=None, tags=None, task_id=None, evidence=[(id, "supports")])` | `ClaimResult(id, duplicate_of)` |
 | `link(src, relation, dst, note=None)` | link id |

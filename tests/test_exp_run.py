@@ -161,6 +161,16 @@ def test_refuse_mode_reruns_an_invalidated_seed(run, tmp_path: Path, lead: Ledge
     assert third.stdout.startswith(f"benchbook: not run: duplicate of {rid}")
 
 
+def test_refuse_mode_finds_its_seed_among_more_than_20_runs(run, tmp_path: Path, lead: Ledger) -> None:  # type: ignore[no-untyped-def]
+    w = lead.as_agent("w1")
+    for s in range(25):  # seed 0 first: check_tried's 20 latest no longer include it
+        w.record_experiment({"a": 6}, {"score": 1.0}, seed=s)
+    argv = _script(tmp_path, "count.py", "open('ran', 'a').write('x')\nprint('score: 1')\n")
+    again = run("--config", '{"a": 6}', "--seed", "0", "--", *argv)
+    assert again.returncode == 2 and not (tmp_path / "ran").exists()
+    assert again.stdout.startswith("benchbook: not run: duplicate of")
+
+
 def test_failures_are_recorded_and_retried_only_on_request(run, tmp_path: Path, lead: Ledger) -> None:  # type: ignore[no-untyped-def]
     argv = _script(tmp_path, "crash.py", "import sys\nprint('loading')\nprint('Traceback: boom')\nsys.exit(3)\n")
     r = run("--config", '{"a": 4}', "--", *argv)

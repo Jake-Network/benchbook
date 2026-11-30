@@ -40,7 +40,7 @@ from . import globs, identity
 from .blobs import BLOB_PREFIX, blob_digest
 from .dedup import canonical_json, dedup_key, statement_hash
 from .ids import KIND_BY_PREFIX, TABLE, short
-from .models import ClaimResult, Decision, ExperimentSummary, Project, RecordResult, Task, TriedResult
+from .models import ClaimResult, Decision, ExperimentRecord, ExperimentSummary, Project, RecordResult, Task, TriedResult
 from .tokens import estimate_tokens
 
 ROLES = ("worker", "orchestrator", "human", "harness")
@@ -777,6 +777,22 @@ class Ledger:
                            replicates=int(agg["reps"]) if agg else 0,
                            best_value=agg["best_value"] if agg else None,
                            invalidated=[ExperimentSummary(**r) for r in inval], note=note)
+
+    def experiments(self, config: dict[str, Any], code_ref: str | None = None, *,
+                    include_invalidated: bool = False) -> list[ExperimentRecord]:
+        """Every experiment with this config and code_ref, by seed (NULL last) then recording time, with no limit:
+        check_tried is the before-running check and returns the 20 latest. Invalidated runs are left out unless
+        include_invalidated. A read: nothing is logged in dedup_hits."""
+        key = self._key(self._validate_config(config), code_ref)
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT * FROM (SELECT e.id, e.author, e.seed, e.run_status, e.outcome, e.primary_value, e.metrics,"
+                " e.notes, e.trace_ref, e.duplicate_of, e.created_at,"
+                " NOT EXISTS (SELECT 1 FROM benchbook.experiments_valid v WHERE v.id = e.id) AS invalidated"
+                " FROM benchbook.experiments e WHERE e.project_id=%s AND e.dedup_key=%s) x"
+                " WHERE %s OR NOT invalidated ORDER BY seed NULLS LAST, created_at, id",
+                (self.project_id, key, include_invalidated)).fetchall()
+        return [ExperimentRecord(**r) for r in rows]
 
     def record_experiment(self, config: dict[str, Any], metrics: dict[str, Any] | None = None,
                           run_status: str = "ok", seed: int | None = None, code_ref: str | None = None,

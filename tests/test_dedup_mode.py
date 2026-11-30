@@ -139,6 +139,29 @@ def test_refuse_mode_repeats_again_after_the_repeat_is_invalidated(db_url: str, 
     assert tried == [{"seeds": 1, "ok_runs": 1}]
 
 
+# reading every row of a key ------------------------------------------------------------------------
+def test_experiments_returns_every_row_of_a_key(db_url: str, project: str) -> None:
+    lead, w = _open(db_url, project, "lead"), _open(db_url, project, "w")
+    cfg = {"x": 1}
+    ids = {s: w.record_experiment(cfg, {"score": float(s)}, seed=s, notes=f"seed {s}",
+                                  trace_ref={"run": s}).id for s in reversed(range(25))}
+    assert len(w.check_tried(cfg).exact) == 20  # the check before running stays short
+    hits = len(_rows(lead, "SELECT id FROM benchbook.dedup_hits WHERE project_id=%s"))
+    rows = w.experiments(cfg)
+    assert [r.seed for r in rows] == list(range(25)) and [r.id for r in rows] == [ids[s] for s in range(25)]
+    assert rows[3].metrics == {"score": 3.0} and rows[3].notes == "seed 3" and rows[3].trace_ref == {"run": 3}
+    assert rows[3].run_status == "ok" and rows[3].author == "w" and not rows[3].invalidated
+    assert w.experiments({"x": 1}, code_ref="other") == []
+    lead.decide(ids[7], "invalidated", "human", "network error")
+    assert [r.seed for r in w.experiments(cfg)] == [s for s in range(25) if s != 7]
+    every = w.experiments(cfg, include_invalidated=True)
+    assert len(every) == 25 and [r.seed for r in every if r.invalidated] == [7]
+    again = w.record_experiment(cfg, {"score": 7.5}, seed=7)  # the repeat of item 1
+    seven = [r for r in w.experiments(cfg, include_invalidated=True) if r.seed == 7]
+    assert {(r.id, r.duplicate_of, r.invalidated) for r in seven} == {(ids[7], None, True), (again.id, ids[7], False)}
+    assert len(_rows(lead, "SELECT id FROM benchbook.dedup_hits WHERE project_id=%s AND kind <> 'notified'")) == hits
+
+
 # notify -------------------------------------------------------------------------------------------
 def test_notify_mode_records_both_and_reports_the_first(db_url: str, notify_project: str) -> None:
     lead, a, b = (_open(db_url, notify_project, name) for name in ("lead", "implementer", "verifier"))

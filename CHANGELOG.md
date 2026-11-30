@@ -33,6 +33,9 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
   stores it with `duplicate_of` and a notice (`exp record` exits 0). In both modes a run whose original was
   invalidated (an evaluator bug, or an environment that spoiled it) is stored as its repeat; refuse mode keeps one valid
   repeat at a time, and `exp run` runs it.
+- `Ledger.experiments(config, code_ref=None, include_invalidated=False)` returns every run of a config and code_ref
+  (metrics, notes, trace_ref, `duplicate_of`, `invalidated`) with no limit; `check_tried` keeps its 20 latest.
+  `exp run` uses it to find an earlier run of its seed among more than 20.
 - pack.toml `[verify] rule`: `"replication"` (independent re-runs compared against a baseline) or `"all_pass"` with
   `min_runs` / `min_authors` (code pack). `Ledger.check_rerun` dry-runs it; `Ledger.completion_attempts` lists a
   completion's attempts.
