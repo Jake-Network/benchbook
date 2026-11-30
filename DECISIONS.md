@@ -281,12 +281,16 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   into added and weakened (table in docs/code-verify.md, "Added tests and weakened tests"); only a weakening or a
   `[checks]` change sends a piece to a person. `guard_weakened` is written on every attempt. A change to a conftest.py is
   a weakening, since an autouse fixture or a collection hook can weaken every test without deleting any, except a new
-  conftest.py that only imports plain functions from the repository (rules in docs/code-verify.md). A name test is not
-  enough: the review of the first version found a fixture replacing one existing tests use, a module whose import
-  runs code, a name rebound after its def, an aliased decorator and a module Python finds elsewhere than the checker,
-  so the module chain must be inert, each name a def bound once with an allow-listed decorator, and resolution follows
-  Python's order. A new binary file is added when it is data: it cannot change an assertion, a test that reads it is
-  classified on its own, and a compiled module or archive Python can import from stays weakened.
+  conftest.py that only imports plain functions from the repository (rules in docs/code-verify.md). Two review rounds
+  found ways around a list of bad patterns (an autouse decorator, a hook name; then default arguments, annotations,
+  a submodule a from-import loads, an aliased fixture name, a parent fixture's request), so the rule is an
+  allow-list of what Python evaluates: an import statement loads the modules it names, the packages above them and
+  the submodules a from-import names; a def statement evaluates its decorators, defaults, annotations and type
+  parameters. Every repository module reached that way must be inert under that list, and anything the checker does
+  not recognise is weakened. Fixture names are checked the same way: an imported fixture passes only with a name the
+  repository does not use yet, since a request can reach it from any test, fixture or ini file. A new binary file is
+  added when it is data: it cannot change an assertion, a test that reads it is classified on its own, and a
+  compiled module or archive Python can import from stays weakened.
 - **Names added to an import are lines added.** A Python test file whose deleted lines all sit inside import statements,
   and that still imports every (module, level, name, alias) it did, counts as appended; otherwise adding one name to a
   multi-line import sends a verified piece to a person. Both versions are parsed: a textual rule also passes

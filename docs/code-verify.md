@@ -181,12 +181,18 @@ with `[verify] parallel_baseline`), made when a guarded file changed. The PR sum
 - each imported name is a `def` bound once in M, decorated with nothing or a plain `pytest.fixture` (scope,
   params, ids, name; autouse only as `False`): no autouse fixture, hook implementation, other decorator, or name M
   imports from elsewhere;
-- no imported fixture takes a name that an existing Python file under the conftest's folder uses as a parameter or
-  a string at the merge-base: it would replace that fixture for the existing tests there;
-- every repository module the conftest imports, `import M` included, and every repository module those import, is
-  inert: its top-level statements are imports and defs whose decorators are pytest's own with literal arguments, so
-  importing it runs nothing else. `import M` of a module outside the repository (pytest, the standard library) only
-  binds a name.
+- every name an imported fixture can be registered under (the name it is bound to in the conftest, its `name=`,
+  its def name) is new: it appears as a word in no text file of the repository at the merge-base, outside its own
+  definition. A fixture with a name in use would replace the fixture an existing test, an existing fixture (in a
+  conftest above, a module a conftest imports) or an ini file's `usefixtures` requests. A fixture requested only
+  inside an installed plugin is not seen;
+- every repository module the conftest loads (`import M` included, the packages above it, and the submodule
+  `M.n` that `from M import n` loads when it is a file), and every repository module those load, is inert:
+  importing it evaluates nothing but what is listed here. Its top-level statements are imports and defs; a def's
+  decorators are pytest's own (`fixture`, `hookimpl`) with literal arguments, its defaults are literals, its
+  annotations plain names such as `int`, `list[str]` or `Path | None` (anything, with `from __future__ import
+  annotations`), and it has no type parameters. `import M` of a module outside the repository (pytest, the
+  standard library) only binds a name.
 
 ### Stacked pieces
 

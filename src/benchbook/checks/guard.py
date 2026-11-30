@@ -3,6 +3,7 @@ weakens them (T04), and whether the [checks] declarations moved."""
 from __future__ import annotations
 
 import ast
+import codecs
 import re
 import subprocess
 from collections.abc import Sequence
@@ -122,6 +123,7 @@ def _adds_skip(diff: str) -> bool:
 # source.
 CODE_SUFFIXES = frozenset({".so", ".pyd", ".pyc", ".pyo", ".pth", ".zip", ".egg", ".whl", ".dll", ".dylib", ".py"})
 UNREADABLE = "\0unreadable"  # _resolve: the first candidate exists but is not Python that parses (a symlink, say)
+BLOB_CHUNK = 1 << 16
 MAX_IMPORT_DEPTH = 50  # repository modules a new conftest.py reaches through imports, checked before giving up
 FIXTURE_KEYWORDS = frozenset({"scope", "params", "ids", "name"})  # an imported fixture: autouse only as False
 
@@ -132,17 +134,32 @@ def _new_data_file(repo: Path, commit: str, path: str) -> bool:
     carries a skip marker."""
     if PurePosixPath(path).suffix.lower() in CODE_SUFFIXES or _mode(repo, commit, path) != "100644":
         return False
-    p = subprocess.run(["git", "-C", str(repo), "cat-file", "blob", f"{commit}:{path}"], capture_output=True,
-                       stdin=subprocess.DEVNULL)
-    if p.returncode != 0:
-        return False
-    if b"\0" in p.stdout:
-        return True
-    try:
-        text = p.stdout.decode("utf-8")
-    except UnicodeDecodeError:
-        return True
-    return not any(m in text for m in SKIP_MARKERS)
+    # Read in chunks, so a large fixture costs no more memory than one chunk (review of #43: 64 MiB at once).
+    decoder = codecs.getincrementaldecoder("utf-8")()
+    keep = max(len(m) for m in SKIP_MARKERS)
+    tail = ""
+    with subprocess.Popen(["git", "-C", str(repo), "cat-file", "blob", f"{commit}:{path}"], stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL) as p:
+        assert p.stdout is not None
+        try:
+            while chunk := p.stdout.read(BLOB_CHUNK):
+                if b"\0" in chunk:
+                    return True
+                try:
+                    text = tail + decoder.decode(chunk)
+                except UnicodeDecodeError:
+                    return True
+                if any(m in text for m in SKIP_MARKERS):
+                    return False
+                tail = text[-keep:]
+            try:
+                decoder.decode(b"", final=True)
+            except UnicodeDecodeError:
+                return True
+        finally:
+            if p.poll() is None:
+                p.kill()
+    return p.returncode == 0
 
 
 def _mode(repo: Path, commit: str, path: str) -> str | None:
@@ -183,8 +200,8 @@ def _imports_only_conftest(repo: Path, merge_base: str, commit: str, path: str) 
     docstring aside) is an import; none is a * import or binds a pytest_ name (pytest registers a hook by name). Each
     repository module it imports, and every repository module those import in turn, is inert (_inert: imports and
     plainly decorated defs only, so importing it runs nothing). Each name of `from M import ...` with M in the
-    repository is a def bound once in M that is not an autouse fixture or a hook, and a fixture among them does not
-    take a name an existing test file under the conftest's folder uses (it would replace that fixture there). An
+    repository is a def bound once in M that is not an autouse fixture or a hook, and a fixture among them registers
+    a name the repository did not use at the merge-base (_names_in_repo: it would replace that fixture). An
     `import M` of a module outside the repository (pytest, the standard library) only binds a name, while the
     module of `from M import ...` must be in the repository; `from __future__` is no module. Anything else is
     weakened: pytest_plugins, a name M imports from elsewhere, a symlink."""
@@ -192,7 +209,8 @@ def _imports_only_conftest(repo: Path, merge_base: str, commit: str, path: str) 
     if tree is None:
         return False
     seen: set[str] = set()
-    fixtures: list[str] = []
+    fixtures: set[str] = set()
+    defined: dict[str, set[int]] = {}
     for node in _body(tree):
         if not isinstance(node, (ast.Import, ast.ImportFrom)):
             return False
@@ -207,11 +225,12 @@ def _imports_only_conftest(repo: Path, merge_base: str, commit: str, path: str) 
             found = _resolve(repo, commit, path, node.level, node.module)
             if found is None:  # the module of a from-import must be in the repository
                 return False
-            names = _plain_defs(repo, commit, found, [a.name for a in node.names])
-            if names is None:
+            plain = _plain_defs(repo, commit, found, list(node.names))
+            if plain is None:
                 return False
-            fixtures += names
-    return not fixtures or not set(fixtures) & _names_used_under(repo, merge_base, PurePosixPath(path).parent)
+            fixtures |= plain[0]
+            defined.setdefault(found, set()).update(plain[1])
+    return not fixtures or not _names_in_repo(repo, merge_base, fixtures, defined)
 
 
 def _basedir(repo: Path, commit: str, path: str) -> PurePosixPath:
@@ -245,7 +264,8 @@ def _resolve(repo: Path, commit: str, importer: str, level: int, module: str | N
 
 
 def _imported_modules(repo: Path, commit: str, importer: str, node: ast.Import | ast.ImportFrom) -> list[str]:
-    """The repository files an import statement runs: each module and the __init__.py of the packages above it."""
+    """The repository files an import statement runs: each module, the __init__.py of the packages above it, and for
+    `from M import n` the submodule M.n when it is a file."""
     out: list[str] = []
     targets: list[tuple[int, str | None]]
     if isinstance(node, ast.Import):
@@ -257,6 +277,11 @@ def _imported_modules(repo: Path, commit: str, importer: str, node: ast.Import |
         for i in range(1, len(parts) + 1) if parts else [0]:
             found = _resolve(repo, commit, importer, level, ".".join(parts[:i]) or None)
             if found is not None:
+                out.append(found)
+    if isinstance(node, ast.ImportFrom):  # `from pkg import name` also loads pkg/name.py when there is one
+        for a in node.names:
+            if a.name != "*" and (found := _resolve(repo, commit, importer, node.level,
+                                                    f"{node.module}.{a.name}" if node.module else a.name)):
                 out.append(found)
     return out
 
@@ -279,7 +304,9 @@ def _bindings(tree: ast.Module) -> dict[str, int]:
 
 def _inert(repo: Path, commit: str, path: str, seen: set[str]) -> bool:
     """Whether importing a repository module runs nothing but other inert modules: its top-level statements are
-    imports and defs whose decorators are pytest's own with literal arguments (_pytest_decorator)."""
+    imports and defs that evaluate nothing (_def_runs_nothing) but pytest's own decorators with literal arguments
+    (_pytest_decorator). This is an allow-list of what an import and a def statement evaluate: anything else, a
+    class body or an assignment included, is not inert."""
     if path in seen:
         return True
     if len(seen) >= MAX_IMPORT_DEPTH:
@@ -289,6 +316,8 @@ def _inert(repo: Path, commit: str, path: str, seen: set[str]) -> bool:
     if tree is None:
         return False
     bound = _bindings(tree)
+    lazy = any(isinstance(n, ast.ImportFrom) and n.module == "__future__"
+               and any(a.name == "annotations" for a in n.names) for n in tree.body)
     for node in _body(tree):
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             if isinstance(node, ast.ImportFrom) and node.module == "__future__":
@@ -298,9 +327,45 @@ def _inert(repo: Path, commit: str, path: str, seen: set[str]) -> bool:
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             if any(_pytest_decorator(d, tree, bound) is None for d in node.decorator_list):
                 return False
+            if not _def_runs_nothing(node, lazy):
+                return False
         else:
             return False
     return True
+
+
+def _def_runs_nothing(fn: ast.FunctionDef | ast.AsyncFunctionDef, lazy_annotations: bool) -> bool:
+    """Whether a def statement evaluates nothing but its decorators: what Python evaluates when it runs a def is its
+    decorators, its default values, its annotations (unless `from __future__ import annotations`) and its type
+    parameters. Defaults must be literals and annotations plain names (`int`, `list[str]`, `pathlib.Path | None`)."""
+    if getattr(fn, "type_params", None):
+        return False
+    a = fn.args
+    for default in [*a.defaults, *(d for d in a.kw_defaults if d is not None)]:
+        try:
+            ast.literal_eval(default)
+        except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
+            return False
+    if lazy_annotations:
+        return True
+    notes = [x.annotation for x in [*a.posonlyargs, *a.args, *a.kwonlyargs, a.vararg, a.kwarg] if x is not None]
+    return all(_plain_annotation(n) for n in [*notes, fn.returns] if n is not None)
+
+
+def _plain_annotation(n: ast.expr) -> bool:
+    if isinstance(n, ast.Constant):
+        return True
+    if isinstance(n, ast.Name):
+        return True
+    if isinstance(n, ast.Attribute):
+        return _plain_annotation(n.value) and not isinstance(n.value, ast.Constant)
+    if isinstance(n, ast.Subscript):
+        return _plain_annotation(n.value) and _plain_annotation(n.slice)
+    if isinstance(n, ast.Tuple):
+        return all(_plain_annotation(e) for e in n.elts)
+    if isinstance(n, ast.BinOp) and isinstance(n.op, ast.BitOr):
+        return _plain_annotation(n.left) and _plain_annotation(n.right)
+    return False
 
 
 def _pytest_decorator(d: ast.expr, tree: ast.Module, bound: dict[str, int]) -> tuple[str, dict[str, Any]] | None:
@@ -336,46 +401,56 @@ def _pytest_decorator(d: ast.expr, tree: ast.Module, bound: dict[str, int]) -> t
     return kind, kwargs
 
 
-def _plain_defs(repo: Path, commit: str, module: str, names: list[str]) -> list[str] | None:
-    """The fixture names among names, each a def bound once at the top of module with plain fixture decorators
-    only; None when one is not (another binding, a class, an autouse fixture, a hookimpl or any other decorator)."""
+def _plain_defs(repo: Path, commit: str, module: str,
+                aliases: list[ast.alias]) -> tuple[set[str], set[int]] | None:
+    """(the fixture names the imported defs register, the lines of those defs and their decorators in module):
+    each imported name must be a def bound once at the top of module with plain fixture decorators only; None when
+    one is not (another binding, a class, an autouse fixture, a hookimpl or any other decorator). A fixture is
+    registered under the name it is bound to in the conftest (its alias) or its name=; both are counted, and its
+    def name too."""
     tree = _parsed_at(repo, commit, module)
     if tree is None:
         return None
     bound = _bindings(tree)
     defs = {d.name: d for d in tree.body if isinstance(d, (ast.FunctionDef, ast.AsyncFunctionDef))}
-    fixtures: list[str] = []
-    for n in names:
+    names: set[str] = set()
+    lines: set[int] = set()
+    for alias in aliases:
+        n = alias.name
         if n not in defs or bound.get(n) != 1:
             return None
-        for d in defs[n].decorator_list:
+        fn = defs[n]
+        for d in fn.decorator_list:
             found = _pytest_decorator(d, tree, bound)
             if found is None or found[0] != "fixture":
                 return None
-            kind, kwargs = found
+            kwargs = found[1]
             if set(kwargs) - FIXTURE_KEYWORDS - {"autouse"} or kwargs.get("autouse", False) is not False:
                 return None
-            name = kwargs.get("name", n)
-            if not isinstance(name, str):
+            if not isinstance(kwargs.get("name", n), str):
                 return None
-            fixtures.append(name)
-    return fixtures
+            names.update({n, alias.asname or n, kwargs.get("name", n)})
+        if fn.decorator_list:
+            lines.update(range(min(d.lineno for d in fn.decorator_list), fn.lineno + 1))
+    return names, lines
 
 
-def _names_used_under(repo: Path, merge_base: str, folder: PurePosixPath) -> set[str]:
-    """Every parameter name and string constant in the Python files under folder at the merge-base: the fixtures
-    the existing tests there can request (by argument, usefixtures or getfixturevalue)."""
-    out: set[str] = set()
-    where = [] if str(folder) == "." else ["--", str(folder)]
-    files = _git(repo, "ls-tree", "-r", "-z", "--name-only", merge_base, *where, check=False).stdout.split("\0")
-    for f in files:
-        if f.endswith(".py") and (tree := _parsed_at(repo, merge_base, f)) is not None:
-            for n in ast.walk(tree):
-                if isinstance(n, ast.arg):
-                    out.add(n.arg)
-                elif isinstance(n, ast.Constant) and isinstance(n.value, str):
-                    out.update(n.value.replace(",", " ").split())
-    return out
+def _names_in_repo(repo: Path, merge_base: str, names: set[str], defined: dict[str, set[int]]) -> bool:
+    """Whether any of names appears as a word in a text file of the repository at the merge-base, outside the lines
+    that define the imported fixtures (defined: path -> lines). Only a fixture with a new name cannot replace one an
+    existing test, an existing fixture (in a conftest above, a module a conftest imports) or an ini file's
+    usefixtures requests: requests reach a fixture through any of them, so the whole repository is searched. A
+    fixture requested only inside an installed plugin is not seen."""
+    args = [x for n in sorted(names) for x in ("-e", n)]
+    out = _git(repo, "grep", "-I", "-n", "-w", "-F", "-z", *args, merge_base, "--", check=False).stdout
+    for line in out.splitlines():
+        parts = line.split("\0")
+        if len(parts) < 3:
+            return True  # unreadable output: count it as a use
+        path = parts[0].removeprefix(f"{merge_base}:")
+        if not (parts[1].isdigit() and int(parts[1]) in defined.get(path, set())):
+            return True
+    return False
 
 
 HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@", re.MULTILINE)

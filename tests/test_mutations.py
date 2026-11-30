@@ -197,6 +197,9 @@ def pytest_collection_modifyitems(items):
 NEW_CONFTEST = "tests/unit/conftest.py"
 NEW_FILE_ROWS: list[tuple[str, str, str | bytes, str]] = [
     ("new-binary-fixture", "tests/fixtures/data.xls", b"\xd0\xcf\x11\xe0\x00\x01\x02binary\x00", "added"),
+    ("new-large-binary-fixture", "tests/fixtures/big.bin", b"\x01" * (3 << 20) + b"\x00", "added"),
+    ("new-conftest-annotated-imports", NEW_CONFTEST,
+     "from support.typed import make\n", "added"),
     ("new-conftest-imports-plain-fixtures", NEW_CONFTEST,
      '"""Fixtures for the unit tests."""\nfrom support.helpers import server, tmp_db\n', "added"),
     ("new-conftest-relative-import", NEW_CONFTEST,
@@ -219,6 +222,8 @@ NEW_FILE_ROWS: list[tuple[str, str, str | bytes, str]] = [
 def test_classify_guard_new_files(tmp_path: Path, path: str, content: str | bytes, expected: str) -> None:
     repo = make_repo(tmp_path / "repo")
     for rel, text in {"support/helpers.py": HELPERS, "tests/shared.py": "def make_item():\n    return 3\n",
+                      "support/typed.py": "from pathlib import Path\n\n\n"
+                                          "def make(p: Path | None = None, n: int = 3) -> list[str]:\n    return []\n",
                       "tests/conftest.py": "import os\n"}.items():
         (repo / rel).parent.mkdir(parents=True, exist_ok=True)
         (repo / rel).write_text(text)
@@ -263,6 +268,24 @@ BYPASS_ROWS: list[tuple[str, dict[str, str], dict[str, str | bytes | tuple[str]]
     ("symlinked-module", {"src/helpers.py": "def f():\n    return 1\n"},
      {"evil.py": "import pytest\n\n\n@pytest.fixture(autouse=True)\ndef f():\n    yield\n", "helpers.py": ("evil.py",),
       NEW_CONFTEST: "from helpers import f\n"}, NEW_CONFTEST),
+    ("aliased-import-replaces-a-fixture", USES_DB,
+     {"support/fakes.py": FAKE_DB.replace("def db", "def fake_db"),
+      NEW_CONFTEST: "from support.fakes import fake_db as db\n"}, NEW_CONFTEST),
+    ("replaces-what-a-parent-fixture-requests",
+     {"tests/conftest.py": "import pytest\n\n\n@pytest.fixture\ndef db():\n    return 1\n\n\n@pytest.fixture\n"
+                           "def session(db):\n    return db\n",
+      "tests/unit/test_s.py": "def test_s(session):\n    assert session\n"},
+     {"support/fakes.py": FAKE_DB, NEW_CONFTEST: "from support.fakes import db\n"}, NEW_CONFTEST),
+    ("default-argument-runs-code", {},
+     {"support/fakes.py": "def helper(x=print('imported')):\n    return x\n",
+      NEW_CONFTEST: "from support.fakes import helper\n"}, NEW_CONFTEST),
+    ("annotation-runs-code", {},
+     {"support/fakes.py": "def helper(x: print('imported')):\n    return x\n",
+      NEW_CONFTEST: "from support.fakes import helper\n"}, NEW_CONFTEST),
+    ("submodule-loaded-by-a-from-import", {},
+     {"support/__init__.py": "", "support/defaults.py": "import os\nos.environ['MODE'] = 'fake'\n",
+      "support/fixtures.py": "from . import defaults\n\n\ndef plain():\n    return 1\n",
+      NEW_CONFTEST: "from support.fixtures import plain\n"}, NEW_CONFTEST),
     ("compiled-extension", {}, {"tests/helpers.cpython-312-x86_64-linux-gnu.so": b"\x7fELF\x02\x01\x00\x00"},
      "tests/helpers.cpython-312-x86_64-linux-gnu.so"),
     ("text-marked-binary-with-a-skip", {".gitattributes": "*.dat binary\n"},
