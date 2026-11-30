@@ -96,6 +96,20 @@ def install_source() -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
+def running_python() -> str:
+    """The interpreter a reinstall asks uv for: the base interpreter of this environment by path, the one whose ABI is
+    known to work. A version alone (3.14) lets uv choose a free-threaded 3.14t found earlier on PATH. The tool's own
+    venv interpreter is not it: the reinstall replaces that venv. When the path is gone, the version, with its
+    free-threaded suffix when this build has one."""
+    import sysconfig
+
+    base = getattr(sys, "_base_executable", None) or sys.executable
+    if base and os.path.isfile(base):
+        return str(base)
+    t = "t" if sysconfig.get_config_var("Py_GIL_DISABLED") else ""
+    return f"{sys.version_info.major}.{sys.version_info.minor}{t}"
+
+
 def cli_install_command(v: str | None = None, source: Any = _UNREAD) -> list[str] | None:
     """The command that installs this build's CLI again, or None when no source reproduces it.
 
@@ -104,10 +118,10 @@ def cli_install_command(v: str | None = None, source: Any = _UNREAD) -> list[str
     at the repository's root. A build from a local directory, a modified checkout or a source this function cannot
     write back as a uv requirement has nothing to pin, and its CLI is left as it is.
 
-    Every command names this interpreter's Python version (--python X.Y), so the tool gets the same ABI as the one
-    running now: uv may otherwise pick a free-threaded build, for which the embedded server's wheel does not exist."""
+    Every command names the interpreter running now (--python, running_python()), so the tool keeps its ABI: uv may
+    otherwise pick a free-threaded build, for which the embedded server's wheel does not exist."""
     v = version() if v is None else v
-    uv = ["uv", "tool", "install", "--python", f"{sys.version_info.major}.{sys.version_info.minor}"]
+    uv = ["uv", "tool", "install", "--python", running_python()]
     if RELEASE.fullmatch(v):
         return [*uv, f"benchbook=={v}"]
     src = install_source() if source is _UNREAD else source
