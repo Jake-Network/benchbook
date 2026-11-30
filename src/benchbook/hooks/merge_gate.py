@@ -65,7 +65,7 @@ def mark(notes: Path, commit: str, piece: str, verdicts: list[str], reporter: st
 
 def _control(token: str) -> bool:
     """An operator token: shlex with punctuation_chars joins neighbours (`);`, `>&`), so any run of them counts."""
-    return token in CONTROL or (token != "" and all(c in "();<>|&" for c in token))
+    return token in CONTROL or (token != "" and all(c in "();<>|&\n" for c in token))
 
 
 def merge_targets(command: str) -> list[tuple[str | None, str]]:
@@ -77,36 +77,48 @@ def merge_targets(command: str) -> list[tuple[str | None, str]]:
 
 
 def _targets(command: str) -> list[tuple[str | None, str, str]]:
-    """merge_targets with the subcommand of each: (git -C directory or None, ref, "merge" or "cherry-pick")."""
+    """merge_targets with the subcommand of each: (directory or None, ref, "merge" or "cherry-pick").
+
+    A `cd` can fail (`cd missing || git merge a` merges where the command started), so after one the ref is looked
+    up both where it moved to and where it was; a ref the gate holds in either is held. Newlines separate commands as
+    `;` does, and a backslash-newline continues the line."""
     try:
-        lex = shlex.shlex(command, posix=True, punctuation_chars=True)
+        lex = shlex.shlex(command.replace("\\\n", ""), posix=True, punctuation_chars="();<>|&\n")
+        lex.whitespace = " \t\r"
         lex.whitespace_split = True
         tokens = list(lex)
     except ValueError:
         return []
     out: list[tuple[str | None, str, str]] = []
-    here: str | None = None  # where an earlier `cd` in the command moved to; None: the event's cwd
-    outer: list[str | None] = []  # the directory outside each open subshell
+    heres: list[str | None] = [None]  # where the command may be by now; None: the event's cwd
+    outer: list[list[str | None]] = []  # the directories outside each open subshell
     i = 0
     while i < len(tokens):
         t = tokens[i]
         if _control(t):
             for c in t:
                 if c == "(":
-                    outer.append(here)
+                    outer.append(heres)
                 elif c == ")" and outer:
-                    here = outer.pop()
+                    heres = outer.pop()
         elif t == "cd" and (i == 0 or _control(tokens[i - 1])):
-            arg = tokens[i + 1] if i + 1 < len(tokens) and not _control(tokens[i + 1]) else "~"
+            k = i + 1
+            while k < len(tokens) and not _control(tokens[k]) and tokens[k].startswith("-") and tokens[k] != "-":
+                k += 1  # -L, -P, -e, -@; -- ends the options
+                if tokens[k - 1] == "--":
+                    break
+            arg = tokens[k] if k < len(tokens) and not _control(tokens[k]) else "~"
             if arg != "-":  # cd - goes back to a directory this parser does not track
-                here = os.path.join(here or "", os.path.expanduser(arg))
+                moved = [os.path.join(h or "", os.path.expanduser(arg)) for h in heres]
+                heres = list(dict.fromkeys([*moved, *heres]))
         if os.path.basename(t) != "git":
             i += 1
             continue
-        j, where = i + 1, here
+        j, wheres = i + 1, heres
         while j < len(tokens) and tokens[j].startswith("-") and not _control(tokens[j]):
             if tokens[j] in ("-C", "-c") and j + 1 < len(tokens):
-                where = os.path.join(where or "", tokens[j + 1]) if tokens[j] == "-C" else where
+                if tokens[j] == "-C":
+                    wheres = [os.path.join(w or "", tokens[j + 1]) for w in wheres]
                 j += 2
             else:
                 j += 1
@@ -127,7 +139,7 @@ def _targets(command: str) -> list[tuple[str | None, str, str]]:
                 refs.append(t)
             j += 1
         if not stop:
-            out += [(where, r, verb) for r in refs]
+            out += [(w, r, verb) for r in refs for w in wheres]
         i = j
     return out
 

@@ -461,9 +461,11 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   wait. A hook acts where the merge happens and asks nothing new of the lead, unlike a `piece merge` command. It waits
   up to 30 s and holds a merge at most once per commit, so the lead and a person can still merge, and it runs only for
   `git merge` and `git cherry-pick` (the manifest's two `if`s): a lead that integrates pieces by cherry-picking them
-  onto an integration branch merges nothing, so a gate on merge alone never held it. The ref resolves where the command
-  runs it: a `cd` earlier in the command (`cd integration && git cherry-pick part`, which the `if` matches too) and
-  `git -C` both count, since two checkouts can hold the same branch name at different commits. A command the parser
+  onto an integration branch merges nothing, so a gate on merge alone never held it. The ref is looked up where the
+  command can run it: after a `cd` earlier in the command (`cd integration && git cherry-pick part`, which the `if`
+  matches too) and `git -C`, since two checkouts can hold the same branch name at different commits, and also where
+  the command started, since a `cd` can fail (`cd missing || git merge a`). Holding when either place names a pending
+  commit costs at most one extra hold; following only the `cd` let a failed one through. A command the parser
   misses or a cherry-picked range (`a..b`, no single commit) is not held.
 - **The spool's lanes.** Re-runs have their own lane, processor and lock (`.verify.lock`), so a worker's attempt is
   recorded at once instead of waiting behind every re-run. The verify lane drains the records lane once before each

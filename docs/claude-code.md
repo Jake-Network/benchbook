@@ -218,8 +218,9 @@ re-run for in this session, it waits up to 30 s for that re-run's verdict note. 
 `tests not weakened`) lets the command run and is given to the lead as the call's `additionalContext`; any other
 verdict, or none within 30 s, denies the call once with the verdict or the wait as the reason, after the clean
 verdicts of the commits before it in the same command. Merging or
-cherry-picking the same commit again goes through. The ref resolves in the directory the command runs it in, after a
-`cd` earlier in the command (`cd integration && git cherry-pick part`) and `git -C`. A cherry-picked range (`a..b`)
+cherry-picking the same commit again goes through. The ref is looked up where the command can run it: after a `cd`
+earlier in the command (`cd integration && git cherry-pick part`), and also where the command started, since a `cd`
+can fail (`cd missing || git merge a` merges there); `git -C` is followed too. Newlines separate commands as `;` does. A cherry-picked range (`a..b`)
 names no single commit and is not held. The pending marks are
 `pending/<sha>.json` in the session's notes directory (`verify_requests.enqueue` writes them, with the reporting
 agent's type).
