@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 import sys
 import threading
 import time
@@ -47,10 +48,17 @@ WEAK = ("benchbook: media abc1234: re-run passed (2 checks, 1.0s), tests weakene
 @pytest.mark.parametrize(("command", "refs"), [
     ("git merge media", [(None, "media")]),
     ("git merge --no-ff -m 'Merge media' media && git branch -d media", [(None, "media")]),
-    ("cd x; git -C repo merge -X theirs a b", [("x/repo", "a"), ("x/repo", "b")]),
-    ("cd integration && git cherry-pick part", [("integration", "part")]),
-    ("cd /w/int && git -C sub merge a; git merge b", [("/w/int/sub", "a"), ("/w/int", "b")]),
-    ("(cd int && git cherry-pick a); git cherry-pick b", [("int", "a"), (None, "b")]),
+    ("cd x; git -C repo merge -X theirs a b", [("x/repo", "a"), ("repo", "a"), ("x/repo", "b"), ("repo", "b")]),
+    # after a cd, the ref is looked up where it moved to and, since a cd can fail, where it was
+    ("cd integration && git cherry-pick part", [("integration", "part"), (None, "part")]),
+    ("cd missing || git merge media", [("missing", "media"), (None, "media")]),
+    ("cd /w/int && git -C sub merge a; git merge b", [("/w/int/sub", "a"), ("sub", "a"), ("/w/int", "b"), (None, "b")]),
+    ("(cd int && git cherry-pick a); git cherry-pick b", [("int", "a"), (None, "a"), (None, "b")]),
+    ("cd x\ngit merge a", [("x", "a"), (None, "a")]),
+    ("cd\ngit merge a", [(os.path.expanduser("~"), "a"), (None, "a")]),
+    ("cd -- -d && git merge a", [("-d", "a"), (None, "a")]),
+    ("cd -P x && git merge a", [("x", "a"), (None, "a")]),
+    ("git merge \\\n  media", [(None, "media")]),
     ("echo cd x && git merge a", [(None, "a")]),
     ("git merge -S media", [(None, "media")]),
     ("git merge -SDEADBEEF media", [(None, "media")]),
@@ -82,6 +90,19 @@ def test_a_cherry_pick_after_cd_resolves_its_ref_there(setup: dict[str, Any], tm
     answer = call(setup, f"cd {setup['repo']} && git cherry-pick media", cwd=str(other))
     assert answer is not None and answer["hookSpecificOutput"]["permissionDecision"] == "deny"
     assert call(setup, "git cherry-pick media", cwd=str(other)) is None  # without the cd: the other repository's
+
+
+@pytest.mark.parametrize("verb", ["merge", "cherry-pick"])
+@pytest.mark.parametrize("command", ["cd missing-integration || git {verb} media",
+                                     "cd missing-integration\ngit {verb} media",
+                                     "cd -- missing-integration; git {verb} media"])
+def test_a_cd_that_may_fail_still_holds_the_ref_where_the_command_started(setup: dict[str, Any], verb: str,
+                                                                         command: str) -> None:
+    """Review of #36: after `cd missing-integration || git merge media` Bash merges where it started, and the hook
+    looked the ref up only in the missing directory."""
+    setup["verdict"].write_text(WEAK + "\n")
+    answer = call(setup, command.format(verb=verb))
+    assert answer is not None and answer["hookSpecificOutput"]["permissionDecision"] == "deny"
 
 
 def test_a_held_cherry_pick_of_several_commits_keeps_the_verdicts_it_took(setup: dict[str, Any]) -> None:

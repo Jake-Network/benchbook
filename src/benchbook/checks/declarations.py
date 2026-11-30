@@ -154,8 +154,14 @@ _FIRST_ATTEMPT = ("SELECT min(created_at) AS t FROM benchbook.experiments_valid"
 
 def pin_command(scope: str | None) -> str:
     """The command that pins a scope again from config.toml: a piece's pin is renewed only by pinning that piece, since
-    check verify reads the piece's own pin before the project's."""
-    return "benchbook --agent lead check pin" + ("" if scope in (None, PROJECT_PIN) else f" {scope}")
+    check verify reads the piece's own pin before the project's. The piece is one shell word, after -- when it starts
+    with a dash (a valid piece name that the CLI would read as an option)."""
+    import shlex
+
+    cmd = "benchbook --agent lead check pin"
+    if scope is None or scope == PROJECT_PIN:
+        return cmd
+    return f"{cmd} {'-- ' if scope.startswith('-') else ''}{shlex.quote(scope)}"
 
 
 def pin_stale(pin: Pin, repo: Path) -> bool:

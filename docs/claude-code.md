@@ -97,7 +97,7 @@ Merge `integrations/claude-code/manual/settings.hooks.json` into `.claude/settin
 Run `benchbook doctor` in the project directory. It prints the build (`benchbook build`, as `benchbook --version`),
 `python` (3.11 or newer), the database lines (`connect`, `postgres >= 15`, `pgvector (optional)`,
 `benchbook_reader role`, `db schema` next to `build schema head`, the newest revision this build knows), `project
-config` and, in a code project whose config.toml is not committed at the base `check verify` reads (`[guard] base`, else `origin/main`), `checks pin`, then what Claude Code needs. Each failing check prints the command that fixes it:
+config` and, in a code project whose config.toml is not committed at the merge-base of HEAD and the base `check verify` reads (`[guard] base`, else `origin/main`), `checks pin`, then what Claude Code needs. Each failing check prints the command that fixes it:
 
 | check | fails when |
 |---|---|
@@ -218,8 +218,10 @@ re-run for in this session, it waits up to 30 s for that re-run's verdict note. 
 `tests not weakened`) lets the command run and is given to the lead as the call's `additionalContext`; any other
 verdict, or none within 30 s, denies the call once with the verdict or the wait as the reason, after the clean
 verdicts of the commits before it in the same command. Merging or
-cherry-picking the same commit again goes through. The ref resolves in the directory the command runs it in, after a
-`cd` earlier in the command (`cd integration && git cherry-pick part`) and `git -C`. A cherry-picked range (`a..b`)
+cherry-picking the same commit again goes through. The ref is looked up where the command can run it: after a `cd`
+earlier in the command (`cd integration && git cherry-pick part`), and also where the command started, since a `cd`
+can fail (`cd missing || git merge a` merges there); `git -C` is followed too, but only in a command the hook runs
+for: one that starts with `git -C <dir> merge` or `git -C <dir> cherry-pick` matches neither `if`, so it is not held. Newlines separate commands as `;` does. A cherry-picked range (`a..b`)
 names no single commit and is not held. The pending marks are
 `pending/<sha>.json` in the session's notes directory (`verify_requests.enqueue` writes them, with the reporting
 agent's type).

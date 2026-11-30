@@ -63,7 +63,7 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
 - `benchbook get <id>` prints at most 400 tokens (status, `checked:` label, links, last decisions); lookups go to
   `lookups.jsonl`. `benchbook task claim <id>` claims one task.
 - `benchbook install [--harness claude-code|codex|cursor|gemini] [--mcp] [--no-cli] [--dry-run]` (the CLI from PyPI for
-  a release, from the git commit and subdirectory a development build was installed from, or left as it is when that is unknown, always with `--python` set to the running interpreter's path, since a version alone can resolve to a free-threaded build) and `benchbook uninstall [--purge] [--dry-run]`; uninstall keeps `.benchbook/` when git cannot say whether it is tracked, and `--purge` removes only a
+  a release, from the git commit and subdirectory a development build was installed from, or left as it is when that is unknown, always with `--python` set to the running interpreter's path, since a version alone can resolve to a free-threaded build; `X.Y+gil` when that path is gone) and `benchbook uninstall [--purge] [--dry-run]`; uninstall keeps `.benchbook/` when git cannot say whether it is tracked, and `--purge` removes only a
   cluster `benchbook db stop` confirmed stopped.
 - `benchbook mcp` (stdio) and `benchbook serve` (HTTP at `/mcp`, a token for non-loopback binds) with worker and
   orchestrator tool sets and `benchbook://schema`; it starts before the project is initialized, and a worktree finds the
@@ -122,7 +122,9 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
   until HEAD passes every declared check.
 - The merge gate (`hook bash-start` on `git merge` and `git cherry-pick`) holds a merge or cherry-pick once when the
   reported commit's re-run did not pass cleanly within 30 s, with the command to run; doing it again goes through. The
-  ref resolves after a `cd` earlier in the command (`cd integration && git cherry-pick part`) and `git -C`. A held
+  ref is looked up after a `cd` earlier in the command (`cd integration && git cherry-pick part`), also where the
+  command started since a `cd` can fail (`cd x || git merge a`), and under `git -C` within a command the hook runs
+  for (one that starts with `git -C <dir> merge` matches neither `if` and is not held). A held
   command of several commits carries the clean verdicts it already took for the ones before.
 - A report with `DONE <sha>` or a `commit: <sha>` / `커밋: <sha>` line (one parenthesised tail allowed, as in `커밋:
   1a2b3c4 (feat/x, /path/to/worktree)`) is re-run once as `rerun@<host>` (PostToolUse on Agent/Task or SubagentStop),

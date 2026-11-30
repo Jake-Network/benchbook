@@ -453,9 +453,11 @@ def check_pin(url: str, root: Path) -> Check | None:
     """The project's newest pin against the working tree's config.toml. check verify runs that pin when the merge-base
     has no config.toml, so a config.toml edited after it (a [verify] copy added, say) is not what runs, and a failure
     it causes reads like the piece's. None outside a code project with [checks], or when the newest pin was not taken
-    from config.toml, or when config.toml is committed at the base check verify reads ([guard] base, else
-    origin/main): verify then reads the merge-base's. Staging or committing it on a branch alone changes nothing for
-    verify, so it does not hide the line."""
+    from config.toml, or when config.toml is committed at the merge-base of HEAD and the base check verify reads
+    ([guard] base, else origin/main), which is where a piece branched from HEAD is verified. Staging it, committing it
+    on a branch alone or on the base after HEAD branched changes nothing for verify, so none hides the line."""
+    import subprocess
+
     import psycopg
     from psycopg.rows import dict_row
 
@@ -470,7 +472,10 @@ def check_pin(url: str, root: Path) -> Check | None:
     from ..errors import BenchbookError
 
     try:
-        if config_at(toplevel(cfg.path.parent), cfg.guard_base or DEFAULT_BASE) is not None:
+        repo = toplevel(cfg.path.parent)
+        mb = subprocess.run(["git", "-C", str(repo), "merge-base", "HEAD", cfg.guard_base or DEFAULT_BASE],
+                            capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=10).stdout.strip()
+        if mb and config_at(repo, mb) is not None:
             return None
     except BenchbookError:  # not a git repository: check verify cannot run here
         return None
