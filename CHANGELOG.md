@@ -29,8 +29,10 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
 - `benchbook.Ledger`: experiments, claims linked to evidence, decisions, tasks with leases, worker intents, partitions
   with per-partition epsilon and a verified-best baseline, audited settings, content-addressed blobs (`benchbook blob
   put/get`). Invalidated experiments stay out of briefs and claims resting on them are flagged.
-- pack.toml `dedup_mode`: `"refuse"` (default) refuses a run whose config, code_ref and seed were recorded, invalidated
-  runs included; `"notify"` stores it with `duplicate_of` and a notice (`exp record` exits 0).
+- pack.toml `dedup_mode`: `"refuse"` (default) refuses a run whose config, code_ref and seed were recorded; `"notify"`
+  stores it with `duplicate_of` and a notice (`exp record` exits 0). In both modes a run whose original was
+  invalidated (an evaluator bug, or an environment that spoiled it) is stored as its repeat; refuse mode keeps one valid
+  repeat at a time, and `exp run` runs it.
 - pack.toml `[verify] rule`: `"replication"` (independent re-runs compared against a baseline) or `"all_pass"` with
   `min_runs` / `min_authors` (code pack). `Ledger.check_rerun` dry-runs it; `Ledger.completion_attempts` lists a
   completion's attempts.

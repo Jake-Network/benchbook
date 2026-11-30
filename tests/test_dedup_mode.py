@@ -93,6 +93,52 @@ def test_refuse_mode_tool_and_cli_shapes_are_unchanged(project: str) -> None:
         "id": None, "outcome": None, "is_new_best": False, "duplicate_of": first["id"]}
 
 
+def test_refuse_mode_repeats_an_invalidated_run(db_url: str, project: str) -> None:
+    """A run spoiled by its environment is invalidated and measured again with the same seed (code_ref is the commit
+    under evaluation, and another seed would break seed-paired comparison)."""
+    lead, w = _open(db_url, project, "lead"), _open(db_url, project, "w")
+    broken = w.record_experiment({"x": 1}, {"score": 9.0}, seed=0)
+    assert broken.id is not None
+    lead.decide(broken.id, "invalidated", "human", "the machine slept mid-run")
+    note = w.check_tried({"x": 1}).note
+    assert note is not None and "stored as a repeat" in note and "rejected" not in note
+    again = w.record_experiment({"x": 1}, {"score": 1.0}, seed=0)
+    assert again.id is not None and again.duplicate_of == broken.id
+    assert again.outcome == "improved"  # judged without the invalidated 9.0
+    assert again.notice is not None and "which was invalidated; recorded as its repeat" in again.notice
+    assert _rows(lead, "SELECT id FROM benchbook.v_best WHERE project_id=%s") == [{"id": again.id}]
+    hits = _rows(lead, "SELECT kind, existing_id FROM benchbook.dedup_hits WHERE project_id=%s AND kind <> 'avoided'")
+    assert hits == [{"kind": "notified", "existing_id": broken.id}]
+
+
+def test_refuse_mode_refuses_a_second_repeat(db_url: str, project: str) -> None:
+    lead, w = _open(db_url, project, "lead"), _open(db_url, project, "w")
+    broken = w.record_experiment({"x": 1}, {"score": 9.0}, seed=0)
+    assert broken.id is not None
+    lead.decide(broken.id, "invalidated", "human", "network error")
+    again = w.record_experiment({"x": 1}, {"score": 1.0}, seed=0)
+    third = w.record_experiment({"x": 1}, {"score": 1.0}, seed=0)
+    assert third.id is None and third.duplicate_of == again.id
+    note = w.check_tried({"x": 1}).note
+    assert note is not None and f"e:{str(again.id)[:8]}" in note and "refuses another record" in note
+    assert w.record_experiment({"x": 1}, {"score": 1.0}, seed=1).duplicate_of is None  # other seeds are untouched
+    assert len(_rows(lead, "SELECT id FROM benchbook.experiments WHERE project_id=%s")) == 3
+
+
+def test_refuse_mode_repeats_again_after_the_repeat_is_invalidated(db_url: str, project: str) -> None:
+    lead, w = _open(db_url, project, "lead"), _open(db_url, project, "w")
+    broken = w.record_experiment({"x": 1}, {"score": 9.0}, seed=0)
+    assert broken.id is not None
+    lead.decide(broken.id, "invalidated", "human", "usage limit hit")
+    again = w.record_experiment({"x": 1}, {"score": 1.0}, seed=0)
+    assert again.id is not None
+    lead.decide(again.id, "invalidated", "human", "usage limit hit again")
+    third = w.record_experiment({"x": 1}, {"score": 2.0}, seed=0)
+    assert third.id is not None and third.duplicate_of == broken.id  # every repeat names the original
+    tried = _rows(lead, "SELECT seeds, ok_runs FROM benchbook.v_tried WHERE project_id=%s")
+    assert tried == [{"seeds": 1, "ok_runs": 1}]
+
+
 # notify -------------------------------------------------------------------------------------------
 def test_notify_mode_records_both_and_reports_the_first(db_url: str, notify_project: str) -> None:
     lead, a, b = (_open(db_url, notify_project, name) for name in ("lead", "implementer", "verifier"))

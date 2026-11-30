@@ -745,12 +745,20 @@ class Ledger:
                 conn.execute(
                     "INSERT INTO benchbook.dedup_hits(project_id,kind,dedup_key,existing_id,agent_id)"
                     " VALUES (%s,'avoided',%s,%s,%s)", (self.project_id, key, rows[0]["id"], self.agent))
-            # The unique index also counts invalidated runs (DECISIONS.md): say so before the GPU time is spent.
+            # An invalidated original still holds its seed: a new run of it is stored as its repeat (DECISIONS.md).
+            # Say so before the GPU time is spent.
             inval = conn.execute(
                 "SELECT e.id, e.author, e.seed, e.run_status, e.outcome, e.primary_value, e.notes, e.created_at"
                 " FROM benchbook.experiments e WHERE e.project_id=%s AND e.dedup_key=%s AND e.run_status='ok'"
                 " AND NOT EXISTS (SELECT 1 FROM benchbook.experiments_valid v WHERE v.id = e.id)"
                 " ORDER BY e.created_at DESC LIMIT 20", (self.project_id, key)).fetchall()
+            # Refuse mode keeps one valid run per seed: a valid repeat of an invalidated original refuses the next.
+            held = {} if not inval or self.pack.dedup_mode == "notify" else {
+                r["seed"]: r["id"] for r in conn.execute(
+                    "SELECT DISTINCT ON (seed) id, seed FROM benchbook.experiments e WHERE project_id=%s"
+                    " AND dedup_key=%s AND run_status='ok' AND duplicate_of IS NOT NULL"
+                    " AND EXISTS (SELECT 1 FROM benchbook.experiments_valid v WHERE v.id = e.id)"
+                    " ORDER BY seed, created_at, id", (self.project_id, key)).fetchall()}
         note = None
         if inval:
             seeds = sorted({"none" if r["seed"] is None else str(r["seed"]) for r in inval})
@@ -760,9 +768,11 @@ class Ledger:
                 note += ("recording the same config, code_ref and seed again is stored and reported as a repeat "
                          "of the invalidated run (duplicate_of).")
             else:
-                note += ("recording the same config, code_ref and seed again is rejected "
-                         "as a duplicate. Change code_ref "
-                         "(e.g. after fixing the evaluator) or use another seed.")
+                note += ("recording the same config, code_ref and seed again is stored as a repeat "
+                         "of the invalidated run (duplicate_of).")
+                for s, rid in sorted(held.items(), key=lambda kv: (kv[0] is None, kv[0] or 0)):
+                    note += (f" Seed {'none' if s is None else s} already has a valid repeat, "
+                             f"{short('experiment', rid)}, which refuses another record until it is invalidated too.")
         return TriedResult(dedup_key=key, exact=[ExperimentSummary(**r) for r in rows],
                            replicates=int(agg["reps"]) if agg else 0,
                            best_value=agg["best_value"] if agg else None,
@@ -776,7 +786,9 @@ class Ledger:
                           cost_usd: float | None = None, *, _receipt_id: UUID | None = None) -> RecordResult:
         """Call right after every evaluation, failures included. The server computes the outcome (§6.3).
         An ok run whose config, code_ref and seed were already recorded is refused (id None) or, when the pack
-        sets dedup_mode = "notify", stored with duplicate_of naming the first such run. The hook spool supplies
+        sets dedup_mode = "notify", stored with duplicate_of naming the first such run. In refuse mode a run whose
+        original was invalidated is stored as its repeat too, unless a valid repeat of it exists (that repeat is
+        then duplicate_of of the refusal): one valid ok run per config, code_ref and seed. The hook spool supplies
         its receipt as the experiment id, so retries of one delivery return the first write even in notify mode."""
         cfg = self._validate_config(config)
         metrics = dict(metrics or {})
@@ -808,7 +820,7 @@ class Ledger:
         value = _num(metrics.get(pm)) if (pm and run_status == "ok") else None
 
         notify = self.pack.dedup_mode == "notify"
-        original: UUID | None = None  # the earlier run this one repeats (notify mode only)
+        original: UUID | None = None  # the earlier run this one repeats (in refuse mode: an invalidated one)
 
         with self._conn() as conn:
             conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (self.project_id,))
@@ -816,8 +828,8 @@ class Ledger:
                 return receipt
             if run_status == "ok":
                 original = self._original(conn, key, seed)
-                if original is not None and not notify:
-                    return self._reject(conn, key, original)
+                if original is not None and not notify and (held := self._refuse_target(conn, original)) is not None:
+                    return self._reject(conn, key, held)
             if run_status != "ok":
                 outcome = "failed"
             elif value is None:
@@ -860,8 +872,10 @@ class Ledger:
                     raise
                 # Only a writer that skipped the advisory lock (a direct INSERT) gets its original in between.
                 original = self._original(conn, key, seed)
-                if original is None or not notify:
-                    return self._reject(conn, key, original)
+                if original is None:
+                    return self._reject(conn, key, None)
+                if not notify and (held := self._refuse_target(conn, original)) is not None:
+                    return self._reject(conn, key, held)
                 r = insert(original)
             if original is not None:
                 conn.execute("INSERT INTO benchbook.dedup_hits(project_id,kind,dedup_key,existing_id,agent_id)"
@@ -869,7 +883,9 @@ class Ledger:
         notice = None
         if original is not None:
             notice = (f"same config, code_ref and seed as {short('experiment', original)}; recorded anyway "
-                      f"(pack {self.pack.name}: dedup_mode notify)")
+                      f"(pack {self.pack.name}: dedup_mode notify)" if notify else
+                      f"same config, code_ref and seed as {short('experiment', original)}, which was invalidated; "
+                      "recorded as its repeat")
         return RecordResult(id=r["id"], outcome=outcome, is_new_best=outcome == "improved",
                             duplicate_of=original, dedup_key=key, primary_value=value, notice=notice)
 
@@ -925,6 +941,17 @@ class Ledger:
             "SELECT id FROM benchbook.experiments WHERE project_id=%s AND dedup_key=%s"
             " AND seed IS NOT DISTINCT FROM %s::bigint AND run_status='ok' AND duplicate_of IS NULL",
             (self.project_id, key, seed)).fetchone()
+        return None if r is None else r["id"]
+
+    def _refuse_target(self, conn: psycopg.Connection[Any], original: UUID) -> UUID | None:
+        """Refuse mode: the run that refuses a new ok run with the original's config, code_ref and seed, or None to
+        store the new run as the original's repeat. A valid original refuses; once it is invalidated, a valid repeat
+        of it refuses (the earliest, though refuse mode never stores a second); with neither, nothing does."""
+        r = conn.execute(
+            "SELECT id FROM benchbook.experiments e WHERE project_id=%s AND (id=%s OR duplicate_of=%s)"
+            " AND EXISTS (SELECT 1 FROM benchbook.experiments_valid v WHERE v.id = e.id)"  # its * predates duplicate_of
+            " ORDER BY duplicate_of IS NOT NULL, created_at, id LIMIT 1",
+            (self.project_id, original, original)).fetchone()
         return None if r is None else r["id"]
 
     def _reject(self, conn: psycopg.Connection[Any], key: str, existing: UUID | None) -> RecordResult:
