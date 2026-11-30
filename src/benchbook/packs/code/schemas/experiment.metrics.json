@@ -88,7 +88,7 @@
     "guard_base_sha": {
       "description": "The commit the base resolved to; the guard compares the commit with its merge-base with this one.",
       "type": "string",
-      "pattern": "^[0-9a-f]{40}$"
+      "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
     },
     "guard_weakened_files": {
       "type": "array",

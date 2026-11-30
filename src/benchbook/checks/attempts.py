@@ -88,8 +88,8 @@ def _integrity(repo: Path, sha: str, lg: Ledger | None = None, piece: str | None
     try:
         if not repo.is_dir():
             return f"{repo} no longer exists"
-        ref, source = declarations.guard_base_ref(repo, None, lg, piece, exclude)
-        b = declarations.read_base(repo, ref, sha, source=source)
+        gb = declarations.guard_base_ref(repo, None, lg, piece, exclude, sha)
+        b = declarations.read_base(repo, gb.ref, sha, source=gb.source, label=gb.label)
         return b, guard.integrity(repo, b, sha)
     except (BenchbookError, OSError, ValueError) as e:
         return str(e).splitlines()[0] if str(e) else type(e).__name__
@@ -145,6 +145,7 @@ def record_spooled(event: str, data: dict[str, Any], project: str, receipt_id: U
     from ..core.ids import short
     from ..core.ledger import Ledger
 
+    str(data["check"]), STATUSES[str(data["status"])], str(data["sha"]), str(data["piece"]), str(data["repo"])  # noqa: B018 - a malformed entry goes to dead/ before any connection
     agent = data.get("agent") or None
     # Without a name the attempt is the harness's (the hook's), or under BENCHBOOK_TOKEN the token's agent.
     lg = Ledger.open(project=project, agent=agent or default_agent("hook"), role=None if agent else "harness")

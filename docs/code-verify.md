@@ -182,10 +182,12 @@ benchbook --agent lead piece start piece-3 --paths 'src/x/**' --base piece-2   #
 
 A record is a `note` claim tagged `guard-base` and `piece:<piece>`, payload `{"ref", "sha"}`: the ref as typed and
 the commit it named then, so moving the branch later does not move the base. When the newest record is the same
-agent's and names the same commit, recording it again records nothing. Every run of the piece picks its base in one order:
+agent's and names the same commit, recording it again records nothing. Only an agent with the orchestrator or human
+role records one (on an owner connection, `--agent lead`); output and notes show the ref as typed. Every run of the piece picks its base in one order:
 
 1. `check verify --base REF` (`guard_base_source = "cli"`), as the GitHub Action passes the pull request's base;
-2. the newest record for the piece by an agent that is not its implementer (`"piece"`);
+2. the newest record for the piece by a lead that is not its implementer (`"piece"`), unless its commit is not in the
+   repository or the commit under test is that commit or behind it (an empty guard); then the next step;
 3. `[guard] base` in config.toml (`"config"`);
 4. `origin/main` (`"default"`).
 
@@ -195,12 +197,16 @@ runs must agree: one attempt of the piece at the commit that weakened a test sen
 whichever run it was.
 
 Records by the piece's implementers are left out, as for [pins](#checks-pinned-in-the-ledger): the reporters of its
-completion claims at the commit and, for `check run` and Bash hook attempts, the run's own agent. An implementer that
-records its own last commit as the base would leave its guard empty; the guard exists so that the implementer's word
-is not what decides.
+completion claims at the commit and, for `check run` attempts, the run's named agent; and a record by an agent without
+lead authority never counts, whatever name the run is recorded under (the Bash hook's attempts have none). An
+implementer that records its own last commit as the base would leave its guard empty; the guard exists so that the
+implementer's word is not what decides. In local mode one process can still use two names; tokens on a writer login
+stop that ([multi-machine.md](multi-machine.md)).
 
 Record the base before the piece starts. Attempts are append-only, so a run recorded before the base keeps the guard
-it was recorded with: if it counted the pieces below as weakened, a person decides that completion.
+it was recorded with: if it counted the pieces below as weakened, a person decides that completion. When the piece
+below moves (review commits, a rebase) and the piece is moved onto it, record the base again: the record is a commit,
+so the changes the piece below made since count as the piece's own until then.
 
 ## The implementer's runs: `benchbook check run`
 

@@ -35,7 +35,7 @@ GUARD_BASE_TAG = "guard-base"
 DEFAULT_BASE = "origin/main"
 # Where the guard base of a run came from (metrics.guard_base_source), in the order guard_base_ref tries them.
 BASE_SOURCES = ("cli", "piece", "config", "default")
-_SHA = re.compile(r"[0-9a-f]{40}")
+_SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")  # sha-1, or sha-256 in a repository made with it
 
 
 @dataclass
@@ -203,10 +203,21 @@ class PieceBase:
     piece: str
     ref: str
     sha: str
+    role: str | None = None  # the author's role in the project: only a lead's record counts (piece_base)
 
 
-_PIECE_BASES = ("SELECT id, author, payload FROM benchbook.claims WHERE project_id = %s AND kind = 'note'"
-                " AND tags @> %s ORDER BY created_at DESC, id DESC")
+@dataclass
+class GuardBase:
+    """What guard_base_ref picked: the commit-ish to resolve, where it came from (BASE_SOURCES), and the name shown
+    for it (the ref a lead recorded, rather than its sha)."""
+    ref: str
+    source: str
+    label: str
+
+
+_PIECE_BASES = ("SELECT c.id, c.author, c.payload, a.role FROM benchbook.claims c"
+                " LEFT JOIN benchbook.agents a ON a.project_id = c.project_id AND a.id = c.author"
+                " WHERE c.project_id = %s AND c.kind = 'note' AND c.tags @> %s ORDER BY c.created_at DESC, c.id DESC")
 
 
 def _piece_bases(lg: Ledger, piece: str, *, only: UUID | None = None) -> list[PieceBase]:
@@ -216,7 +227,8 @@ def _piece_bases(lg: Ledger, piece: str, *, only: UUID | None = None) -> list[Pi
         p = r["payload"] if isinstance(r["payload"], dict) else {}
         sha = p.get("sha")
         if (only is None or r["id"] == only) and isinstance(sha, str) and _SHA.fullmatch(sha):
-            out.append(PieceBase(r["id"], str(r["author"]), piece, str(p.get("ref") or sha), sha))
+            out.append(PieceBase(r["id"], str(r["author"]), piece, str(p.get("ref") or sha), sha,
+                                 str(r["role"]) if r["role"] else None))
     return out
 
 
@@ -224,9 +236,13 @@ def record_piece_base(lg: Ledger, piece: str, ref: str, sha: str) -> tuple[Piece
     """Record SHA (what REF resolved to) as the guard base of PIECE in lg's name. Returns the record in effect and
     whether it is new: recording the sha the newest record by the same agent holds records nothing, as for a pin."""
     from ..core.dedup import statement_hash
+    from ..core.ledger import DECIDERS
 
     if not PIECE.fullmatch(piece):
         raise BenchbookError("piece: 1-100 characters without spaces")
+    if lg.role not in DECIDERS:
+        raise BenchbookError(f"a piece's guard base is the lead's: {lg.agent} has role {lg.role}, and only a record by "
+                             "an orchestrator or human counts (benchbook --agent lead piece base PIECE REF)")
     if not _SHA.fullmatch(sha):
         raise BenchbookError(f"not a full commit sha: {sha!r}")
     latest = _piece_bases(lg, piece)
@@ -239,34 +255,56 @@ def record_piece_base(lg: Ledger, piece: str, ref: str, sha: str) -> tuple[Piece
     return _piece_bases(lg, piece, only=c.id)[0], True
 
 
-def piece_base(lg: Ledger, piece: str, exclude: set[str] | frozenset[str] = frozenset()) -> str | None:
-    """The sha of the newest guard base recorded for PIECE by an agent not in exclude (the implementers), as
-    pinned() reads pins: the piece's implementer cannot choose the base its own guard is computed against."""
+def piece_base(lg: Ledger, piece: str, exclude: set[str] | frozenset[str] = frozenset(),
+               repo: Path | None = None, commit: str | None = None) -> str | None:
+    """The sha of _piece_base_record."""
+    b = _piece_base_record(lg, piece, exclude, repo, commit)
+    return None if b is None else b.sha
+
+
+def _piece_base_record(lg: Ledger, piece: str, exclude: set[str] | frozenset[str] = frozenset(),
+                       repo: Path | None = None, commit: str | None = None) -> PieceBase | None:
+    """The newest guard base recorded for PIECE by a lead (orchestrator or human role) that is not in exclude (the
+    implementers): the piece's implementer cannot choose the base its own guard is computed against, whatever name
+    its runs are recorded under. With repo, None when that record's commit is not in the repository (recorded from
+    another clone, pruned); with commit as well, None when the commit is that base or behind it, which would leave
+    the guard empty. Older records do not stand in for an unusable newest one: the lead records again."""
+    from ..core.ledger import DECIDERS
+
     for b in _piece_bases(lg, piece):
-        if b.author not in exclude:
-            return b.sha
+        if b.author in exclude or b.role not in DECIDERS:
+            continue
+        if repo is not None:
+            if _git(repo, "cat-file", "-e", f"{b.sha}^{{commit}}", check=False).returncode != 0:
+                return None
+            if commit is not None and _git(repo, "merge-base", "--is-ancestor", commit, b.sha,
+                                           check=False).returncode == 0:
+                return None
+        return b
     return None
 
 
 def guard_base_ref(repo: Path, explicit: str | None = None, lg: Ledger | None = None, piece: str | None = None,
-                   exclude: set[str] | frozenset[str] = frozenset()) -> tuple[str, str]:
-    """(ref, source) of the base a piece's guard is computed against, the one order every run uses: the base given
-    on the command line (check verify --base), the piece's recorded base (piece_base, read when lg and piece are
-    given), [guard] base in config.toml, origin/main."""
+                   exclude: set[str] | frozenset[str] = frozenset(), commit: str | None = None) -> GuardBase:
+    """The base a piece's guard is computed against, the one order every run uses: the base given on the command
+    line (check verify --base), the piece's recorded base (piece_base, read when lg and piece are given, and usable
+    for commit), [guard] base in config.toml, origin/main."""
     if explicit:
-        return explicit, "cli"
-    if lg is not None and piece is not None and (sha := piece_base(lg, piece, exclude)) is not None:
-        return sha, "piece"
+        return GuardBase(explicit, "cli", explicit)
+    if lg is not None and piece is not None and (b := _piece_base_record(lg, piece, exclude, repo, commit)) is not None:
+        return GuardBase(b.sha, "piece", b.ref)
     if ref := localcfg.load(repo).guard_base:
-        return ref, "config"
-    return DEFAULT_BASE, "default"
+        return GuardBase(ref, "config", ref)
+    return GuardBase(DEFAULT_BASE, "default", DEFAULT_BASE)
 
 
 def read_base(repo: Path, ref: str, commit: str, pin: Callable[[], Pin | None] | None = None,
-              source: str = "default") -> Base:
+              source: str = "default", label: str | None = None) -> Base:
     """The checks a commit is verified against: the config.toml committed at the merge-base of ref and commit, or,
-    when it has none, the pin that pin() finds (T01). source: where ref came from (guard_base_ref)."""
+    when it has none, the pin that pin() finds (T01). source: where ref came from (guard_base_ref); label: the name
+    Base.ref shows for it (default ref)."""
     sha = resolve_commit(repo, ref)
+    shown = label or ref
     mb = _git(repo, "merge-base", sha, commit, check=False).stdout.strip()
     if not mb:
         raise BenchbookError(f"{commit[:12]} has no common ancestor with the base {ref}")
@@ -277,7 +315,7 @@ def read_base(repo: Path, ref: str, commit: str, pin: Callable[[], Pin | None] |
     if found is None and pin is not None and (p := pin()) is not None:
         from ..core.ids import short
 
-        return Base(ref, sha, mb, f"pin {short('claim', p.id)}", p.checks, p.guard_paths or list(DEFAULT_GUARD_PATHS),
+        return Base(shown, sha, mb, f"pin {short('claim', p.id)}", p.checks, p.guard_paths or list(DEFAULT_GUARD_PATHS),
                     bool(p.guard_paths), "pin", p.id, p.sha256, parse_verify(p.verify, f"pin {short('claim', p.id)}"),
                     p.piece, source)
     if found is None:
@@ -290,5 +328,5 @@ def read_base(repo: Path, ref: str, commit: str, pin: Callable[[], Pin | None] |
     if not checks:
         raise BenchbookError(f"{where} declares no [checks.<name>]: commit the declarations to {ref} first")
     paths, _ = parse_guard(data.get("guard"), where)
-    return Base(ref, sha, mb, rel, checks, paths or list(DEFAULT_GUARD_PATHS), bool(paths),
+    return Base(shown, sha, mb, rel, checks, paths or list(DEFAULT_GUARD_PATHS), bool(paths),
                 prep=parse_verify(data.get("verify"), where), base_source=source)

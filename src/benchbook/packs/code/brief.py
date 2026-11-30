@@ -212,7 +212,7 @@ def changed_scope(repo: Path, base: str | None = None, lg: Ledger | None = None)
             from ...checks.verify import implementers_of
 
             exclude = implementers_of(lg, piece, head, None)
-        ref = guard_base_ref(repo, base, lg, piece, exclude)[0]
+        ref = guard_base_ref(repo, base, lg, piece, exclude, head or None).ref
     except Exception:  # noqa: BLE001 - an unreadable config.toml or ledger leaves the default base: only a scope
         ref = DEFAULT_BASE
     tip = out("rev-parse", "--verify", "--quiet", "--end-of-options", f"{ref}^{{commit}}").strip()

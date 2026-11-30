@@ -25,9 +25,10 @@ src/app/modules/media/* (both match src/app/modules/media/upload.py): piece medi
 
 **The base of a stacked piece.** `piece base <piece> <ref>` (or `piece start --base <ref>`) records the commit REF
 names as the base the piece branches from, so the guard of every run of the piece (`check verify`, `check run`, the
-hook's re-run) compares the piece with that commit, not with `[guard] base` or `origin/main`. It needs an agent name,
-and records by the piece's own implementers are ignored: the lead records it, before the piece starts
-([Stacked pieces](code-verify.md#stacked-pieces)). Running it again with the same commit records nothing.
+hook's re-run) compares the piece with that commit, not with `[guard] base` or `origin/main`. It needs an agent with the
+orchestrator or human role, and records by the piece's own implementers are ignored: the lead records it, before the
+piece starts, and again when the piece below moves ([Stacked pieces](code-verify.md#stacked-pieces)). Running it
+again with the same commit records nothing.
 
 **A piece is a task.** `piece start` creates a worker intent (the mechanism the ml-research pack uses to occupy
 knobs): a task tagged `intent`, `piece` and `piece:<name>`, held by the agent that ran the command, with the spec

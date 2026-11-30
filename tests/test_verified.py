@@ -609,14 +609,41 @@ def test_the_base_a_lead_records_is_the_guard_base_of_every_run(repo: Path, vtmp
 
 def test_a_base_the_implementer_records_is_ignored(repo: Path, vtmp: Path, db_url: str, code_project: str,
                                                   monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only a lead's record counts, and not one by the piece's implementer: a worker cannot record one (and one it
+    writes as a plain note is ignored, so the Bash hook's nameless attempts cannot pick it up either), and an
+    orchestrator that reported the piece is its implementer."""
     a, b = stacked(repo)
-    declarations.record_piece_base(open_as(db_url, code_project, "impl"), "piece-b", "piece-a", a)
-    m = own_run(repo, code_project, b, monkeypatch, db_url)  # its own run: the record is its agent's
+    impl = open_as(db_url, code_project, "impl")
+    with pytest.raises(BenchbookError, match="only a record by an orchestrator or human counts"):
+        declarations.record_piece_base(impl, "piece-b", "piece-a", a)
+    impl.propose_claim("note", "guard base of piece piece-b: piece-a", payload={"ref": "piece-a", "sha": a},
+                       tags=["guard-base", "piece:piece-b"])
+    m = own_run(repo, code_project, b, monkeypatch, db_url)
     assert m["guard_weakened"] is True and m["guard_base_source"] == "config"
+    boss = open_as(db_url, code_project, "impl-lead", "orchestrator")  # a lead that implements the piece itself
+    declarations.record_piece_base(boss, "piece-b", "piece-a", a)
     lead = open_as(db_url, code_project, "lead")
-    v, rec = checks.verify(lead, "piece-b", b, repo=repo, reported_by="impl")
+    v, rec = checks.verify(lead, "piece-b", b, repo=repo, reported_by="impl-lead")
     assert v.integrity.guard_weakened and v.metrics()["guard_base_source"] == "config"
     assert rec.outcome is not None and rec.outcome.person and lead.claim_status(rec.claim_id) == "proposed"
+
+
+def test_a_recorded_base_that_cannot_be_the_base_is_not_used(repo: Path, vtmp: Path, db_url: str,
+                                                             code_project: str) -> None:
+    """Review of the first version: a record at the piece's own commit (or past it) would empty the guard, and a
+    commit the repository does not have made every run fail. Both leave the record out."""
+    a, b = stacked(repo)
+    lead = open_as(db_url, code_project, "lead")
+    declarations.record_piece_base(lead, "piece-b", "piece-b", b)
+    v, _ = checks.verify(lead, "piece-b", b, repo=repo, reported_by="impl")
+    assert v.metrics()["guard_base_source"] == "config" and v.integrity.guard_weakened
+    declarations.record_piece_base(lead, "piece-b", "gone", "f" * 40)
+    v, _ = checks.verify(lead, "piece-b", b, repo=repo, reported_by="impl")
+    assert v.metrics()["guard_base_source"] == "config" and v.integrity.guard_weakened
+    declarations.record_piece_base(lead, "piece-b", "piece-a", a)
+    v, _ = checks.verify(lead, "piece-b", b, repo=repo, reported_by="impl")
+    assert v.metrics()["guard_base_source"] == "piece" and v.base.ref == "piece-a"  # shown as the lead typed it
+    assert declarations._SHA.fullmatch("a" * 64)  # a sha-256 repository's commit ids
 
 
 def test_an_explicit_base_comes_before_the_recorded_one(repo: Path, vtmp: Path, db_url: str,

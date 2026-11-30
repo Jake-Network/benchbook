@@ -351,8 +351,8 @@ def verify(lg: Ledger, piece: str, commit: str, *, repo: Path, base: str | None 
         ran[:] = [p] if (p := pinned(lg, piece, impl)) is not None else []
         return p
 
-    ref, source = guard_base_ref(repo, base, lg, piece, impl)
-    b = read_base(repo, ref, sha, pin_in_use, source)
+    gb = guard_base_ref(repo, base, lg, piece, impl, sha)
+    b = read_base(repo, gb.ref, sha, pin_in_use, gb.source, gb.label)
     names = list(b.checks) if not only else list(dict.fromkeys(only))
     if unknown := [n for n in names if n not in b.checks]:
         raise BenchbookError(f"--checks: {', '.join(unknown)} not declared at the merge-base "
