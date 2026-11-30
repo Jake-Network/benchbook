@@ -399,6 +399,13 @@ def test_cli_piece_base_records_a_guard_base_once(db_url: str, repo: Path) -> No
             "--base", "no-such-branch")
     assert p.returncode == 1 and "not a commit" in p.stderr
     assert "other" not in cli(repo, db_url, "--project", pid, "piece", "list").stdout  # refused before the start
+    # Review of #42: a worker's --base is refused before its paths are taken, so no lease is left behind.
+    p = cli(repo, db_url, "--project", pid, "--agent", "w", "piece", "start", "readme", "--paths", "README.md",
+            "--base", "main")
+    assert p.returncode == 1 and "only a record by an orchestrator or human counts" in p.stderr
+    assert " readme " not in cli(repo, db_url, "--project", pid, "piece", "list").stdout
+    p = cli(repo, db_url, "--project", pid, "--agent", "w2", "piece", "start", "readme2", "--paths", "README.md")
+    assert p.returncode == 0, p.stderr  # the paths are free
     lead = agent(db_url, pid, "lead", "orchestrator")
     rows = lead.sql_internal("SELECT author, payload FROM benchbook.claims WHERE project_id = %s AND kind = 'note'"
                              " AND 'guard-base' = ANY(tags) ORDER BY created_at", (pid,))

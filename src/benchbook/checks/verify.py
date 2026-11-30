@@ -49,6 +49,7 @@ from .declarations import (
     pin_stale,
     pinned,
     read_base,
+    stored_guard_base,
 )
 from .gitrepo import changed_paths, merged_from, path_prefixes, paths_of, resolve_commit, toplevel, trailer_pieces
 from .guard import MAX_GUARD_FILES, Integrity, integrity
@@ -351,7 +352,13 @@ def verify(lg: Ledger, piece: str, commit: str, *, repo: Path, base: str | None 
         ran[:] = [p] if (p := pinned(lg, piece, impl)) is not None else []
         return p
 
-    gb = guard_base_ref(repo, base, lg, piece, impl, sha)
+    # A request resumed from an attempt it already stored keeps that attempt's base (stored_guard_base).
+    prior = None
+    if receipt_id is not None:
+        prior = _stored_attempt(lg, receipt_id, piece, sha)
+        if prior is None and retry:
+            prior = _stored_attempt(lg, uuid5(receipt_id, "first run"), piece, sha)
+    gb = (prior is not None and stored_guard_base(prior["metrics"])) or guard_base_ref(repo, base, lg, piece, impl, sha)
     b = read_base(repo, gb.ref, sha, pin_in_use, gb.source, gb.label)
     names = list(b.checks) if not only else list(dict.fromkeys(only))
     if unknown := [n for n in names if n not in b.checks]:
