@@ -246,10 +246,11 @@ A passing retry that ran fewer tests requires a person's review. What the lead c
 docs/claude-code.md, "the merge gate". `check verify` run by hand does not retry.
 
 A lead who finds a failure is not the piece's (a flaky test, the machine) invalidates the failed run and runs
-`check verify` itself, with `--reported-by`, which then decides from the passing runs:
+`check verify` itself, with `--reported-by`, which then decides from the passing runs. The oracle records the cause:
+`environment` when the run's environment spoiled it (the machine, the network), `human` otherwise:
 
 ```bash
-benchbook --agent lead decide e:<failed run> invalidated --oracle environment --rationale "flaky socket test, not the piece"
+benchbook --agent lead decide e:<failed run> invalidated --oracle human --rationale "flaky socket test, not the piece"
 benchbook --agent lead check verify <piece> <sha> --reported-by <worker>
 ```
 
