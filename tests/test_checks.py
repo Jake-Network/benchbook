@@ -696,6 +696,23 @@ def test_a_pin_made_during_verify_does_not_clear_the_stale_one_that_ran(
     assert rec.discarded_id is None
 
 
+def test_the_pin_command_for_a_piece_runs_as_printed(tmp_path: Path, vtmp: Path, cli_env: dict[str, str],
+                                                    lead_lg: Ledger) -> None:
+    """Review of #35: -media is a valid piece name, and check pin -media failed as an unknown option."""
+    import shlex
+
+    from benchbook.checks.declarations import PIECE, pin_command
+
+    assert PIECE.fullmatch("-media")
+    assert pin_command("-media") == "benchbook --agent lead check pin -- -media"
+    assert pin_command("a$b") == "benchbook --agent lead check pin 'a$b'"
+    assert pin_command("media") == "benchbook --agent lead check pin media"
+    repo = make_pinned_repo(tmp_path / "repo")
+    assert run_cli(repo, cli_env, "init", "--project", f"t-{uuid.uuid4().hex[:10]}", "--pack", "code").returncode == 0
+    r = run_cli(repo, cli_env, *shlex.split(pin_command("-media"))[1:])
+    assert r.returncode == 0 and "piece -media" in r.stdout, r.stderr
+
+
 def test_check_pin_without_an_agent_names_the_command(tmp_path: Path, vtmp: Path, cli_env: dict[str, str]) -> None:
     repo = make_pinned_repo(tmp_path / "repo")
     assert run_cli(repo, cli_env, "init", "--project", f"t-{uuid.uuid4().hex[:10]}", "--pack", "code").returncode == 0
