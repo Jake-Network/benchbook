@@ -595,6 +595,34 @@ def test_a_stale_pin_does_not_hide_a_commit_that_changes_the_checks(tmp_path: Pa
     assert rec.outcome is not None and rec.outcome.person and "the commit changed [checks]" in rec.outcome.reason
 
 
+def test_a_replayed_receipt_keeps_the_commits_checks_change_under_a_stale_pin(tmp_path: Path, vtmp: Path,
+                                                                              lead_lg: Ledger) -> None:
+    """Review of #35: replaying the same receipt rebuilt a pinned run with config_changed False, so the commit's own
+    [checks] change dropped out of the output and only the stale pin was named."""
+    from benchbook.cli.check import render
+
+    repo = make_pinned_repo(tmp_path / "repo")
+    pin_from_config(lead_lg, repo)
+    cfg = repo / ".benchbook" / "config.toml"
+    lead = cfg.read_text()
+    git(repo, "checkout", "-q", "-b", "sneaky", "main")
+    (repo / "impl.txt").write_text("no\n")
+    cfg.write_text(lead.replace("grep -qx ok value.txt", "true"))
+    git(repo, "add", "impl.txt")
+    git(repo, "add", "-f", ".benchbook/config.toml")
+    git(repo, "commit", "-q", "-m", "sneaky")
+    sha = git(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "main")
+    cfg.parent.mkdir(exist_ok=True)
+    cfg.write_text(lead.replace("grep -qx ok value.txt", "grep -q ok value.txt"))  # the lead's, stale
+    receipt = uuid.uuid4()
+    for _ in range(2):  # the first run, then the same receipt again
+        v, rec = checks.verify(lead_lg, "media", sha, repo=repo, reported_by="impl", receipt_id=receipt)
+        assert v.pin_stale and v.integrity.config_changed
+        assert "the commit adds or changes .benchbook/config.toml" in render(v, rec)
+    assert row(lead_lg, "experiments", rec.experiment_id)["metrics"]["checks_config_changed"] is True
+
+
 def test_a_stale_piece_pin_names_the_piece_to_pin_again(tmp_path: Path, vtmp: Path, lead_lg: Ledger) -> None:
     """Review of #35: check verify reads a piece's own pin before the project's, so pinning the project again left the
     stale piece pin in use; the command named is the one that renews the pin that ran."""

@@ -136,7 +136,10 @@ class Verification:
 
             pin = {"checks_source": "pin", "checks_sha256": self.base.checks_sha256 or "",
                    "checks_pin": short("claim", self.base.pin_id) if self.base.pin_id else "",
-                   **({"checks_pin_stale": True} if self.pin_stale else {})}
+                   **({"checks_pin_stale": True} if self.pin_stale else {}),
+                   # whether the commit itself changed config.toml [checks], which checks_changed alone does not
+                   # tell apart from a moved pin on a pinned run
+                   **({"checks_config_changed": True} if self.integrity.config_changed else {})}
         return {
             **pin,
             "checks_passed": self.passed,
@@ -513,7 +516,8 @@ def _from_stored(row: dict[str, Any], piece: str, commit: str, b: Base, scope: l
                       guard_weakened_files=list(m.get("guard_weakened_files") or []),
                       tests_before=m.get("tests_before"), tests_after=m.get("tests_after"),
                       fewer_tests_in=list(m.get("fewer_tests_checks") or []),
-                      config_changed=m.get("checks_changed") is True and m.get("checks_source") != "pin")
+                      config_changed=m.get("checks_changed") is True
+                      and (m.get("checks_source") != "pin" or m.get("checks_config_changed") is True))
     if m.get("guard_weakened") is True and not integ.guard_weakened:
         integ.fewer_tests_in = ["(recorded)"]  # an attempt that recorded only the flag still needs review
     environment = None

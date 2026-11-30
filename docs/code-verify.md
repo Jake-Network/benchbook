@@ -91,7 +91,8 @@ before the project's, so pinning the project again would leave it in use. `bench
 mismatch as its `checks pin` line, before anything runs. A pin needs an agent name;
 the lead's is `benchbook --agent lead check pin`.
 
-A commit that adds its own config.toml still counts as a `[checks]` change. In local mode the lead and the
+A commit that adds its own config.toml still counts as a `[checks]` change; on a pinned run the metrics say so apart
+from the pin (`checks_config_changed = true`). In local mode the lead and the
 implementer are often the same person under two names, so a pin protects against an agent's mistake, not against
 its user; the team mode (a committed config, CI as the verifier) is the stronger one.
 
