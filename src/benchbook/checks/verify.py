@@ -136,6 +136,9 @@ class Verification:
 
             pin = {"checks_source": "pin", "checks_sha256": self.base.checks_sha256 or "",
                    "checks_pin": short("claim", self.base.pin_id) if self.base.pin_id else "",
+                   # the pin that ran, so a replay of this attempt names it rather than the pin in effect then
+                   "checks_pin_id": str(self.base.pin_id) if self.base.pin_id else "",
+                   "checks_pin_piece": self.base.pin_piece or "",
                    **({"checks_pin_stale": True} if self.pin_stale else {}),
                    # whether the commit itself changed config.toml [checks], which checks_changed alone does not
                    # tell apart from a moved pin on a pinned run
@@ -507,8 +510,20 @@ def _linked_discard(lg: Ledger, attempt: UUID) -> bool:
 
 
 def _from_stored(row: dict[str, Any], piece: str, commit: str, b: Base, scope: list[str]) -> Verification:
-    """The Verification an attempt in the ledger records: statuses, declared checks, guard columns, signature."""
+    """The Verification an attempt in the ledger records: statuses, declared checks, guard columns, signature, and
+    the pin it ran (b is what verify reads now; a pin made since must not take over an older attempt)."""
     m = row["metrics"] if isinstance(row["metrics"], dict) else {}
+    if m.get("checks_source") == "pin" and isinstance(raw_pin := m.get("checks_pin_id"), str) and raw_pin:
+        from ..core.ids import short
+
+        try:
+            pin_id = UUID(raw_pin)
+        except ValueError:
+            pin_id = None
+        if pin_id is not None:
+            b = replace(b, source="pin", pin_id=pin_id, pin_piece=str(m.get("checks_pin_piece") or "") or None,
+                        checks_sha256=str(m.get("checks_sha256") or "") or None,
+                        config_path=f"pin {short('claim', pin_id)}")
     statuses = m.get("checks")
     results = [CheckResult(str(n), s if s in STATUSES else "fail")
                for n, s in (statuses.items() if isinstance(statuses, dict) else ())]

@@ -646,6 +646,29 @@ def test_a_stale_piece_pin_names_the_piece_to_pin_again(tmp_path: Path, vtmp: Pa
     assert not v2.pin_stale and v2.base.pin_id == new.id
 
 
+def test_a_replayed_receipt_names_the_pin_it_ran_not_a_newer_one(tmp_path: Path, vtmp: Path,
+                                                                   lead_lg: Ledger) -> None:
+    """Review of #35: a receipt recorded under a stale project pin, replayed after a media pin was made, named the new
+    media pin as stale and told the lead to pin media."""
+    from benchbook.cli.check import render
+    from benchbook.core.ids import short
+
+    repo = make_pinned_repo(tmp_path / "repo")
+    old = pin_from_config(lead_lg, repo)
+    bad = piece(repo, "bad", {"impl.txt": "no\n"})
+    cfg = repo / ".benchbook" / "config.toml"
+    cfg.write_text(cfg.read_text().replace("grep -qx ok value.txt", "true"))  # edited after the pin
+    receipt = uuid.uuid4()
+    v, rec = checks.verify(lead_lg, "media", bad, repo=repo, reported_by="impl", receipt_id=receipt)
+    assert v.pin_stale and v.base.pin_id == old.id
+    pin_from_config(lead_lg, repo, "media")  # a newer pin, for the piece
+    v2, rec2 = checks.verify(lead_lg, "media", bad, repo=repo, reported_by="impl", receipt_id=receipt)
+    assert rec2.experiment_id == rec.experiment_id
+    assert v2.base.pin_id == old.id and v2.base.pin_piece == "*" and v2.pin_stale
+    text = render(v2, rec2)
+    assert f"checks from pin {short('claim', old.id)};" in text and "check pin media" not in text
+
+
 def test_a_pin_made_during_verify_does_not_clear_the_stale_one_that_ran(
         tmp_path: Path, vtmp: Path, lead_lg: Ledger, monkeypatch: pytest.MonkeyPatch) -> None:
     """Review of #35: verify chose its checks from one lookup of the pin and judged staleness from a second; the lead

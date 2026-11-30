@@ -70,7 +70,8 @@ When the merge-base has neither `.benchbook/config.toml` nor the pre-rename `.as
 pin of the project, leaving out pins written by any implementer of the piece at that commit: the checks are declared,
 append-only, before the work, by someone other than the implementer. A config.toml at the merge-base, at either path, must declare
 valid `[checks]`: with an empty or broken table `check verify` refuses, and no pin is read. The attempt's metrics name the pin (`checks_source = "pin"`,
-`checks_pin`, `checks_sha256`), and `checks_changed` is true when:
+`checks_pin`, `checks_sha256`, and `checks_pin_id` and `checks_pin_piece`, which a replay of the attempt reads back
+rather than the pin in effect then), and `checks_changed` is true when:
 
 - the pin was taken from config.toml (`init`, `check pin` without `--check`) and the working tree's config.toml no
   longer hashes to it (an implementer in a linked worktree reads the main checkout's config.toml, so editing it is
