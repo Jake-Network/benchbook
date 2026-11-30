@@ -10,7 +10,8 @@ the first piece's task id.
 
 ```bash
 benchbook piece start media-upload --paths 'src/app/modules/media/*' --paths 'tests/media/test_upload.py' \
-    [--tags mod:media] [--lease 7200]
+    [--tags mod:media] [--lease 7200] [--base REF] [--check NAME=CMD]
+benchbook --agent lead piece base media-upload REF
 benchbook piece list [--tags mod:media] [--all-paths]
 benchbook piece done media-upload [--failed] [-m "merged in #42"]
 ```
@@ -21,6 +22,12 @@ Exit codes: 0 done, 1 a user error (a bad glob, no `--paths` on a first start, n
 error: t:3f2a91c0 by impl-a already holds these paths (paths): src/app/modules/media/upload.py and its
 src/app/modules/media/* (both match src/app/modules/media/upload.py): piece media-upload
 ```
+
+**The base of a stacked piece.** `piece base <piece> <ref>` (or `piece start --base <ref>`) records the commit REF
+names as the base the piece branches from, so the guard of every run of the piece (`check verify`, `check run`, the
+hook's re-run) compares the piece with that commit, not with `[guard] base` or `origin/main`. It needs an agent name,
+and records by the piece's own implementers are ignored: the lead records it, before the piece starts
+([Stacked pieces](code-verify.md#stacked-pieces)). Running it again with the same commit records nothing.
 
 **A piece is a task.** `piece start` creates a worker intent (the mechanism the ml-research pack uses to occupy
 knobs): a task tagged `intent`, `piece` and `piece:<name>`, held by the agent that ran the command, with the spec

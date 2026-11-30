@@ -29,6 +29,13 @@ PIECE = re.compile(r"\S{1,100}")
 # declarations a lead pins before the work starts stand in for committed ones when the merge-base has no config.
 PIN_TAG = "checks-pin"
 PROJECT_PIN = "*"
+# The guard base a lead recorded for a piece (benchbook piece base): a note claim tagged GUARD_BASE_TAG and
+# piece:<piece>, payload {"ref", "sha"}. Stacked pieces each branch from another piece, not from the project's base.
+GUARD_BASE_TAG = "guard-base"
+DEFAULT_BASE = "origin/main"
+# Where the guard base of a run came from (metrics.guard_base_source), in the order guard_base_ref tries them.
+BASE_SOURCES = ("cli", "piece", "config", "default")
+_SHA = re.compile(r"[0-9a-f]{40}")
 
 
 @dataclass
@@ -45,6 +52,7 @@ class Base:
     checks_sha256: str | None = None  # the pin's hash of its checks, guard paths and verify table
     prep: VerifyPrep = field(default_factory=VerifyPrep)  # [verify]: what the worktree needs first (T02)
     pin_piece: str | None = None  # the scope of the pin that ran: a piece, or PROJECT_PIN
+    base_source: str = "default"  # which of BASE_SOURCES gave ref (guard_base_ref)
 
 
 @dataclass
@@ -187,9 +195,77 @@ def pin_changed(lg: Ledger, pin: Pin, piece: str, repo: Path, exclude: set[str] 
     return not before or max(before, key=lambda p: p.created_at).sha256 != pin.sha256
 
 
-def read_base(repo: Path, ref: str, commit: str, pin: Callable[[], Pin | None] | None = None) -> Base:
+@dataclass
+class PieceBase:
+    """A guard base recorded for a piece: a note claim (GUARD_BASE_TAG) naming the ref and the commit it resolved to."""
+    id: UUID
+    author: str
+    piece: str
+    ref: str
+    sha: str
+
+
+_PIECE_BASES = ("SELECT id, author, payload FROM benchbook.claims WHERE project_id = %s AND kind = 'note'"
+                " AND tags @> %s ORDER BY created_at DESC, id DESC")
+
+
+def _piece_bases(lg: Ledger, piece: str, *, only: UUID | None = None) -> list[PieceBase]:
+    """The guard bases recorded for PIECE, newest first (records without a full sha skipped)."""
+    out = []
+    for r in lg.sql_internal(_PIECE_BASES, (lg.project_id, [GUARD_BASE_TAG, f"piece:{piece}"])):
+        p = r["payload"] if isinstance(r["payload"], dict) else {}
+        sha = p.get("sha")
+        if (only is None or r["id"] == only) and isinstance(sha, str) and _SHA.fullmatch(sha):
+            out.append(PieceBase(r["id"], str(r["author"]), piece, str(p.get("ref") or sha), sha))
+    return out
+
+
+def record_piece_base(lg: Ledger, piece: str, ref: str, sha: str) -> tuple[PieceBase, bool]:
+    """Record SHA (what REF resolved to) as the guard base of PIECE in lg's name. Returns the record in effect and
+    whether it is new: recording the sha the newest record by the same agent holds records nothing, as for a pin."""
+    from ..core.dedup import statement_hash
+
+    if not PIECE.fullmatch(piece):
+        raise BenchbookError("piece: 1-100 characters without spaces")
+    if not _SHA.fullmatch(sha):
+        raise BenchbookError(f"not a full commit sha: {sha!r}")
+    latest = _piece_bases(lg, piece)
+    if latest and latest[0].sha == sha and latest[0].author == lg.agent:
+        return latest[0], False
+    statement = f"guard base of piece {piece}: {ref} ({sha[:12]})"
+    # Every record is its own claim: a later record of the same base must still be the newest one.
+    c = lg._propose_claim("note", statement, {"ref": ref, "sha": sha}, [GUARD_BASE_TAG, f"piece:{piece}"],
+                          _dedup_hash=statement_hash(f"{statement}\0{uuid4().hex}"))
+    return _piece_bases(lg, piece, only=c.id)[0], True
+
+
+def piece_base(lg: Ledger, piece: str, exclude: set[str] | frozenset[str] = frozenset()) -> str | None:
+    """The sha of the newest guard base recorded for PIECE by an agent not in exclude (the implementers), as
+    pinned() reads pins: the piece's implementer cannot choose the base its own guard is computed against."""
+    for b in _piece_bases(lg, piece):
+        if b.author not in exclude:
+            return b.sha
+    return None
+
+
+def guard_base_ref(repo: Path, explicit: str | None = None, lg: Ledger | None = None, piece: str | None = None,
+                   exclude: set[str] | frozenset[str] = frozenset()) -> tuple[str, str]:
+    """(ref, source) of the base a piece's guard is computed against, the one order every run uses: the base given
+    on the command line (check verify --base), the piece's recorded base (piece_base, read when lg and piece are
+    given), [guard] base in config.toml, origin/main."""
+    if explicit:
+        return explicit, "cli"
+    if lg is not None and piece is not None and (sha := piece_base(lg, piece, exclude)) is not None:
+        return sha, "piece"
+    if ref := localcfg.load(repo).guard_base:
+        return ref, "config"
+    return DEFAULT_BASE, "default"
+
+
+def read_base(repo: Path, ref: str, commit: str, pin: Callable[[], Pin | None] | None = None,
+              source: str = "default") -> Base:
     """The checks a commit is verified against: the config.toml committed at the merge-base of ref and commit, or,
-    when it has none, the pin that pin() finds (T01)."""
+    when it has none, the pin that pin() finds (T01). source: where ref came from (guard_base_ref)."""
     sha = resolve_commit(repo, ref)
     mb = _git(repo, "merge-base", sha, commit, check=False).stdout.strip()
     if not mb:
@@ -203,7 +279,7 @@ def read_base(repo: Path, ref: str, commit: str, pin: Callable[[], Pin | None] |
 
         return Base(ref, sha, mb, f"pin {short('claim', p.id)}", p.checks, p.guard_paths or list(DEFAULT_GUARD_PATHS),
                     bool(p.guard_paths), "pin", p.id, p.sha256, parse_verify(p.verify, f"pin {short('claim', p.id)}"),
-                    p.piece)
+                    p.piece, source)
     if found is None:
         raise BenchbookError(f"no .benchbook/config.toml at the merge-base {mb[:12]} of {ref} and {commit[:12]}, and "
                              f"no checks pinned in the ledger: commit the [checks] declarations to {ref}, or pin them "
@@ -215,4 +291,4 @@ def read_base(repo: Path, ref: str, commit: str, pin: Callable[[], Pin | None] |
         raise BenchbookError(f"{where} declares no [checks.<name>]: commit the declarations to {ref} first")
     paths, _ = parse_guard(data.get("guard"), where)
     return Base(ref, sha, mb, rel, checks, paths or list(DEFAULT_GUARD_PATHS), bool(paths),
-                prep=parse_verify(data.get("verify"), where))
+                prep=parse_verify(data.get("verify"), where), base_source=source)

@@ -28,9 +28,12 @@ def start(
     check: Annotated[list[str] | None, typer.Option(
         "--check", help="NAME=CMD: pin this piece's completion check in the ledger (repeatable; benchbook check "
                         "pin)")] = None,
+    base: Annotated[str | None, typer.Option(
+        "--base", help="The ref the piece branches from, recorded as its guard base (benchbook piece base)")] = None,
 ) -> None:
     """Occupy PATHS for PIECE. Refused (exit 2) when a live piece holds the same piece or paths that overlap; run it
-    again to renew the lease. --check pins the piece's checks before anyone works on it."""
+    again to renew the lease. --check pins the piece's checks and --base records its guard base before anyone works
+    on it."""
     from ..code.pieces import start as run_start
     from .main import csv, emit, ledger
 
@@ -40,6 +43,7 @@ def start(
         from ..checks.declarations import parse_check_options
 
         specs = parse_check_options(check)  # a malformed --check fails before the piece is started
+    base_sha = _resolve_base(base) if base else None  # so does a ref that is not a commit
     s = run_start(lg, piece, paths or [], Path.cwd(), lease_seconds=lease, tags=csv(tags))
     if s.note is not None:
         import sys
@@ -55,7 +59,48 @@ def start(
         p, new = pin_checks(lg, piece, specs, cfg.guard_paths, cfg.verify.table())
         out["pin"] = short("claim", p.id)
         text += f"\n{'pinned' if new else 'already pinned'} checks {', '.join(p.checks)} ({out['pin']})"
+    if base is not None and base_sha is not None:
+        from ..checks.declarations import record_piece_base
+        from ..core.ids import short
+
+        b, new = record_piece_base(lg, piece, base, base_sha)
+        out["base"] = {"record": short("claim", b.id), "ref": b.ref, "sha": b.sha, "new": new}
+        text += f"\n{_base_line(b.ref, b.sha, new, short('claim', b.id))}"
     emit(out, text)
+
+
+@piece_app.command("base")
+def base_(
+    piece: Annotated[str, typer.Argument(help="The piece (the name check verify takes)")],
+    ref: Annotated[str, typer.Argument(help="The ref the piece branches from, e.g. the branch of the piece below it")],
+) -> None:
+    """Record REF (the commit it names now) as PIECE's guard base: check verify, check run and the hook's re-run
+    compute the piece's guard against it instead of [guard] base or origin/main, so tests changed by the pieces below
+    a stacked piece do not count as its own. Record it before the piece starts; records by the piece's implementers are
+    ignored, and --base on check verify comes first (docs/code-verify.md, "Stacked pieces")."""
+    from ..checks.declarations import record_piece_base
+    from ..config import env
+    from ..core.ids import short
+    from ..errors import BenchbookError
+    from .main import STATE, emit, ledger
+
+    if not (STATE["agent"] or env("AGENT") or env("TOKEN")):
+        raise BenchbookError("no agent name: a piece's guard base is the lead's, so name it: benchbook --agent lead "
+                             "piece base PIECE REF (or set BENCHBOOK_AGENT=<name>)")
+    sha = _resolve_base(ref)
+    b, new = record_piece_base(ledger(), piece, ref, sha)
+    emit({"ok": True, "piece": piece, "record": short("claim", b.id), "ref": b.ref, "sha": b.sha, "new": new},
+         f"piece {piece}: {_base_line(b.ref, b.sha, new, short('claim', b.id))}")
+
+
+def _resolve_base(ref: str) -> str:
+    from ..checks.gitrepo import resolve_commit, toplevel
+
+    return resolve_commit(toplevel(Path.cwd()), ref)
+
+
+def _base_line(ref: str, sha: str, new: bool, record: str) -> str:
+    return f"{'recorded' if new else 'already recorded'} guard base {ref} {sha[:12]} ({record})"
 
 
 @piece_app.command("done")
