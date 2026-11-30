@@ -122,7 +122,8 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
   until HEAD passes every declared check.
 - The merge gate (`hook bash-start` on `git merge` and `git cherry-pick`) holds a merge or cherry-pick once when the
   reported commit's re-run did not pass cleanly within 30 s, with the command to run; doing it again goes through. The
-  ref resolves after a `cd` earlier in the command (`cd integration && git cherry-pick part`) and `git -C`.
+  ref resolves after a `cd` earlier in the command (`cd integration && git cherry-pick part`) and `git -C`. A held
+  command of several commits carries the clean verdicts it already took for the ones before.
 - A report with `DONE <sha>` or a `commit: <sha>` / `커밋: <sha>` line (one parenthesised tail allowed, as in `커밋:
   1a2b3c4 (feat/x, /path/to/worktree)`) is re-run once as `rerun@<host>` (PostToolUse on Agent/Task or SubagentStop),
   a failed run retried once (runs that disagree are inconclusive); the verdict reaches only the lead, at its next hook

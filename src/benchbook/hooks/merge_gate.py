@@ -212,7 +212,10 @@ def decide(data: dict[str, Any], wait: float = WAIT) -> dict[str, Any] | None:
     if notes is None or not isinstance(command, str) or not pending_dir(notes).is_dir():
         return None
     cwd = Path(data["cwd"]) if isinstance(data.get("cwd"), str) else Path.cwd()
-    given: list[str] = []
+    given: list[str] = []  # clean verdicts taken from notes/: a deny below carries them, or they are lost
+
+    def held(reason: str) -> dict[str, Any]:
+        return _deny("\n".join([*given, reason]))
 
     deadline = time.monotonic() + wait
     for where, ref, verb in _targets(command):
@@ -226,14 +229,14 @@ def decide(data: dict[str, Any], wait: float = WAIT) -> dict[str, Any] | None:
         piece = str(rec.get("piece") or ref)
         if found is None:
             since = int(time.time() - float(rec.get("since") or time.time()))
-            return _deny(f"benchbook: held this {verb} once: the re-run of {piece} at "
+            return held(f"benchbook: held this {verb} once: the re-run of {piece} at "
                          f"{commit[:7] if commit else ref} has not reported ({since} s since its report, {wait:g} s "
                          f"waited here; a failed run is retried, which takes longer). {_VERBS[verb][0]} after its "
                          f"verdict line; if none comes, {_verify(piece, commit, rec)} re-runs it and decides. "
                          f"{_VERBS[verb][1]} again goes through without waiting.")
         line, waiting = found
         if not clean(line):
-            return _deny(f"{line}\nbenchbook: held this {verb} once: {next_step(line, piece, commit, rec)} Or "
+            return held(f"{line}\nbenchbook: held this {verb} once: {next_step(line, piece, commit, rec)} Or "
                          f"{verb} again to go ahead anyway.")
         if waiting:
             given.append(line)

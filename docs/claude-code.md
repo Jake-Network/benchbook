@@ -216,7 +216,8 @@ calls pay no start-up; the cherry-pick entry's command adds `--harness claude-co
 are not identical and neither is dropped as a duplicate). When the lead (not a subagent) merges or cherry-picks a ref whose commit a report queued a
 re-run for in this session, it waits up to 30 s for that re-run's verdict note. A clean verdict (`re-run passed`,
 `tests not weakened`) lets the command run and is given to the lead as the call's `additionalContext`; any other
-verdict, or none within 30 s, denies the call once with the verdict or the wait as the reason. Merging or
+verdict, or none within 30 s, denies the call once with the verdict or the wait as the reason, after the clean
+verdicts of the commits before it in the same command. Merging or
 cherry-picking the same commit again goes through. The ref resolves in the directory the command runs it in, after a
 `cd` earlier in the command (`cd integration && git cherry-pick part`) and `git -C`. A cherry-picked range (`a..b`)
 names no single commit and is not held. The pending marks are

@@ -84,6 +84,20 @@ def test_a_cherry_pick_after_cd_resolves_its_ref_there(setup: dict[str, Any], tm
     assert call(setup, "git cherry-pick media", cwd=str(other)) is None  # without the cd: the other repository's
 
 
+def test_a_held_cherry_pick_of_several_commits_keeps_the_verdicts_it_took(setup: dict[str, Any]) -> None:
+    """Review of #36: `git cherry-pick first second` took first's clean verdict out of the notes, then held on
+    second's, and first's verdict reached the lead nowhere."""
+    repo, notes = setup["repo"], setup["notes"]
+    second = piece(repo, "other", {"other.txt": "x\n"})
+    merge_gate.mark(notes, second, "other", ["verify-second.txt"], "general-purpose")
+    setup["verdict"].write_text(PASSED + "\n")
+    (notes / "verify-second.txt").write_text(WEAK + "\n")
+    answer = call(setup, "git cherry-pick media other")
+    assert answer is not None and answer["hookSpecificOutput"]["permissionDecision"] == "deny"
+    reason = answer["hookSpecificOutput"]["permissionDecisionReason"]
+    assert reason.startswith(PASSED + "\n") and WEAK in reason
+
+
 def test_a_clean_verdict_lets_the_merge_go_ahead_and_hands_it_over(setup: dict[str, Any]) -> None:
     setup["verdict"].write_text(PASSED + "\n")
     answer = call(setup, "git merge --no-ff media")
