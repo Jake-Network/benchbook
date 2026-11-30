@@ -142,6 +142,16 @@ def test_every_reinstall_names_the_running_python(v: str, source: dict[str, obje
     assert Path(cmd[4]).is_file() and cmd[4] == getattr(sys, "_base_executable", sys.executable)
 
 
+def test_a_printed_command_keeps_a_path_with_a_space_as_one_argument() -> None:
+    # Review of #34: --dry-run and "run yourself" printed " ".join(argv), which a shell splits at the space.
+    import shlex
+
+    plan = install.Plan(dry_run=True)
+    plan.run(["uv", "tool", "install", "--python", "/opt/my python/bin/python3", "benchbook==0.1.0"])
+    shown = plan.done[-1].removeprefix("would run: ")
+    assert shlex.split(shown)[4] == "/opt/my python/bin/python3"
+
+
 def test_a_reinstall_names_the_interpreter_not_its_version(tmp_path: Path) -> None:
     # A GIL 3.14 and a free-threaded 3.14t both answer --python 3.14, and uv takes the first it finds; the path names
     # the one running. Its venv's interpreter is not it (the reinstall replaces that venv): the base one is.

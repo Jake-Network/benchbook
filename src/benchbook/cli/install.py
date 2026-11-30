@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -40,7 +41,7 @@ class Plan:
 
     def run(self, argv: list[str], *, optional: bool = False) -> bool:
         """Run argv (or, dry or without the program, print it). optional: a failure is reported, not raised."""
-        shown = " ".join(argv)
+        shown = shlex.join(argv)  # pasted into a shell: a path with a space stays one argument
         if self.dry_run:
             self.done.append(f"would run: {shown}")
             return True
