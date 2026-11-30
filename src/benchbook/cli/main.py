@@ -137,7 +137,7 @@ def init(
 
     Without --metric and --pack the project is a code project: init proposes the test and lint commands the
     repository declares as its checks (asking first on a terminal), keeps .benchbook/ out of git and pins them.
-    An existing project keeps its pack: --pack naming another one fails before anything is written."""
+    An existing project keeps its pack: --pack naming another one fails before config.toml is written."""
     explicit_pack = pack is not None
     if pack is None:
         pack = "core" if metric is not None else "code"

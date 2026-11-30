@@ -507,7 +507,8 @@ def _from_stored(row: dict[str, Any], piece: str, commit: str, b: Base, scope: l
     integ = Integrity(list(m.get("guard_files") or []), m.get("checks_changed") is True,
                       guard_weakened_files=list(m.get("guard_weakened_files") or []),
                       tests_before=m.get("tests_before"), tests_after=m.get("tests_after"),
-                      fewer_tests_in=list(m.get("fewer_tests_checks") or []))
+                      fewer_tests_in=list(m.get("fewer_tests_checks") or []),
+                      config_changed=m.get("checks_changed") is True and m.get("checks_source") != "pin")
     if m.get("guard_weakened") is True and not integ.guard_weakened:
         integ.fewer_tests_in = ["(recorded)"]  # an attempt that recorded only the flag still needs review
     environment = None
@@ -717,7 +718,7 @@ def _decide(lg: Ledger, v: Verification, rec: Recorded) -> Outcome:
         changed = any(a["checks_changed"] is True for a in touched)
         what = " and ".join(([f"{len(files)} guarded test file(s) in a way that can weaken them"] if files else [])
                             + (["[checks]"] if changed else []))
-        if v.pin_stale and not files:  # the lead's config.toml moved after its pin, not the commit's [checks]
+        if v.pin_stale and not files and not v.integrity.config_changed:  # only the lead's config.toml moved
             return Outcome(None, "no decision: the checks ran from a pin that .benchbook/config.toml no longer "
                                  "matches, so a re-run cannot verify it; run benchbook --agent lead check pin, then "
                                  f"verify again, and a person decides ({human})", [a["id"] for a in touched],

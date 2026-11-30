@@ -569,6 +569,32 @@ def test_a_stale_pin_names_itself_and_leaves_no_discarded_approach(tmp_path: Pat
     assert "check pin" not in text2 and f"pin {short('claim', new.id)} is not the pin" in text2
 
 
+def test_a_stale_pin_does_not_hide_a_commit_that_changes_the_checks(tmp_path: Path, vtmp: Path,
+                                                                    lead_lg: Ledger) -> None:
+    """Review: with the lead's config.toml stale, a commit that also commits its own [checks] must still say so."""
+    from benchbook.cli.check import render
+
+    repo = make_pinned_repo(tmp_path / "repo")
+    pin_from_config(lead_lg, repo)
+    cfg = repo / ".benchbook" / "config.toml"
+    lead = cfg.read_text()
+    git(repo, "checkout", "-q", "-b", "sneaky", "main")
+    (repo / "impl.txt").write_text("no\n")
+    cfg.write_text(lead.replace("grep -qx ok value.txt", "true"))
+    git(repo, "add", "impl.txt")
+    git(repo, "add", "-f", ".benchbook/config.toml")
+    git(repo, "commit", "-q", "-m", "sneaky")
+    sha = git(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "main")  # removes the committed config.toml (and its folder) from the working tree
+    cfg.parent.mkdir(exist_ok=True)
+    cfg.write_text(lead.replace("grep -qx ok value.txt", "grep -q ok value.txt"))  # the lead's, edited after its pin
+    v, rec = checks.verify(lead_lg, "media", sha, repo=repo, reported_by="impl")
+    assert v.pin_stale and v.integrity.config_changed
+    text = render(v, rec)
+    assert "checks from pin" in text and "the commit adds or changes .benchbook/config.toml" in text
+    assert rec.outcome is not None and rec.outcome.person and "the commit changed [checks]" in rec.outcome.reason
+
+
 def test_check_pin_without_an_agent_names_the_command(tmp_path: Path, vtmp: Path, cli_env: dict[str, str]) -> None:
     repo = make_pinned_repo(tmp_path / "repo")
     assert run_cli(repo, cli_env, "init", "--project", f"t-{uuid.uuid4().hex[:10]}", "--pack", "code").returncode == 0
