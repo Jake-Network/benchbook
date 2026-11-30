@@ -46,7 +46,7 @@
           {
             "type": "command",
             "if": "Bash(git cherry-pick *)",
-            "command": "benchbook hook bash-start",
+            "command": "benchbook hook bash-start --harness claude-code",
             "timeout": 45
           }
         ]

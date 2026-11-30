@@ -212,7 +212,8 @@ the same entries. None needs the agent to type a benchbook command.
 ### `benchbook hook bash-start` (PreToolUse on Bash, `git merge` and `git cherry-pick` only): the merge gate
 
 The manifest runs it only for `Bash(git merge *)` and `Bash(git cherry-pick *)` (the hook's two `if`s, so other Bash
-calls pay no start-up). When the lead (not a subagent) merges or cherry-picks a ref whose commit a report queued a
+calls pay no start-up; the cherry-pick entry's command adds `--harness claude-code`, the default, so the two commands
+are not identical and neither is dropped as a duplicate). When the lead (not a subagent) merges or cherry-picks a ref whose commit a report queued a
 re-run for in this session, it waits up to 30 s for that re-run's verdict note. A clean verdict (`re-run passed`,
 `tests not weakened`) lets the command run and is given to the lead as the call's `additionalContext`; any other
 verdict, or none within 30 s, denies the call once with the verdict or the wait as the reason. Merging or

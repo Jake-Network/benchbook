@@ -378,11 +378,12 @@ def test_plugin_and_manual_hooks_run_both_events() -> None:
     for f in files:
         h = plain(json.loads(f.read_text())["hooks"])
         # PreToolUse runs for git merge and git cherry-pick only (the merge gate): a hook on every Bash call would
-        # cost its start-up
+        # cost its start-up. The two commands differ (the second names the default harness) so that a harness that
+        # deduplicates identical commands keeps both.
         [gate] = h["PreToolUse"]
         assert gate["matcher"] == "Bash" and [(x["command"], x["if"]) for x in gate["hooks"]] == [
             ("benchbook hook bash-start", "Bash(git merge *)"),
-            ("benchbook hook bash-start", "Bash(git cherry-pick *)")]
+            ("benchbook hook bash-start --harness claude-code", "Bash(git cherry-pick *)")]
         bash = [e for e in h["PostToolUse"] if e.get("matcher") == "Bash"]
         assert [x["command"] for e in bash for x in e["hooks"]] == ["benchbook hook bash-result"], f
         assert [x["command"] for e in h["PostToolUseFailure"] for x in e["hooks"]] == ["benchbook hook bash-result"]
@@ -397,7 +398,7 @@ def test_plugin_and_manual_hooks_run_both_events() -> None:
 # The plugin's files as of its version. Claude Code keeps an installed version's cached files, so a change under
 # integrations/claude-code/ reaches users only with a new version in plugin.json: change a file, and this fails until
 # the version is bumped and the pair updated (docs/claude-code.md, "Bump version").
-PLUGIN_RELEASE = ("0.2.7", "08bdcfabddfff9c93ae894aedf0b02416166b88509c9b4a99166faa202220052")
+PLUGIN_RELEASE = ("0.2.7", "1c2315123b9135bf58622cc8c51f3857226f4b42e4f5311829a1f4c4e7df6e59")
 
 
 def test_the_plugin_version_moves_with_its_files() -> None:

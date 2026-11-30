@@ -308,6 +308,22 @@ def test_installed_plugin_with_the_old_matcher(env: dict[str, Any], tmp_path: Pa
     assert code == 0, out and "plugin hooks" not in checks
 
 
+def test_installed_plugin_without_the_cherry_pick_gate(env: dict[str, Any], tmp_path: Path) -> None:
+    """Review: a 0.2.6 plugin gates git merge only; doctor says its cherry-picks are not held and how to update."""
+    current = Path(__file__).parents[1] / "integrations" / "claude-code" / "hooks" / "hooks.json"
+    hooks = json.loads(current.read_text())
+    gate = hooks["hooks"]["PreToolUse"][0]
+    gate["hooks"] = [h for h in gate["hooks"] if h["if"] != "Bash(git cherry-pick *)"]
+    install = tmp_path / "cache" / "benchbook" / "0.2.6"
+    (install / "hooks").mkdir(parents=True)
+    (install / "hooks" / "hooks.json").write_text(json.dumps(hooks))
+    (env["claude"] / "plugins" / "installed_plugins.json").write_text(json.dumps(
+        {"version": 2, "plugins": {"benchbook@benchbook": [{"scope": "user", "installPath": str(install)}]}}))
+    code, out, _ = doctor(env)
+    line = failing(out, "plugin hooks")
+    assert code != 0 and "git cherry-pick" in line and "claude plugin update benchbook@benchbook" in line
+
+
 def test_installed_plugin_without_the_check_hooks(env: dict[str, Any], tmp_path: Path) -> None:
     """0.1.2's hooks (capture only): doctor says Bash results and task completions are not seen."""
     install = tmp_path / "cache" / "benchbook" / "0.1.2"

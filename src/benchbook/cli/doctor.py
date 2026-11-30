@@ -42,6 +42,7 @@ STUCK_SECONDS = 300
 CHECK_HOOKS = ("benchbook hook bash-result", "benchbook hook task-completed")
 # 0.2 plugins run every hook through a shim in the plugin root; read as `benchbook hook EVENT`
 SHIM = re.compile(r'^"?\$\{CLAUDE_PLUGIN_ROOT\}/bin/benchbook-hook"?\s+')
+CHERRY_PICK_GATE = "Bash(git cherry-pick *)"  # the merge gate's second `if`, since plugin 0.2.7
 MISSING_CLI = "missing-cli"  # written by the shim when no benchbook command is on PATH
 
 
@@ -417,7 +418,8 @@ def check_hook_cli() -> Check | None:
 def check_plugin_hooks() -> Check | None:
     """Claude Code keeps an installed plugin version's files until the plugin is updated, so an older install keeps
     its older hooks: before 0.1.1 the SubagentStop matcher ran the hook only for benchbook-worker, whatever
-    BENCHBOOK_HOOK_AGENTS says; before 0.1.3 no hook saw Bash results or task completions."""
+    BENCHBOOK_HOOK_AGENTS says; before 0.1.3 no hook saw Bash results or task completions; before 0.2.7 the merge gate
+    did not hold a git cherry-pick."""
     stale: list[tuple[str, Path, str]] = []
     for plugin, path in _installed_plugin_paths():
         hooks = _read_json(path / "hooks" / "hooks.json").get("hooks")
@@ -431,6 +433,11 @@ def check_plugin_hooks() -> Check | None:
         elif missing := sorted(set(CHECK_HOOKS) - _hook_commands(hooks)):
             stale.append((plugin, path, f"predates 0.1.3 and does not run {' or '.join(f'`{m}`' for m in missing)}, "
                                         "so declared check runs are not recorded and task completions are not gated"))
+        elif not any(isinstance(h, dict) and h.get("if") == CHERRY_PICK_GATE
+                     for e in hooks.get("PreToolUse") or [] if isinstance(e, dict)
+                     for h in e.get("hooks") or []):
+            stale.append((plugin, path, "predates 0.2.7, so a lead's git cherry-pick of a reported commit does not "
+                                        "wait for its re-run's verdict"))
     if not stale:
         return None
     plugin, path, why = stale[0]

@@ -46,7 +46,7 @@
           {
             "type": "command",
             "if": "Bash(git cherry-pick *)",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/benchbook-hook\" bash-start",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/benchbook-hook\" bash-start --harness claude-code",
             "timeout": 45
           }
         ]
