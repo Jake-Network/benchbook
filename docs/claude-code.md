@@ -23,12 +23,12 @@ keep a task open. Outside a benchbook project they leave without touching the da
 ## Install
 
 ```bash
-uv tool install --from git+https://github.com/Jake-Network/benchbook benchbook
+uv tool install --python 3.13 --from git+https://github.com/Jake-Network/benchbook benchbook
 benchbook install --no-cli          # the marketplace and the hook plugin; --mcp adds benchbook-mcp
 ```
 
 `benchbook install [--harness claude-code|codex|cursor|gemini] [--mcp] [--no-cli] [--dry-run]` installs the CLI at its
-own version (`uv tool install benchbook==<version>` for a release; a development build from the git repository and
+own version under the Python it runs on (`uv tool install --python 3.X benchbook==<version>` for a release; a development build from the git repository and
 commit it was installed from, and left as it is when that source is unknown, such as a local checkout), adds the `Jake-Network/benchbook` marketplace and installs the hook plugin `benchbook@benchbook`.
 `--mcp` adds `benchbook-mcp@benchbook` and `--dry-run` prints the steps. Without a `claude` command it prints the
 plugin steps for you to run. For `codex`, `cursor` and `gemini` it merges that harness's packaged manifest into the
@@ -70,7 +70,7 @@ Bump `version` in `integrations/claude-code/.claude-plugin/plugin.json` whenever
 ### From a checkout
 
 ```bash
-uv tool install --from /path/to/benchbook benchbook   # puts `benchbook` on PATH
+uv tool install --python 3.13 --from /path/to/benchbook benchbook   # puts `benchbook` on PATH
 claude plugin marketplace add /path/to/benchbook      # the repository root has .claude-plugin/marketplace.json
 claude plugin install benchbook@benchbook             # hooks only: no MCP tools in the session
 claude plugin install benchbook-mcp@benchbook         # optional: the MCP server, worker subagent and lead skill

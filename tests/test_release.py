@@ -98,6 +98,7 @@ def test_release_doc_names_what_the_trusted_publisher_must_match() -> None:
 def test_release_doc_lists_the_steps_that_wait_for_the_owner_and_the_exit_condition() -> None:
     doc = (ROOT / "docs" / "releasing.md").read_text(encoding="utf-8")
     for step in ("Trademark search", "gh repo rename benchbook", "GitHub organisation", "npm", "crates.io",
-                 "pending publisher", "git push origin v0.1.0", "## Phase 0 exit condition", "uvx benchbook doctor"):
+                 "pending publisher", "git push origin v0.1.0", "## Phase 0 exit condition",
+                 "uvx --python 3.13 benchbook doctor"):
         assert step in doc, step
     assert "The owner confirms each one right before it is done." in " ".join(doc.split())

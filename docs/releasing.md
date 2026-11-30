@@ -112,12 +112,15 @@ A release candidate (`v0.1.0rc1`) goes through the same three jobs and is a way 
 real upload: it creates the PyPI project, and that version number is used for good. uv and pip install a
 pre-release only when asked for one or when the project has no final release.
 
-After the first release, the install lines that still say `uv tool install --from git+https://...` can use the
-PyPI name (`uv tool install benchbook`, `uvx benchbook`): `README.md`, `README.ko.md`, `docs/claude-code.md`,
-`docs/autoresearch.md`, `integrations/autoresearch/template/README.md`, `integrations/codex/README.md`,
-`integrations/cursor/README.md`, the fix lines of the `path` and `hook cli` checks in `src/benchbook/cli/doctor.py`
-and the message in `integrations/claude-code/bin/benchbook-hook` (a plugin version bump). Change them only once the
-package is on PyPI, or they point at nothing. `benchbook install` needs no change: a release installs from PyPI.
+After the first release, the install lines that still say `uv tool install --python 3.13 --from git+https://...` can
+use the PyPI name and keep `--python` (`uv tool install --python 3.13 benchbook`, `uvx --python 3.13 benchbook`):
+`README.md`, `README.ko.md`, `docs/claude-code.md`, `docs/autoresearch.md`,
+`integrations/autoresearch/template/README.md`, `integrations/codex/README.md`, `integrations/cursor/README.md`, the
+fix lines of the `path` and `hook cli` checks in `src/benchbook/cli/doctor.py` and the message in
+`integrations/claude-code/bin/benchbook-hook` (a plugin version bump). Change them only once the
+package is on PyPI, or they point at nothing. `--python` stays because uv may otherwise pick a free-threaded Python,
+for which the embedded server's `pixeltable-pgserver` has no wheel. `benchbook install` needs no change: a release
+installs from PyPI under the Python version it runs on.
 
 ## Phase 0 exit condition
 
@@ -125,11 +128,11 @@ On a macOS machine and a Linux machine that have never had benchbook (no data di
 with only uv installed:
 
 ```bash
-uvx benchbook doctor      # ok: benchbook build, connect, postgres >= 15, python
+uvx --python 3.13 benchbook doctor      # ok: benchbook build, connect, postgres >= 15, python
 mkdir bb-empty && cd bb-empty
-uvx benchbook init --goal "Smoke test" --metric score --direction max
-uvx benchbook doctor      # every line ok, exit code 0
-uvx benchbook db stop     # the embedded server keeps running otherwise
+uvx --python 3.13 benchbook init --goal "Smoke test" --metric score --direction max
+uvx --python 3.13 benchbook doctor      # every line ok, exit code 0
+uvx --python 3.13 benchbook db stop     # the embedded server keeps running otherwise
 ```
 
 The first `doctor` exits 1 on such a machine, by design of `doctor`: the database has no schema and the directory

@@ -18,6 +18,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -101,10 +102,14 @@ def cli_install_command(v: str | None = None, source: Any = _UNREAD) -> list[str
     A release is on PyPI under its version. A development build (`0.1.devN+g<commit>`) never is: it is reinstalled
     from the git repository and commit it was installed from, and from the same subdirectory when the package was not
     at the repository's root. A build from a local directory, a modified checkout or a source this function cannot
-    write back as a uv requirement has nothing to pin, and its CLI is left as it is."""
+    write back as a uv requirement has nothing to pin, and its CLI is left as it is.
+
+    Every command names this interpreter's Python version (--python X.Y), so the tool gets the same ABI as the one
+    running now: uv may otherwise pick a free-threaded build, for which the embedded server's wheel does not exist."""
     v = version() if v is None else v
+    uv = ["uv", "tool", "install", "--python", f"{sys.version_info.major}.{sys.version_info.minor}"]
     if RELEASE.fullmatch(v):
-        return ["uv", "tool", "install", f"benchbook=={v}"]
+        return [*uv, f"benchbook=={v}"]
     src = install_source() if source is _UNREAD else source
     vcs = (src or {}).get("vcs_info") or {}
     url, commit, subdir = (src or {}).get("url"), vcs.get("commit_id"), (src or {}).get("subdirectory")
@@ -112,9 +117,9 @@ def cli_install_command(v: str | None = None, source: Any = _UNREAD) -> list[str
             and isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{7,64}", commit)):
         return None
     if subdir is None:
-        return ["uv", "tool", "install", "--from", f"git+{url}@{commit}", "benchbook"]
+        return [*uv, "--from", f"git+{url}@{commit}", "benchbook"]
     if isinstance(subdir, str) and re.fullmatch(r"[\w.\-/]+", subdir) and ".." not in subdir.split("/"):
-        return ["uv", "tool", "install", "--from", f"git+{url}@{commit}#subdirectory={subdir}", "benchbook"]
+        return [*uv, "--from", f"git+{url}@{commit}#subdirectory={subdir}", "benchbook"]
     return None
 
 
@@ -188,8 +193,8 @@ def install(harness: str = "claude-code", *, dry_run: bool = False, mcp: bool = 
             plan.run(cmd, optional=True)
         else:
             plan.done.append(f"kept the current benchbook CLI: build {version()} has no source to install it from "
-                             f"again (a local or modified checkout); install one with uv tool install --from "
-                             f"{GIT_SOURCE} benchbook, or pass --no-cli")
+                             f"again (a local or modified checkout); install one with uv tool install --python 3.13 "
+                             f"--from {GIT_SOURCE} benchbook, or pass --no-cli")
     if harness == "claude-code":
         plugins = [PLUGINS[0], *([PLUGINS[1]] if mcp else [])]
         if plan.run(["claude", "plugin", "marketplace", "add", MARKETPLACE]):

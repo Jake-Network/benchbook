@@ -10,7 +10,7 @@ worker는 실험, 검사 실행, 완료 보고를 끝나는 즉시 기록하고 
 ## 시작
 
 ```bash
-uv tool install --from git+https://github.com/Jake-Network/benchbook benchbook   # Docker 불필요
+uv tool install --python 3.13 --from git+https://github.com/Jake-Network/benchbook benchbook   # Docker 불필요
 benchbook install --no-cli --mcp   # Claude Code plugin: hook, MCP 서버, worker 에이전트
 ```
 

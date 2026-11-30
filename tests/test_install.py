@@ -7,6 +7,7 @@ import json
 import os
 import stat
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,7 @@ from benchbook.checks import proposals
 from benchbook.cli import doctor, install
 
 ROOT = Path(__file__).resolve().parent.parent
+UV = ["uv", "tool", "install", "--python", f"{sys.version_info.major}.{sys.version_info.minor}"]
 SHIM = ROOT / "integrations" / "claude-code" / "bin" / "benchbook-hook"
 
 
@@ -83,7 +85,7 @@ def test_install_runs_uv_and_the_claude_plugin_commands(path_with_fakes: Path, m
     monkeypatch.setattr(install, "version", lambda: "0.1.0")
     plan = install.install()
     calls = path_with_fakes.read_text().splitlines()
-    assert calls == ["uv tool install benchbook==0.1.0",
+    assert calls == [" ".join([*UV, "benchbook==0.1.0"]),
                      "claude plugin marketplace add Jake-Network/benchbook",
                      "claude plugin install benchbook@benchbook"]
     assert any("benchbook init" in s for s in plan.done)
@@ -98,14 +100,13 @@ def git_source(commit: str) -> dict[str, object]:
 def test_the_cli_is_installed_again_only_from_a_source_that_reproduces_it() -> None:
     cmd = install.cli_install_command
     # A release comes from PyPI, whatever it was installed from.
-    assert cmd("0.1.0", None) == ["uv", "tool", "install", "benchbook==0.1.0"]
-    assert cmd("0.2.0rc1", git_source("a" * 40)) == ["uv", "tool", "install", "benchbook==0.2.0rc1"]
+    assert cmd("0.1.0", None) == [*UV, "benchbook==0.1.0"]
+    assert cmd("0.2.0rc1", git_source("a" * 40)) == [*UV, "benchbook==0.2.0rc1"]
     # Two development builds from different commits each reinstall their own commit, not the default branch.
     feature = cmd("0.2.dev1+gaaaaaaa", git_source("a" * 40))
     main = cmd("0.1.dev1+gbbbbbbb", git_source("b" * 40))
-    assert feature == ["uv", "tool", "install", "--from", f"git+https://github.com/Jake-Network/benchbook@{'a' * 40}",
-                       "benchbook"]
-    assert main is not None and main[4].endswith("@" + "b" * 40) and feature != main
+    assert feature == [*UV, "--from", f"git+https://github.com/Jake-Network/benchbook@{'a' * 40}", "benchbook"]
+    assert main is not None and main[-2].endswith("@" + "b" * 40) and feature != main
     # A local directory, an editable checkout, a modified one or an unknown source has nothing to pin.
     for unknown in (None, {"url": "file:///home/me/benchbook", "dir_info": {"editable": True}},
                     {"url": "https://github.com/Jake-Network/benchbook", "vcs_info": {"vcs": "git"}}):
@@ -119,14 +120,25 @@ def test_a_development_build_from_a_subdirectory_is_reinstalled_from_that_subdir
     commit = "c" * 40
     nested = {**git_source(commit), "subdirectory": "nested"}
     assert install.cli_install_command("0.2.dev1+gccccccc", nested) == [
-        "uv", "tool", "install", "--from",
-        f"git+https://github.com/Jake-Network/benchbook@{commit}#subdirectory=nested", "benchbook"]
-    assert install.cli_install_command("0.3.dev1+gccccccc", git_source(commit))[4].endswith("@" + commit)  # type: ignore[index]
+        *UV, "--from", f"git+https://github.com/Jake-Network/benchbook@{commit}#subdirectory=nested", "benchbook"]
+    assert install.cli_install_command("0.3.dev1+gccccccc", git_source(commit))[-2].endswith("@" + commit)  # type: ignore[index]
     # A source that cannot be written back as a uv requirement keeps the current CLI.
     for odd in ({**git_source(commit), "subdirectory": ["nested"]}, {**git_source(commit), "subdirectory": "a b"},
                 {**git_source(commit), "url": "https://example.com/repo#frag"},
                 {**git_source(commit), "vcs_info": {"vcs": "git", "commit_id": "main"}}):
         assert install.cli_install_command("0.2.dev1+gccccccc", odd) is None
+
+
+@pytest.mark.parametrize(("v", "source"), [
+    ("0.1.0", None),  # a release, from PyPI
+    ("0.2.dev1+gaaaaaaa", git_source("a" * 40)),  # a development build, from its git commit
+    ("0.2.dev1+gaaaaaaa", {**git_source("a" * 40), "subdirectory": "nested"}),  # and from its subdirectory
+])
+def test_every_reinstall_names_the_running_python(v: str, source: dict[str, object] | None) -> None:
+    # uv may pick a free-threaded Python (cp314t) on its own, for which pixeltable-pgserver has no wheel: the CLI is
+    # installed again under the Python version running now, the one whose ABI is known to work.
+    cmd = install.cli_install_command(v, source)
+    assert cmd is not None and cmd[:5] == UV and cmd[4] == f"{sys.version_info.major}.{sys.version_info.minor}"
 
 
 def test_a_build_without_a_source_keeps_the_current_cli(path_with_fakes: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -165,7 +177,8 @@ def test_the_hook_cli_check_asks_for_an_install_only_when_benchbook_is_missing(
     assert found.fix is not None and "uv tool install" not in found.fix and str(record) in found.fix
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
     missing = doctor.check_hook_cli()
-    assert missing is not None and missing.fix is not None and "uv tool install --from git+" in missing.fix
+    assert missing is not None and missing.fix is not None
+    assert "uv tool install --python 3.13 --from git+" in missing.fix
     record.unlink()
     assert doctor.check_hook_cli() is None
 
