@@ -63,10 +63,16 @@ def mark(notes: Path, commit: str, piece: str, verdicts: list[str], reporter: st
     session_notes.write_note(path, json.dumps(rec))
 
 
+def _control(token: str) -> bool:
+    """An operator token: shlex with punctuation_chars joins neighbours (`);`, `>&`), so any run of them counts."""
+    return token in CONTROL or (token != "" and all(c in "();<>|&" for c in token))
+
+
 def merge_targets(command: str) -> list[tuple[str | None, str]]:
-    """(git -C directory or None, ref) of every `git merge <ref>` and `git cherry-pick <ref>` in a shell command;
-    none for --abort and the like. Best effort, like the manifest's `if`: one the parser misses is not held, and
-    neither is a range (`a..b`), which names no single commit."""
+    """(directory or None, ref) of every `git merge <ref>` and `git cherry-pick <ref>` in a shell command; none for
+    --abort and the like. The directory is where the ref resolves: a `cd` before it in the command (Claude Code's
+    `if` matches the subcommands after && too) joined with `git -C`. Best effort, like the manifest's `if`: one the
+    parser misses is not held, and neither is a range (`a..b`), which names no single commit."""
     return [(where, ref) for where, ref, _ in _targets(command)]
 
 
@@ -79,15 +85,28 @@ def _targets(command: str) -> list[tuple[str | None, str, str]]:
     except ValueError:
         return []
     out: list[tuple[str | None, str, str]] = []
+    here: str | None = None  # where an earlier `cd` in the command moved to; None: the event's cwd
+    outer: list[str | None] = []  # the directory outside each open subshell
     i = 0
     while i < len(tokens):
-        if os.path.basename(tokens[i]) != "git":
+        t = tokens[i]
+        if _control(t):
+            for c in t:
+                if c == "(":
+                    outer.append(here)
+                elif c == ")" and outer:
+                    here = outer.pop()
+        elif t == "cd" and (i == 0 or _control(tokens[i - 1])):
+            arg = tokens[i + 1] if i + 1 < len(tokens) and not _control(tokens[i + 1]) else "~"
+            if arg != "-":  # cd - goes back to a directory this parser does not track
+                here = os.path.join(here or "", os.path.expanduser(arg))
+        if os.path.basename(t) != "git":
             i += 1
             continue
-        j, where = i + 1, None
-        while j < len(tokens) and tokens[j].startswith("-") and tokens[j] not in CONTROL:
+        j, where = i + 1, here
+        while j < len(tokens) and tokens[j].startswith("-") and not _control(tokens[j]):
             if tokens[j] in ("-C", "-c") and j + 1 < len(tokens):
-                where = tokens[j + 1] if tokens[j] == "-C" else where
+                where = os.path.join(where or "", tokens[j + 1]) if tokens[j] == "-C" else where
                 j += 2
             else:
                 j += 1
@@ -98,7 +117,7 @@ def _targets(command: str) -> list[tuple[str | None, str, str]]:
         refs: list[str] = []
         stop = False
         j += 1
-        while j < len(tokens) and tokens[j] not in CONTROL:
+        while j < len(tokens) and not _control(tokens[j]):
             t = tokens[j]
             if t in STOPPING:
                 stop = True
@@ -194,6 +213,7 @@ def decide(data: dict[str, Any], wait: float = WAIT) -> dict[str, Any] | None:
         return None
     cwd = Path(data["cwd"]) if isinstance(data.get("cwd"), str) else Path.cwd()
     given: list[str] = []
+
     deadline = time.monotonic() + wait
     for where, ref, verb in _targets(command):
         commit = _resolve(cwd / where if where else cwd, ref)

@@ -47,7 +47,11 @@ WEAK = ("benchbook: media abc1234: re-run passed (2 checks, 1.0s), tests weakene
 @pytest.mark.parametrize(("command", "refs"), [
     ("git merge media", [(None, "media")]),
     ("git merge --no-ff -m 'Merge media' media && git branch -d media", [(None, "media")]),
-    ("cd x; git -C repo merge -X theirs a b", [("repo", "a"), ("repo", "b")]),
+    ("cd x; git -C repo merge -X theirs a b", [("x/repo", "a"), ("x/repo", "b")]),
+    ("cd integration && git cherry-pick part", [("integration", "part")]),
+    ("cd /w/int && git -C sub merge a; git merge b", [("/w/int/sub", "a"), ("/w/int", "b")]),
+    ("(cd int && git cherry-pick a); git cherry-pick b", [("int", "a"), (None, "b")]),
+    ("echo cd x && git merge a", [(None, "a")]),
     ("git merge -S media", [(None, "media")]),
     ("git merge -SDEADBEEF media", [(None, "media")]),
     ("git merge --gpg-sign media", [(None, "media")]),
@@ -67,6 +71,17 @@ WEAK = ("benchbook: media abc1234: re-run passed (2 checks, 1.0s), tests weakene
 ])
 def test_merge_targets(command: str, refs: list[tuple[str | None, str]]) -> None:
     assert merge_gate.merge_targets(command) == refs
+
+
+def test_a_cherry_pick_after_cd_resolves_its_ref_there(setup: dict[str, Any], tmp_path: Path) -> None:
+    """Review of #36: `cd integration && git cherry-pick part` resolved part in the event's cwd, where another
+    repository has a branch of the same name, and went through without waiting."""
+    other = make_repo(tmp_path / "other", CONFIG)
+    piece(other, "media", {"impl.txt": "elsewhere\n"})  # same branch name, another commit
+    setup["verdict"].write_text(WEAK + "\n")
+    answer = call(setup, f"cd {setup['repo']} && git cherry-pick media", cwd=str(other))
+    assert answer is not None and answer["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert call(setup, "git cherry-pick media", cwd=str(other)) is None  # without the cd: the other repository's
 
 
 def test_a_clean_verdict_lets_the_merge_go_ahead_and_hands_it_over(setup: dict[str, Any]) -> None:
