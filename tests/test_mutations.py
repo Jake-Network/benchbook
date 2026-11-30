@@ -165,6 +165,77 @@ def test_import_rewrite_preserves_the_original_test_bindings(tmp_path: Path, upd
     assert guard.classify_guard(repo, base, sha, [path]) == ([], [], [path])
 
 
+# New guarded files (status A): a binary file is added; a new conftest.py is added only when it only imports plain
+# functions from the repository. support/helpers.py and tests/shared.py are in the base, tests/conftest.py too.
+HELPERS = '''import pytest
+from os.path import join as rejoined
+
+
+@pytest.fixture
+def tmp_db():
+    return 1
+
+
+@pytest.fixture(scope="session")
+def server():
+    return 2
+
+
+@pytest.fixture(autouse=True)
+def _patch_env():
+    yield
+
+
+@pytest.hookimpl(specname="pytest_collection_modifyitems")
+def reorder(items):
+    items.reverse()
+
+
+def pytest_collection_modifyitems(items):
+    items.reverse()
+'''
+NEW_CONFTEST = "tests/unit/conftest.py"
+NEW_FILE_ROWS: list[tuple[str, str, str | bytes, str]] = [
+    ("new-binary-fixture", "tests/fixtures/data.xls", b"\xd0\xcf\x11\xe0\x00\x01\x02binary\x00", "added"),
+    ("new-conftest-imports-plain-fixtures", NEW_CONFTEST,
+     '"""Fixtures for the unit tests."""\nfrom support.helpers import server, tmp_db\n', "added"),
+    ("new-conftest-relative-import", NEW_CONFTEST,
+     "from __future__ import annotations\n\nimport os\nfrom ..shared import make_item\n", "added"),
+    ("new-conftest-imports-an-autouse-fixture", NEW_CONFTEST, "from support.helpers import _patch_env, tmp_db\n",
+     "weakened"),
+    ("new-conftest-star-import", NEW_CONFTEST, "from support.helpers import *\n", "weakened"),
+    ("new-conftest-imports-a-hook", NEW_CONFTEST, "from support.helpers import pytest_collection_modifyitems\n",
+     "weakened"),
+    ("new-conftest-imports-a-hookimpl", NEW_CONFTEST, "from support.helpers import reorder\n", "weakened"),
+    ("new-conftest-pytest-plugins", NEW_CONFTEST, 'pytest_plugins = ["support.helpers"]\n', "weakened"),
+    ("new-conftest-module-not-in-repo", NEW_CONFTEST, "from nowhere_in_repo import tmp_db\n", "weakened"),
+    ("new-conftest-name-the-module-imported", NEW_CONFTEST, "from support.helpers import rejoined\n", "weakened"),
+    ("existing-conftest-gets-an-import", "tests/conftest.py", "import os\nimport json\n", "weakened"),
+]
+
+
+@pytest.mark.parametrize(("path", "content", "expected"), [r[1:] for r in NEW_FILE_ROWS],
+                         ids=[r[0] for r in NEW_FILE_ROWS])
+def test_classify_guard_new_files(tmp_path: Path, path: str, content: str | bytes, expected: str) -> None:
+    repo = make_repo(tmp_path / "repo")
+    for rel, text in {"support/helpers.py": HELPERS, "tests/shared.py": "def make_item():\n    return 3\n",
+                      "tests/conftest.py": "import os\n"}.items():
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text(text)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "helpers")
+    base = git(repo, "rev-parse", "HEAD")
+    target = repo / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(content) if isinstance(content, bytes) else target.write_text(content)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "change")
+    head = git(repo, "rev-parse", "HEAD")
+    assert gitrepo.changed_paths(repo, base, head) == [path]
+    assert guard.classify_guard(repo, base, head, [path]) == (([path], [], []) if expected == "added"
+                                                               else ([], [], [path]))
+
+
 PILOT = Path(__file__).parent / "fixtures" / "boundary_pilot"
 # The pilot's base files, cut down to the context lines of its diffs (the rest of boltons is not needed to apply them)
 PILOT_BASE = {

@@ -279,8 +279,14 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
 - **The guard diff uses `--no-renames`,** so a test moved out of a guarded folder shows as the deletion it is.
 - **Added tests are not weakened tests (T04).** A piece usually adds tests, so the guard splits changed guarded files
   into added and weakened (table in docs/code-verify.md, "Added tests and weakened tests"); only a weakening or a
-  `[checks]` change sends a piece to a person. `guard_weakened` is written on every attempt. Any change to a
-  conftest.py is a weakening: an autouse fixture or a collection hook can weaken every test without deleting any.
+  `[checks]` change sends a piece to a person. `guard_weakened` is written on every attempt. A change to a conftest.py is
+  a weakening, since an autouse fixture or a collection hook can weaken every test without deleting any, except a new
+  conftest.py that only imports plain functions defined in the repository: every name is checked to be a top-level
+  `def` of a module found at the commit that is not an autouse fixture or a hookimpl, so it cannot register anything
+  that runs unasked; anything else (`pytest_plugins`, a `*` import, a name the module re-imports, a module outside
+  the repository) stays weakened. A new binary file is added: it cannot change an assertion, and a test that reads it
+  is classified on its own. In the field these were the only files left as weakened in stacked pieces once each had
+  its own base.
 - **Names added to an import are lines added.** A Python test file whose deleted lines all sit inside import statements,
   and that still imports every (module, level, name, alias) it did, counts as appended; otherwise adding one name to a
   multi-line import sends a verified piece to a person. Both versions are parsed: a textual rule also passes
