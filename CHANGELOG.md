@@ -53,6 +53,8 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
 
 ### Command line
 
+- When `decide` or `finding accept` refuses an agent for its role, the error names the agent and its role apart and says
+  that `--as` is an agent name (a name used for the first time is registered as a worker): use `--as human`.
 - `benchbook init --pack P` on an existing project of another pack exits 1 without writing config.toml: a project's
   pack cannot change, and init names `--project <new name>`. Without `--pack` an existing project is used as it is.
 - The install lines say `uv tool install --python 3.13 ...`: uv may otherwise pick a free-threaded Python, for which

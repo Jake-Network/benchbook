@@ -324,7 +324,8 @@ class Ledger:
 
     def _require_decider(self) -> None:
         if self.role not in DECIDERS:
-            raise PermissionDenied(f"{self.agent} has role {self.role}; only orchestrator or human may do this (P2)")
+            raise PermissionDenied(
+                f"agent '{self.agent}' has role {self.role}; only orchestrator or human may do this (P2)")
 
     # ------------------------------------------------------------------ ids
 

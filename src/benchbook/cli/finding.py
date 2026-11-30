@@ -24,15 +24,17 @@ def accept(
     issue: Annotated[str, typer.Option("--issue", help="URL of the follow-up issue")],
     oracle: Annotated[str, typer.Option(help="Who judged: human, or llm_judge when an agent lead decides")],
     rationale: Annotated[str | None, typer.Option(help="Why (default: accepted, follow-up <issue>)")] = None,
-    as_: Annotated[str | None, typer.Option("--as", help="agent to decide as (e.g. human)")] = None,
+    as_: Annotated[str | None, typer.Option(
+        "--as", help="agent name to decide as; a name used for the first time is registered as a worker, so use human")]
+    = None,
 ) -> None:
     """Accept a finding: link the follow-up issue as a source and decide the claim supported (orchestrator or
     human only)."""
     from ..code.findings import FINDING_TAG
     from ..core.ids import short
     from ..core.ledger import ORACLES, TRANSITIONS
-    from ..errors import BenchbookError, ValidationFailed
-    from .main import emit, ledger
+    from ..errors import BenchbookError, PermissionDenied, ValidationFailed
+    from .main import deny_decider, emit, ledger
 
     issue = issue.strip()
     why = rationale or f"accepted, follow-up {issue}"
@@ -46,7 +48,10 @@ def accept(
     if problems:
         raise ValidationFailed(problems)
     lg = ledger(as_)
-    lg._require_decider()  # checked before the source is written, not only by decide()
+    try:
+        lg._require_decider()  # checked before the source is written, not only by decide()
+    except PermissionDenied as e:
+        deny_decider(e)
     _, cid = lg.resolve(claim, ["claim"])
     rec = lg.get(cid)
     if FINDING_TAG not in (rec["record"]["tags"] or []):

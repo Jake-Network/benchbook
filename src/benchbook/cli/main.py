@@ -12,7 +12,7 @@ import typer
 
 from ..config import env
 from ..core.ids import short
-from ..errors import BenchbookError, Conflict, ValidationFailed
+from ..errors import BenchbookError, Conflict, PermissionDenied, ValidationFailed
 from .agent import agent_app
 from .check import check_app
 from .finding import finding_app
@@ -40,6 +40,7 @@ app.add_typer(finding_app, name="finding")
 app.add_typer(pr_app, name="pr")
 
 STATE: dict[str, Any] = {"json": False, "project": None, "agent": None}
+AS_HELP = "agent name to decide as; a name used for the first time is registered as a worker, so use human"
 
 
 def _print_version(value: bool) -> None:
@@ -65,6 +66,14 @@ def die(msg: str, code: int = 1) -> NoReturn:
     else:
         print(f"error: {msg}", file=sys.stderr)
     raise typer.Exit(code)
+
+
+def deny_decider(e: PermissionDenied) -> NoReturn:
+    """decide and finding accept: say that --as names an agent, not a role (a new name is registered as a worker)."""
+    if "only orchestrator or human" not in str(e):
+        raise e
+    die(f"{e}. --as is an agent name, not a role, and a name used for the first time is registered as a worker: use "
+        "--as human, or an agent registered with role orchestrator (benchbook agent add NAME --role orchestrator)")
 
 
 def emit(data: Any, text: str | None = None) -> None:
@@ -564,12 +573,15 @@ def decide(target: str, status: str,
            oracle: Annotated[str, typer.Option(help="metric|rerun|pytest|lean|human|llm_judge|none")],
            rationale: Annotated[str, typer.Option()],
            evidence: Annotated[str | None, typer.Option(help="comma separated ids")] = None,
-           as_: Annotated[str | None, typer.Option("--as", help="agent to decide as (e.g. human)")] = None,
+           as_: Annotated[str | None, typer.Option("--as", help=AS_HELP)] = None,
            force: Annotated[bool, typer.Option(help="allow transitions outside the state graph")] = False,
            oracle_detail: Annotated[str | None, typer.Option("--oracle-detail")] = None) -> None:
     """Change a claim's status, or invalidate an experiment (orchestrator or human only)."""
-    d = ledger(as_).decide(target, status, oracle, rationale, csv(evidence),
-                           oracle_detail=load_json(oracle_detail, "--oracle-detail"), force=force)
+    try:
+        d = ledger(as_).decide(target, status, oracle, rationale, csv(evidence),
+                               oracle_detail=load_json(oracle_detail, "--oracle-detail"), force=force)
+    except PermissionDenied as e:
+        deny_decider(e)
     emit({"ok": True, "id": short("decision", d.id), "status": d.new_status},
          f"{short('decision', d.id)} {short(d.target_type, d.target_id)} -> {d.new_status}")
 
