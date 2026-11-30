@@ -7,14 +7,14 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
 
 ## Positioning
 
-- **A ledger for agent swarms first.** The README and the package summary present benchbook as a Postgres ledger
-  for agent swarms: subagents write their results to the database instead of the lead's context, and the lead reads
-  them back as a budgeted brief and by SQL, so a swarm can grow without filling the lead's context window. That is
-  the problem benchbook was built for. Re-running a reported "done" and replicating experiment results are presented
-  as what makes those results safe to build on, not as the headline. From 2026-11-22 to 2026-11-26 the README led
-  with verification, because the SWE-bench run supported it (17.9% of reported completions failed a re-run) while
-  the H5 fan-in sweep missed its gate; the owner chose the swarm framing on 2026-11-26. The README states H5 as
-  measured: report tokens to the lead fell by more than half, peak lead context did not.
+- **A ledger for agent swarms, opened by the two problems people search for.** The package summary and the README's
+  title present benchbook as a Postgres ledger for agent swarms: subagents write their results to the database
+  instead of the lead's context, and the lead reads them back as a budgeted brief and by SQL. The README's first two
+  sentences name what someone asking for a multi-agent coding setup looks for: a subagent's "done" is re-run before
+  it counts, and every agent's results stay in one Postgres ledger. Why: an opening that promised a smaller lead
+  context claimed what the measurements do not show yet, while the strongest measurement (17.9% of reported
+  completions failed a re-run, SWE-bench Verified) sat further down. The README states H5 as measured: report tokens
+  to the lead fell by more than half, peak lead context did not.
 
 ## Name
 

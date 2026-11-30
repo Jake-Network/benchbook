@@ -1,7 +1,8 @@
 # benchbook: a Postgres ledger for agent swarms
 
-**Your subagents write their results to Postgres, not into the lead's context. The lead reads them back by SQL
-instead of from the subagents' reports.**
+**benchbook re-runs the commit a subagent reports as done, in a clean worktree, before the report counts. It keeps
+every agent's experiments, check runs and completions in one Postgres ledger, which the lead reads by SQL instead of
+from the subagents' reports.**
 
 A lead agent that fans work out to dozens of subagents gets every result back as natural-language text. With enough
 workers those reports fill its context window, and what they said is lost at the next compaction or session.
