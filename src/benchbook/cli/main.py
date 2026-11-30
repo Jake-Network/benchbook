@@ -687,6 +687,11 @@ def doctor() -> None:
     from .doctor import Check, claude_code_checks, legacy_checks
 
     checks = [Check("benchbook build", True, __version__), *_db_checks()]
+    if any(c.name == "db schema" and c.ok for c in checks):
+        from ..db.conn import database_url
+        from .doctor import _guarded, check_pin
+
+        checks += _guarded("checks pin", check_pin, database_url(), _repo_root())
     checks.append(Check("python", sys.version_info >= (3, 11), platform.python_version()))
     checks += claude_code_checks(_repo_root())
     checks += legacy_checks()

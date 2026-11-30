@@ -257,7 +257,9 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
 - **Pins (T01).** `checks_source`, `checks_pin` and `checks_sha256` are written only on pinned runs, so other runs keep
   exactly their metrics. The newest pin is in effect; a re-pin counts as a `[checks]` change only when the pin in effect
   at the first attempt is missing or has another sha256, so re-pinning the same declarations sends no piece to a person.
-  Only a pin taken from config.toml is compared with the working tree.
+  Only a pin taken from config.toml is compared with the working tree. When it no longer matches, the run is marked
+  `checks_pin_stale` and says to re-pin, and `doctor` checks the same before any run: the field case was a `[verify]
+  copy` added after `init`, whose failure was reported as the commit changing `[checks]`.
 - **The guard diff uses `--no-renames`,** so a test moved out of a guarded folder shows as the deletion it is.
 - **Added tests are not weakened tests (T04).** A piece usually adds tests, so the guard splits changed guarded files
   into added and weakened (table in docs/code-verify.md, "Added tests and weakened tests"); only a weakening or a
@@ -369,7 +371,8 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
 - **check run looks up only after a failure,** in a 2 s thread with one plain connection, and never starts the embedded
   server, so a passing run pays nothing.
 - **Discarded approaches.** One per (piece, signature, approach) under the fixed domain `benchbook:discarded\0`; later
-  failures add evidence, runs with uncommitted changes leave none, and the claim survives verification. Writing it never
+  failures add evidence, runs with uncommitted changes leave none, nor do runs on a pin config.toml no longer matches
+  (they ran old declarations, so the failure may be the pin's, not the approach's), and the claim survives verification. Writing it never
   raises, so the spool never records an attempt twice.
 
 ### Pieces and findings

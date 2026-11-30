@@ -96,11 +96,12 @@ Merge `integrations/claude-code/manual/settings.hooks.json` into `.claude/settin
 
 Run `benchbook doctor` in the project directory. It prints the build (`benchbook build`, as `benchbook --version`),
 `python` (3.11 or newer), the database lines (`connect`, `postgres >= 15`, `pgvector (optional)`,
-`benchbook_reader role`, `db schema` next to `build schema head`, the newest revision this build knows) and `project
-config`, then what Claude Code needs. Each failing check prints the command that fixes it:
+`benchbook_reader role`, `db schema` next to `build schema head`, the newest revision this build knows), `project
+config` and, in a code project whose config.toml is not committed, `checks pin`, then what Claude Code needs. Each failing check prints the command that fixes it:
 
 | check | fails when |
 |---|---|
+| `checks pin` | `.benchbook/config.toml` no longer matches the project's newest pin taken from it, so `check verify` runs the old declarations; the fix is `benchbook --agent lead check pin` ([pins](code-verify.md#checks-pinned-in-the-ledger)) |
 | `benchbook on PATH` | `benchbook` is not on the PATH Claude Code inherits (or the `PATH` in its settings `env`) |
 | `claude code plugin` | `benchbook@benchbook` is not installed or not enabled (a manual install with `.mcp.json` passes) |
 | `plugin hooks` | the installed plugin is older than the hooks this build needs; the line names the command that updates it |

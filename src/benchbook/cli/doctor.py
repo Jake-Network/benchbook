@@ -442,6 +442,38 @@ def check_plugin_hooks() -> Check | None:
     return Check("plugin hooks", False, f"the installed plugin ({path}) {why}", fix)
 
 
+def check_pin(url: str, root: Path) -> Check | None:
+    """The project's newest pin against the working tree's config.toml. check verify runs that pin when the merge-base
+    has no config.toml, so a config.toml edited after it (a [verify] copy added, say) is not what runs, and a failure
+    it causes reads like the piece's. None outside a code project with [checks], or when the newest pin was not taken
+    from config.toml, or when config.toml is committed (check verify then reads the merge-base's)."""
+    import subprocess
+
+    import psycopg
+    from psycopg.rows import dict_row
+
+    from ..checks.declarations import PROJECT_PIN, pin_from_row, pin_hash, pin_query
+    from ..core.ids import short
+
+    cfg = config.load(root)
+    if not cfg.project or not cfg.checks or cfg.path is None:
+        return None
+    tracked = subprocess.run(["git", "-C", str(cfg.path.parent), "ls-files", "--error-unmatch", cfg.path.name],
+                             capture_output=True, stdin=subprocess.DEVNULL, timeout=10)
+    if tracked.returncode == 0:
+        return None
+    sql, params = pin_query(cfg.project, PROJECT_PIN)
+    with psycopg.connect(url, connect_timeout=10, row_factory=dict_row) as c:
+        rows = c.execute(sql, params).fetchall()
+    pin = next((p for r in rows if (p := pin_from_row(r, PROJECT_PIN)) is not None), None)
+    if pin is None or pin.source != "config":
+        return None
+    if pin_hash(cfg.checks, cfg.guard_paths, cfg.verify.table()) == pin.sha256:
+        return Check("checks pin", True, f"{short('claim', pin.id)} matches {cfg.path}")
+    return Check("checks pin", False, f"{cfg.path} changed after pin {short('claim', pin.id)}; check verify still "
+                                      "runs the pin", "benchbook --agent lead check pin")
+
+
 def _guarded(name: str, fn: Any, *args: Any) -> list[Check]:
     """A check that raises must not take the others (or --json) down with it."""
     try:

@@ -533,6 +533,49 @@ def test_a_new_pin_after_the_first_attempt_goes_to_a_person(tmp_path: Path, vtmp
     assert rec.outcome is not None and rec.outcome.person
 
 
+def test_a_stale_pin_names_itself_and_leaves_no_discarded_approach(tmp_path: Path, vtmp: Path,
+                                                                   lead_lg: Ledger) -> None:
+    """Field report: config.toml gained a [verify] copy after init pinned it, verify ran the old pin, the unit check
+    failed on the missing file, and the output said the commit had changed [checks], and recorded a discarded
+    approach for a failure that was the pin's."""
+    from benchbook.cli.check import render
+    from benchbook.core.ids import short
+
+    repo = make_pinned_repo(tmp_path / "repo")
+    p = pin_from_config(lead_lg, repo)
+    bad = piece(repo, "bad", {"impl.txt": "no\n"})
+    cfg = repo / ".benchbook" / "config.toml"
+    cfg.write_text(cfg.read_text().replace("grep -qx ok value.txt", "true"))  # edited after the pin
+    v, rec = checks.verify(lead_lg, "media", bad, repo=repo, reported_by="impl")
+    assert not v.all_passed and v.pin_stale and v.integrity.checks_changed
+    assert rec.discarded_id is None and rec.discarded_error is None
+    assert row(lead_lg, "experiments", rec.experiment_id)["metrics"]["checks_pin_stale"] is True
+    text = render(v, rec)
+    assert (f"checks from pin {short('claim', p.id)}; .benchbook/config.toml changed after it; run benchbook "
+            "--agent lead check pin") in text
+    assert "the commit's [checks] differ" not in text and "discarded approach" not in text
+    assert rec.outcome is not None and rec.outcome.person and "check pin" in rec.outcome.reason
+    from benchbook.checks.verify_requests import _result_line
+
+    line = _result_line(v, rec)  # what the lead gets from the automatic re-run
+    assert "benchbook --agent lead check pin" in line and "needs review" in line and "tests not weakened" not in line
+    # pinned again, the same commit runs the edited declarations; that the pin moved under the work still goes to a
+    # person, with its own wording
+    new = pin_from_config(lead_lg, repo)
+    v2, rec2 = checks.verify(lead_lg, "media", bad, repo=repo, reported_by="impl")
+    assert not v2.pin_stale and v2.base.pin_id == new.id
+    assert "checks_pin_stale" not in row(lead_lg, "experiments", rec2.experiment_id)["metrics"]
+    text2 = render(v2, rec2)
+    assert "check pin" not in text2 and f"pin {short('claim', new.id)} is not the pin" in text2
+
+
+def test_check_pin_without_an_agent_names_the_command(tmp_path: Path, vtmp: Path, cli_env: dict[str, str]) -> None:
+    repo = make_pinned_repo(tmp_path / "repo")
+    assert run_cli(repo, cli_env, "init", "--project", f"t-{uuid.uuid4().hex[:10]}", "--pack", "code").returncode == 0
+    r = run_cli(repo, cli_env, "check", "pin")
+    assert r.returncode == 1 and "benchbook --agent lead check pin" in r.stderr, r.stderr
+
+
 def test_a_pin_by_the_implementer_is_ignored(tmp_path: Path, vtmp: Path, db_url: str, code_project: str,
                                              lead_lg: Ledger) -> None:
     repo = make_pinned_repo(tmp_path / "repo")

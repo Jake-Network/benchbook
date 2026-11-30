@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -73,6 +74,31 @@ def test_healthy_setup_passes_and_prints_build_and_schema(env: dict[str, Any]) -
     assert re.search(rf"^ok    build schema head +{head()}$", out, re.M)
     assert {"benchbook on PATH", "claude code plugin", "BENCHBOOK_DATA_DIR", "BENCHBOOK_PROJECT",
             "hook failures"} <= set(checks)
+
+
+def test_checks_pin_follows_the_working_trees_config(env: dict[str, Any]) -> None:
+    """Field report: config.toml gained [verify] copy after init pinned it; check verify kept running the old pin, and
+    nothing said so. doctor compares the project's newest pin with config.toml and names the command that re-pins."""
+    repo, pid = env["repo"], f"doc-{uuid.uuid4().hex[:8]}"
+    env["env"]["BENCHBOOK_PROJECT"] = pid
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+
+    def cli(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([sys.executable, "-m", "benchbook.cli", *args], capture_output=True, text=True,
+                              cwd=repo, env=env["env"], timeout=120)
+
+    assert cli("init", "--project", pid, "--pack", "code", "--yes").returncode == 0
+    cfg = repo / ".benchbook" / "config.toml"
+    cfg.write_text(cfg.read_text() + '\n[checks.unit]\ncmd = "true"\n')
+    assert "checks pin" not in doctor(env)[2]  # nothing pinned yet: nothing to compare
+    assert cli("--agent", "lead", "check", "pin").returncode == 0
+    assert doctor(env)[2]["checks pin"]["ok"]
+    cfg.write_text(cfg.read_text() + '\n[verify]\ncopy = [".env"]\n')
+    _, out, checks = doctor(env)
+    assert not checks["checks pin"]["ok"] and "changed after pin c:" in checks["checks pin"]["detail"]
+    assert failing(out, "checks pin").endswith("fix: benchbook --agent lead check pin")
+    assert cli("--agent", "lead", "check", "pin").returncode == 0
+    assert doctor(env)[2]["checks pin"]["ok"]
 
 
 def test_benchbook_not_on_claude_codes_path(env: dict[str, Any]) -> None:

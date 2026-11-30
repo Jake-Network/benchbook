@@ -78,6 +78,17 @@ valid `[checks]`: with an empty or broken table `check verify` refuses, and no p
 - the piece's first attempt ran before the pin in effect now and under no pin or a pin with another hash. A lead may
   re-pin after a failure, and a person then decides that piece once.
 
+In the first case the run used declarations config.toml no longer holds (a `[verify] copy` added after `init`, say), so
+its failure may be the pin's. The attempt's metrics add `checks_pin_stale = true`, the failure leaves no discarded
+approach, and the output says so instead of the usual `checks_changed` line:
+
+```
+checks from pin c:1a2b3c4d; .benchbook/config.toml changed after it; run benchbook --agent lead check pin
+```
+
+`benchbook doctor` shows the same mismatch as its `checks pin` line, before anything runs. A pin needs an agent name;
+the lead's is `benchbook --agent lead check pin`.
+
 A commit that adds its own config.toml still counts as a `[checks]` change. In local mode the lead and the
 implementer are often the same person under two names, so a pin protects against an agent's mistake, not against
 its user; the team mode (a committed config, CI as the verifier) is the stronger one.

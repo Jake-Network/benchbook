@@ -157,6 +157,9 @@ def _result_line(run: Verification, record: Recorded, oracle: str | None = None,
         result = "re-run passed" if run.all_passed and run.complete else "re-run failed"
     guard = ("tests weakened or check declarations changed; needs review"
              if run.integrity.guard_weakened or run.integrity.checks_changed else "tests not weakened")
+    if run.pin_stale and not run.integrity.guard_weakened:
+        guard = ("checks ran from a pin .benchbook/config.toml no longer matches (run benchbook --agent lead check "
+                 "pin); needs review")
     verdict = checked(oracle)
     if record.outcome and record.outcome.decision == "inconclusive":
         guard += "; attempts disagree"

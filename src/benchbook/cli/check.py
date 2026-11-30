@@ -102,11 +102,19 @@ def pin(
     from ..checks.declarations import parse_check_options, pin_checks
     from ..config import load
     from ..core.ids import short
+    from ..errors import BenchbookError
     from .main import emit, ledger
 
     cfg = load()
     specs = parse_check_options(check) if check else cfg.checks
-    p, new = pin_checks(ledger(), piece, specs, cfg.guard_paths, cfg.verify.table(),
+    try:
+        lg = ledger()
+    except BenchbookError as e:
+        if not str(e).startswith("no agent name"):
+            raise
+        raise BenchbookError("no agent name: a pin is the lead's, so name it: benchbook --agent lead check pin "
+                             "(or set BENCHBOOK_AGENT=<name>)") from e
+    p, new = pin_checks(lg, piece, specs, cfg.guard_paths, cfg.verify.table(),
                          source="cli" if check else "config")
     scope = "the project" if piece is None else f"piece {piece}"
     emit({"ok": True, "pin": short("claim", p.id), "piece": p.piece, "new": new, "sha256": p.sha256,
@@ -172,7 +180,13 @@ def render(v: Verification, rec: Recorded) -> str:
                      f"({integ.tests_after} in all, {integ.tests_before} at the merge-base)")
     if added := integ.guard_added + integ.guard_appended:
         lines.append(f"tests added (not a weakening): {', '.join(added[:10])}" + (" ..." if len(added) > 10 else ""))
-    if v.integrity.checks_changed:
+    if v.pin_stale and v.base.pin_id is not None:
+        lines.append(f"checks from pin {short('claim', v.base.pin_id)}; .benchbook/config.toml changed after it; run "
+                     "benchbook --agent lead check pin")
+    elif v.integrity.checks_changed and v.base.pin_id is not None:
+        lines.append(f"checks_changed: pin {short('claim', v.base.pin_id)} is not the pin the piece's first attempt "
+                     "ran under, or the commit adds a config.toml")
+    elif v.integrity.checks_changed:
         lines.append("checks_changed: the commit's [checks] differ from the merge-base's (the merge-base's ran)")
     rel = ""
     if rec.claim_id is not None:
@@ -192,6 +206,6 @@ def render(v: Verification, rec: Recorded) -> str:
             lines += [f"  changed: {f}" for f in rec.outcome.guard_files[:20]]
             if len(rec.outcome.guard_files) > 20:
                 lines.append(f"  ... and {len(rec.outcome.guard_files) - 20} more")
-        if rec.outcome.checks_changed:
+        if rec.outcome.checks_changed and not v.pin_stale:
             lines.append("  changed: the [checks] table of .benchbook/config.toml")
     return "\n".join(lines)
