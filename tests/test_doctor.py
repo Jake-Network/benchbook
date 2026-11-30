@@ -109,6 +109,20 @@ def test_checks_pin_follows_the_working_trees_config(env: dict[str, Any]) -> Non
     assert not doctor(env)[2]["checks pin"]["ok"]  # committed on a branch that is not the base
     subprocess.run(["git", "update-ref", "refs/remotes/origin/main", "HEAD"], cwd=repo, check=True)
     assert "checks pin" not in doctor(env)[2]
+    # Review of #35: a config.toml committed to the base after HEAD branched is not at the merge-base check verify
+    # reads, so the pin still runs.
+    stale = cfg.read_text()
+    g = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run([*g, "checkout", "-q", "--orphan", "side"], cwd=repo, check=True)
+    subprocess.run(["git", "rm", "-rq", "--cached", "."], cwd=repo, check=True)
+    subprocess.run([*g, "commit", "-q", "--allow-empty", "-m", "base"], cwd=repo, check=True)
+    subprocess.run(["git", "add", "-f", str(cfg)], cwd=repo, check=True)
+    subprocess.run([*g, "commit", "-q", "-m", "config on the base"], cwd=repo, check=True)
+    subprocess.run(["git", "update-ref", "refs/remotes/origin/main", "HEAD"], cwd=repo, check=True)
+    subprocess.run([*g, "checkout", "-q", "-b", "piece", "HEAD~1"], cwd=repo, check=True)
+    cfg.parent.mkdir(exist_ok=True)
+    cfg.write_text(stale)
+    assert not doctor(env)[2]["checks pin"]["ok"]
 
 
 def test_benchbook_not_on_claude_codes_path(env: dict[str, Any]) -> None:

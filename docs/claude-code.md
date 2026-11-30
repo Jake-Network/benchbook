@@ -97,7 +97,7 @@ Merge `integrations/claude-code/manual/settings.hooks.json` into `.claude/settin
 Run `benchbook doctor` in the project directory. It prints the build (`benchbook build`, as `benchbook --version`),
 `python` (3.11 or newer), the database lines (`connect`, `postgres >= 15`, `pgvector (optional)`,
 `benchbook_reader role`, `db schema` next to `build schema head`, the newest revision this build knows), `project
-config` and, in a code project whose config.toml is not committed at the base `check verify` reads (`[guard] base`, else `origin/main`), `checks pin`, then what Claude Code needs. Each failing check prints the command that fixes it:
+config` and, in a code project whose config.toml is not committed at the merge-base of HEAD and the base `check verify` reads (`[guard] base`, else `origin/main`), `checks pin`, then what Claude Code needs. Each failing check prints the command that fixes it:
 
 | check | fails when |
 |---|---|
