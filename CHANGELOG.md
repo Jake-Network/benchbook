@@ -111,7 +111,7 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
 
 ### Hooks and plugins
 
-- Claude Code plugins `benchbook` 0.2.6 (hooks only) and `benchbook-mcp` 0.2.2 (the MCP server, the `benchbook-worker`
+- Claude Code plugins `benchbook` 0.2.7 (hooks only) and `benchbook-mcp` 0.2.2 (the MCP server, the `benchbook-worker`
   subagent and the lead skill `/benchbook-mcp:benchbook-lead`). Manual install files and an AGENTS.md snippet cover
   other setups. Worker instructions use `exp run` where a shell exists.
 - `hook subagent-stop` captures the types in `BENCHBOOK_HOOK_AGENTS` (default `benchbook-worker`) and confirms cited ids
@@ -120,8 +120,8 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
   is observed only.
 - The completion gate (`hook task-completed`) keeps a task open on a live piece's branch (or with `BENCHBOOK_PIECE`)
   until HEAD passes every declared check.
-- The merge gate (`hook bash-start` on `git merge`) holds a merge once when the reported commit's re-run did not pass
-  cleanly within 30 s, with the command to run; merging again goes through.
+- The merge gate (`hook bash-start` on `git merge` and `git cherry-pick`) holds a merge or cherry-pick once when the
+  reported commit's re-run did not pass cleanly within 30 s, with the command to run; doing it again goes through.
 - A report with `DONE <sha>` or a `commit: <sha>` / `커밋: <sha>` line (one parenthesised tail allowed, as in `커밋:
   1a2b3c4 (feat/x, /path/to/worktree)`) is re-run once as `rerun@<host>` (PostToolUse on Agent/Task or SubagentStop),
   a failed run retried once (runs that disagree are inconclusive); the verdict reaches only the lead, at its next hook

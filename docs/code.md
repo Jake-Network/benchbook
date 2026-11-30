@@ -86,8 +86,8 @@ happens to come first. A completion that needs human review includes that inform
   run, see [The verification worktree](code-verify.md#the-verification-worktree)): merge the first pieces without waiting for every
   verdict.
 - Merge a piece after its verdict line (`re-run passed`, `tests not weakened`, `checked: re-run`), not after its
-  report. With the Claude Code plugin a lead's `git merge` of a reported commit waits for the verdict and holds a
-  merge the verdict does not clear (docs/claude-code.md, "the merge gate").
+  report. With the Claude Code plugin a lead's `git merge` or `git cherry-pick` of a reported commit waits for the
+  verdict and holds one the verdict does not clear (docs/claude-code.md, "the merge gate").
 
 In the integration step, for each piece an implementer reported done:
 

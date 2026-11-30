@@ -460,7 +460,9 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
 - **A merge waits for its verdict (the merge gate).** Leads merge a piece before its verdict even when the docs say to
   wait. A hook acts where the merge happens and asks nothing new of the lead, unlike a `piece merge` command. It waits
   up to 30 s and holds a merge at most once per commit, so the lead and a person can still merge, and it runs only for
-  `git merge` (the manifest's `if`). A merge the parser misses (`cd x && git merge` in another checkout) is not held.
+  `git merge` and `git cherry-pick` (the manifest's two `if`s): a lead that integrates pieces by cherry-picking them
+  onto an integration branch merges nothing, so a gate on merge alone never held it. A merge the parser misses (`cd x
+  && git merge` in another checkout) or a cherry-picked range (`a..b`, no single commit) is not held.
 - **The spool's lanes.** Re-runs have their own lane, processor and lock (`.verify.lock`), so a worker's attempt is
   recorded at once instead of waiting behind every re-run. The verify lane drains the records lane once before each
   re-run, so everything queued before a request is recorded before it runs. `hook replay` and adoption take both locks,

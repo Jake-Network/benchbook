@@ -1,4 +1,5 @@
-"""The merge gate (merge_gate.py): a lead's git merge of a reported commit waits for its re-run's verdict."""
+"""The merge gate (merge_gate.py): a lead's git merge or cherry-pick of a reported commit waits for its re-run's
+verdict."""
 from __future__ import annotations
 
 import hashlib
@@ -54,6 +55,15 @@ WEAK = ("benchbook: media abc1234: re-run passed (2 checks, 1.0s), tests weakene
     ("git merge --abort", []),
     ("git log --merges", []),
     ("echo 'git merge media'", []),
+    # a lead that integrates pieces by cherry-picking them onto an integration branch
+    ("git cherry-pick abc1234", [(None, "abc1234")]),
+    ("git -C ../x cherry-pick a b", [("../x", "a"), ("../x", "b")]),
+    ("git cherry-pick --continue", []),
+    ("git cherry-pick --abort", []),
+    ("git cherry-pick -s -x abc", [(None, "abc")]),  # -s is --signoff here, not a strategy
+    ("git cherry-pick -m 1 abc", [(None, "abc")]),
+    ("git cherry-pick --strategy-option theirs abc", [(None, "abc")]),
+    ("git cherry-pick a..b", [(None, "a..b")]),  # a range resolves to no commit, so nothing is held
 ])
 def test_merge_targets(command: str, refs: list[tuple[str | None, str]]) -> None:
     assert merge_gate.merge_targets(command) == refs
@@ -76,6 +86,24 @@ def test_a_verdict_that_needs_review_holds_the_merge_once(setup: dict[str, Any])
     assert out["permissionDecision"] == "deny" and out["permissionDecisionReason"].startswith(WEAK)
     assert "merge again to go ahead" in out["permissionDecisionReason"]
     assert call(setup, "git merge media") is None
+
+
+def test_a_cherry_pick_waits_for_the_verdict_like_a_merge(setup: dict[str, Any]) -> None:
+    """Field report: the lead cherry-picks each piece's commit onto an integration branch, so a gate on git merge alone
+    never held anything."""
+    setup["verdict"].write_text(WEAK + "\n")
+    answer = call(setup, "git cherry-pick media")
+    assert answer is not None
+    reason = answer["hookSpecificOutput"]["permissionDecisionReason"]
+    assert reason.startswith(WEAK) and "held this cherry-pick once" in reason
+    assert "cherry-pick again to go ahead" in reason
+    assert call(setup, "git cherry-pick media") is None  # the lead decides: the second one goes through
+
+
+def test_a_clean_verdict_lets_the_cherry_pick_go_ahead(setup: dict[str, Any]) -> None:
+    setup["verdict"].write_text(PASSED + "\n")
+    answer = call(setup, "git cherry-pick -x media")
+    assert answer == {"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": PASSED}}
 
 
 FLAKY = ("benchbook: media abc1234: re-run failed (unit:tests/test_net.py::test_timeout:Timeout), then passed on a "
