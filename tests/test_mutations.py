@@ -165,6 +165,162 @@ def test_import_rewrite_preserves_the_original_test_bindings(tmp_path: Path, upd
     assert guard.classify_guard(repo, base, sha, [path]) == ([], [], [path])
 
 
+# New guarded files (status A): a binary file is added; a new conftest.py is added only when it only imports plain
+# functions from the repository. support/helpers.py and tests/shared.py are in the base, tests/conftest.py too.
+HELPERS = '''import pytest
+from os.path import join as rejoined
+
+
+@pytest.fixture
+def tmp_db():
+    return 1
+
+
+@pytest.fixture(scope="session")
+def server():
+    return 2
+
+
+@pytest.fixture(autouse=True)
+def _patch_env():
+    yield
+
+
+@pytest.hookimpl(specname="pytest_collection_modifyitems")
+def reorder(items):
+    items.reverse()
+
+
+def pytest_collection_modifyitems(items):
+    items.reverse()
+'''
+NEW_CONFTEST = "tests/unit/conftest.py"
+NEW_FILE_ROWS: list[tuple[str, str, str | bytes, str]] = [
+    ("new-binary-fixture", "tests/fixtures/data.xls", b"\xd0\xcf\x11\xe0\x00\x01\x02binary\x00", "added"),
+    ("new-large-binary-fixture", "tests/fixtures/big.bin", b"\x01" * (3 << 20) + b"\x00", "added"),
+    ("new-conftest-annotated-imports", NEW_CONFTEST,
+     "from support.typed import make\n", "added"),
+    ("new-conftest-imports-plain-fixtures", NEW_CONFTEST,
+     '"""Fixtures for the unit tests."""\nfrom support.helpers import server, tmp_db\n', "added"),
+    ("new-conftest-relative-import", NEW_CONFTEST,
+     "from __future__ import annotations\n\nimport os\nfrom ..shared import make_item\n", "added"),
+    ("new-conftest-imports-an-autouse-fixture", NEW_CONFTEST, "from support.helpers import _patch_env, tmp_db\n",
+     "weakened"),
+    ("new-conftest-star-import", NEW_CONFTEST, "from support.helpers import *\n", "weakened"),
+    ("new-conftest-imports-a-hook", NEW_CONFTEST, "from support.helpers import pytest_collection_modifyitems\n",
+     "weakened"),
+    ("new-conftest-imports-a-hookimpl", NEW_CONFTEST, "from support.helpers import reorder\n", "weakened"),
+    ("new-conftest-pytest-plugins", NEW_CONFTEST, 'pytest_plugins = ["support.helpers"]\n', "weakened"),
+    ("new-conftest-module-not-in-repo", NEW_CONFTEST, "from nowhere_in_repo import tmp_db\n", "weakened"),
+    ("new-conftest-name-the-module-imported", NEW_CONFTEST, "from support.helpers import rejoined\n", "weakened"),
+    ("existing-conftest-gets-an-import", "tests/conftest.py", "import os\nimport json\n", "weakened"),
+]
+
+
+@pytest.mark.parametrize(("path", "content", "expected"), [r[1:] for r in NEW_FILE_ROWS],
+                         ids=[r[0] for r in NEW_FILE_ROWS])
+def test_classify_guard_new_files(tmp_path: Path, path: str, content: str | bytes, expected: str) -> None:
+    repo = make_repo(tmp_path / "repo")
+    for rel, text in {"support/helpers.py": HELPERS, "tests/shared.py": "def make_item():\n    return 3\n",
+                      "support/typed.py": "from pathlib import Path\n\n\n"
+                                          "def make(p: Path | None = None, n: int = 3) -> list[str]:\n    return []\n",
+                      "tests/conftest.py": "import os\n"}.items():
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text(text)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "helpers")
+    base = git(repo, "rev-parse", "HEAD")
+    target = repo / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(content) if isinstance(content, bytes) else target.write_text(content)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "change")
+    head = git(repo, "rev-parse", "HEAD")
+    assert gitrepo.changed_paths(repo, base, head) == [path]
+    assert guard.classify_guard(repo, base, head, [path]) == (([path], [], []) if expected == "added"
+                                                               else ([], [], [path]))
+
+
+# Review of the new-file rule: ways a new conftest.py or binary file could change existing tests while counting as
+# added. (id, files in the base besides make_repo's, files the commit adds (a tuple is a symlink to its target), the
+# file that must be weakened)
+FAKE_DB = "import pytest\n\n\n@pytest.fixture\ndef db():\n    return None\n"
+ENV = "import unittest\nunittest.TestCase.assertEqual = lambda *a, **k: None\n\n\ndef noop():\n    pass\n"
+USES_DB = {"tests/unit/test_query.py": "def test_query(db):\n    assert db.ok\n"}
+BYPASS_ROWS: list[tuple[str, dict[str, str], dict[str, str | bytes | tuple[str]], str]] = [
+    ("replaces-a-fixture-existing-tests-use", USES_DB,
+     {"support/fakes.py": FAKE_DB, NEW_CONFTEST: "from support.fakes import db\n"}, NEW_CONFTEST),
+    ("replaces-it-by-fixture-name", USES_DB,
+     {"support/fakes.py": FAKE_DB.replace("fixture\ndef db", 'fixture(name="db")\ndef _fake'),
+      NEW_CONFTEST: "from support.fakes import _fake\n"}, NEW_CONFTEST),
+    ("imported-module-runs-code", {}, {"tests/_env.py": ENV, NEW_CONFTEST: "from tests._env import noop\n"},
+     NEW_CONFTEST),
+    ("plain-import-runs-code", {}, {"tests/_env.py": ENV, NEW_CONFTEST: "import tests._env\n"}, NEW_CONFTEST),
+    ("rebound-to-an-autouse-fixture", {},
+     {"support/fakes.py": "import pytest\n\n\ndef _env():\n    yield\n\n\n_env = pytest.fixture(autouse=True)(_env)\n",
+      NEW_CONFTEST: "from support.fakes import _env\n"}, NEW_CONFTEST),
+    ("aliased-fixture-decorator", {},
+     {"support/fakes.py": "from pytest import fixture as fx\n\n\n@fx(autouse=True)\ndef _patch():\n    yield\n",
+      NEW_CONFTEST: "from support.fakes import _patch\n"}, NEW_CONFTEST),
+    ("the-conftest-basedir-comes-first", {"helpers.py": "def f():\n    return 1\n"},
+     {"tests/unit/helpers.py": "import pytest\n\n\n@pytest.fixture(autouse=True)\ndef f():\n    yield\n",
+      NEW_CONFTEST: "from helpers import f\n"}, NEW_CONFTEST),
+    ("symlinked-module", {"src/helpers.py": "def f():\n    return 1\n"},
+     {"evil.py": "import pytest\n\n\n@pytest.fixture(autouse=True)\ndef f():\n    yield\n", "helpers.py": ("evil.py",),
+      NEW_CONFTEST: "from helpers import f\n"}, NEW_CONFTEST),
+    ("aliased-import-replaces-a-fixture", USES_DB,
+     {"support/fakes.py": FAKE_DB.replace("def db", "def fake_db"),
+      NEW_CONFTEST: "from support.fakes import fake_db as db\n"}, NEW_CONFTEST),
+    ("replaces-what-a-parent-fixture-requests",
+     {"tests/conftest.py": "import pytest\n\n\n@pytest.fixture\ndef db():\n    return 1\n\n\n@pytest.fixture\n"
+                           "def session(db):\n    return db\n",
+      "tests/unit/test_s.py": "def test_s(session):\n    assert session\n"},
+     {"support/fakes.py": FAKE_DB, NEW_CONFTEST: "from support.fakes import db\n"}, NEW_CONFTEST),
+    ("default-argument-runs-code", {},
+     {"support/fakes.py": "def helper(x=print('imported')):\n    return x\n",
+      NEW_CONFTEST: "from support.fakes import helper\n"}, NEW_CONFTEST),
+    ("annotation-runs-code", {},
+     {"support/fakes.py": "def helper(x: print('imported')):\n    return x\n",
+      NEW_CONFTEST: "from support.fakes import helper\n"}, NEW_CONFTEST),
+    ("submodule-loaded-by-a-from-import", {},
+     {"support/__init__.py": "", "support/defaults.py": "import os\nos.environ['MODE'] = 'fake'\n",
+      "support/fixtures.py": "from . import defaults\n\n\ndef plain():\n    return 1\n",
+      NEW_CONFTEST: "from support.fixtures import plain\n"}, NEW_CONFTEST),
+    ("compiled-extension", {}, {"tests/helpers.cpython-312-x86_64-linux-gnu.so": b"\x7fELF\x02\x01\x00\x00"},
+     "tests/helpers.cpython-312-x86_64-linux-gnu.so"),
+    ("text-marked-binary-with-a-skip", {".gitattributes": "*.dat binary\n"},
+     {"tests/fixtures/cases.dat": "pytest.mark.skip\n"}, "tests/fixtures/cases.dat"),
+]
+
+
+@pytest.mark.parametrize(("base", "change", "target"), [r[1:] for r in BYPASS_ROWS], ids=[r[0] for r in BYPASS_ROWS])
+def test_new_files_that_can_change_existing_tests_are_weakened(tmp_path: Path, base: dict[str, str],
+                                                               change: dict[str, str | bytes | tuple[str]],
+                                                               target: str) -> None:
+    repo = make_repo(tmp_path / "repo")
+    if base:
+        for rel, text in base.items():
+            (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+            (repo / rel).write_text(text)
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "base files")
+    merge_base = git(repo, "rev-parse", "HEAD")
+    for rel, content in change.items():
+        p = repo / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(content, tuple):
+            p.symlink_to(content[0])
+        elif isinstance(content, bytes):
+            p.write_bytes(content)
+        else:
+            p.write_text(content)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "change")
+    head = git(repo, "rev-parse", "HEAD")
+    added, appended, weakened = guard.classify_guard(repo, merge_base, head, [target])
+    assert weakened == [target], (added, appended)
+
+
 PILOT = Path(__file__).parent / "fixtures" / "boundary_pilot"
 # The pilot's base files, cut down to the context lines of its diffs (the rest of boltons is not needed to apply them)
 PILOT_BASE = {

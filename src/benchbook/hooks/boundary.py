@@ -179,7 +179,7 @@ def compile_brief(w: Where) -> str:
 
         warning = recording_warning(w.repo or w.local.parent)
         if w.repo is not None:
-            tags = changed_scope(w.repo)
+            tags = changed_scope(w.repo, lg=lg)
     limit = MAX_CHARS - len(warning) - 2 if warning else MAX_CHARS
     text = clip(lg.brief(budget_tokens=BRIEF_TOKENS, tags=tags or None, repo=w.repo, max_chars=limit), limit)
     return f"{warning}\n\n{text}" if warning else text

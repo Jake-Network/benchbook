@@ -11,7 +11,8 @@ same metrics, recorded through checks._record) plus two metrics that say what it
   commit in code_ref. The gate does not count such a run.
 
 guard_touched, guard_files and checks_changed are computed here, at replay, against the merge-base of the guard base
-and the commit (as check verify does). When they cannot be (the base ref is missing, no declarations at the
+and the commit (as check verify does: declarations.guard_base_ref, the piece's recorded base when the run's agent and
+the piece's other implementers did not record it). When they cannot be (the base ref is missing, no declarations at the
 merge-base, the checkout is gone) they are left out and the notes say why; a missing guard_touched is not "false".
 """
 from __future__ import annotations
@@ -19,10 +20,9 @@ from __future__ import annotations
 from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
-from .. import config as localcfg
 from ..errors import BenchbookError
 from . import declarations, gitrepo, guard
 from . import verify as checks
@@ -31,8 +31,12 @@ from .guard import Integrity
 from .rerun import CheckResult
 from .verify import Verification
 
+if TYPE_CHECKING:
+    from ..core.ledger import Ledger
+
 GUARD_KEYS = ("guard_touched", "guard_files", "checks_changed", "guard_weakened", "guard_weakened_files",
-              "guard_added_files", "tests_before", "tests_after", "fewer_tests_checks")
+              "guard_added_files", "tests_before", "tests_after", "fewer_tests_checks", "guard_base_source",
+              "guard_base_sha")
 STATUSES = {"ok": "ok", "fail": "fail", "timeout": "timeout", "interrupted": "not_run"}
 SOURCES = {"check-run": "check run", "bash-result": "Bash hook"}
 CONNECT_TIMEOUT = 5  # seconds; the gate fails open after that
@@ -78,25 +82,36 @@ class LocalRun(Verification):
         return n[:2000]
 
 
-def _integrity(repo: Path, sha: str) -> tuple[Base, Integrity] | str:
+def _integrity(repo: Path, sha: str, lg: Ledger | None = None, piece: str | None = None,
+               exclude: set[str] | frozenset[str] = frozenset()) -> tuple[Base, Integrity] | str:
+    """The guard of a run against the piece's base (declarations.guard_base_ref; the recorded base needs lg)."""
     try:
         if not repo.is_dir():
             return f"{repo} no longer exists"
-        b = declarations.read_base(repo, localcfg.load(repo).guard_base or checks.DEFAULT_BASE, sha)
+        gb = declarations.guard_base_ref(repo, None, lg, piece, exclude, sha)
+        b = declarations.read_base(repo, gb.ref, sha, source=gb.source, label=gb.label)
         return b, guard.integrity(repo, b, sha)
     except (BenchbookError, OSError, ValueError) as e:
         return str(e).splitlines()[0] if str(e) else type(e).__name__
 
 
-def build(event: str, data: dict[str, Any]) -> LocalRun:
+def build(event: str, data: dict[str, Any], lg: Ledger | None = None) -> LocalRun:
     """The attempt a spool entry describes. KeyError/TypeError/ValueError on a malformed entry (the spool moves it to
-    dead/)."""
+    dead/). With lg the guard uses the piece's recorded base, leaving out records by its implementers: the run's
+    agent (a check run is its implementer's own) and the reporters of its completion claims at the commit, as check
+    verify finds them; without lg, [guard] base or origin/main."""
     name, status, sha = str(data["check"]), STATUSES[str(data["status"])], str(data["sha"])
     failed = [(str(t[0]), None if t[1] is None else str(t[1])) for t in data.get("failed_tests") or []]
     part = data.get("signature")  # check run signs where the output was; the Bash hook leaves it to check_part
     result = CheckResult(name, status, data.get("exit_code"), int(data.get("duration_ms") or 0), failed,
                          data.get("last_line_hash"), signature=part if isinstance(part, str) and part else None)
-    found = _integrity(Path(str(data["repo"])), sha)
+    piece = str(data["piece"])
+    exclude: set[str] = set()
+    if lg is not None:
+        # the agent the attempt is recorded under: its name, or under BENCHBOOK_TOKEN the token's agent
+        runner = str(data["agent"]) if data.get("agent") else lg.agent if lg.token is not None else None
+        exclude = checks.implementers_of(lg, piece, sha, runner)
+    found = _integrity(Path(str(data["repo"])), sha, lg, piece, exclude)
     paths: list[str] = []
     if isinstance(found, str):
         base, integ, note = Base("", "", "", "", {}, [], False), Integrity([], False), found
@@ -114,7 +129,7 @@ def build(event: str, data: dict[str, Any]) -> LocalRun:
     approach = str(data["approach"]) if data.get("approach") else None
     definition = data.get("definition")
     run_by = data.get("agent") or data.get("agent_type")
-    return LocalRun(str(data["piece"]), sha, base, integ, [result], result.duration_ms, data.get("interrupted"),
+    return LocalRun(piece, sha, base, integ, [result], result.duration_ms, data.get("interrupted"),
                     approach, declared=list(base.checks),
                     via=str(data.get("via") or ("bash-hook" if event == "bash-result" else "check-run")),
                     paths=paths, dirty=bool(data.get("dirty")), changed=int(data.get("changed") or 0),
@@ -130,7 +145,7 @@ def record_spooled(event: str, data: dict[str, Any], project: str, receipt_id: U
     from ..core.ids import short
     from ..core.ledger import Ledger
 
-    run = build(event, data)
+    str(data["check"]), STATUSES[str(data["status"])], str(data["sha"]), str(data["piece"]), str(data["repo"])  # noqa: B018 - a malformed entry goes to dead/ before any connection
     agent = data.get("agent") or None
     # Without a name the attempt is the harness's (the hook's), or under BENCHBOOK_TOKEN the token's agent.
     lg = Ledger.open(project=project, agent=agent or default_agent("hook"), role=None if agent else "harness")
@@ -141,6 +156,7 @@ def record_spooled(event: str, data: dict[str, Any], project: str, receipt_id: U
     if "completion" not in lg.pack.claim_kinds:
         raise BenchbookError(f"check attempts need the code pack (benchbook init --pack code); {project} uses "
                              f"{lg.pack.name}")
+    run = build(event, data, lg)  # after the ledger: the guard base the lead recorded for the piece is in it
     rec = checks._record(lg, run, None, None, receipt_id=receipt_id)
     out = f"recorded:{short('experiment', rec.experiment_id)}"
     if rec.discarded_id is not None:

@@ -368,3 +368,48 @@ def test_cli_output_and_exit_codes(db_url: str, repo: Path) -> None:
     assert p.returncode == 1 and "not a usable glob" in p.stderr
     p = cli(repo, db_url, "--project", pid, "--agent", "b", "piece", "start", "uploads", "--paths", "src/**/up*.py")
     assert p.returncode == 0, p.stderr
+
+
+def test_cli_piece_base_records_a_guard_base_once(db_url: str, repo: Path) -> None:
+    """benchbook piece base records the commit a ref names as the piece's guard base (a note claim tagged guard-base),
+    once per agent and commit; piece start --base records the same, and a ref that is not a commit starts nothing."""
+    from benchbook.checks import declarations
+
+    pid = f"code-{uuid.uuid4().hex[:6]}"
+    assert cli(repo, db_url, "init", "--project", pid, "--pack", "code").returncode == 0
+    main = git(repo, "rev-parse", "main")
+    p = cli(repo, db_url, "--project", pid, "piece", "base", "media", "main")
+    assert p.returncode == 1 and "benchbook --agent lead piece base" in p.stderr
+    p = cli(repo, db_url, "--project", pid, "--agent", "lead", "--json", "piece", "base", "media", "main")
+    assert p.returncode == 0, p.stderr
+    first = json.loads(p.stdout)
+    assert (first["new"], first["ref"], first["sha"]) == (True, "main", main)
+    p = cli(repo, db_url, "--project", pid, "--agent", "lead", "piece", "base", "media", main)
+    assert p.returncode == 0 and p.stdout.startswith(f"piece media: already recorded guard base main {main[:12]} "
+                                                     f"({first['record']})")
+    p = cli(repo, db_url, "--project", pid, "--agent", "lead", "piece", "base", "media", "no-such-branch")
+    assert p.returncode == 1 and "not a commit" in p.stderr
+    commit(repo, ["src/media/extra.py"])
+    tip = git(repo, "rev-parse", "HEAD")
+    p = cli(repo, db_url, "--project", pid, "--agent", "lead", "piece", "start", "uploads", "--paths", "src/auth/*",
+            "--base", "HEAD")
+    assert p.returncode == 0, p.stderr
+    assert f"recorded guard base HEAD {tip[:12]}" in p.stdout
+    p = cli(repo, db_url, "--project", pid, "--agent", "lead", "piece", "start", "other", "--paths", "README.md",
+            "--base", "no-such-branch")
+    assert p.returncode == 1 and "not a commit" in p.stderr
+    assert "other" not in cli(repo, db_url, "--project", pid, "piece", "list").stdout  # refused before the start
+    # Review of #42: a worker's --base is refused before its paths are taken, so no lease is left behind.
+    p = cli(repo, db_url, "--project", pid, "--agent", "w", "piece", "start", "readme", "--paths", "README.md",
+            "--base", "main")
+    assert p.returncode == 1 and "only a record by an orchestrator or human counts" in p.stderr
+    assert " readme " not in cli(repo, db_url, "--project", pid, "piece", "list").stdout
+    p = cli(repo, db_url, "--project", pid, "--agent", "w2", "piece", "start", "readme2", "--paths", "README.md")
+    assert p.returncode == 0, p.stderr  # the paths are free
+    lead = agent(db_url, pid, "lead", "orchestrator")
+    rows = lead.sql_internal("SELECT author, payload FROM benchbook.claims WHERE project_id = %s AND kind = 'note'"
+                             " AND 'guard-base' = ANY(tags)", (pid,))
+    assert sorted((r["author"], r["payload"]["ref"], r["payload"]["sha"]) for r in rows) == sorted(
+        [("lead", "main", main), ("lead", "HEAD", tip)])  # not by created_at: this machine's clock steps
+    assert declarations.piece_base(lead, "media") == main and declarations.piece_base(lead, "uploads") == tip
+    assert declarations.piece_base(lead, "media", {"lead"}) is None  # records by an implementer do not count

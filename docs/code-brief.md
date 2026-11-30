@@ -69,7 +69,8 @@ ledger at the same HEAD gives the same text. Without a checkout (`--tags`, MCP) 
   `file:<dir>/` tags, at most 20), so a piece never started with `piece start` is found by path. Findings are
   matched by their own tags only, as in the [query](code-findings.md#reading-open-findings).
 - `--here` computes the scope from the checkout: the directories the current branch changed since its merge-base
-  with the base ref (`[guard] base`, else `origin/main`) plus the working tree's changes and untracked files, the
+  with the base ref (as `check verify` picks it: the base recorded for the piece named like the branch, else `[guard]
+  base`, else `origin/main`) plus the working tree's changes and untracked files, the
   deepest lifted to their parent until at most 20 remain, as `file:` tags, plus `piece:<branch>`. It then adds
   `piece:<piece>` for every piece with a completion at a commit in HEAD's last 5,000 commits, and the Scope line ends
   `+ N pieces merged into HEAD`, so on an integration branch the records of the pieces merged into it belong to it.

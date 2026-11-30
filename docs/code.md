@@ -95,7 +95,8 @@ In the integration step, for each piece an implementer reported done:
 benchbook --agent lead check verify <piece> <commit> --reported-by <implementer>
 ```
 
-Options: `--base REF` (default `[guard] base`, else `origin/main`), `--checks a,b` (a subset of the declared
+Options: `--base REF` (default: the piece's recorded base, else `[guard] base`, else `origin/main`; see
+[Stacked pieces](code-verify.md#stacked-pieces)), `--checks a,b` (a subset of the declared
 checks: the attempt is recorded as partial and never verifies the completion, see below), `--claim ID` (the
 completion claim the re-run is evidence for, as `pr pieces --claims` prints it: it must be about the piece and
 commit, and its reporter is the implementer, so `--reported-by` may be left out), `--report-file F` (the

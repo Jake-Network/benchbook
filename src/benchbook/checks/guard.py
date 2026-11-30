@@ -3,10 +3,13 @@ weakens them (T04), and whether the [checks] declarations moved."""
 from __future__ import annotations
 
 import ast
+import codecs
 import re
+import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from typing import Any
 
 from ..core.globs import matching
 from .declarations import Base
@@ -16,7 +19,8 @@ MAX_GUARD_FILES = 100  # stored in metrics; guard_touched is computed from all o
 # T04: an added line with one of these makes a guarded file weakened even when nothing was deleted.
 SKIP_MARKERS = ("pytest.mark.skip", "pytest.mark.xfail", "pytest.skip(", "unittest.skip", "it.skip(", "describe.skip(",
                 "test.skip(", "xit(", "t.Skip(", "#[ignore]", "@Disabled", "@Ignore")
-# Files whose any change can weaken every test (an autouse fixture, a collection hook): never "added only".
+# Files whose any change can weaken every test (an autouse fixture, a collection hook): never "added only", except a
+# new one that only imports plain functions from the repository (_imports_only_conftest).
 ALWAYS_WEAKENING = ("conftest.py",)
 
 
@@ -24,8 +28,9 @@ ALWAYS_WEAKENING = ("conftest.py",)
 class Integrity:
     guard_files: list[str]  # changed files (deleted ones included) that match a guard glob
     checks_changed: bool  # the commit's [checks] differ from the merge-base's, or the pin moved under the work
-    # T04: guard_files split by what the change did. added: new files; appended: lines added, none deleted or
-    # changed; weakened: anything else, a skip marker added, or any change to a conftest.py.
+    # T04: guard_files split by what the change did. added: new files (binary ones included; a new conftest.py only
+    # when it only imports, _imports_only_conftest); appended: lines added, none deleted or changed; weakened:
+    # anything else, a skip marker added, or any other change to a conftest.py.
     guard_added: list[str] = field(default_factory=list)
     guard_appended: list[str] = field(default_factory=list)
     guard_weakened_files: list[str] = field(default_factory=list)
@@ -72,8 +77,10 @@ def classify_guard(repo: Path, merge_base: str, commit: str,
                    files: Sequence[str]) -> tuple[list[str], list[str], list[str]]:
     """T04: (added, appended, weakened) of the changed guarded files. A new file is added and a file with lines added
     and none deleted is appended, unless an added line carries a SKIP_MARKERS entry or the file is a conftest.py;
-    everything else (deleted, rewritten, binary) is weakened. A Python file whose deleted lines are all in import
-    statements can also count as lines added when the import bindings are preserved (_imports_extended)."""
+    everything else (deleted, rewritten, a binary change) is weakened. A new binary file is added: it cannot change an
+    assertion, and a test that reads it is classified on its own. A new conftest.py is added only when it only
+    imports (_imports_only_conftest). A Python file whose deleted lines are all in import statements can also count as
+    lines added when the import bindings are preserved (_imports_extended)."""
     if not files:
         return [], [], []
     out = _git(repo, "diff", "--numstat", "--no-renames", "-z", merge_base, commit, "--", *files).stdout
@@ -92,7 +99,11 @@ def classify_guard(repo: Path, merge_base: str, commit: str,
     weakened: list[str] = []
     for f in files:
         st, dels = status.get(f, ""), deleted.get(f)
-        if Path(f).name in ALWAYS_WEAKENING or st not in ("A", "M") or dels is None:
+        if st == "A" and Path(f).name in ALWAYS_WEAKENING:
+            (added if _imports_only_conftest(repo, merge_base, commit, f) else weakened).append(f)
+        elif st == "A" and dels is None:  # a new binary file
+            (added if _new_data_file(repo, commit, f) else weakened).append(f)
+        elif Path(f).name in ALWAYS_WEAKENING or st not in ("A", "M") or dels is None:
             weakened.append(f)
         elif _adds_skip(diff := _diff_u0(repo, merge_base, commit, f)):
             weakened.append(f)
@@ -106,6 +117,340 @@ def classify_guard(repo: Path, merge_base: str, commit: str,
 def _adds_skip(diff: str) -> bool:
     return any(line.startswith("+") and not line.startswith("+++") and any(m in line for m in SKIP_MARKERS)
                for line in diff.splitlines())
+
+
+# A new binary file is added only when it is data: Python can import (or a path hook can load) these instead of
+# source.
+CODE_SUFFIXES = frozenset({".so", ".pyd", ".pyc", ".pyo", ".pth", ".zip", ".egg", ".whl", ".dll", ".dylib", ".py"})
+UNREADABLE = "\0unreadable"  # _resolve: the first candidate exists but is not Python that parses (a symlink, say)
+BLOB_CHUNK = 1 << 16
+MAX_IMPORT_DEPTH = 50  # repository modules a new conftest.py reaches through imports, checked before giving up
+FIXTURE_KEYWORDS = frozenset({"scope", "params", "ids", "name"})  # an imported fixture: autouse only as False
+
+
+def _new_data_file(repo: Path, commit: str, path: str) -> bool:
+    """A new file git counts as binary is added when it is data: not a format Python loads code from, and really
+    binary (a NUL byte or not UTF-8). A text file marked binary in .gitattributes is read as text: added unless it
+    carries a skip marker."""
+    if PurePosixPath(path).suffix.lower() in CODE_SUFFIXES or _mode(repo, commit, path) != "100644":
+        return False
+    # Read in chunks, so a large fixture costs no more memory than one chunk (review of #43: 64 MiB at once).
+    decoder = codecs.getincrementaldecoder("utf-8")()
+    keep = max(len(m) for m in SKIP_MARKERS)
+    tail = ""
+    with subprocess.Popen(["git", "-C", str(repo), "cat-file", "blob", f"{commit}:{path}"], stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL) as p:
+        assert p.stdout is not None
+        try:
+            while chunk := p.stdout.read(BLOB_CHUNK):
+                if b"\0" in chunk:
+                    return True
+                try:
+                    text = tail + decoder.decode(chunk)
+                except UnicodeDecodeError:
+                    return True
+                if any(m in text for m in SKIP_MARKERS):
+                    return False
+                tail = text[-keep:]
+            try:
+                decoder.decode(b"", final=True)
+            except UnicodeDecodeError:
+                return True
+        finally:
+            if p.poll() is None:
+                p.kill()
+    return p.returncode == 0
+
+
+def _mode(repo: Path, commit: str, path: str) -> str | None:
+    """The git mode of path at commit (100644, 100755, 120000 for a symlink...), None when there is no such file."""
+    if "\0" in path:  # UNREADABLE
+        return None
+    out = _git(repo, "ls-tree", "-z", commit, "--", path, check=False).stdout
+    for entry in out.split("\0"):
+        meta, _, name = entry.partition("\t")
+        if name == path and meta.split(" ")[1:2] == ["blob"]:
+            return meta.split(" ")[0]
+    return None
+
+
+def _parsed_at(repo: Path, commit: str, path: str) -> ast.Module | None:
+    """The Python file at commit, parsed; None when it is not there, is a symlink or does not parse."""
+    if _mode(repo, commit, path) not in ("100644", "100755"):
+        return None
+    shown = _git(repo, "show", f"{commit}:{path}", check=False)
+    if shown.returncode != 0:
+        return None
+    try:
+        return ast.parse(shown.stdout)
+    except (SyntaxError, ValueError):
+        return None
+
+
+def _body(tree: ast.Module) -> list[ast.stmt]:
+    """The top-level statements without the module docstring."""
+    b = tree.body
+    if b and isinstance(b[0], ast.Expr) and isinstance(b[0].value, ast.Constant) and isinstance(b[0].value.value, str):
+        return b[1:]
+    return b
+
+
+def _imports_only_conftest(repo: Path, merge_base: str, commit: str, path: str) -> bool:
+    """Whether a new conftest.py at commit cannot change an existing test. Every top-level statement (a module
+    docstring aside) is an import; none is a * import or binds a pytest_ name (pytest registers a hook by name). Each
+    repository module it imports, and every repository module those import in turn, is inert (_inert: imports and
+    plainly decorated defs only, so importing it runs nothing). Each name of `from M import ...` with M in the
+    repository is a def bound once in M that is not an autouse fixture or a hook, and a fixture among them registers
+    a name the repository did not use at the merge-base (_names_in_repo: it would replace that fixture). An
+    `import M` of a module outside the repository (pytest, the standard library) only binds a name, while the
+    module of `from M import ...` must be in the repository; `from __future__` is no module. Anything else is
+    weakened: pytest_plugins, a name M imports from elsewhere, a symlink."""
+    tree = _parsed_at(repo, commit, path)
+    if tree is None:
+        return False
+    seen: set[str] = set()
+    fixtures: set[str] = set()
+    defined: dict[str, set[int]] = {}
+    for node in _body(tree):
+        if not isinstance(node, (ast.Import, ast.ImportFrom)):
+            return False
+        if any(a.name == "*" or _bound_name(a).startswith("pytest_") for a in node.names):
+            return False
+        if isinstance(node, ast.ImportFrom) and node.module == "__future__":
+            continue
+        for module in _imported_modules(repo, commit, path, node):
+            if not _inert(repo, commit, module, seen):
+                return False
+        if isinstance(node, ast.ImportFrom):
+            found = _resolve(repo, commit, path, node.level, node.module)
+            if found is None:  # the module of a from-import must be in the repository
+                return False
+            plain = _plain_defs(repo, commit, found, list(node.names))
+            if plain is None:
+                return False
+            fixtures |= plain[0]
+            defined.setdefault(found, set()).update(plain[1])
+    return not fixtures or not _names_in_repo(repo, merge_base, fixtures, defined)
+
+
+def _basedir(repo: Path, commit: str, path: str) -> PurePosixPath:
+    """The folder pytest's default import mode (prepend) puts first on sys.path for a file: the first folder up from
+    it without an __init__.py."""
+    d = PurePosixPath(path).parent
+    while str(d) != "." and _mode(repo, commit, str(d / "__init__.py")) is not None:
+        d = d.parent
+    return d
+
+
+def _resolve(repo: Path, commit: str, importer: str, level: int, module: str | None) -> str | None:
+    """The repository file `from <level dots><module> import` in importer loads, in Python's order (a package
+    before a module); for an absolute import, from importer's basedir, the root, then src/. None when no candidate
+    exists (a module from outside the repository); UNREADABLE when the first one that exists cannot be read as Python
+    (a symlink, a file that does not parse), which must not fall through to the next."""
+    parts = module.split(".") if module else []
+    if level:
+        where = PurePosixPath(importer).parent
+        for _ in range(level - 1):
+            where = where.parent
+        roots = [where]
+    else:
+        roots = list(dict.fromkeys([_basedir(repo, commit, importer), PurePosixPath("."), PurePosixPath("src")]))
+    for root in roots:
+        stem = root.joinpath(*parts)
+        for candidate in ([str(stem / "__init__.py"), f"{stem}.py"] if parts else [str(stem / "__init__.py")]):
+            if _mode(repo, commit, candidate) is not None:
+                return candidate if _parsed_at(repo, commit, candidate) is not None else UNREADABLE
+    return None
+
+
+def _imported_modules(repo: Path, commit: str, importer: str, node: ast.Import | ast.ImportFrom) -> list[str]:
+    """The repository files an import statement runs: each module, the __init__.py of the packages above it, and for
+    `from M import n` the submodule M.n when it is a file."""
+    out: list[str] = []
+    targets: list[tuple[int, str | None]]
+    if isinstance(node, ast.Import):
+        targets = [(0, a.name) for a in node.names]
+    else:
+        targets = [(node.level, node.module)]
+    for level, module in targets:
+        parts = module.split(".") if module else []
+        for i in range(1, len(parts) + 1) if parts else [0]:
+            found = _resolve(repo, commit, importer, level, ".".join(parts[:i]) or None)
+            if found is not None:
+                out.append(found)
+    if isinstance(node, ast.ImportFrom):  # `from pkg import name` also loads pkg/name.py when there is one
+        for a in node.names:
+            if a.name != "*" and (found := _resolve(repo, commit, importer, node.level,
+                                                    f"{node.module}.{a.name}" if node.module else a.name)):
+                out.append(found)
+    return out
+
+
+def _bindings(tree: ast.Module) -> dict[str, int]:
+    """How many top-level statements bind each name (a def, a class, an import, an assignment target...)."""
+    count: dict[str, int] = {}
+    for node in tree.body:
+        names: list[str] = []
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names = [node.name]
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            names = [_bound_name(a) for a in node.names]
+        else:
+            names = [n.id for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)]
+        for n in names:
+            count[n] = count.get(n, 0) + 1
+    return count
+
+
+def _inert(repo: Path, commit: str, path: str, seen: set[str]) -> bool:
+    """Whether importing a repository module runs nothing but other inert modules: its top-level statements are
+    imports and defs that evaluate nothing (_def_runs_nothing) but pytest's own decorators with literal arguments
+    (_pytest_decorator). This is an allow-list of what an import and a def statement evaluate: anything else, a
+    class body or an assignment included, is not inert."""
+    if path in seen:
+        return True
+    if len(seen) >= MAX_IMPORT_DEPTH:
+        return False
+    seen.add(path)
+    tree = _parsed_at(repo, commit, path)
+    if tree is None:
+        return False
+    bound = _bindings(tree)
+    lazy = any(isinstance(n, ast.ImportFrom) and n.module == "__future__"
+               and any(a.name == "annotations" for a in n.names) for n in tree.body)
+    for node in _body(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            if isinstance(node, ast.ImportFrom) and node.module == "__future__":
+                continue
+            if not all(_inert(repo, commit, m, seen) for m in _imported_modules(repo, commit, path, node)):
+                return False
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if any(_pytest_decorator(d, tree, bound) is None for d in node.decorator_list):
+                return False
+            if not _def_runs_nothing(node, lazy):
+                return False
+        else:
+            return False
+    return True
+
+
+def _def_runs_nothing(fn: ast.FunctionDef | ast.AsyncFunctionDef, lazy_annotations: bool) -> bool:
+    """Whether a def statement evaluates nothing but its decorators: what Python evaluates when it runs a def is its
+    decorators, its default values, its annotations (unless `from __future__ import annotations`) and its type
+    parameters. Defaults must be literals and annotations plain names (`int`, `list[str]`, `pathlib.Path | None`)."""
+    if getattr(fn, "type_params", None):
+        return False
+    a = fn.args
+    for default in [*a.defaults, *(d for d in a.kw_defaults if d is not None)]:
+        try:
+            ast.literal_eval(default)
+        except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
+            return False
+    if lazy_annotations:
+        return True
+    notes = [x.annotation for x in [*a.posonlyargs, *a.args, *a.kwonlyargs, a.vararg, a.kwarg] if x is not None]
+    return all(_plain_annotation(n) for n in [*notes, fn.returns] if n is not None)
+
+
+def _plain_annotation(n: ast.expr) -> bool:
+    if isinstance(n, ast.Constant):
+        return True
+    if isinstance(n, ast.Name):
+        return True
+    if isinstance(n, ast.Attribute):
+        return _plain_annotation(n.value) and not isinstance(n.value, ast.Constant)
+    if isinstance(n, ast.Subscript):
+        return _plain_annotation(n.value) and _plain_annotation(n.slice)
+    if isinstance(n, ast.Tuple):
+        return all(_plain_annotation(e) for e in n.elts)
+    if isinstance(n, ast.BinOp) and isinstance(n.op, ast.BitOr):
+        return _plain_annotation(n.left) and _plain_annotation(n.right)
+    return False
+
+
+def _pytest_decorator(d: ast.expr, tree: ast.Module, bound: dict[str, int]) -> tuple[str, dict[str, Any]] | None:
+    """(fixture or hookimpl, its keyword arguments) when d is pytest's own decorator, bare or called with literal
+    keyword arguments only: `@pytest.fixture` / `@pytest.hookimpl` with `pytest` bound once by `import pytest`, or
+    `@fixture` / `@hookimpl` bound once by `from pytest import ...` without an alias. Applying it only marks the
+    function. None for any other decorator, which may run anything when the module is imported."""
+    call = d if isinstance(d, ast.Call) else None
+    target = call.func if call is not None else d
+    if isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name) and target.value.id == "pytest":
+        kind = target.attr
+        ok = bound.get("pytest") == 1 and any(isinstance(n, ast.Import) and any(
+            a.name == "pytest" and a.asname is None for a in n.names) for n in tree.body)
+    elif isinstance(target, ast.Name):
+        kind = target.id
+        ok = bound.get(kind) == 1 and any(
+            isinstance(n, ast.ImportFrom) and n.module == "pytest" and not n.level
+            and any(a.name == kind and a.asname is None for a in n.names) for n in tree.body)
+    else:
+        return None
+    if kind not in ("fixture", "hookimpl") or not ok:
+        return None
+    if call is None:
+        return kind, {}
+    if call.args or any(kw.arg is None for kw in call.keywords):
+        return None
+    kwargs: dict[str, Any] = {}
+    for kw in call.keywords:
+        try:
+            kwargs[str(kw.arg)] = ast.literal_eval(kw.value)
+        except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
+            return None
+    return kind, kwargs
+
+
+def _plain_defs(repo: Path, commit: str, module: str,
+                aliases: list[ast.alias]) -> tuple[set[str], set[int]] | None:
+    """(the fixture names the imported defs register, the lines of those defs and their decorators in module):
+    each imported name must be a def bound once at the top of module with plain fixture decorators only; None when
+    one is not (another binding, a class, an autouse fixture, a hookimpl or any other decorator). A fixture is
+    registered under the name it is bound to in the conftest (its alias) or its name=; both are counted, and its
+    def name too."""
+    tree = _parsed_at(repo, commit, module)
+    if tree is None:
+        return None
+    bound = _bindings(tree)
+    defs = {d.name: d for d in tree.body if isinstance(d, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    names: set[str] = set()
+    lines: set[int] = set()
+    for alias in aliases:
+        n = alias.name
+        if n not in defs or bound.get(n) != 1:
+            return None
+        fn = defs[n]
+        for d in fn.decorator_list:
+            found = _pytest_decorator(d, tree, bound)
+            if found is None or found[0] != "fixture":
+                return None
+            kwargs = found[1]
+            if set(kwargs) - FIXTURE_KEYWORDS - {"autouse"} or kwargs.get("autouse", False) is not False:
+                return None
+            if not isinstance(kwargs.get("name", n), str):
+                return None
+            names.update({n, alias.asname or n, kwargs.get("name", n)})
+        if fn.decorator_list:
+            lines.update(range(min(d.lineno for d in fn.decorator_list), fn.lineno + 1))
+    return names, lines
+
+
+def _names_in_repo(repo: Path, merge_base: str, names: set[str], defined: dict[str, set[int]]) -> bool:
+    """Whether any of names appears as a word in a text file of the repository at the merge-base, outside the lines
+    that define the imported fixtures (defined: path -> lines). Only a fixture with a new name cannot replace one an
+    existing test, an existing fixture (in a conftest above, a module a conftest imports) or an ini file's
+    usefixtures requests: requests reach a fixture through any of them, so the whole repository is searched. A
+    fixture requested only inside an installed plugin is not seen."""
+    args = [x for n in sorted(names) for x in ("-e", n)]
+    out = _git(repo, "grep", "-I", "-n", "-w", "-F", "-z", *args, merge_base, "--", check=False).stdout
+    for line in out.splitlines():
+        parts = line.split("\0")
+        if len(parts) < 3:
+            return True  # unreadable output: count it as a use
+        path = parts[0].removeprefix(f"{merge_base}:")
+        if not (parts[1].isdigit() and int(parts[1]) in defined.get(path, set())):
+            return True
+    return False
 
 
 HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@", re.MULTILINE)

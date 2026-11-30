@@ -271,11 +271,35 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   Only a pin taken from config.toml is compared with the working tree. When it no longer matches, the run is marked
   `checks_pin_stale` and says to re-pin, and `doctor` checks the same before any run: the field case was a `[verify]
   copy` added after `init`, whose failure was reported as the commit changing `[checks]`.
+- **A piece's guard base is the lead's record in the ledger.** Stacked pieces branch from other pieces, so one ref per
+  project (`[guard] base`) counts every test the pieces below changed as weakened by the piece above, so every piece
+  of a stack goes to a person. `benchbook piece base` records the
+  commit as a note claim, read with the pin's trust model: before the work, append-only, records by the piece's
+  implementers left out. One function picks the base for every run (`--base`, the record, `[guard] base`,
+  `origin/main`), because one weakened attempt of any run sends the completion to a person, so a re-run on the right
+  base alone would still be blocked by the implementer's own runs. Not chosen: reading a `base:` line from the
+  implementer's report (an implementer naming its own last commit empties its guard, and the guard is there so the
+  implementer is not trusted), and inferring the fork point from branches (a branch the implementer makes on a commit
+  of its own piece moves the base past its earlier commits and hides their weakenings). Only a lead's record counts
+  (orchestrator or human role), since the Bash hook's attempts carry no agent name to leave out; a record whose commit
+  is missing or at or past the commit under test is skipped, as it would fail every run or empty the guard. The record
+  is a commit, not a ref resolved at run time, so nobody moves it by moving a branch; the lead records again when the
+  piece below moves.
 - **The guard diff uses `--no-renames`,** so a test moved out of a guarded folder shows as the deletion it is.
 - **Added tests are not weakened tests (T04).** A piece usually adds tests, so the guard splits changed guarded files
   into added and weakened (table in docs/code-verify.md, "Added tests and weakened tests"); only a weakening or a
-  `[checks]` change sends a piece to a person. `guard_weakened` is written on every attempt. Any change to a
-  conftest.py is a weakening: an autouse fixture or a collection hook can weaken every test without deleting any.
+  `[checks]` change sends a piece to a person. `guard_weakened` is written on every attempt. A change to a conftest.py is
+  a weakening, since an autouse fixture or a collection hook can weaken every test without deleting any, except a new
+  conftest.py that only imports plain functions from the repository (rules in docs/code-verify.md). Two review rounds
+  found ways around a list of bad patterns (an autouse decorator, a hook name; then default arguments, annotations,
+  a submodule a from-import loads, an aliased fixture name, a parent fixture's request), so the rule is an
+  allow-list of what Python evaluates: an import statement loads the modules it names, the packages above them and
+  the submodules a from-import names; a def statement evaluates its decorators, defaults, annotations and type
+  parameters. Every repository module reached that way must be inert under that list, and anything the checker does
+  not recognise is weakened. Fixture names are checked the same way: an imported fixture passes only with a name the
+  repository does not use yet, since a request can reach it from any test, fixture or ini file. A new binary file is
+  added when it is data: it cannot change an assertion, a test that reads it is classified on its own, and a
+  compiled module or archive Python can import from stays weakened.
 - **Names added to an import are lines added.** A Python test file whose deleted lines all sit inside import statements,
   and that still imports every (module, level, name, alias) it did, counts as appended; otherwise adding one name to a
   multi-line import sends a verified piece to a person. Both versions are parsed: a textual rule also passes
