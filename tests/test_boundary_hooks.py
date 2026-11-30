@@ -545,6 +545,17 @@ def test_report_commit_priority() -> None:
     assert reported_ref(f"Compared {sha} to {'b' * 40}.") is None
 
 
+@pytest.mark.parametrize(("report", "ref"), [
+    ("커밋: 1a2b3c4 (feat/x, /tmp/w)", "1a2b3c4"),  # the field repository's implementer report
+    ("commit: 1a2b3c4 (feat/x)\n", "1a2b3c4"),
+    ("커밋: 1a2b3c4 고침", None),  # text after the sha: a sentence, not a report
+    ("commit: 1a2b3c4 (a) (b)", None),
+    ("commit: 1a2b3c4 (open", None),
+])
+def test_report_commit_line_with_a_parenthesised_tail(report: str, ref: str | None) -> None:
+    assert reported_ref(report) == ref
+
+
 def test_a_background_agent_report_is_re_run_from_subagent_stop(code: str, env: Path, db_url: str,
                                                                 capsys: pytest.CaptureFixture[str],
                                                                 monkeypatch: pytest.MonkeyPatch) -> None:

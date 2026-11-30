@@ -122,9 +122,10 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
   until HEAD passes every declared check.
 - The merge gate (`hook bash-start` on `git merge`) holds a merge once when the reported commit's re-run did not pass
   cleanly within 30 s, with the command to run; merging again goes through.
-- A `DONE <sha>` report (PostToolUse on Agent/Task or SubagentStop) is re-run once as `rerun@<host>`, a failed run
-  retried once (runs that disagree are inconclusive); the verdict reaches only the lead, at its next hook that can give
-  context.
+- A report with `DONE <sha>` or a `commit: <sha>` / `커밋: <sha>` line (one parenthesised tail allowed, as in `커밋:
+  1a2b3c4 (feat/x, /path/to/worktree)`) is re-run once as `rerun@<host>` (PostToolUse on Agent/Task or SubagentStop),
+  a failed run retried once (runs that disagree are inconclusive); the verdict reaches only the lead, at its next hook
+  that can give context.
 - `session-start` gives the branch's brief and writes `.benchbook/STATE.md`, the fallback when the ledger does not
   answer; a new code-project session gets a short guide for a lead. `pre-compact` gives ids and statuses to keep.
 - The hook spool has a lane for re-runs and one for the rest, one directory per token; `benchbook hook replay` replays

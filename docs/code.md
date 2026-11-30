@@ -68,7 +68,8 @@ is a conftest.py at any depth, the root included). Without `[guard] paths` the g
 
 With the Claude Code hook plugin, a coding agent (foreground, or in the background as Claude Code runs every Agent
 call by default) can report its commit with a final `DONE <sha>`
-line, a `commit: <sha>` or `커밋: <sha>` line, or a single unambiguous full SHA. Benchbook takes the piece
+line, a `commit: <sha>` or `커밋: <sha>` line (one parenthesised tail may follow the sha, as in `커밋: 1a2b3c4 (feat/x,
+/path/to/worktree)`), or a single unambiguous full SHA. Benchbook takes the piece
 from the commit's `Benchbook-Piece:` trailer, the report's `piece:` line, or a unique local branch pointing to
 that commit, in that order. The processor runs the same declared checks in a clean worktree and sends the
 result back to the parent session: to the lead, after its next tool result, never to a subagent whose tool call
