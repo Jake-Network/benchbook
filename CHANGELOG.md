@@ -23,9 +23,11 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
 ### Ledger and SDK
 
 - Embedded PostgreSQL 16 whose server outlives its starter, or any server through `BENCHBOOK_DATABASE_URL`. Alembic
-  revisions 0001-0009 of plain SQL: append-only and decision-role triggers, NOTIFY (a hashed channel for project ids
+  revisions 0001-0010 of plain SQL: append-only and decision-role triggers, NOTIFY (a hashed channel for project ids
   over 53 bytes), read views (`v_partition_best`, `v_lineage`, `v_inflight`, `v_knob_history` among them),
   `benchbook_reader`.
+- Decision oracle `environment` (migration 0010) invalidates an experiment whose environment spoiled the measurement;
+  it is refused on a claim.
 - `benchbook.Ledger`: experiments, claims linked to evidence, decisions, tasks with leases, worker intents, partitions
   with per-partition epsilon and a verified-best baseline, audited settings, content-addressed blobs (`benchbook blob
   put/get`). Invalidated experiments stay out of briefs and claims resting on them are flagged.

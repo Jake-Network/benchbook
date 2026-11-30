@@ -47,7 +47,7 @@ ROLES = ("worker", "orchestrator", "human", "harness")
 DECIDERS = ("orchestrator", "human")
 RUN_STATUSES = ("ok", "error", "timeout", "invalid")
 RELATIONS = ("supports", "refutes", "derived_from", "depends_on", "supersedes", "replicates", "cites")
-ORACLES = ("metric", "rerun", "pytest", "lean", "human", "llm_judge", "none")
+ORACLES = ("metric", "rerun", "pytest", "lean", "human", "llm_judge", "none", "environment")
 NON_LLM_ORACLES = ("metric", "rerun", "pytest", "lean", "human")
 CLAIM_STATUSES = ("supported", "refuted", "inconclusive", "verified", "superseded", "retracted")
 # §6.1: transitions the SDK accepts without force=True
@@ -1094,6 +1094,9 @@ class Ledger:
         if problems:
             raise ValidationFailed(problems)
         tkind, tid = self.resolve(target, ["claim", "experiment"])
+        if oracle == "environment" and tkind != "experiment":
+            raise ValidationFailed(["oracle: environment (the run's environment spoiled it) only invalidates an "
+                                    "experiment; a claim needs another oracle"])
         resolved = [self.resolve(e) for e in evidence_ids]
         ev = [eid for _, eid in resolved]
         if tkind == "experiment":

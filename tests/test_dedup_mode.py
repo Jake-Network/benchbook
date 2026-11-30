@@ -16,9 +16,10 @@ import pytest
 from benchbook import Ledger, packs
 from benchbook.cli import main as cli
 from benchbook.core import ledger as ledger_module
+from benchbook.core.lookup import checked
 from benchbook.db import conn as dbconn
 from benchbook.db import migrate as dbmigrate
-from benchbook.errors import BenchbookError
+from benchbook.errors import BenchbookError, ValidationFailed
 from benchbook.hooks import citations
 from benchbook.mcp_server import build
 from tests.conftest import make_project
@@ -396,6 +397,59 @@ def test_migration_keeps_recorded_rows_and_the_refusal(db_url: str) -> None:
             c.execute("INSERT INTO benchbook.dedup_hits(project_id,kind,dedup_key) VALUES ('old','notified','k')")
             with pytest.raises(psycopg.errors.CheckViolation):
                 c.execute("INSERT INTO benchbook.dedup_hits(project_id,kind,dedup_key) VALUES ('old','other','k')")
+    finally:
+        with psycopg.connect(db_url, autocommit=True) as c:
+            c.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+
+
+# oracle environment (migration 0010) ----------------------------------------------------------------
+def test_environment_oracle_only_invalidates_experiments(db_url: str, lead: Ledger, worker: Ledger) -> None:
+    spoiled = worker.record_experiment({"x": 1}, {"score": 9.0}, seed=0)
+    good = worker.record_experiment({"x": 2}, {"score": 1.0}, seed=0)
+    assert spoiled.id is not None and good.id is not None
+    d = lead.decide(spoiled.id, "invalidated", "environment", "the machine slept mid-run")
+    assert d.oracle == "environment" and d.new_status == "invalidated"
+    again = worker.record_experiment({"x": 1}, {"score": 1.5}, seed=0)
+    assert again.duplicate_of == spoiled.id  # measured again as its repeat
+    assert checked("environment") == "environment"
+    claim = worker.propose_claim("hypothesis", "x=2 scores 1.0", evidence=[(good.id, "supports")])
+    for status in ("supported", "verified"):
+        with pytest.raises(ValidationFailed, match="environment"):
+            lead.decide(claim.id, status, "environment", "the environment was fine", [good.id])
+    assert lead.claim_status(claim.id) == "proposed"
+    # the database refuses it too, for a writer that skips the SDK
+    with psycopg.connect(db_url) as conn, pytest.raises(psycopg.errors.CheckViolation):
+        conn.execute("INSERT INTO benchbook.decisions(project_id,target_type,target_id,new_status,oracle,rationale,"
+                     "decided_by) VALUES (%s,'claim',%s,'supported','environment','x','lead')",
+                     (lead.project_id, claim.id))
+
+
+def test_migration_0010_keeps_decisions_and_takes_environment(db_url: str) -> None:
+    from alembic import command
+
+    name = f"benchbook_env_{uuid.uuid4().hex[:8]}"
+    url = dbconn.ensure_database(db_url, name)
+    decision = ("INSERT INTO benchbook.decisions(project_id,target_type,target_id,new_status,oracle,rationale,"
+                "decided_by) VALUES ('old',%s,%s,%s,%s,'x','human')")
+    try:
+        command.upgrade(dbmigrate.alembic_config(url), "0009")
+        with psycopg.connect(url, autocommit=True) as c:
+            c.execute("INSERT INTO benchbook.projects(id,title,goal,pack) VALUES ('old','old','g','core')")
+            c.execute("INSERT INTO benchbook.agents(project_id,id,role) VALUES ('old','human','human')")
+            eid = c.execute("INSERT INTO benchbook.experiments(project_id,author,config,dedup_key,seed,run_status,"
+                            "outcome) VALUES ('old','w','{}','k',0,'ok','unscored') RETURNING id").fetchone()[0]
+            c.execute(decision, ("experiment", eid, "invalidated", "human"))
+            with pytest.raises(psycopg.errors.CheckViolation):
+                c.execute(decision, ("experiment", eid, "invalidated", "environment"))
+        before, after = dbmigrate.migrate(url)
+        assert before == "0009" and after == dbmigrate.head() and after >= "0010"
+        with psycopg.connect(url, autocommit=True) as c:
+            assert c.execute("SELECT oracle FROM benchbook.decisions").fetchall() == [("human",)]
+            c.execute(decision, ("experiment", eid, "invalidated", "environment"))
+            for target_type, status in (("claim", "supported"), ("claim", "verified")):
+                with pytest.raises(psycopg.errors.CheckViolation):
+                    c.execute(decision, (target_type, uuid.uuid4(), status, "environment"))
+            assert c.execute("SELECT count(*) FROM benchbook.decisions").fetchone() == (2,)
     finally:
         with psycopg.connect(db_url, autocommit=True) as c:
             c.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')

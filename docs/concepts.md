@@ -103,10 +103,11 @@ agents other than its implementer, and a commit that weakened a test or changed 
 only adds tests does not ([code.md](code.md#verified-completion)).
 
 An experiment's only status change is `invalidated`: an evaluator bug or exploit was found, or the run's environment
-spoiled the measurement (the machine slept, a usage limit, a network error). Invalidated experiments are excluded
-from best, outcome calculation, "already tried", and recent brief activity; the same config, code_ref and seed can be
-measured again ([below](#duplicates-and-replicates)). Claims that rely entirely on invalidated evidence are flagged
-`evidence_invalidated`. A lead or human decides whether to change the claim status.
+spoiled the measurement (the machine slept, a usage limit, a network error), which is decided with oracle
+`environment` so the cause stays on record; that oracle only invalidates experiments. Invalidated experiments are
+excluded from best, outcome calculation, "already tried", and recent brief activity; the same config, code_ref and
+seed can be measured again ([below](#duplicates-and-replicates)). Claims that rely entirely on invalidated evidence
+are flagged `evidence_invalidated`. A lead or human decides whether to change the claim status.
 
 ## Outcomes
 

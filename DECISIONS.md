@@ -86,7 +86,8 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
 - **Project ids and channels.** Ids are slugs (`[a-z0-9][a-z0-9_-]*`, CHECK constraint). The notification channel is
   `benchbook_` + the id up to 53 bytes and a hashed form above that (Postgres limits a channel name to 63 bytes).
 - **An invalidated run is measured again as its repeat.** A run is invalidated for an evaluator bug or because its
-  environment spoiled the measurement (the machine slept, a usage limit, a network error). Changing `code_ref` is the
+  environment spoiled the measurement (the machine slept, a usage limit, a network error); the decision's oracle says
+  which, `environment` for the second (migration 0010; the database refuses it on a claim). Changing `code_ref` is the
   fix for the first; for the second `code_ref` is the commit under evaluation and another seed breaks seed-paired
   comparison, so the same config, code_ref and seed is recorded again with `duplicate_of` naming the invalidated
   original, in every mode. Refuse mode takes it only after that human decision and keeps one valid ok run per key and

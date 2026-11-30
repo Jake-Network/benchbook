@@ -571,7 +571,8 @@ def link(src: str, relation: str, dst: str, note: Annotated[str | None, typer.Op
 
 @app.command()
 def decide(target: str, status: str,
-           oracle: Annotated[str, typer.Option(help="metric|rerun|pytest|lean|human|llm_judge|none")],
+           oracle: Annotated[str, typer.Option(
+               help="metric|rerun|pytest|lean|human|llm_judge|none|environment (environment: invalidating only)")],
            rationale: Annotated[str, typer.Option()],
            evidence: Annotated[str | None, typer.Option(help="comma separated ids")] = None,
            as_: Annotated[str | None, typer.Option("--as", help=AS_HELP)] = None,
