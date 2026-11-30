@@ -347,3 +347,22 @@ def test_init_proposes_the_repositorys_own_checks(tmp_path: Path, files: dict[st
         table = tomllib.loads(prop.toml())
         assert set(parse_checks(table["checks"])) == set(want)
         assert ".benchbook/config.toml" in parse_guard(table["guard"])[0]
+
+
+def test_python_guard_covers_tests_folders_below_the_root(tmp_path: Path) -> None:
+    # A field repository keeps its tests in src/<pkg>/modules/<mod>/tests/ with fixture data beside them: the guard
+    # init proposes saw the test_*.py files there but not the fixtures or helper modules.
+    import tomllib
+
+    from benchbook.config import parse_guard
+    from benchbook.core.globs import match_any
+
+    (tmp_path / "pyproject.toml").write_text("[project]\nname = 'x'\n[tool.pytest.ini_options]\n")
+    (tmp_path / "src" / "pkg" / "tests" / "fixtures").mkdir(parents=True)
+    (tmp_path / "src" / "pkg" / "tests" / "test_x.py").write_text("def test_x(): pass\n")
+    git(tmp_path, "init", "-q", "-b", "main")
+    paths = parse_guard(tomllib.loads(proposals.propose(tmp_path).toml())["guard"])[0]
+    assert "**/tests/**" in paths
+    for guarded in ("src/pkg/tests/fixtures/case.json", "src/pkg/tests/helpers.py", "tests/data.json"):
+        assert match_any(guarded, paths), guarded
+    assert not match_any("src/pkg/core.py", paths)

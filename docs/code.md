@@ -26,7 +26,7 @@ The pack's defaults also set `partition_key = "piece"`, so best results and outc
 
 `benchbook init` proposes the checks it finds (`pyproject.toml`, `package.json`, a `Makefile`, `go.mod`,
 `Cargo.toml`) and writes them to `.benchbook/config.toml` when you confirm (`--yes` writes them without asking),
-with guard paths for the language (Python `tests/**`, `**/conftest.py`, `**/test_*.py`; Node `**/*.test.*`,
+with guard paths for the language (Python `**/tests/**`, `**/conftest.py`, `**/test_*.py`; Node `**/*.test.*`,
 `**/*.spec.*`, `**/__tests__/**`; Go `**/*_test.go`; Rust `tests/**`; always `.benchbook/config.toml`) and
 `base` from `origin/HEAD`, else a local `main` or `master`. It adds `.benchbook/` to `.git/info/exclude` and pins
 the checks in the ledger ([Checks pinned in the ledger](code-verify.md#checks-pinned-in-the-ledger)), so nothing needs committing.
