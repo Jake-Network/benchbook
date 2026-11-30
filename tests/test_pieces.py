@@ -408,8 +408,8 @@ def test_cli_piece_base_records_a_guard_base_once(db_url: str, repo: Path) -> No
     assert p.returncode == 0, p.stderr  # the paths are free
     lead = agent(db_url, pid, "lead", "orchestrator")
     rows = lead.sql_internal("SELECT author, payload FROM benchbook.claims WHERE project_id = %s AND kind = 'note'"
-                             " AND 'guard-base' = ANY(tags) ORDER BY created_at", (pid,))
-    assert [(r["author"], r["payload"]) for r in rows] == [("lead", {"ref": "main", "sha": main}),
-                                                          ("lead", {"ref": "HEAD", "sha": tip})]
+                             " AND 'guard-base' = ANY(tags)", (pid,))
+    assert sorted((r["author"], r["payload"]["ref"], r["payload"]["sha"]) for r in rows) == sorted(
+        [("lead", "main", main), ("lead", "HEAD", tip)])  # not by created_at: this machine's clock steps
     assert declarations.piece_base(lead, "media") == main and declarations.piece_base(lead, "uploads") == tip
     assert declarations.piece_base(lead, "media", {"lead"}) is None  # records by an implementer do not count
