@@ -44,6 +44,7 @@ class Base:
     pin_id: UUID | None = None
     checks_sha256: str | None = None  # the pin's hash of its checks, guard paths and verify table
     prep: VerifyPrep = field(default_factory=VerifyPrep)  # [verify]: what the worktree needs first (T02)
+    pin_piece: str | None = None  # the scope of the pin that ran: a piece, or PROJECT_PIN
 
 
 @dataclass
@@ -151,6 +152,12 @@ _FIRST_ATTEMPT = ("SELECT min(created_at) AS t FROM benchbook.experiments_valid"
                   " WHERE project_id = %s AND config ->> 'piece' = %s")
 
 
+def pin_command(scope: str | None) -> str:
+    """The command that pins a scope again from config.toml: a piece's pin is renewed only by pinning that piece, since
+    check verify reads the piece's own pin before the project's."""
+    return "benchbook --agent lead check pin" + ("" if scope in (None, PROJECT_PIN) else f" {scope}")
+
+
 def pin_stale(pin: Pin, repo: Path) -> bool:
     """A pin taken from config.toml that the working tree's config.toml no longer hashes to: what runs is the pin,
     not the edited file, until someone pins again (`benchbook --agent lead check pin`)."""
@@ -189,7 +196,8 @@ def read_base(repo: Path, ref: str, commit: str, pin: Callable[[], Pin | None] |
         from ..core.ids import short
 
         return Base(ref, sha, mb, f"pin {short('claim', p.id)}", p.checks, p.guard_paths or list(DEFAULT_GUARD_PATHS),
-                    bool(p.guard_paths), "pin", p.id, p.sha256, parse_verify(p.verify, f"pin {short('claim', p.id)}"))
+                    bool(p.guard_paths), "pin", p.id, p.sha256, parse_verify(p.verify, f"pin {short('claim', p.id)}"),
+                    p.piece)
     if found is None:
         raise BenchbookError(f"no .benchbook/config.toml at the merge-base {mb[:12]} of {ref} and {commit[:12]}, and "
                              f"no checks pinned in the ledger: commit the [checks] declarations to {ref}, or pin them "

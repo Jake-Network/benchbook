@@ -38,7 +38,7 @@ from ..core.runner import Interrupted, _trap_signals
 from ..errors import BenchbookError, InvalidTransition
 from . import failures, rerun
 from .baseline import EarlyBaseline, classify_environment, count_tests, passed_elsewhere
-from .declarations import DEFAULT_GUARD_PATHS, PIECE, Base, pin_changed, pin_stale, pinned, read_base
+from .declarations import DEFAULT_GUARD_PATHS, PIECE, Base, pin_changed, pin_command, pin_stale, pinned, read_base
 from .gitrepo import changed_paths, merged_from, path_prefixes, paths_of, resolve_commit, toplevel, trailer_pieces
 from .guard import MAX_GUARD_FILES, Integrity, integrity
 from .rerun import STATUSES, CheckResult, Prepared, _signals_held, check_env, failure_signature
@@ -720,7 +720,7 @@ def _decide(lg: Ledger, v: Verification, rec: Recorded) -> Outcome:
                             + (["[checks]"] if changed else []))
         if v.pin_stale and not files and not v.integrity.config_changed:  # only the lead's config.toml moved
             return Outcome(None, "no decision: the checks ran from a pin that .benchbook/config.toml no longer "
-                                 "matches, so a re-run cannot verify it; run benchbook --agent lead check pin, then "
+                                 f"matches, so a re-run cannot verify it; run {pin_command(v.base.pin_piece)}, then "
                                  f"verify again, and a person decides ({human})", [a["id"] for a in touched],
                            person=True, checks_changed=changed)
         return Outcome(None, f"no decision: the commit changed {what or 'its tests (fewer ran)'}, so a re-run cannot "

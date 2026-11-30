@@ -95,7 +95,7 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
   `BENCHBOOK_APPROACH` names the approach; a lead records its own with `benchbook discard <piece> --approach NAME --why
   "..."`.
 - A run on a pin that the working tree's config.toml no longer matches says so and names `benchbook --agent lead check
-  pin` (in `check verify` and in the re-run's line to the lead), records `checks_pin_stale`, and leaves no discarded
+  pin [PIECE]`, with the piece when the pin that ran was a piece's (in `check verify` and in the re-run's line to the lead), records `checks_pin_stale`, and leaves no discarded
   approach; `benchbook doctor` reports the mismatch as `checks pin`, and `check pin` without an agent names the lead.
 - `benchbook check run <name>` runs a declared check from the checkout with its own output and exit code and records it
   through the hook spool.
