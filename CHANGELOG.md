@@ -23,14 +23,21 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
 ### Ledger and SDK
 
 - Embedded PostgreSQL 16 whose server outlives its starter, or any server through `BENCHBOOK_DATABASE_URL`. Alembic
-  revisions 0001-0009 of plain SQL: append-only and decision-role triggers, NOTIFY (a hashed channel for project ids
+  revisions 0001-0010 of plain SQL: append-only and decision-role triggers, NOTIFY (a hashed channel for project ids
   over 53 bytes), read views (`v_partition_best`, `v_lineage`, `v_inflight`, `v_knob_history` among them),
   `benchbook_reader`.
+- Decision oracle `environment` (migration 0010) invalidates an experiment whose environment spoiled the measurement;
+  it is refused on a claim.
 - `benchbook.Ledger`: experiments, claims linked to evidence, decisions, tasks with leases, worker intents, partitions
   with per-partition epsilon and a verified-best baseline, audited settings, content-addressed blobs (`benchbook blob
   put/get`). Invalidated experiments stay out of briefs and claims resting on them are flagged.
-- pack.toml `dedup_mode`: `"refuse"` (default) refuses a run whose config, code_ref and seed were recorded, invalidated
-  runs included; `"notify"` stores it with `duplicate_of` and a notice (`exp record` exits 0).
+- pack.toml `dedup_mode`: `"refuse"` (default) refuses a run whose config, code_ref and seed were recorded; `"notify"`
+  stores it with `duplicate_of` and a notice (`exp record` exits 0). In both modes a run whose original was
+  invalidated (an evaluator bug, or an environment that spoiled it) is stored as its repeat; refuse mode keeps one valid
+  repeat at a time, and `exp run` runs it.
+- `Ledger.experiments(config, code_ref=None, include_invalidated=False)` returns every run of a config and code_ref
+  (metrics, notes, trace_ref, `duplicate_of`, `invalidated`) with no limit; `check_tried` keeps its 20 latest.
+  `exp run` uses it to find an earlier run of its seed among more than 20.
 - pack.toml `[verify] rule`: `"replication"` (independent re-runs compared against a baseline) or `"all_pass"` with
   `min_runs` / `min_authors` (code pack). `Ledger.check_rerun` dry-runs it; `Ledger.completion_attempts` lists a
   completion's attempts.
@@ -48,6 +55,8 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
 
 ### Command line
 
+- When `decide` or `finding accept` refuses an agent for its role, the error names the agent and its role apart and says
+  that `--as` is an agent name (a name used for the first time is registered as a worker): use `--as human`.
 - `benchbook init --pack P` on an existing project of another pack exits 1 without writing config.toml: a project's
   pack cannot change, and init names `--project <new name>`. Without `--pack` an existing project is used as it is.
 - The install lines say `uv tool install --python 3.13 ...`: uv may otherwise pick a free-threaded Python, for which

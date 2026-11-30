@@ -24,15 +24,17 @@ def accept(
     issue: Annotated[str, typer.Option("--issue", help="URL of the follow-up issue")],
     oracle: Annotated[str, typer.Option(help="Who judged: human, or llm_judge when an agent lead decides")],
     rationale: Annotated[str | None, typer.Option(help="Why (default: accepted, follow-up <issue>)")] = None,
-    as_: Annotated[str | None, typer.Option("--as", help="agent to decide as (e.g. human)")] = None,
+    as_: Annotated[str | None, typer.Option(
+        "--as", help="agent name to decide as; a name used for the first time is registered as a worker, so use human")]
+    = None,
 ) -> None:
     """Accept a finding: link the follow-up issue as a source and decide the claim supported (orchestrator or
     human only)."""
     from ..code.findings import FINDING_TAG
     from ..core.ids import short
     from ..core.ledger import ORACLES, TRANSITIONS
-    from ..errors import BenchbookError, ValidationFailed
-    from .main import emit, ledger
+    from ..errors import BenchbookError, PermissionDenied, ValidationFailed
+    from .main import deny_decider, emit, ledger
 
     issue = issue.strip()
     why = rationale or f"accepted, follow-up {issue}"
@@ -41,12 +43,18 @@ def accept(
         problems.append("--issue: the follow-up issue's URL, such as https://github.com/org/repo/issues/12")
     if oracle not in ORACLES:
         problems.append(f"--oracle: must be one of {', '.join(ORACLES)}")
+    elif oracle == "environment":  # decide refuses it on a claim; refuse here, before the source is written
+        problems.append("--oracle: environment only invalidates an experiment; accept a finding with human or "
+                        "llm_judge")
     if len(why) > 1000:
         problems.append("--rationale: at most 1000 characters")
     if problems:
         raise ValidationFailed(problems)
     lg = ledger(as_)
-    lg._require_decider()  # checked before the source is written, not only by decide()
+    try:
+        lg._require_decider()  # checked before the source is written, not only by decide()
+    except PermissionDenied as e:
+        deny_decider(e, as_)
     _, cid = lg.resolve(claim, ["claim"])
     rec = lg.get(cid)
     if FINDING_TAG not in (rec["record"]["tags"] or []):

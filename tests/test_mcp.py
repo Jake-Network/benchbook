@@ -99,8 +99,9 @@ def test_check_tried_reports_invalidated_seeds(lead: Ledger, worker: Ledger) -> 
     assert result.id is not None
     lead.decide(result.id, "invalidated", "human", "broken evaluator")
     out = call(build(lead.project_id, "all"), "benchbook_check_tried", agent=worker.agent, config=cfg)
-    assert out["tried"] and out["exact"] == [] and out["best_value"] is None
-    assert out["invalidated"][0]["seed"] == 0 and "duplicate" in out["note"]
+    # its seed can be measured again (recorded as its repeat), so it is not "tried", as in exp tried
+    assert not out["tried"] and out["exact"] == [] and out["best_value"] is None
+    assert out["invalidated"][0]["seed"] == 0 and "stored as a repeat" in out["note"]
 
 
 def test_mcp_uses_live_project_lease_default(lead: Ledger, worker: Ledger) -> None:

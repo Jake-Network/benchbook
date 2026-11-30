@@ -269,7 +269,12 @@ def _verify(piece: str, commit: str | None, rec: dict[str, Any]) -> str:
 
 
 def _invalidate(run: str) -> str:
-    return f"`benchbook --agent lead decide {run} invalidated --oracle human --rationale \"...\"`"
+    return f"`benchbook --agent lead decide {run} invalidated --oracle <environment|human> --rationale \"...\"`"
+
+
+# The gate knows only that a failure may not be the piece's; the lead knows why, and the oracle records it.
+_ORACLE = ("Pick the oracle by the cause: environment when the run's environment spoiled it (the machine, the "
+           "network), human for anything else (a flaky test, a broken check).")
 
 
 def next_step(line: str, piece: str, commit: str | None, rec: dict[str, Any]) -> str:
@@ -284,18 +289,18 @@ def next_step(line: str, piece: str, commit: str | None, rec: dict[str, Any]) ->
     if "then passed on a retry" in line and (failed := _FAILED_RUN.search(line)):
         return (f"the runs disagree. If the failure is not the piece's (a flaky test, the machine), invalidate the "
                 f"failed run and re-run it yourself, which decides: {_invalidate(failed[1])}, then "
-                f"{_verify(piece, commit, rec)}. Otherwise {person}.")
+                f"{_verify(piece, commit, rec)}. {_ORACLE} Otherwise {person}.")
     if "with a different failure" in line and (runs := _RUNS.search(line)):
         return (f"the two runs failed on different tests. If neither failure is the piece's, invalidate both "
                 f"({_invalidate(runs[1])} and {_invalidate(runs[2])}) and re-run it yourself: "
-                f"{_verify(piece, commit, rec)}. Otherwise the implementer fixes it and reports a new commit, or "
-                f"{person}.")
+                f"{_verify(piece, commit, rec)}. {_ORACLE} Otherwise the implementer fixes it and reports a new "
+                f"commit, or {person}.")
     if "again on a retry" in line:
         return f"it failed twice the same way: the implementer fixes it and reports a new commit, or {person}."
     if "re-run failed" in line:
         return (f"the implementer fixes it and reports a new commit. If the failure is not the piece's, invalidate "
                 f"the failed run and re-run it yourself: {_invalidate('<failed run>')}, then "
-                f"{_verify(piece, commit, rec)}. Or {person}.")
+                f"{_verify(piece, commit, rec)}. {_ORACLE} Or {person}.")
     if "needs review" in line or "attempts disagree" in line:
         return f"{person}."
     return f"re-run it yourself, which decides: {_verify(piece, commit, rec)}; or {person}."

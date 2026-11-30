@@ -238,6 +238,11 @@ def test_cli_reads_benchbook_token(cli: Cli, db_url: str) -> None:
         r = cli("decide", claim, "supported", "--oracle", "metric", "--rationale", "x", "--evidence", exp, *who,
                 url=writer, token=worker)
         assert r.returncode == 1, r.stdout
+    # review finding: under a token, the --as hint must not send the worker to --as human, which the token refuses
+    r = cli("decide", claim, "supported", "--oracle", "metric", "--rationale", "x", "--as", "w1", url=writer,
+            token=worker)
+    assert r.returncode == 1 and "agent 'w1' has role worker" in r.stderr, r.stderr
+    assert "the token of an agent whose role is orchestrator or human" in r.stderr and "--as human" not in r.stderr
     r = cli("decide", claim, "supported", "--oracle", "metric", "--rationale", "measured", "--evidence", exp,
             "--json", url=writer, token=lead)
     assert r.returncode == 0, r.stdout + r.stderr

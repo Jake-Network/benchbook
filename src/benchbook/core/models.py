@@ -64,6 +64,16 @@ class ExperimentSummary(_M):
     created_at: datetime
 
 
+class ExperimentRecord(ExperimentSummary):
+    """One experiment row as Ledger.experiments returns it: the summary plus what a consumer needs to reuse the
+    sample (metrics, trace_ref), the original it repeats, and whether it was invalidated."""
+
+    metrics: dict[str, Any]
+    trace_ref: Any  # stored as given: exp record --trace-ref takes any JSON value, an object from exp run
+    duplicate_of: UUID | None
+    invalidated: bool
+
+
 class TriedResult(_M):
     dedup_key: str
     exact: list[ExperimentSummary]

@@ -110,16 +110,23 @@ def _note(msg: str) -> None:
 def _check_first(lg: Ledger, config: dict[str, Any], code_ref: str | None, seed: int | None,
                  retry_failed: bool) -> None:
     """Ask the ledger before anything runs. A refuse-mode pack stops here (exit 2) when this config, code_ref and
-    seed already ran: an ok run (invalidated ones too: the unique index still counts them, DECISIONS.md) can never
-    be recorded again, and a failed one is not retried without --retry-failed. A notify-mode pack runs it anyway."""
+    seed already ran: a valid ok run can never be recorded again, and a failed one is not retried without
+    --retry-failed. An invalidated ok run does not stop it: the new run is recorded as its repeat (DECISIONS.md).
+    A notify-mode pack runs it anyway."""
     from .main import STATE, emit
 
     tried = lg.check_tried(config, code_ref)  # also validates the config, so a bad one never runs
-    same = [(e, False) for e in tried.exact if e.seed == seed]
-    same += [(e, True) for e in tried.invalidated if e.seed == seed]
-    ok_same = [x for x in same if x[0].run_status == "ok"]
-    if same and lg.pack.dedup_mode != "notify" and (ok_same or not retry_failed):
-        e, inval = (ok_same or same)[0]
+    # Every run of this seed, newest first in the ledger's order: tried.exact holds only the 20 latest runs of the
+    # key, whatever their seed.
+    runs = [e for e in lg.experiments(config, code_ref, include_invalidated=True) if e.seed == seed][::-1]
+    same: list[tuple[ExperimentSummary, bool]] = [(e, False) for e in runs if not e.invalidated]
+    same += [(e, True) for e in runs if e.invalidated and e.run_status == "ok"]
+    valid = [x for x in same if not x[1]]  # an invalidated run does not hold its seed
+    ok_same = [x for x in valid if x[0].run_status == "ok"]
+    # Only an invalidated ok run: the ledger records this one as its repeat, whatever failed before it.
+    redo = [x for x in same if x[1]] if not ok_same else []
+    if valid and lg.pack.dedup_mode != "notify" and (ok_same or not (retry_failed or redo)):
+        e, inval = (ok_same or valid)[0]
         hint = ("Use a different seed to replicate, or change the config." if ok_same else
                 "It failed before; pass --retry-failed to run it again, or change the config.")
         emit({"ok": False, "ran": False, "duplicate_of": short("experiment", e.id), "dedup_key": tried.dedup_key,
@@ -129,8 +136,9 @@ def _check_first(lg: Ledger, config: dict[str, Any], code_ref: str | None, seed:
     if STATE["json"]:
         return  # the JSON result names the earlier run (duplicate_of); stderr stays quiet
     if same:
-        e, inval = same[0]
+        e, inval = (redo or same)[0] if lg.pack.dedup_mode != "notify" else same[0]
         repeat = ("running it again (pack " + lg.pack.name + ": dedup_mode notify)" if lg.pack.dedup_mode == "notify"
+                  else "running it again, to be recorded as its repeat" if redo
                   else "it failed; running it again (--retry-failed)")
         _note(f"same config, code_ref and seed as {_earlier_line(e, inval)}; {repeat}")
     others = [e for e in tried.exact if e.seed != seed]
@@ -194,8 +202,9 @@ def exp_run(
 
     Before running: if this config, code_ref and seed already ran, a refuse-mode
     pack prints the earlier run and exits 2 without running (a run that only
-    failed runs again with --retry-failed). A notify-mode pack runs it anyway and
-    names the earlier run.
+    failed runs again with --retry-failed; one that was invalidated runs again
+    and is recorded as its repeat). A notify-mode pack runs it anyway and names
+    the earlier run.
 
     The command runs through the shell in the current directory, stdin closed.
     Its stdout and stderr pass through unchanged on stdout. Its environment has

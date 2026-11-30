@@ -18,7 +18,7 @@ DECISIONS_SHOWN = 3
 LOOKUPS = "lookups.jsonl"
 # How a decision's oracle reads in a brief or a lookup ("checked: re-run"); pack.toml [brief.labels] overrides.
 LABELS = {"rerun": "re-run", "pytest": "re-run", "metric": "re-run", "lean": "kernel", "human": "person",
-          "llm_judge": "LLM judgement", "none": "none"}
+          "llm_judge": "LLM judgement", "none": "none", "environment": "environment"}
 # The payload and metrics keys worth a line, in this order.
 PAYLOAD_KEYS = ("piece", "commit", "signature", "approach", "file", "reported_by", "paths", "sha256")
 METRIC_KEYS = ("checks_passed", "checks_total", "failure_signature", "guard_weakened", "checks_changed",

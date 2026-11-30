@@ -52,7 +52,10 @@ def test_cli_flow(cli, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
     r = cli("--agent", "w0", "claim", "add", "hypothesis", "hex is good", "--supports", rec["id"], "--json")
     cid = json.loads(r.stdout)["id"]
     r = cli("--agent", "w1", "decide", cid, "supported", "--oracle", "metric", "--rationale", "x")
-    assert r.returncode == 1 and "only orchestrator or human" in r.stderr
+    assert r.returncode == 1 and "only orchestrator or human" in r.stderr and "--as" not in r.stderr  # not given
+    r = cli("decide", cid, "supported", "--oracle", "metric", "--rationale", "x", "--as", "orchestrator")
+    assert r.returncode == 1  # --as names an agent; a new name is a worker, whatever it is called
+    assert "agent 'orchestrator' has role worker" in r.stderr and "--as human" in r.stderr
     r = cli("decide", cid, "supported", "--oracle", "metric", "--rationale", "measured", "--as", "human", "--json")
     assert r.returncode == 0 and json.loads(r.stdout)["status"] == "supported"
     r = cli("sql", "SELECT status FROM v_claim_status", "--json")

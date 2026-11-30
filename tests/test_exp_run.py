@@ -143,6 +143,63 @@ def test_refuse_mode_does_not_run_an_exact_repeat(run, tmp_path: Path, lead: Led
     assert len(_exps(lead)) == 2
 
 
+def test_refuse_mode_reruns_an_invalidated_seed(run, tmp_path: Path, lead: Ledger) -> None:  # type: ignore[no-untyped-def]
+    argv = _script(tmp_path, "count.py", "open('ran', 'a').write('x')\nprint('score: 1')\n")
+    first = run("--config", '{"a": 5}', "--seed", "0", "--", *argv)
+    assert first.returncode == 0, first.stderr
+    fid = _receipt_id(first.stdout)
+    lead.decide(fid, "invalidated", "human", "the machine slept mid-run")
+    again = run("--config", '{"a": 5}', "--seed", "0", "--", *argv)
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert (tmp_path / "ran").read_text() == "xx"  # it ran
+    assert f"repeat of {fid}" in again.stdout and "(invalidated); running it again" in again.stderr
+    rid = _receipt_id(again.stdout)
+    dup = {str(r["id"])[:8]: r["duplicate_of"] for r in _exps(lead)}  # not by created_at: the clock may step
+    assert dup[fid[2:]] is None and str(dup[rid[2:]])[:8] == fid[2:]
+    third = run("--config", '{"a": 5}', "--seed", "0", "--", *argv)  # the valid repeat holds the seed now
+    assert third.returncode == 2 and (tmp_path / "ran").read_text() == "xx"
+    assert third.stdout.startswith(f"benchbook: not run: duplicate of {rid}")
+
+
+def test_an_earlier_failure_does_not_block_an_invalidated_seed(run, tmp_path: Path, lead: Ledger) -> None:  # type: ignore[no-untyped-def]
+    """Review finding: a failed run before the invalidated ok one made exp run ask for --retry-failed, although the
+    ledger records the new run as the invalidated run's repeat."""
+    crash = _script(tmp_path, "crash.py", "import sys\nsys.exit(3)\n")
+    ok = _script(tmp_path, "count.py", "open('ran', 'a').write('x')\nprint('score: 1')\n")
+    assert run("--config", '{"a": 7}', "--seed", "0", "--", *crash).returncode == 3
+    first = run("--config", '{"a": 7}', "--seed", "0", "--retry-failed", "--", *ok)
+    assert first.returncode == 0, first.stderr
+    oid = _receipt_id(first.stdout)
+    lead.decide(oid, "invalidated", "human", "the machine slept mid-run")
+    again = run("--config", '{"a": 7}', "--seed", "0", "--", *ok)
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert (tmp_path / "ran").read_text() == "xx" and f"repeat of {oid}" in again.stdout
+    assert f"{oid} by w1 (seed 0): ok" in again.stderr and "recorded as its repeat" in again.stderr
+
+
+def test_a_trace_ref_that_is_not_an_object_does_not_stop_another_seed(run, tmp_path: Path, lead: Ledger) -> None:  # type: ignore[no-untyped-def]
+    """Review finding: exp record --trace-ref takes any JSON value, and ExperimentRecord took only an object, so one
+    stored URL made Ledger.experiments, and every exp run of that config, fail before the command started."""
+    w = lead.as_agent("w1")
+    url = "https://ci.example/run/123"
+    w.record_experiment({"a": 8}, {"score": 1.0}, seed=0, trace_ref=url)  # type: ignore[arg-type]
+    assert [r.trace_ref for r in w.experiments({"a": 8})] == [url]
+    argv = _script(tmp_path, "count.py", "open('ran', 'a').write('x')\nprint('score: 1')\n")
+    other = run("--config", '{"a": 8}', "--seed", "1", "--", *argv)
+    assert other.returncode == 0, other.stdout + other.stderr
+    assert (tmp_path / "ran").read_text() == "x"
+
+
+def test_refuse_mode_finds_its_seed_among_more_than_20_runs(run, tmp_path: Path, lead: Ledger) -> None:  # type: ignore[no-untyped-def]
+    w = lead.as_agent("w1")
+    for s in range(25):  # seed 0 first: check_tried's 20 latest no longer include it
+        w.record_experiment({"a": 6}, {"score": 1.0}, seed=s)
+    argv = _script(tmp_path, "count.py", "open('ran', 'a').write('x')\nprint('score: 1')\n")
+    again = run("--config", '{"a": 6}', "--seed", "0", "--", *argv)
+    assert again.returncode == 2 and not (tmp_path / "ran").exists()
+    assert again.stdout.startswith("benchbook: not run: duplicate of")
+
+
 def test_failures_are_recorded_and_retried_only_on_request(run, tmp_path: Path, lead: Ledger) -> None:  # type: ignore[no-untyped-def]
     argv = _script(tmp_path, "crash.py", "import sys\nprint('loading')\nprint('Traceback: boom')\nsys.exit(3)\n")
     r = run("--config", '{"a": 4}', "--", *argv)

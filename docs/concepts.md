@@ -102,10 +102,12 @@ This is the default `rerun` rule (`[verify] rule = "replication"` in pack.toml).
 agents other than its implementer, and a commit that weakened a test or changed `[checks]` needs a person; one that
 only adds tests does not ([code.md](code.md#verified-completion)).
 
-An experiment's only status change is `invalidated` (an evaluator bug or exploit was found). Invalidated
-experiments are excluded from best, outcome calculation, "already tried", and recent brief activity. Claims
-that rely entirely on invalidated evidence are flagged `evidence_invalidated`. A lead or human decides whether
-to change the claim status.
+An experiment's only status change is `invalidated`: an evaluator bug or exploit was found, or the run's environment
+spoiled the measurement (the machine slept, a usage limit, a network error), which is decided with oracle
+`environment` so the cause stays on record; that oracle only invalidates experiments. Invalidated experiments are
+excluded from best, outcome calculation, "already tried", and recent brief activity; the same config, code_ref and
+seed can be measured again ([below](#duplicates-and-replicates)). Claims that rely entirely on invalidated evidence
+are flagged `evidence_invalidated`. A lead or human decides whether to change the claim status.
 
 ## Outcomes
 
@@ -118,8 +120,10 @@ invalidated runs): `improved` (beyond `improve_epsilon`), `no_change`, `worse`, 
 `dedup_key = sha256(canonical config without ignored keys + code_ref)`. The same key with the same seed and an ok
 run is refused and points to the original (`duplicate_of`). The same key with another seed is a replicate: it is
 stored and aggregated in `v_tried`. Failed runs can be retried. `check_tried` before running counts as a
-"repeat-check match" when it finds something; it also reports invalidated runs of the same key, which still
-block re-recording the same seed (change `code_ref` after fixing an evaluator). `v_tried.summary_outcome` of a
+"repeat-check match" when it finds something; it also reports invalidated runs of the same key. In every mode, an ok
+run with the key and seed of an invalidated original is stored as its repeat (`duplicate_of` the original), so a
+run spoiled by its environment is measured again with the same seed; in refuse mode only while no valid repeat of
+that original exists. After fixing an evaluator, change `code_ref` instead. `v_tried.summary_outcome` of a
 config with two or more seeds compares its mean with the best mean of the other configs in its partition, so
 one lucky seed does not keep it labelled `improved`; briefs mark a single-seed improvement as unreplicated.
 Ignored keys may be nested: `optimizer.log_every`. Seed `NULL` and seed `-1` are different runs.
@@ -128,15 +132,16 @@ Whether an exact duplicate is refused is the pack's choice: `dedup_mode` in its 
 
 | `dedup_mode` | an ok run with a key and seed that already have an ok run | `record_experiment` returns | `dedup_hits` |
 |---|---|---|---|
-| `"refuse"` (default; `core`, `ml-research`) | not stored; the CLI exits 2 | `id` null, `duplicate_of` the earlier run | `rejected` |
+| `"refuse"` (default; `core`, `ml-research`) | not stored; the CLI exits 2 (stored as a repeat when the earlier run was invalidated) | `id` null, `duplicate_of` the earlier valid run | `rejected` |
 | `"notify"` | stored, with `experiments.duplicate_of` set | a new `id`, `duplicate_of` the first run, and a `notice` sentence | `notified` |
 
 Notify is for packs where running the same thing again is the point, such as a verifier re-running the checks of
 the commit an implementer reported. Every repeat names the first run of its key and seed, not the previous repeat.
 A repeat is an ordinary valid run: it counts in `v_tried` (`attempts` and `ok_runs`; `seeds` does not grow), can be
-the best of its partition, and never becomes a second `v_partition_best` candidate. In notify mode a repeat of an
-invalidated run is stored too. The CLI prints the notice on stderr (in the JSON with `--json`) and exits 0. The
-database keeps refusing a second ok row for a key and seed unless the row declares the original it repeats.
+the best of its partition, and never becomes a second `v_partition_best` candidate. A repeat of an invalidated run is
+stored in both modes (`dedup_hits` `notified`); refuse mode stores one valid repeat at a time. The CLI prints the
+notice on stderr (in the JSON with `--json`) and exits 0. The database keeps refusing a second ok row for a key and
+seed unless the row declares the original it repeats.
 
 Claims are deduplicated by their normalised statement; a duplicate's evidence is attached to the existing claim,
 so independent agents reaching the same conclusion add up.

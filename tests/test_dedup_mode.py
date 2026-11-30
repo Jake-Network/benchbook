@@ -16,9 +16,10 @@ import pytest
 from benchbook import Ledger, packs
 from benchbook.cli import main as cli
 from benchbook.core import ledger as ledger_module
+from benchbook.core import lookup
 from benchbook.db import conn as dbconn
 from benchbook.db import migrate as dbmigrate
-from benchbook.errors import BenchbookError
+from benchbook.errors import BenchbookError, ValidationFailed
 from benchbook.hooks import citations
 from benchbook.mcp_server import build
 from tests.conftest import make_project
@@ -91,6 +92,75 @@ def test_refuse_mode_tool_and_cli_shapes_are_unchanged(project: str) -> None:
     assert first == {"id": first["id"], "outcome": "improved", "is_new_best": True, "duplicate_of": None}
     assert call(mcp, "benchbook_record_experiment", **args) == {
         "id": None, "outcome": None, "is_new_best": False, "duplicate_of": first["id"]}
+
+
+def test_refuse_mode_repeats_an_invalidated_run(db_url: str, project: str) -> None:
+    """A run spoiled by its environment is invalidated and measured again with the same seed (code_ref is the commit
+    under evaluation, and another seed would break seed-paired comparison)."""
+    lead, w = _open(db_url, project, "lead"), _open(db_url, project, "w")
+    broken = w.record_experiment({"x": 1}, {"score": 9.0}, seed=0)
+    assert broken.id is not None
+    lead.decide(broken.id, "invalidated", "human", "the machine slept mid-run")
+    note = w.check_tried({"x": 1}).note
+    assert note is not None and "stored as a repeat" in note and "rejected" not in note
+    again = w.record_experiment({"x": 1}, {"score": 1.0}, seed=0)
+    assert again.id is not None and again.duplicate_of == broken.id
+    assert again.outcome == "improved"  # judged without the invalidated 9.0
+    assert again.notice is not None and "which was invalidated; recorded as its repeat" in again.notice
+    assert _rows(lead, "SELECT id FROM benchbook.v_best WHERE project_id=%s") == [{"id": again.id}]
+    hits = _rows(lead, "SELECT kind, existing_id FROM benchbook.dedup_hits WHERE project_id=%s AND kind <> 'avoided'")
+    assert hits == [{"kind": "notified", "existing_id": broken.id}]
+
+
+def test_refuse_mode_refuses_a_second_repeat(db_url: str, project: str) -> None:
+    lead, w = _open(db_url, project, "lead"), _open(db_url, project, "w")
+    broken = w.record_experiment({"x": 1}, {"score": 9.0}, seed=0)
+    assert broken.id is not None
+    lead.decide(broken.id, "invalidated", "human", "network error")
+    again = w.record_experiment({"x": 1}, {"score": 1.0}, seed=0)
+    third = w.record_experiment({"x": 1}, {"score": 1.0}, seed=0)
+    assert third.id is None and third.duplicate_of == again.id
+    note = w.check_tried({"x": 1}).note
+    assert note is not None and f"e:{str(again.id)[:8]}" in note and "refuses another record" in note
+    assert w.record_experiment({"x": 1}, {"score": 1.0}, seed=1).duplicate_of is None  # other seeds are untouched
+    assert len(_rows(lead, "SELECT id FROM benchbook.experiments WHERE project_id=%s")) == 3
+
+
+def test_refuse_mode_repeats_again_after_the_repeat_is_invalidated(db_url: str, project: str) -> None:
+    lead, w = _open(db_url, project, "lead"), _open(db_url, project, "w")
+    broken = w.record_experiment({"x": 1}, {"score": 9.0}, seed=0)
+    assert broken.id is not None
+    lead.decide(broken.id, "invalidated", "human", "usage limit hit")
+    again = w.record_experiment({"x": 1}, {"score": 1.0}, seed=0)
+    assert again.id is not None
+    lead.decide(again.id, "invalidated", "human", "usage limit hit again")
+    third = w.record_experiment({"x": 1}, {"score": 2.0}, seed=0)
+    assert third.id is not None and third.duplicate_of == broken.id  # every repeat names the original
+    tried = _rows(lead, "SELECT seeds, ok_runs FROM benchbook.v_tried WHERE project_id=%s")
+    assert tried == [{"seeds": 1, "ok_runs": 1}]
+
+
+# reading every row of a key ------------------------------------------------------------------------
+def test_experiments_returns_every_row_of_a_key(db_url: str, project: str) -> None:
+    lead, w = _open(db_url, project, "lead"), _open(db_url, project, "w")
+    cfg = {"x": 1}
+    ids = {s: w.record_experiment(cfg, {"score": float(s)}, seed=s, notes=f"seed {s}",
+                                  trace_ref={"run": s}).id for s in reversed(range(25))}
+    assert len(w.check_tried(cfg).exact) == 20  # the check before running stays short
+    hits = len(_rows(lead, "SELECT id FROM benchbook.dedup_hits WHERE project_id=%s"))
+    rows = w.experiments(cfg)
+    assert [r.seed for r in rows] == list(range(25)) and [r.id for r in rows] == [ids[s] for s in range(25)]
+    assert rows[3].metrics == {"score": 3.0} and rows[3].notes == "seed 3" and rows[3].trace_ref == {"run": 3}
+    assert rows[3].run_status == "ok" and rows[3].author == "w" and not rows[3].invalidated
+    assert w.experiments({"x": 1}, code_ref="other") == []
+    lead.decide(ids[7], "invalidated", "human", "network error")
+    assert [r.seed for r in w.experiments(cfg)] == [s for s in range(25) if s != 7]
+    every = w.experiments(cfg, include_invalidated=True)
+    assert len(every) == 25 and [r.seed for r in every if r.invalidated] == [7]
+    again = w.record_experiment(cfg, {"score": 7.5}, seed=7)  # the repeat of item 1
+    seven = [r for r in w.experiments(cfg, include_invalidated=True) if r.seed == 7]
+    assert {(r.id, r.duplicate_of, r.invalidated) for r in seven} == {(ids[7], None, True), (again.id, ids[7], False)}
+    assert len(_rows(lead, "SELECT id FROM benchbook.dedup_hits WHERE project_id=%s AND kind <> 'notified'")) == hits
 
 
 # notify -------------------------------------------------------------------------------------------
@@ -327,6 +397,60 @@ def test_migration_keeps_recorded_rows_and_the_refusal(db_url: str) -> None:
             c.execute("INSERT INTO benchbook.dedup_hits(project_id,kind,dedup_key) VALUES ('old','notified','k')")
             with pytest.raises(psycopg.errors.CheckViolation):
                 c.execute("INSERT INTO benchbook.dedup_hits(project_id,kind,dedup_key) VALUES ('old','other','k')")
+    finally:
+        with psycopg.connect(db_url, autocommit=True) as c:
+            c.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+
+
+# oracle environment (migration 0010) ----------------------------------------------------------------
+def test_environment_oracle_only_invalidates_experiments(db_url: str, lead: Ledger, worker: Ledger) -> None:
+    spoiled = worker.record_experiment({"x": 1}, {"score": 9.0}, seed=0)
+    good = worker.record_experiment({"x": 2}, {"score": 1.0}, seed=0)
+    assert spoiled.id is not None and good.id is not None
+    d = lead.decide(spoiled.id, "invalidated", "environment", "the machine slept mid-run")
+    assert d.oracle == "environment" and d.new_status == "invalidated"
+    again = worker.record_experiment({"x": 1}, {"score": 1.5}, seed=0)
+    assert again.duplicate_of == spoiled.id  # measured again as its repeat
+    assert lookup.LABELS["environment"] == "environment"  # checked() falls back to the name, so look at the tables
+    assert packs.load_pack("code").brief_labels["environment"] == "environment"
+    claim = worker.propose_claim("hypothesis", "x=2 scores 1.0", evidence=[(good.id, "supports")])
+    for status in ("supported", "verified"):
+        with pytest.raises(ValidationFailed, match="environment"):
+            lead.decide(claim.id, status, "environment", "the environment was fine", [good.id])
+    assert lead.claim_status(claim.id) == "proposed"
+    # the database refuses it too, for a writer that skips the SDK
+    with psycopg.connect(db_url) as conn, pytest.raises(psycopg.errors.CheckViolation):
+        conn.execute("INSERT INTO benchbook.decisions(project_id,target_type,target_id,new_status,oracle,rationale,"
+                     "decided_by) VALUES (%s,'claim',%s,'supported','environment','x','lead')",
+                     (lead.project_id, claim.id))
+
+
+def test_migration_0010_keeps_decisions_and_takes_environment(db_url: str) -> None:
+    from alembic import command
+
+    name = f"benchbook_env_{uuid.uuid4().hex[:8]}"
+    url = dbconn.ensure_database(db_url, name)
+    decision = ("INSERT INTO benchbook.decisions(project_id,target_type,target_id,new_status,oracle,rationale,"
+                "decided_by) VALUES ('old',%s,%s,%s,%s,'x','human')")
+    try:
+        command.upgrade(dbmigrate.alembic_config(url), "0009")
+        with psycopg.connect(url, autocommit=True) as c:
+            c.execute("INSERT INTO benchbook.projects(id,title,goal,pack) VALUES ('old','old','g','core')")
+            c.execute("INSERT INTO benchbook.agents(project_id,id,role) VALUES ('old','human','human')")
+            eid = c.execute("INSERT INTO benchbook.experiments(project_id,author,config,dedup_key,seed,run_status,"
+                            "outcome) VALUES ('old','w','{}','k',0,'ok','unscored') RETURNING id").fetchone()[0]
+            c.execute(decision, ("experiment", eid, "invalidated", "human"))
+            with pytest.raises(psycopg.errors.CheckViolation):
+                c.execute(decision, ("experiment", eid, "invalidated", "environment"))
+        before, after = dbmigrate.migrate(url)
+        assert before == "0009" and after == dbmigrate.head() and after >= "0010"
+        with psycopg.connect(url, autocommit=True) as c:
+            assert c.execute("SELECT oracle FROM benchbook.decisions").fetchall() == [("human",)]
+            c.execute(decision, ("experiment", eid, "invalidated", "environment"))
+            for target_type, status in (("claim", "supported"), ("claim", "verified")):
+                with pytest.raises(psycopg.errors.CheckViolation):
+                    c.execute(decision, (target_type, uuid.uuid4(), status, "environment"))
+            assert c.execute("SELECT count(*) FROM benchbook.decisions").fetchone() == (2,)
     finally:
         with psycopg.connect(db_url, autocommit=True) as c:
             c.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')

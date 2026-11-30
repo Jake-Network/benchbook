@@ -455,7 +455,9 @@ def test_accept_refuses_before_writing(ko_repo: Path, lead: Ledger, db_url: str)
                         ([f"c:{str(other.id)[:8]}", "--issue", url, "--oracle", "human", "--as", "human"],
                          "not an out-of-scope finding"),
                         ([finding, "--issue", "issue 12", "--oracle", "human", "--as", "human"], "--issue"),
-                        ([finding, "--issue", url, "--oracle", "vibes", "--as", "human"], "--oracle")):
+                        ([finding, "--issue", url, "--oracle", "vibes", "--as", "human"], "--oracle"),
+                        # review finding: decide refuses it on a claim only after the source was written
+                        ([finding, "--issue", url, "--oracle", "environment", "--as", "human"], "environment")):
         r = accept(*args)
         assert r.returncode == 1 and words in r.stderr, (args, r.stderr)
     assert lead.sql_internal(sources, (lead.project_id,)) == before
