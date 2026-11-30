@@ -68,12 +68,13 @@ def die(msg: str, code: int = 1) -> NoReturn:
     raise typer.Exit(code)
 
 
-def deny_decider(e: PermissionDenied) -> NoReturn:
-    """decide and finding accept: say that --as names an agent, not a role (a new name is registered as a worker)."""
-    if "only orchestrator or human" not in str(e):
+def deny_decider(e: PermissionDenied, as_: str | None) -> NoReturn:
+    """decide and finding accept given --as: say that --as names an agent, not a role (a new name is a worker)."""
+    if as_ is None or "only orchestrator or human" not in str(e):
         raise e
     die(f"{e}. --as is an agent name, not a role, and a name used for the first time is registered as a worker: use "
-        "--as human, or an agent registered with role orchestrator (benchbook agent add NAME --role orchestrator)")
+        "--as human, or a name that was registered with role orchestrator first (benchbook agent add NAME --role "
+        "orchestrator; a name already registered keeps its role)")
 
 
 def emit(data: Any, text: str | None = None) -> None:
@@ -581,7 +582,7 @@ def decide(target: str, status: str,
         d = ledger(as_).decide(target, status, oracle, rationale, csv(evidence),
                                oracle_detail=load_json(oracle_detail, "--oracle-detail"), force=force)
     except PermissionDenied as e:
-        deny_decider(e)
+        deny_decider(e, as_)
     emit({"ok": True, "id": short("decision", d.id), "status": d.new_status},
          f"{short('decision', d.id)} {short(d.target_type, d.target_id)} -> {d.new_status}")
 

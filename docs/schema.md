@@ -16,13 +16,13 @@ before Alembic runs; there is no revision number for that step. See
 | `agents` | contributor identity per project, `role` in worker / orchestrator / human / harness; `token_hash`, the SHA-256 of the agent's token when one was issued (`benchbook agent add`), never readable by `benchbook_writer` | `token_hash` only, by the owner (`benchbook agent add --rotate`, `benchbook agent revoke`) |
 | `tasks` | unit of work with a lease (`lease_owner`, `lease_expires_at`, `attempts`) | lease fields, through SDK functions only |
 | `task_events` | audit log of task changes (created, claimed, heartbeat, expired, done, failed, cancelled) | no |
-| `experiments` | config, code_ref, dedup_key, seed, run_status, metrics, primary_value, server-computed outcome, notes, artifacts, trace_ref, duplicate_of (the first ok run with the same key and seed, when the pack records repeats: `dedup_mode = "notify"`) | no |
+| `experiments` | config, code_ref, dedup_key, seed, run_status, metrics, primary_value, server-computed outcome, notes, artifacts, trace_ref, duplicate_of (the first ok run with the same key and seed, when the run is stored as its repeat: in a `dedup_mode = "notify"` pack, or in any pack when that first run was invalidated) | no |
 | `claims` | statement (1-500 chars), kind, payload, statement_hash (unique per project) | no |
 | `sources` | external evidence: uri, title, locator, sha256 | no |
 | `links` | src -relation-> dst between claims, experiments, sources, tasks | no |
 | `decisions` | status transitions of claims, or `invalidated` for experiments; oracle, rationale, evidence_ids | no |
 | `brief_log` | one row per brief (for "since your last brief") | no |
-| `dedup_hits` | `rejected` (a duplicate record was refused), `notified` (a duplicate was recorded as a repeat, `dedup_mode = "notify"`) and `avoided` (a repeat check matched) | no |
+| `dedup_hits` | `rejected` (a duplicate record was refused), `notified` (a duplicate was recorded as a repeat: `dedup_mode = "notify"`, or a repeat of an invalidated run) and `avoided` (a repeat check matched) | no |
 | `settings_events` | every settings change: agent, JSON merge patch, resulting settings | no |
 | `blobs` | small files by content (`benchbook://blob/<sha256>`), per project; 1 MB default limit (`blob_max_bytes`) | no |
 

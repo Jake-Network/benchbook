@@ -145,15 +145,15 @@ def build(project: str | None = None, toolset: str = "all", legacy_names: bool |
     @tool
     async def benchbook_check_tried(agent: str, config: dict[str, Any], code_ref: str | None = None) -> dict[str, Any]:
         """Call BEFORE every evaluation: says whether this exact config (and code_ref) was already run, how many
-        seeds replicate it and its best valid value. If tried, choose a different config or see the note about
-        invalidated runs whose seeds are still reserved."""
+        seeds replicate it and its best valid value. If tried, choose a different config or another seed. An
+        invalidated run does not count as tried: its seed can be measured again and is recorded as its repeat (note)."""
         t = await _run(lambda: srv.lg(agent).check_tried(config, code_ref))
 
         def summary(e: ExperimentSummary) -> dict[str, Any]:
             return {"id": short("experiment", e.id), "author": e.author, "seed": e.seed, "outcome": e.outcome,
                     "value": e.primary_value, "notes": e.notes}
 
-        return {"tried": bool(t.exact or t.invalidated), "replicates": t.replicates, "best_value": t.best_value,
+        return {"tried": bool(t.exact), "replicates": t.replicates, "best_value": t.best_value,
                 "exact": [summary(e) for e in t.exact[:5]], "invalidated": [summary(e) for e in t.invalidated[:5]],
                 "note": t.note}
 

@@ -51,7 +51,7 @@ def accept(
     try:
         lg._require_decider()  # checked before the source is written, not only by decide()
     except PermissionDenied as e:
-        deny_decider(e)
+        deny_decider(e, as_)
     _, cid = lg.resolve(claim, ["claim"])
     rec = lg.get(cid)
     if FINDING_TAG not in (rec["record"]["tags"] or []):

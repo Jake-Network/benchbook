@@ -91,9 +91,12 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   comparison, so the same config, code_ref and seed is recorded again with `duplicate_of` naming the invalidated
   original, in every mode. Refuse mode takes it only after that human decision and keeps one valid ok run per key and
   seed: a valid repeat refuses the next record until it is invalidated too. Letting a project setting override
-  `dedup_mode` was not chosen, since it would also take repeats nobody invalidated. The unique indexes still hold one
-  original per key and seed: two partial indexes, one over non-NULL seeds and one for NULL, replace
-  `coalesce(seed, -1)`; migration 0009 narrows both to rows without `duplicate_of`, so repeats need no migration.
+  `dedup_mode` was not chosen, since it would also take repeats nobody invalidated. `ar run` keeps refusing code that
+  already ran in its partition, invalidated or not: it binds the evaluator through the partition, and its referee
+  invalidates for an exploit or a harness error, where running the same train.py again is not the fix. The unique
+  indexes still hold one original per key and seed: two partial indexes, one over non-NULL seeds and one for NULL,
+  replace `coalesce(seed, -1)`; migration 0009 narrows both to rows without `duplicate_of`, so repeats need no
+  migration.
 - **Partitions.** `settings.partition_key` adds a `partition` column to the leaderboard views; without it the expression
   is NULL and every view ranks the whole project.
 - **Reader copies are rebuilt.** The per-project copies of the `v_*` views in `benchbook_q` are `SELECT *` snapshots, so
@@ -522,8 +525,8 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
 - **exp run.** Refuse mode blocks a same-key, same-seed earlier run before it starts: valid ok runs always, failed-only
   runs unless `--retry-failed`; an invalidated ok run does not block, and the new run is recorded as its repeat. Notify
   mode runs it and reports `duplicate_of`. The command's output is unchanged; exp run adds one `benchbook: ` line (or
-  JSON with `--json`) and puts notes on stderr. Metrics are read only from existing formats (`parse_summary` lines, a last-line JSON object whose `value` is the primary metric and
-  whose `seed` is not a metric); the command gets `BENCHBOOK_EXP_CONFIG` and `BENCHBOOK_EXP_SEED`.
+  JSON with `--json`) and puts notes on stderr. Metrics are read only from existing formats (`parse_summary` lines, a
+  last-line JSON object whose `value` is the primary metric and whose `seed` is not a metric); the command gets `BENCHBOOK_EXP_CONFIG` and `BENCHBOOK_EXP_SEED`.
 - **Partition-aware outcome.** The epsilon is `settings.partitions[p].epsilon`, else `improve_epsilon`, re-read inside
   the writer's lock because calibration runs in another process. `outcome_baseline = "verified"` (set by `ar init`)
   compares with the partition's best verified mean, and with the raw best before anything is verified.

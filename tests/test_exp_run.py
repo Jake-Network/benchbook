@@ -161,6 +161,22 @@ def test_refuse_mode_reruns_an_invalidated_seed(run, tmp_path: Path, lead: Ledge
     assert third.stdout.startswith(f"benchbook: not run: duplicate of {rid}")
 
 
+def test_an_earlier_failure_does_not_block_an_invalidated_seed(run, tmp_path: Path, lead: Ledger) -> None:  # type: ignore[no-untyped-def]
+    """Review finding: a failed run before the invalidated ok one made exp run ask for --retry-failed, although the
+    ledger records the new run as the invalidated run's repeat."""
+    crash = _script(tmp_path, "crash.py", "import sys\nsys.exit(3)\n")
+    ok = _script(tmp_path, "count.py", "open('ran', 'a').write('x')\nprint('score: 1')\n")
+    assert run("--config", '{"a": 7}', "--seed", "0", "--", *crash).returncode == 3
+    first = run("--config", '{"a": 7}', "--seed", "0", "--retry-failed", "--", *ok)
+    assert first.returncode == 0, first.stderr
+    oid = _receipt_id(first.stdout)
+    lead.decide(oid, "invalidated", "human", "the machine slept mid-run")
+    again = run("--config", '{"a": 7}', "--seed", "0", "--", *ok)
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert (tmp_path / "ran").read_text() == "xx" and f"repeat of {oid}" in again.stdout
+    assert f"{oid} by w1 (seed 0): ok" in again.stderr and "recorded as its repeat" in again.stderr
+
+
 def test_refuse_mode_finds_its_seed_among_more_than_20_runs(run, tmp_path: Path, lead: Ledger) -> None:  # type: ignore[no-untyped-def]
     w = lead.as_agent("w1")
     for s in range(25):  # seed 0 first: check_tried's 20 latest no longer include it
