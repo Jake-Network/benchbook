@@ -70,7 +70,8 @@ When the merge-base has neither `.benchbook/config.toml` nor the pre-rename `.as
 pin of the project, leaving out pins written by any implementer of the piece at that commit: the checks are declared,
 append-only, before the work, by someone other than the implementer. A config.toml at the merge-base, at either path, must declare
 valid `[checks]`: with an empty or broken table `check verify` refuses, and no pin is read. The attempt's metrics name the pin (`checks_source = "pin"`,
-`checks_pin`, `checks_sha256`), and `checks_changed` is true when:
+`checks_pin`, `checks_sha256`, and `checks_pin_id` and `checks_pin_piece`, which a replay of the attempt reads back
+rather than the pin in effect then), and `checks_changed` is true when:
 
 - the pin was taken from config.toml (`init`, `check pin` without `--check`) and the working tree's config.toml no
   longer hashes to it (an implementer in a linked worktree reads the main checkout's config.toml, so editing it is
@@ -78,7 +79,21 @@ valid `[checks]`: with an empty or broken table `check verify` refuses, and no p
 - the piece's first attempt ran before the pin in effect now and under no pin or a pin with another hash. A lead may
   re-pin after a failure, and a person then decides that piece once.
 
-A commit that adds its own config.toml still counts as a `[checks]` change. In local mode the lead and the
+In the first case the run used declarations config.toml no longer holds (a `[verify] copy` added after `init`, say), so
+its failure may be the pin's. The attempt's metrics add `checks_pin_stale = true`, the failure leaves no discarded
+approach, and the output says so instead of the usual `checks_changed` line:
+
+```
+checks from pin c:1a2b3c4d; .benchbook/config.toml changed after it; run benchbook --agent lead check pin
+```
+
+When the pin that ran is a piece's, the command names the piece (`check pin media`): verify reads a piece's own pin
+before the project's, so pinning the project again would leave it in use. `benchbook doctor` shows the project pin's
+mismatch as its `checks pin` line, before anything runs. A pin needs an agent name;
+the lead's is `benchbook --agent lead check pin`.
+
+A commit that adds its own config.toml still counts as a `[checks]` change; on a pinned run the metrics say so apart
+from the pin (`checks_config_changed = true`). In local mode the lead and the
 implementer are often the same person under two names, so a pin protects against an agent's mistake, not against
 its user; the team mode (a committed config, CI as the verifier) is the stronger one.
 

@@ -44,6 +44,7 @@ class Base:
     pin_id: UUID | None = None
     checks_sha256: str | None = None  # the pin's hash of its checks, guard paths and verify table
     prep: VerifyPrep = field(default_factory=VerifyPrep)  # [verify]: what the worktree needs first (T02)
+    pin_piece: str | None = None  # the scope of the pin that ran: a piece, or PROJECT_PIN
 
 
 @dataclass
@@ -110,24 +111,31 @@ _PINS = ("SELECT id, author, payload, created_at FROM benchbook.claims WHERE pro
          " AND tags @> %s AND payload ->> 'piece' = %s ORDER BY created_at DESC, id DESC")
 
 
+def pin_query(project_id: str, scope: str = PROJECT_PIN) -> tuple[str, tuple[Any, ...]]:
+    """The SQL and parameters that read the pins of a scope, newest first (rows for pin_from_row)."""
+    return _PINS, (project_id, [PIN_TAG, f"piece:{scope}"], scope)
+
+
+def pin_from_row(r: dict[str, Any], scope: str) -> Pin | None:
+    """The Pin a row of pin_query holds, None when its payload is unreadable."""
+    p = r["payload"] if isinstance(r["payload"], dict) else {}
+    try:
+        specs = parse_checks(p.get("checks"), f"pin {r['id']}")
+        guard, _ = parse_guard({"paths": p.get("guard_paths") or []}, f"pin {r['id']}")
+        raw = p.get("verify")
+        verify: dict[str, Any] = raw if isinstance(raw, dict) else {}
+        parse_verify(verify, f"pin {r['id']}")
+    except BenchbookError:
+        return None
+    return Pin(r["id"], str(r["author"]), scope, specs, guard, verify, str(p.get("sha256") or ""),
+               str(p.get("pin_source") or "cli"), r["created_at"])
+
+
 def _pins(lg: Ledger, scope: str, *, only: UUID | None = None) -> list[Pin]:
     """The pins of a scope, newest first (unreadable ones skipped)."""
-    out = []
-    for r in lg.sql_internal(_PINS, (lg.project_id, [PIN_TAG, f"piece:{scope}"], scope)):
-        if only is not None and r["id"] != only:
-            continue
-        p = r["payload"] if isinstance(r["payload"], dict) else {}
-        try:
-            specs = parse_checks(p.get("checks"), f"pin {r['id']}")
-            guard, _ = parse_guard({"paths": p.get("guard_paths") or []}, f"pin {r['id']}")
-            raw = p.get("verify")
-            verify: dict[str, Any] = raw if isinstance(raw, dict) else {}
-            parse_verify(verify, f"pin {r['id']}")
-        except BenchbookError:
-            continue
-        out.append(Pin(r["id"], str(r["author"]), scope, specs, guard, verify, str(p.get("sha256") or ""),
-                       str(p.get("pin_source") or "cli"), r["created_at"]))
-    return out
+    sql, params = pin_query(lg.project_id, scope)
+    return [p for r in lg.sql_internal(sql, params)
+            if (only is None or r["id"] == only) and (p := pin_from_row(r, scope)) is not None]
 
 
 def pinned(lg: Ledger, piece: str, exclude: set[str] | frozenset[str] = frozenset()) -> Pin | None:
@@ -144,13 +152,33 @@ _FIRST_ATTEMPT = ("SELECT min(created_at) AS t FROM benchbook.experiments_valid"
                   " WHERE project_id = %s AND config ->> 'piece' = %s")
 
 
+def pin_command(scope: str | None) -> str:
+    """The command that pins a scope again from config.toml: a piece's pin is renewed only by pinning that piece, since
+    check verify reads the piece's own pin before the project's. The piece is one shell word, after -- when it starts
+    with a dash (a valid piece name that the CLI would read as an option)."""
+    import shlex
+
+    cmd = "benchbook --agent lead check pin"
+    if scope is None or scope == PROJECT_PIN:
+        return cmd
+    return f"{cmd} {'-- ' if scope.startswith('-') else ''}{shlex.quote(scope)}"
+
+
+def pin_stale(pin: Pin, repo: Path) -> bool:
+    """A pin taken from config.toml that the working tree's config.toml no longer hashes to: what runs is the pin,
+    not the edited file, until someone pins again (`benchbook --agent lead check pin`)."""
+    if pin.source != "config":
+        return False
+    cfg = localcfg.load(repo)
+    return pin_hash(cfg.checks, cfg.guard_paths, cfg.verify.table()) != pin.sha256
+
+
 def pin_changed(lg: Ledger, pin: Pin, piece: str, repo: Path, exclude: set[str] | frozenset[str]) -> bool:
     """Whether the pinned checks changed under the work (T01): the working tree's config.toml no longer matches a pin
-    taken from it, or the piece's first attempt ran under another pin (or none) than the one in effect now."""
-    if pin.source == "config":
-        cfg = localcfg.load(repo)
-        if pin_hash(cfg.checks, cfg.guard_paths, cfg.verify.table()) != pin.sha256:
-            return True
+    taken from it (pin_stale), or the piece's first attempt ran under another pin (or none) than the one in effect
+    now."""
+    if pin_stale(pin, repo):
+        return True
     first = lg.sql_internal(_FIRST_ATTEMPT, (lg.project_id, piece))[0]["t"]
     if first is None or pin.created_at is None or pin.created_at <= first:
         return False
@@ -174,7 +202,8 @@ def read_base(repo: Path, ref: str, commit: str, pin: Callable[[], Pin | None] |
         from ..core.ids import short
 
         return Base(ref, sha, mb, f"pin {short('claim', p.id)}", p.checks, p.guard_paths or list(DEFAULT_GUARD_PATHS),
-                    bool(p.guard_paths), "pin", p.id, p.sha256, parse_verify(p.verify, f"pin {short('claim', p.id)}"))
+                    bool(p.guard_paths), "pin", p.id, p.sha256, parse_verify(p.verify, f"pin {short('claim', p.id)}"),
+                    p.piece)
     if found is None:
         raise BenchbookError(f"no .benchbook/config.toml at the merge-base {mb[:12]} of {ref} and {commit[:12]}, and "
                              f"no checks pinned in the ledger: commit the [checks] declarations to {ref}, or pin them "

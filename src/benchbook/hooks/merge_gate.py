@@ -1,12 +1,13 @@
-"""PreToolUse(Bash) in Claude Code: a lead's `git merge` of a commit whose automatic re-run has not reported waits for
-the verdict, and a merge the verdict does not clear is held once (docs/code.md, "In a swarm").
+"""PreToolUse(Bash) in Claude Code: a lead's `git merge` or `git cherry-pick` of a commit whose automatic re-run has not
+reported waits for the verdict, and one the verdict does not clear is held once (docs/code.md, "In a swarm").
 
 The boundary pilot (2026-11-25): arm F's lead merged all four pieces before their verdicts, three of them before the
 verdict existed; a re-run took 12-13 s. verify_requests.enqueue marks a reported commit pending in the session's notes
-directory (pending/<sha>.json, with the names its verdict note can have); this hook, run only for `git merge`
-commands (the manifest's `if`), waits up to WAIT seconds for that note. A verdict that passed cleanly lets the merge
-go ahead and is handed to the lead with it; any other verdict, or none in time, denies the call once with the reason.
-The next merge of the same commit goes through: the lead decides, and a person can always merge.
+directory (pending/<sha>.json, with the names its verdict note can have); this hook, run only for `git merge` and
+`git cherry-pick` commands (the manifest's two `if`s: a lead that integrates pieces by cherry-picking them onto an
+integration branch merges nothing), waits up to WAIT seconds for that note. A verdict that passed cleanly lets the
+command go ahead and is handed to the lead with it; any other verdict, or none in time, denies the call once with the
+reason. The next merge or cherry-pick of the same commit goes through: the lead decides, and a person can always merge.
 """
 from __future__ import annotations
 
@@ -28,6 +29,9 @@ CONTROL = {"&&", "||", ";", "|", "&", "(", ")", ";;", "|&", "\n"}
 # -S and --gpg-sign take optional keys in the same argument, so they never consume the next token.
 VALUE_OPTIONS = {"-m", "-F", "-s", "-X", "--message", "--file", "--strategy", "--strategy-option", "--into-name",
                  "--cleanup"}
+# cherry-pick's -s is --signoff and takes nothing; -m is the mainline parent number.
+CHERRY_PICK_VALUE_OPTIONS = {"-m", "--mainline", "-X", "--strategy", "--strategy-option", "--cleanup"}
+SUBCOMMANDS = {"merge": VALUE_OPTIONS, "cherry-pick": CHERRY_PICK_VALUE_OPTIONS}
 STOPPING = {"--abort", "--continue", "--quit", "--skip"}
 _CLEAN_VERDICT = re.compile(
     r"benchbook: \S+ [0-9a-f]{7}: re-run passed \(\d+ checks, \d+\.\d+s\), tests not weakened, checked: .+"
@@ -59,45 +63,83 @@ def mark(notes: Path, commit: str, piece: str, verdicts: list[str], reporter: st
     session_notes.write_note(path, json.dumps(rec))
 
 
+def _control(token: str) -> bool:
+    """An operator token: shlex with punctuation_chars joins neighbours (`);`, `>&`), so any run of them counts."""
+    return token in CONTROL or (token != "" and all(c in "();<>|&\n" for c in token))
+
+
 def merge_targets(command: str) -> list[tuple[str | None, str]]:
-    """(git -C directory or None, ref) of every `git merge <ref>` in a shell command; none for --abort and the
-    like. Best effort, like the manifest's `if`: a merge the parser misses is not held."""
+    """(directory or None, ref) of every `git merge <ref>` and `git cherry-pick <ref>` in a shell command; none for
+    --abort and the like. The directory is where the ref resolves: a `cd` before it in the command (Claude Code's
+    `if` matches the subcommands after && too) joined with `git -C`. Best effort, like the manifest's `if`: one the
+    parser misses is not held, and neither is a range (`a..b`), which names no single commit."""
+    return [(where, ref) for where, ref, _ in _targets(command)]
+
+
+def _targets(command: str) -> list[tuple[str | None, str, str]]:
+    """merge_targets with the subcommand of each: (directory or None, ref, "merge" or "cherry-pick").
+
+    A `cd` can fail (`cd missing || git merge a` merges where the command started), so after one the ref is looked
+    up both where it moved to and where it was; a ref the gate holds in either is held. Newlines separate commands as
+    `;` does, and a backslash-newline continues the line."""
     try:
-        lex = shlex.shlex(command, posix=True, punctuation_chars=True)
+        lex = shlex.shlex(command.replace("\\\n", ""), posix=True, punctuation_chars="();<>|&\n")
+        lex.whitespace = " \t\r"
         lex.whitespace_split = True
         tokens = list(lex)
     except ValueError:
         return []
-    out: list[tuple[str | None, str]] = []
+    out: list[tuple[str | None, str, str]] = []
+    heres: list[str | None] = [None]  # where the command may be by now; None: the event's cwd
+    outer: list[list[str | None]] = []  # the directories outside each open subshell
     i = 0
     while i < len(tokens):
-        if os.path.basename(tokens[i]) != "git":
+        t = tokens[i]
+        if _control(t):
+            for c in t:
+                if c == "(":
+                    outer.append(heres)
+                elif c == ")" and outer:
+                    heres = outer.pop()
+        elif t == "cd" and (i == 0 or _control(tokens[i - 1])):
+            k = i + 1
+            while k < len(tokens) and not _control(tokens[k]) and tokens[k].startswith("-") and tokens[k] != "-":
+                k += 1  # -L, -P, -e, -@; -- ends the options
+                if tokens[k - 1] == "--":
+                    break
+            arg = tokens[k] if k < len(tokens) and not _control(tokens[k]) else "~"
+            if arg != "-":  # cd - goes back to a directory this parser does not track
+                moved = [os.path.join(h or "", os.path.expanduser(arg)) for h in heres]
+                heres = list(dict.fromkeys([*moved, *heres]))
+        if os.path.basename(t) != "git":
             i += 1
             continue
-        j, where = i + 1, None
-        while j < len(tokens) and tokens[j].startswith("-") and tokens[j] not in CONTROL:
+        j, wheres = i + 1, heres
+        while j < len(tokens) and tokens[j].startswith("-") and not _control(tokens[j]):
             if tokens[j] in ("-C", "-c") and j + 1 < len(tokens):
-                where = tokens[j + 1] if tokens[j] == "-C" else where
+                if tokens[j] == "-C":
+                    wheres = [os.path.join(w or "", tokens[j + 1]) for w in wheres]
                 j += 2
             else:
                 j += 1
-        if j >= len(tokens) or tokens[j] != "merge":
+        if j >= len(tokens) or tokens[j] not in SUBCOMMANDS:
             i = j
             continue
+        verb, values = tokens[j], SUBCOMMANDS[tokens[j]]
         refs: list[str] = []
         stop = False
         j += 1
-        while j < len(tokens) and tokens[j] not in CONTROL:
+        while j < len(tokens) and not _control(tokens[j]):
             t = tokens[j]
             if t in STOPPING:
                 stop = True
-            elif t in VALUE_OPTIONS:
+            elif t in values:
                 j += 1
             elif not t.startswith("-"):
                 refs.append(t)
             j += 1
         if not stop:
-            out += [(where, r) for r in refs]
+            out += [(w, r, verb) for r in refs for w in wheres]
         i = j
     return out
 
@@ -169,6 +211,9 @@ def _wait_for_verdict(
         time.sleep(min(POLL, remaining))
 
 
+_VERBS = {"merge": ("Merge", "Merging"), "cherry-pick": ("Cherry-pick", "Cherry-picking")}
+
+
 def decide(data: dict[str, Any], wait: float = WAIT) -> dict[str, Any] | None:
     """The hook's answer for one PreToolUse(Bash) input: None (no opinion), additionalContext, or a deny."""
     if not session_notes.for_lead(data) or data.get("tool_name") not in (None, "Bash"):
@@ -179,9 +224,13 @@ def decide(data: dict[str, Any], wait: float = WAIT) -> dict[str, Any] | None:
     if notes is None or not isinstance(command, str) or not pending_dir(notes).is_dir():
         return None
     cwd = Path(data["cwd"]) if isinstance(data.get("cwd"), str) else Path.cwd()
-    given: list[str] = []
+    given: list[str] = []  # clean verdicts taken from notes/: a deny below carries them, or they are lost
+
+    def held(reason: str) -> dict[str, Any]:
+        return _deny("\n".join([*given, reason]))
+
     deadline = time.monotonic() + wait
-    for where, ref in merge_targets(command):
+    for where, ref, verb in _targets(command):
         commit = _resolve(cwd / where if where else cwd, ref)
         path = pending_dir(notes) / f"{commit}.json" if commit else None
         if path is None or not path.is_file():
@@ -192,15 +241,15 @@ def decide(data: dict[str, Any], wait: float = WAIT) -> dict[str, Any] | None:
         piece = str(rec.get("piece") or ref)
         if found is None:
             since = int(time.time() - float(rec.get("since") or time.time()))
-            return _deny(f"benchbook: held this merge once: the re-run of {piece} at {commit[:7] if commit else ref} "
-                         f"has not reported ({since} s since its report, {wait:g} s waited here; a failed run is "
-                         "retried, which takes longer). Merge after its verdict line; if none comes, "
-                         f"{_verify(piece, commit, rec)} re-runs it and decides. Merging again goes through without "
-                         "waiting.")
+            return held(f"benchbook: held this {verb} once: the re-run of {piece} at "
+                         f"{commit[:7] if commit else ref} has not reported ({since} s since its report, {wait:g} s "
+                         f"waited here; a failed run is retried, which takes longer). {_VERBS[verb][0]} after its "
+                         f"verdict line; if none comes, {_verify(piece, commit, rec)} re-runs it and decides. "
+                         f"{_VERBS[verb][1]} again goes through without waiting.")
         line, waiting = found
         if not clean(line):
-            return _deny(f"{line}\nbenchbook: held this merge once: {next_step(line, piece, commit, rec)} Or merge "
-                         "again to go ahead anyway.")
+            return held(f"{line}\nbenchbook: held this {verb} once: {next_step(line, piece, commit, rec)} Or "
+                         f"{verb} again to go ahead anyway.")
         if waiting:
             given.append(line)
     if given:

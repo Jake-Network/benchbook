@@ -1,7 +1,9 @@
 # benchbook: a Postgres ledger for agent swarms
 
-**Your subagents write their results to Postgres, not into the lead's context. The lead reads them back by SQL
-instead of from the subagents' reports.**
+**benchbook re-runs the commit a subagent reports as done, in a clean worktree, before the report counts: on its own
+with the Claude Code plugin, by `benchbook check verify` elsewhere. The experiments agents record and the check runs
+and completions its hooks see go into one Postgres ledger, which the lead reads by SQL instead of from the subagents'
+reports.**
 
 A lead agent that fans work out to dozens of subagents gets every result back as natural-language text. With enough
 workers those reports fill its context window, and what they said is lost at the next compaction or session.
@@ -11,7 +13,7 @@ moment they end and hands back only record ids, and the lead pulls what it needs
 ## Start
 
 ```bash
-uv tool install --from git+https://github.com/Jake-Network/benchbook benchbook   # no Docker needed
+uv tool install --python 3.13 --from git+https://github.com/Jake-Network/benchbook benchbook   # no Docker needed
 benchbook install --no-cli --mcp   # Claude Code plugins: the hooks, plus the MCP server and the worker agent
 ```
 

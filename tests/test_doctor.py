@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -73,6 +74,55 @@ def test_healthy_setup_passes_and_prints_build_and_schema(env: dict[str, Any]) -
     assert re.search(rf"^ok    build schema head +{head()}$", out, re.M)
     assert {"benchbook on PATH", "claude code plugin", "BENCHBOOK_DATA_DIR", "BENCHBOOK_PROJECT",
             "hook failures"} <= set(checks)
+
+
+def test_checks_pin_follows_the_working_trees_config(env: dict[str, Any]) -> None:
+    """Field report: config.toml gained [verify] copy after init pinned it; check verify kept running the old pin, and
+    nothing said so. doctor compares the project's newest pin with config.toml and names the command that re-pins."""
+    repo, pid = env["repo"], f"doc-{uuid.uuid4().hex[:8]}"
+    env["env"]["BENCHBOOK_PROJECT"] = pid
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+
+    def cli(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([sys.executable, "-m", "benchbook.cli", *args], capture_output=True, text=True,
+                              cwd=repo, env=env["env"], timeout=120)
+
+    assert cli("init", "--project", pid, "--pack", "code", "--yes").returncode == 0
+    cfg = repo / ".benchbook" / "config.toml"
+    cfg.write_text(cfg.read_text() + '\n[checks.unit]\ncmd = "true"\n')
+    assert "checks pin" not in doctor(env)[2]  # nothing pinned yet: nothing to compare
+    assert cli("--agent", "lead", "check", "pin").returncode == 0
+    assert doctor(env)[2]["checks pin"]["ok"]
+    cfg.write_text(cfg.read_text() + '\n[verify]\ncopy = [".env"]\n')
+    _, out, checks = doctor(env)
+    assert not checks["checks pin"]["ok"] and "changed after pin c:" in checks["checks pin"]["detail"]
+    assert failing(out, "checks pin").endswith("fix: benchbook --agent lead check pin")
+    assert cli("--agent", "lead", "check", "pin").returncode == 0
+    assert doctor(env)[2]["checks pin"]["ok"]
+    # Review of #35: staging config.toml hid the line while check verify, with no config.toml at the base, still ran
+    # the stale pin. Only a config.toml committed at the base (origin/main here) makes verify read it instead.
+    cfg.write_text(cfg.read_text() + '\n[checks.lint]\ncmd = "true"\n')
+    subprocess.run(["git", "add", "-f", str(cfg)], cwd=repo, check=True)
+    assert not doctor(env)[2]["checks pin"]["ok"]
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "config"], cwd=repo,
+                   check=True)
+    assert not doctor(env)[2]["checks pin"]["ok"]  # committed on a branch that is not the base
+    subprocess.run(["git", "update-ref", "refs/remotes/origin/main", "HEAD"], cwd=repo, check=True)
+    assert "checks pin" not in doctor(env)[2]
+    # Review of #35: a config.toml committed to the base after HEAD branched is not at the merge-base check verify
+    # reads, so the pin still runs.
+    stale = cfg.read_text()
+    g = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run([*g, "checkout", "-q", "--orphan", "side"], cwd=repo, check=True)
+    subprocess.run(["git", "rm", "-rq", "--cached", "."], cwd=repo, check=True)
+    subprocess.run([*g, "commit", "-q", "--allow-empty", "-m", "base"], cwd=repo, check=True)
+    subprocess.run(["git", "add", "-f", str(cfg)], cwd=repo, check=True)
+    subprocess.run([*g, "commit", "-q", "-m", "config on the base"], cwd=repo, check=True)
+    subprocess.run(["git", "update-ref", "refs/remotes/origin/main", "HEAD"], cwd=repo, check=True)
+    subprocess.run([*g, "checkout", "-q", "-b", "piece", "HEAD~1"], cwd=repo, check=True)
+    cfg.parent.mkdir(exist_ok=True)
+    cfg.write_text(stale)
+    assert not doctor(env)[2]["checks pin"]["ok"]
 
 
 def test_benchbook_not_on_claude_codes_path(env: dict[str, Any]) -> None:
@@ -280,6 +330,22 @@ def test_installed_plugin_with_the_old_matcher(env: dict[str, Any], tmp_path: Pa
         {"version": 2, "plugins": {"benchbook@benchbook": [{"scope": "user", "installPath": str(current)}]}}))
     code, out, checks = doctor(env)
     assert code == 0, out and "plugin hooks" not in checks
+
+
+def test_installed_plugin_without_the_cherry_pick_gate(env: dict[str, Any], tmp_path: Path) -> None:
+    """Review: a 0.2.6 plugin gates git merge only; doctor says its cherry-picks are not held and how to update."""
+    current = Path(__file__).parents[1] / "integrations" / "claude-code" / "hooks" / "hooks.json"
+    hooks = json.loads(current.read_text())
+    gate = hooks["hooks"]["PreToolUse"][0]
+    gate["hooks"] = [h for h in gate["hooks"] if h["if"] != "Bash(git cherry-pick *)"]
+    install = tmp_path / "cache" / "benchbook" / "0.2.6"
+    (install / "hooks").mkdir(parents=True)
+    (install / "hooks" / "hooks.json").write_text(json.dumps(hooks))
+    (env["claude"] / "plugins" / "installed_plugins.json").write_text(json.dumps(
+        {"version": 2, "plugins": {"benchbook@benchbook": [{"scope": "user", "installPath": str(install)}]}}))
+    code, out, _ = doctor(env)
+    line = failing(out, "plugin hooks")
+    assert code != 0 and "git cherry-pick" in line and "claude plugin update benchbook@benchbook" in line
 
 
 def test_installed_plugin_without_the_check_hooks(env: dict[str, Any], tmp_path: Path) -> None:

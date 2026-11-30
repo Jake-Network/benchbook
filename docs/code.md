@@ -26,7 +26,7 @@ The pack's defaults also set `partition_key = "piece"`, so best results and outc
 
 `benchbook init` proposes the checks it finds (`pyproject.toml`, `package.json`, a `Makefile`, `go.mod`,
 `Cargo.toml`) and writes them to `.benchbook/config.toml` when you confirm (`--yes` writes them without asking),
-with guard paths for the language (Python `tests/**`, `**/conftest.py`, `**/test_*.py`; Node `**/*.test.*`,
+with guard paths for the language (Python `**/tests/**`, `**/conftest.py`, `**/test_*.py`; Node `**/*.test.*`,
 `**/*.spec.*`, `**/__tests__/**`; Go `**/*_test.go`; Rust `tests/**`; always `.benchbook/config.toml`) and
 `base` from `origin/HEAD`, else a local `main` or `master`. It adds `.benchbook/` to `.git/info/exclude` and pins
 the checks in the ledger ([Checks pinned in the ledger](code-verify.md#checks-pinned-in-the-ledger)), so nothing needs committing.
@@ -68,7 +68,8 @@ is a conftest.py at any depth, the root included). Without `[guard] paths` the g
 
 With the Claude Code hook plugin, a coding agent (foreground, or in the background as Claude Code runs every Agent
 call by default) can report its commit with a final `DONE <sha>`
-line, a `commit: <sha>` or `커밋: <sha>` line, or a single unambiguous full SHA. Benchbook takes the piece
+line, a `commit: <sha>` or `커밋: <sha>` line (one parenthesised tail may follow the sha, as in `커밋: 1a2b3c4 (feat/x,
+/path/to/worktree)`), or a single unambiguous full SHA. Benchbook takes the piece
 from the commit's `Benchbook-Piece:` trailer, the report's `piece:` line, or a unique local branch pointing to
 that commit, in that order. The processor runs the same declared checks in a clean worktree and sends the
 result back to the parent session: to the lead, after its next tool result, never to a subagent whose tool call
@@ -85,8 +86,8 @@ happens to come first. A completion that needs human review includes that inform
   run, see [The verification worktree](code-verify.md#the-verification-worktree)): merge the first pieces without waiting for every
   verdict.
 - Merge a piece after its verdict line (`re-run passed`, `tests not weakened`, `checked: re-run`), not after its
-  report. With the Claude Code plugin a lead's `git merge` of a reported commit waits for the verdict and holds a
-  merge the verdict does not clear (docs/claude-code.md, "the merge gate").
+  report. With the Claude Code plugin a lead's `git merge` or `git cherry-pick` of a reported commit waits for the
+  verdict and holds one the verdict does not clear (docs/claude-code.md, "the merge gate").
 
 In the integration step, for each piece an implementer reported done:
 

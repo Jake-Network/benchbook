@@ -23,12 +23,12 @@ keep a task open. Outside a benchbook project they leave without touching the da
 ## Install
 
 ```bash
-uv tool install --from git+https://github.com/Jake-Network/benchbook benchbook
+uv tool install --python 3.13 --from git+https://github.com/Jake-Network/benchbook benchbook
 benchbook install --no-cli          # the marketplace and the hook plugin; --mcp adds benchbook-mcp
 ```
 
 `benchbook install [--harness claude-code|codex|cursor|gemini] [--mcp] [--no-cli] [--dry-run]` installs the CLI at its
-own version (`uv tool install benchbook==<version>` for a release; a development build from the git repository and
+own version under the interpreter it runs on, by path (`uv tool install --python /path/to/python3.X benchbook==<version>` for a release; a development build from the git repository and
 commit it was installed from, and left as it is when that source is unknown, such as a local checkout), adds the `Jake-Network/benchbook` marketplace and installs the hook plugin `benchbook@benchbook`.
 `--mcp` adds `benchbook-mcp@benchbook` and `--dry-run` prints the steps. Without a `claude` command it prints the
 plugin steps for you to run. For `codex`, `cursor` and `gemini` it merges that harness's packaged manifest into the
@@ -70,7 +70,7 @@ Bump `version` in `integrations/claude-code/.claude-plugin/plugin.json` whenever
 ### From a checkout
 
 ```bash
-uv tool install --from /path/to/benchbook benchbook   # puts `benchbook` on PATH
+uv tool install --python 3.13 --from /path/to/benchbook benchbook   # puts `benchbook` on PATH
 claude plugin marketplace add /path/to/benchbook      # the repository root has .claude-plugin/marketplace.json
 claude plugin install benchbook@benchbook             # hooks only: no MCP tools in the session
 claude plugin install benchbook-mcp@benchbook         # optional: the MCP server, worker subagent and lead skill
@@ -96,11 +96,12 @@ Merge `integrations/claude-code/manual/settings.hooks.json` into `.claude/settin
 
 Run `benchbook doctor` in the project directory. It prints the build (`benchbook build`, as `benchbook --version`),
 `python` (3.11 or newer), the database lines (`connect`, `postgres >= 15`, `pgvector (optional)`,
-`benchbook_reader role`, `db schema` next to `build schema head`, the newest revision this build knows) and `project
-config`, then what Claude Code needs. Each failing check prints the command that fixes it:
+`benchbook_reader role`, `db schema` next to `build schema head`, the newest revision this build knows), `project
+config` and, in a code project whose config.toml is not committed at the merge-base of HEAD and the base `check verify` reads (`[guard] base`, else `origin/main`), `checks pin`, then what Claude Code needs. Each failing check prints the command that fixes it:
 
 | check | fails when |
 |---|---|
+| `checks pin` | `.benchbook/config.toml` no longer matches the project's newest pin taken from it, so `check verify` runs the old declarations; the fix is `benchbook --agent lead check pin` ([pins](code-verify.md#checks-pinned-in-the-ledger)) |
 | `benchbook on PATH` | `benchbook` is not on the PATH Claude Code inherits (or the `PATH` in its settings `env`) |
 | `claude code plugin` | `benchbook@benchbook` is not installed or not enabled (a manual install with `.mcp.json` passes) |
 | `plugin hooks` | the installed plugin is older than the hooks this build needs; the line names the command that updates it |
@@ -126,7 +127,7 @@ submission checklist asks for that).
 | SessionStart | `session-start` | 10 s |
 | PreCompact | `pre-compact` | 10 s |
 | UserPromptSubmit | `notes` | 5 s |
-| PreToolUse (Bash, `if: "Bash(git merge *)"`) | `bash-start`, the merge gate | 45 s |
+| PreToolUse (Bash, `if: "Bash(git merge *)"` and `if: "Bash(git cherry-pick *)"`) | `bash-start`, the merge gate | 45 s |
 | PostToolUse and PostToolUseFailure (Bash) | `bash-result` | 5 s |
 | PostToolUse (`Agent\|Task`) | `agent-result` | 5 s |
 | PostToolUse (`SubagentHandback`) | `subagent-handback` | 5 s |
@@ -208,13 +209,20 @@ implementers' check runs in the ledger, hold the lead's merge of a reported comm
 piece's task open until its HEAD passes. The plugin installs them; the manual copy (`manual/settings.hooks.json`) has
 the same entries. None needs the agent to type a benchbook command.
 
-### `benchbook hook bash-start` (PreToolUse on Bash, `git merge` only): the merge gate
+### `benchbook hook bash-start` (PreToolUse on Bash, `git merge` and `git cherry-pick` only): the merge gate
 
-The manifest runs it only for `Bash(git merge *)` (the hook's `if`, so other Bash calls pay no start-up). When the
-lead (not a subagent) merges a ref whose commit a report queued a re-run for in this session, it waits up to 30 s
-for that re-run's verdict note. A clean verdict (`re-run passed`, `tests not weakened`) lets the merge run and is
-given to the lead as the call's `additionalContext`; any other verdict, or none within 30 s, denies the call once
-with the verdict or the wait as the reason. Merging the same commit again goes through. The pending marks are
+The manifest runs it only for `Bash(git merge *)` and `Bash(git cherry-pick *)` (the hook's two `if`s, so other Bash
+calls pay no start-up; the cherry-pick entry's command adds `--harness claude-code`, the default, so the two commands
+are not identical and neither is dropped as a duplicate). When the lead (not a subagent) merges or cherry-picks a ref whose commit a report queued a
+re-run for in this session, it waits up to 30 s for that re-run's verdict note. A clean verdict (`re-run passed`,
+`tests not weakened`) lets the command run and is given to the lead as the call's `additionalContext`; any other
+verdict, or none within 30 s, denies the call once with the verdict or the wait as the reason, after the clean
+verdicts of the commits before it in the same command. Merging or
+cherry-picking the same commit again goes through. The ref is looked up where the command can run it: after a `cd`
+earlier in the command (`cd integration && git cherry-pick part`), and also where the command started, since a `cd`
+can fail (`cd missing || git merge a` merges there); `git -C` is followed too, but only in a command the hook runs
+for: one that starts with `git -C <dir> merge` or `git -C <dir> cherry-pick` matches neither `if`, so it is not held. Newlines separate commands as `;` does. A cherry-picked range (`a..b`)
+names no single commit and is not held. The pending marks are
 `pending/<sha>.json` in the session's notes directory (`verify_requests.enqueue` writes them, with the reporting
 agent's type).
 
@@ -382,7 +390,7 @@ documented example.
 | A subagent's `DONE <sha>` | not documented | the line was `checked: re-run` and the claim `verified` (oracle `rerun`), decided by `rerun@<host>`; when both the Agent result and SubagentStop carried the report, both queued the re-run, which ran and was delivered once (2.1.330) |
 | MCP tool prefix of the `benchbook-mcp` plugin | `mcp__plugin_<plugin>_<server>__`; a hyphen in the plugin name not addressed | `mcp__plugin_benchbook-mcp_benchbook__`: the hyphen stays. The server is still `pending` at `init` and connects during the first turn (2.1.330) |
 | A subagent's hook inputs (scenario 6) | not documented | its Bash PostToolUse carries the lead's `session_id` and an `agent_id`; a lead Read result's `additionalContext` through the notes hook's matcher reaches the model (2.1.332) |
-| PreToolUse with `if: "Bash(git merge *)"` (the merge gate, scenario 7) | `if` filters by permission-rule syntax; a deny's `permissionDecisionReason` is shown to Claude; `additionalContext` is added next to the tool result | ran for the two `git merge` calls and not for `git status`; the deny reason reached the model (as `PreToolUse:Bash hook error: <reason>`) and so did the allow's `additionalContext` (2.1.332) |
+| PreToolUse with `if: "Bash(git merge *)"` and `if: "Bash(git cherry-pick *)"` (the merge gate, scenario 7) | `if` filters by permission-rule syntax; a deny's `permissionDecisionReason` is shown to Claude; `additionalContext` is added next to the tool result | ran for the two `git merge` calls and not for `git status`; the deny reason reached the model (as `PreToolUse:Bash hook error: <reason>`) and so did the allow's `additionalContext` (2.1.332). The `git cherry-pick` entry has not been observed in a session yet |
 
 ## Installs from before the rename (assay)
 

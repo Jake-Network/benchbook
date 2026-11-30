@@ -367,7 +367,7 @@ def lead_guide(data: dict[str, Any], w: Where, harness: str = "claude-code") -> 
     found = (f" and to list what it noticed outside its piece under a `## {heading}` heading (recorded as findings)"
              if heading else "")
     # the merge gate is the Claude Code plugin's (a PreToolUse hook); other harnesses only get the advice
-    waits = "; a `git merge` of a reported commit waits for it" if harness == "claude-code" else ""
+    waits = "; a `git merge` or `git cherry-pick` of a reported commit waits for it" if harness == "claude-code" else ""
     return "\n".join([
         GUIDE_HEAD,
         f"- Ask each to end its report with `DONE <full commit sha>`{found}.",

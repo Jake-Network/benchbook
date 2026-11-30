@@ -1,9 +1,11 @@
-"""The merge gate (merge_gate.py): a lead's git merge of a reported commit waits for its re-run's verdict."""
+"""The merge gate (merge_gate.py): a lead's git merge or cherry-pick of a reported commit waits for its re-run's
+verdict."""
 from __future__ import annotations
 
 import hashlib
 import io
 import json
+import os
 import sys
 import threading
 import time
@@ -46,7 +48,18 @@ WEAK = ("benchbook: media abc1234: re-run passed (2 checks, 1.0s), tests weakene
 @pytest.mark.parametrize(("command", "refs"), [
     ("git merge media", [(None, "media")]),
     ("git merge --no-ff -m 'Merge media' media && git branch -d media", [(None, "media")]),
-    ("cd x; git -C repo merge -X theirs a b", [("repo", "a"), ("repo", "b")]),
+    ("cd x; git -C repo merge -X theirs a b", [("x/repo", "a"), ("repo", "a"), ("x/repo", "b"), ("repo", "b")]),
+    # after a cd, the ref is looked up where it moved to and, since a cd can fail, where it was
+    ("cd integration && git cherry-pick part", [("integration", "part"), (None, "part")]),
+    ("cd missing || git merge media", [("missing", "media"), (None, "media")]),
+    ("cd /w/int && git -C sub merge a; git merge b", [("/w/int/sub", "a"), ("sub", "a"), ("/w/int", "b"), (None, "b")]),
+    ("(cd int && git cherry-pick a); git cherry-pick b", [("int", "a"), (None, "a"), (None, "b")]),
+    ("cd x\ngit merge a", [("x", "a"), (None, "a")]),
+    ("cd\ngit merge a", [(os.path.expanduser("~"), "a"), (None, "a")]),
+    ("cd -- -d && git merge a", [("-d", "a"), (None, "a")]),
+    ("cd -P x && git merge a", [("x", "a"), (None, "a")]),
+    ("git merge \\\n  media", [(None, "media")]),
+    ("echo cd x && git merge a", [(None, "a")]),
     ("git merge -S media", [(None, "media")]),
     ("git merge -SDEADBEEF media", [(None, "media")]),
     ("git merge --gpg-sign media", [(None, "media")]),
@@ -54,9 +67,56 @@ WEAK = ("benchbook: media abc1234: re-run passed (2 checks, 1.0s), tests weakene
     ("git merge --abort", []),
     ("git log --merges", []),
     ("echo 'git merge media'", []),
+    # a lead that integrates pieces by cherry-picking them onto an integration branch
+    ("git cherry-pick abc1234", [(None, "abc1234")]),
+    ("git -C ../x cherry-pick a b", [("../x", "a"), ("../x", "b")]),
+    ("git cherry-pick --continue", []),
+    ("git cherry-pick --abort", []),
+    ("git cherry-pick -s -x abc", [(None, "abc")]),  # -s is --signoff here, not a strategy
+    ("git cherry-pick -m 1 abc", [(None, "abc")]),
+    ("git cherry-pick --strategy-option theirs abc", [(None, "abc")]),
+    ("git cherry-pick a..b", [(None, "a..b")]),  # a range resolves to no commit, so nothing is held
 ])
 def test_merge_targets(command: str, refs: list[tuple[str | None, str]]) -> None:
     assert merge_gate.merge_targets(command) == refs
+
+
+def test_a_cherry_pick_after_cd_resolves_its_ref_there(setup: dict[str, Any], tmp_path: Path) -> None:
+    """Review of #36: `cd integration && git cherry-pick part` resolved part in the event's cwd, where another
+    repository has a branch of the same name, and went through without waiting."""
+    other = make_repo(tmp_path / "other", CONFIG)
+    piece(other, "media", {"impl.txt": "elsewhere\n"})  # same branch name, another commit
+    setup["verdict"].write_text(WEAK + "\n")
+    answer = call(setup, f"cd {setup['repo']} && git cherry-pick media", cwd=str(other))
+    assert answer is not None and answer["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert call(setup, "git cherry-pick media", cwd=str(other)) is None  # without the cd: the other repository's
+
+
+@pytest.mark.parametrize("verb", ["merge", "cherry-pick"])
+@pytest.mark.parametrize("command", ["cd missing-integration || git {verb} media",
+                                     "cd missing-integration\ngit {verb} media",
+                                     "cd -- missing-integration; git {verb} media"])
+def test_a_cd_that_may_fail_still_holds_the_ref_where_the_command_started(setup: dict[str, Any], verb: str,
+                                                                         command: str) -> None:
+    """Review of #36: after `cd missing-integration || git merge media` Bash merges where it started, and the hook
+    looked the ref up only in the missing directory."""
+    setup["verdict"].write_text(WEAK + "\n")
+    answer = call(setup, command.format(verb=verb))
+    assert answer is not None and answer["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+def test_a_held_cherry_pick_of_several_commits_keeps_the_verdicts_it_took(setup: dict[str, Any]) -> None:
+    """Review of #36: `git cherry-pick first second` took first's clean verdict out of the notes, then held on
+    second's, and first's verdict reached the lead nowhere."""
+    repo, notes = setup["repo"], setup["notes"]
+    second = piece(repo, "other", {"other.txt": "x\n"})
+    merge_gate.mark(notes, second, "other", ["verify-second.txt"], "general-purpose")
+    setup["verdict"].write_text(PASSED + "\n")
+    (notes / "verify-second.txt").write_text(WEAK + "\n")
+    answer = call(setup, "git cherry-pick media other")
+    assert answer is not None and answer["hookSpecificOutput"]["permissionDecision"] == "deny"
+    reason = answer["hookSpecificOutput"]["permissionDecisionReason"]
+    assert reason.startswith(PASSED + "\n") and WEAK in reason
 
 
 def test_a_clean_verdict_lets_the_merge_go_ahead_and_hands_it_over(setup: dict[str, Any]) -> None:
@@ -76,6 +136,24 @@ def test_a_verdict_that_needs_review_holds_the_merge_once(setup: dict[str, Any])
     assert out["permissionDecision"] == "deny" and out["permissionDecisionReason"].startswith(WEAK)
     assert "merge again to go ahead" in out["permissionDecisionReason"]
     assert call(setup, "git merge media") is None
+
+
+def test_a_cherry_pick_waits_for_the_verdict_like_a_merge(setup: dict[str, Any]) -> None:
+    """Field report: the lead cherry-picks each piece's commit onto an integration branch, so a gate on git merge alone
+    never held anything."""
+    setup["verdict"].write_text(WEAK + "\n")
+    answer = call(setup, "git cherry-pick media")
+    assert answer is not None
+    reason = answer["hookSpecificOutput"]["permissionDecisionReason"]
+    assert reason.startswith(WEAK) and "held this cherry-pick once" in reason
+    assert "cherry-pick again to go ahead" in reason
+    assert call(setup, "git cherry-pick media") is None  # the lead decides: the second one goes through
+
+
+def test_a_clean_verdict_lets_the_cherry_pick_go_ahead(setup: dict[str, Any]) -> None:
+    setup["verdict"].write_text(PASSED + "\n")
+    answer = call(setup, "git cherry-pick -x media")
+    assert answer == {"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": PASSED}}
 
 
 FLAKY = ("benchbook: media abc1234: re-run failed (unit:tests/test_net.py::test_timeout:Timeout), then passed on a "

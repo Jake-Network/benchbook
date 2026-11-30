@@ -23,7 +23,7 @@ ALWAYS_WEAKENING = ("conftest.py",)
 @dataclass
 class Integrity:
     guard_files: list[str]  # changed files (deleted ones included) that match a guard glob
-    checks_changed: bool
+    checks_changed: bool  # the commit's [checks] differ from the merge-base's, or the pin moved under the work
     # T04: guard_files split by what the change did. added: new files; appended: lines added, none deleted or
     # changed; weakened: anything else, a skip marker added, or any change to a conftest.py.
     guard_added: list[str] = field(default_factory=list)
@@ -34,6 +34,9 @@ class Integrity:
     # The JUnit checks that ran fewer testcases than at the merge-base, each compared with itself: tests added to one
     # check never make up for tests gone from another.
     fewer_tests_in: list[str] = field(default_factory=list)
+    # The commit's own config.toml [checks] differ from the merge-base's (or cannot be read): checks_changed without
+    # a pin that moved. Not stored; an attempt read back from the ledger infers it (verify._from_stored).
+    config_changed: bool = False
 
     @property
     def guard_touched(self) -> bool:
@@ -57,12 +60,12 @@ def integrity(repo: Path, base: Base, commit: str, pin_moved: bool = False) -> I
     try:
         found = config_at(repo, commit)
     except _Unreadable:
-        return Integrity(guard_files, True, added, appended, weakened)
+        return Integrity(guard_files, True, added, appended, weakened, config_changed=True)
     before = config_at(repo, base.merge_base)
     old = before[0].get("checks") if before else None
     new = found[0].get("checks") if found else None
     # parsed tables: comments and layout are no change
-    return Integrity(guard_files, old != new or pin_moved, added, appended, weakened)
+    return Integrity(guard_files, old != new or pin_moved, added, appended, weakened, config_changed=old != new)
 
 
 def classify_guard(repo: Path, merge_base: str, commit: str,

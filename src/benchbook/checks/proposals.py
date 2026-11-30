@@ -62,7 +62,7 @@ def _python(root: Path, prop: Proposal) -> None:
     has_tests = (root / "tests").is_dir() or any(root.glob("test_*.py"))
     if "pytest" in text or ("pytest" in data.get("tool", {})) or has_tests:
         prop.add("unit", f"{run or 'python -m '}pytest -q --junitxml={{junit}}", "pyproject.toml")
-        prop.guard("tests/**", "**/conftest.py", "**/test_*.py")
+        prop.guard("**/tests/**", "**/conftest.py", "**/test_*.py")
     if "ruff" in text:
         prop.add("lint", f"{run}ruff check", "pyproject.toml")
 

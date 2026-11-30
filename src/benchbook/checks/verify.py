@@ -38,7 +38,7 @@ from ..core.runner import Interrupted, _trap_signals
 from ..errors import BenchbookError, InvalidTransition
 from . import failures, rerun
 from .baseline import EarlyBaseline, classify_environment, count_tests, passed_elsewhere
-from .declarations import DEFAULT_GUARD_PATHS, PIECE, Base, pin_changed, pinned, read_base
+from .declarations import DEFAULT_GUARD_PATHS, PIECE, Base, Pin, pin_changed, pin_command, pin_stale, pinned, read_base
 from .gitrepo import changed_paths, merged_from, path_prefixes, paths_of, resolve_commit, toplevel, trailer_pieces
 from .guard import MAX_GUARD_FILES, Integrity, integrity
 from .rerun import STATUSES, CheckResult, Prepared, _signals_held, check_env, failure_signature
@@ -88,6 +88,9 @@ class Verification:
     retry: str | None = None
     retry_of: UUID | None = None
     first_signature: str | None = None
+    # The checks ran from a pin taken from config.toml, and the working tree's config.toml has changed since
+    # (metrics.checks_pin_stale): the run used the old declarations, so its failure is no discarded approach.
+    pin_stale: bool = False
 
     def signature(self) -> str | None:
         return self.recorded_signature if self.recorded_signature is not None else failure_signature(self.results)
@@ -132,7 +135,14 @@ class Verification:
             from ..core.ids import short
 
             pin = {"checks_source": "pin", "checks_sha256": self.base.checks_sha256 or "",
-                   "checks_pin": short("claim", self.base.pin_id) if self.base.pin_id else ""}
+                   "checks_pin": short("claim", self.base.pin_id) if self.base.pin_id else "",
+                   # the pin that ran, so a replay of this attempt names it rather than the pin in effect then
+                   "checks_pin_id": str(self.base.pin_id) if self.base.pin_id else "",
+                   "checks_pin_piece": self.base.pin_piece or "",
+                   **({"checks_pin_stale": True} if self.pin_stale else {}),
+                   # whether the commit itself changed config.toml [checks], which checks_changed alone does not
+                   # tell apart from a moved pin on a pinned run
+                   **({"checks_config_changed": True} if self.integrity.config_changed else {})}
         return {
             **pin,
             "checks_passed": self.passed,
@@ -323,17 +333,22 @@ def verify(lg: Ledger, piece: str, commit: str, *, repo: Path, base: str | None 
             raise BenchbookError(f"the verifier ({lg.agent}) cannot verify its own report: --claim "
                                  f"{claim} was reported by {reported_by}")
     impl = implementers_of(lg, piece, sha, reported_by)
-    b = read_base(repo, base or localcfg.load(repo).guard_base or DEFAULT_BASE, sha,
-                  lambda: pinned(lg, piece, impl))
+    ran: list[Pin] = []  # the pin read_base took, judged below: a second lookup could find a pin made since
+
+    def pin_in_use() -> Pin | None:
+        ran[:] = [p] if (p := pinned(lg, piece, impl)) is not None else []
+        return p
+
+    b = read_base(repo, base or localcfg.load(repo).guard_base or DEFAULT_BASE, sha, pin_in_use)
     names = list(b.checks) if not only else list(dict.fromkeys(only))
     if unknown := [n for n in names if n not in b.checks]:
         raise BenchbookError(f"--checks: {', '.join(unknown)} not declared at the merge-base "
                              f"(declared: {', '.join(b.checks)})")
     report = None if report_file is None else read_report(report_file, list(b.checks))
-    moved = False
-    if b.source == "pin":
-        pin = pinned(lg, piece, impl)
-        moved = pin is not None and pin_changed(lg, pin, piece, repo, impl)
+    moved = stale = False
+    if b.source == "pin" and ran:
+        stale = pin_stale(ran[0], repo)
+        moved = stale or pin_changed(lg, ran[0], piece, repo, impl)
     changed = changed_paths(repo, b.merge_base, sha)
     scope = path_prefixes(changed)
     own = own_files(lg, repo, piece, b.merge_base, sha) or changed
@@ -401,7 +416,7 @@ def verify(lg: Ledger, piece: str, commit: str, *, repo: Path, base: str | None 
             signal.signal(signum, handler)
     v = Verification(piece, sha, b, integ, results, int((time.monotonic() - t0) * 1000), _signal_name(interrupted),
                      declared=list(b.checks), environment=environment, prepared=prepared, baseline_signature=base_sig,
-                     paths=scope, files=files)
+                     paths=scope, files=files, pin_stale=stale)
     sig = failure_signature(results) if interrupted is None else None
     seen = failures.earlier(lg, piece, sig) if sig else []  # before recording: this run is not its own match
     if (retry and interrupted is None and v.run_status == "ok" and v.complete and not v.all_passed
@@ -495,15 +510,29 @@ def _linked_discard(lg: Ledger, attempt: UUID) -> bool:
 
 
 def _from_stored(row: dict[str, Any], piece: str, commit: str, b: Base, scope: list[str]) -> Verification:
-    """The Verification an attempt in the ledger records: statuses, declared checks, guard columns, signature."""
+    """The Verification an attempt in the ledger records: statuses, declared checks, guard columns, signature, and
+    the pin it ran (b is what verify reads now; a pin made since must not take over an older attempt)."""
     m = row["metrics"] if isinstance(row["metrics"], dict) else {}
+    if m.get("checks_source") == "pin" and isinstance(raw_pin := m.get("checks_pin_id"), str) and raw_pin:
+        from ..core.ids import short
+
+        try:
+            pin_id = UUID(raw_pin)
+        except ValueError:
+            pin_id = None
+        if pin_id is not None:
+            b = replace(b, source="pin", pin_id=pin_id, pin_piece=str(m.get("checks_pin_piece") or "") or None,
+                        checks_sha256=str(m.get("checks_sha256") or "") or None,
+                        config_path=f"pin {short('claim', pin_id)}")
     statuses = m.get("checks")
     results = [CheckResult(str(n), s if s in STATUSES else "fail")
                for n, s in (statuses.items() if isinstance(statuses, dict) else ())]
     integ = Integrity(list(m.get("guard_files") or []), m.get("checks_changed") is True,
                       guard_weakened_files=list(m.get("guard_weakened_files") or []),
                       tests_before=m.get("tests_before"), tests_after=m.get("tests_after"),
-                      fewer_tests_in=list(m.get("fewer_tests_checks") or []))
+                      fewer_tests_in=list(m.get("fewer_tests_checks") or []),
+                      config_changed=m.get("checks_changed") is True
+                      and (m.get("checks_source") != "pin" or m.get("checks_config_changed") is True))
     if m.get("guard_weakened") is True and not integ.guard_weakened:
         integ.fewer_tests_in = ["(recorded)"]  # an attempt that recorded only the flag still needs review
     environment = None
@@ -517,7 +546,8 @@ def _from_stored(row: dict[str, Any], piece: str, commit: str, b: Base, scope: l
                         recorded_signature=m.get("failure_signature"),
                         retry=m.get("retry") if isinstance(m.get("retry"), str) else None,
                         retry_of=_uuid(m.get("retry_of")),
-                        first_signature=m.get("first_signature") if isinstance(m.get("first_signature"), str) else None)
+                        first_signature=m.get("first_signature") if isinstance(m.get("first_signature"), str) else None,
+                        pin_stale=m.get("checks_pin_stale") is True)
 
 
 def _uuid(value: Any) -> UUID | None:
@@ -655,11 +685,12 @@ def _completion_claim(lg: Ledger, v: Verification, reporter: str, report: Report
 
 def _discard(lg: Ledger, v: Verification, rec: Recorded) -> None:
     """A finished attempt of the commit that failed leaves its discarded-approach claim (failures.py). A run with
-    uncommitted changes is no attempt of its commit and leaves none; an interrupted one has no signature. The
+    uncommitted changes is no attempt of its commit and leaves none, nor does one that ran a pin config.toml no longer
+    matches (it ran old declarations: the failure may be theirs); an interrupted one has no signature. The
     attempt is already recorded, so a failure here is reported, never raised: raising would make the spool record
     the attempt again."""
     sig = v.signature()
-    if v.run_status != "ok" or sig is None or getattr(v, "dirty", False):
+    if v.run_status != "ok" or sig is None or getattr(v, "dirty", False) or v.pin_stale:
         return
     try:
         c = failures.record_discarded(lg, rec.experiment_id, v.piece, sig, v.approach, v.commit, v.paths)
@@ -711,6 +742,11 @@ def _decide(lg: Ledger, v: Verification, rec: Recorded) -> Outcome:
         changed = any(a["checks_changed"] is True for a in touched)
         what = " and ".join(([f"{len(files)} guarded test file(s) in a way that can weaken them"] if files else [])
                             + (["[checks]"] if changed else []))
+        if v.pin_stale and not files and not v.integrity.config_changed:  # only the lead's config.toml moved
+            return Outcome(None, "no decision: the checks ran from a pin that .benchbook/config.toml no longer "
+                                 f"matches, so a re-run cannot verify it; run {pin_command(v.base.pin_piece)}, then "
+                                 f"verify again, and a person decides ({human})", [a["id"] for a in touched],
+                           person=True, checks_changed=changed)
         return Outcome(None, f"no decision: the commit changed {what or 'its tests (fewer ran)'}, so a re-run cannot "
                              f"verify it; a person has to decide ({human})", [a["id"] for a in touched], person=True,
                        guard_files=files, checks_changed=changed)

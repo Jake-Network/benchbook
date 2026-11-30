@@ -136,7 +136,9 @@ def init(
     """Create a project and write .benchbook/config.toml in the repository root.
 
     Without --metric and --pack the project is a code project: init proposes the test and lint commands the
-    repository declares as its checks (asking first on a terminal), keeps .benchbook/ out of git and pins them."""
+    repository declares as its checks (asking first on a terminal), keeps .benchbook/ out of git and pins them.
+    An existing project keeps its pack: --pack naming another one fails before config.toml is written."""
+    explicit_pack = pack is not None
     if pack is None:
         pack = "core" if metric is not None else "code"
     import re
@@ -153,6 +155,9 @@ def init(
     p, created = Ledger.init_project(pid, title=title, goal=goal or "", metric=metric, direction=direction,
                                      epsilon=epsilon, config_schema=schema, pack=pack,
                                      settings=dict(defaults.get("settings", {})) or None)
+    if not created and explicit_pack and p.pack != pack:
+        raise BenchbookError(f"project {p.id} already exists with pack {p.pack}; a project's pack cannot change. "
+                             "Use --project <new name>")
     from ..config import write_config
 
     cfg = write_config(root, p.id)
@@ -682,6 +687,11 @@ def doctor() -> None:
     from .doctor import Check, claude_code_checks, legacy_checks
 
     checks = [Check("benchbook build", True, __version__), *_db_checks()]
+    if any(c.name == "db schema" and c.ok for c in checks):
+        from ..db.conn import database_url
+        from .doctor import _guarded, check_pin
+
+        checks += _guarded("checks pin", check_pin, database_url(), _repo_root())
     checks.append(Check("python", sys.version_info >= (3, 11), platform.python_version()))
     checks += claude_code_checks(_repo_root())
     checks += legacy_checks()

@@ -48,6 +48,10 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
 
 ### Command line
 
+- `benchbook init --pack P` on an existing project of another pack exits 1 without writing config.toml: a project's
+  pack cannot change, and init names `--project <new name>`. Without `--pack` an existing project is used as it is.
+- The install lines say `uv tool install --python 3.13 ...`: uv may otherwise pick a free-threaded Python, for which
+  the embedded server's `pixeltable-pgserver` has no wheel, and the install fails.
 - `benchbook` with `--json` and exit codes 0/1/2/3: `init`, `doctor`, `migrate`, `status`, `statusline`, `brief`, `get`,
   `search`, `link`, `decide`, `discard`, `sql`, `export`, `exp`, `task`, `claim`, `agent`, `check`, `piece`, `finding`,
   `pr`, `blob`, `db`, `ar`, `install`, `uninstall`, `hook`, `mcp`, `serve`, `ui`, `--version`.
@@ -59,7 +63,7 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
 - `benchbook get <id>` prints at most 400 tokens (status, `checked:` label, links, last decisions); lookups go to
   `lookups.jsonl`. `benchbook task claim <id>` claims one task.
 - `benchbook install [--harness claude-code|codex|cursor|gemini] [--mcp] [--no-cli] [--dry-run]` (the CLI from PyPI for
-  a release, from the git commit and subdirectory a development build was installed from, or left as it is when that is unknown) and `benchbook uninstall [--purge] [--dry-run]`; uninstall keeps `.benchbook/` when git cannot say whether it is tracked, and `--purge` removes only a
+  a release, from the git commit and subdirectory a development build was installed from, or left as it is when that is unknown, always with `--python` set to the running interpreter's path, since a version alone can resolve to a free-threaded build; `X.Y+gil` when that path is gone) and `benchbook uninstall [--purge] [--dry-run]`; uninstall keeps `.benchbook/` when git cannot say whether it is tracked, and `--purge` removes only a
   cluster `benchbook db stop` confirmed stopped.
 - `benchbook mcp` (stdio) and `benchbook serve` (HTTP at `/mcp`, a token for non-loopback binds) with worker and
   orchestrator tool sets and `benchbook://schema`; it starts before the project is initialized, and a worktree finds the
@@ -69,8 +73,9 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
 ### Code pack: verified completion
 
 - `benchbook init` without `--metric` and `--pack` makes a code project: it proposes the test and lint commands it finds
-  as `[checks.<name>]` with `[guard]` paths and base, pins them, excludes `.benchbook/` from git, writes `[report]
-  agents = ["*"]` and `worker_intents = true`, and ends with the next commands. `--yes` does not ask.
+  as `[checks.<name>]` with `[guard]` paths (for Python, `tests/` folders at any depth) and base, pins them, excludes
+  `.benchbook/` from git, writes `[report] agents = ["*"]` and `worker_intents = true`, and ends with the next
+  commands. `--yes` does not ask.
 - `benchbook check verify <piece> <commit>` re-runs the checks declared at the merge-base (or pinned with `check pin` or
   `piece start --check`) on the commit in a clean worktree, without the ledger's credentials, and records the completion
   claim and the attempt linked supports or refutes. Options: `--reported-by`, `--claim`, `--base`, `--checks`,
@@ -89,6 +94,9 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
   attempt leaves a discarded approach, and a later run that fails the same way names it. `check run --approach NAME` or
   `BENCHBOOK_APPROACH` names the approach; a lead records its own with `benchbook discard <piece> --approach NAME --why
   "..."`.
+- A run on a pin that the working tree's config.toml no longer matches says so and names `benchbook --agent lead check
+  pin [PIECE]`, with the piece when the pin that ran was a piece's (in `check verify` and in the re-run's line to the lead), records `checks_pin_stale`, and leaves no discarded
+  approach; `benchbook doctor` reports the mismatch as `checks pin`, and `check pin` without an agent names the lead.
 - `benchbook check run <name>` runs a declared check from the checkout with its own output and exit code and records it
   through the hook spool.
 - Path occupancy: `benchbook piece start <piece> --paths 'glob'...` refuses paths a live piece holds (exit 2); `piece
@@ -103,7 +111,7 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
 
 ### Hooks and plugins
 
-- Claude Code plugins `benchbook` 0.2.5 (hooks only) and `benchbook-mcp` 0.2.2 (the MCP server, the `benchbook-worker`
+- Claude Code plugins `benchbook` 0.2.7 (hooks only) and `benchbook-mcp` 0.2.2 (the MCP server, the `benchbook-worker`
   subagent and the lead skill `/benchbook-mcp:benchbook-lead`). Manual install files and an AGENTS.md snippet cover
   other setups. Worker instructions use `exp run` where a shell exists.
 - `hook subagent-stop` captures the types in `BENCHBOOK_HOOK_AGENTS` (default `benchbook-worker`) and confirms cited ids
@@ -112,11 +120,16 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
   is observed only.
 - The completion gate (`hook task-completed`) keeps a task open on a live piece's branch (or with `BENCHBOOK_PIECE`)
   until HEAD passes every declared check.
-- The merge gate (`hook bash-start` on `git merge`) holds a merge once when the reported commit's re-run did not pass
-  cleanly within 30 s, with the command to run; merging again goes through.
-- A `DONE <sha>` report (PostToolUse on Agent/Task or SubagentStop) is re-run once as `rerun@<host>`, a failed run
-  retried once (runs that disagree are inconclusive); the verdict reaches only the lead, at its next hook that can give
-  context.
+- The merge gate (`hook bash-start` on `git merge` and `git cherry-pick`) holds a merge or cherry-pick once when the
+  reported commit's re-run did not pass cleanly within 30 s, with the command to run; doing it again goes through. The
+  ref is looked up after a `cd` earlier in the command (`cd integration && git cherry-pick part`), also where the
+  command started since a `cd` can fail (`cd x || git merge a`), and under `git -C` within a command the hook runs
+  for (one that starts with `git -C <dir> merge` matches neither `if` and is not held). A held
+  command of several commits carries the clean verdicts it already took for the ones before.
+- A report with `DONE <sha>` or a `commit: <sha>` / `커밋: <sha>` line (one parenthesised tail allowed, as in `커밋:
+  1a2b3c4 (feat/x, /path/to/worktree)`) is re-run once as `rerun@<host>` (PostToolUse on Agent/Task or SubagentStop),
+  a failed run retried once (runs that disagree are inconclusive); the verdict reaches only the lead, at its next hook
+  that can give context.
 - `session-start` gives the branch's brief and writes `.benchbook/STATE.md`, the fallback when the ledger does not
   answer; a new code-project session gets a short guide for a lead. `pre-compact` gives ids and statuses to keep.
 - The hook spool has a lane for re-runs and one for the rest, one directory per token; `benchbook hook replay` replays

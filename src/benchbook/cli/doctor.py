@@ -42,6 +42,7 @@ STUCK_SECONDS = 300
 CHECK_HOOKS = ("benchbook hook bash-result", "benchbook hook task-completed")
 # 0.2 plugins run every hook through a shim in the plugin root; read as `benchbook hook EVENT`
 SHIM = re.compile(r'^"?\$\{CLAUDE_PLUGIN_ROOT\}/bin/benchbook-hook"?\s+')
+CHERRY_PICK_GATE = "Bash(git cherry-pick *)"  # the merge gate's second `if`, since plugin 0.2.7
 MISSING_CLI = "missing-cli"  # written by the shim when no benchbook command is on PATH
 
 
@@ -105,7 +106,8 @@ def check_path(root: Path) -> Check:
     return Check("benchbook on PATH", False,
                  f"`benchbook` is not on the {where} Claude Code starts `benchbook mcp` and `benchbook hook` from",
                  "uv tool update-shell, then open a new terminal and restart Claude Code (if `uv tool list` has no "
-                 "benchbook: uv tool install --from git+https://github.com/Jake-Network/benchbook benchbook)")
+                 "benchbook: uv tool install --python 3.13 --from git+https://github.com/Jake-Network/benchbook "
+                 "benchbook)")
 
 
 def _manual_install(root: Path) -> str | None:
@@ -409,14 +411,15 @@ def check_hook_cli() -> Check | None:
         return Check("hook cli", False, f"{detail}; benchbook is on this shell's PATH now ({cli})",
                      f"start Claude Code from a shell where `command -v benchbook` finds it, then remove {found[0]}")
     return Check("hook cli", False, detail,
-                 "uv tool install --from git+https://github.com/Jake-Network/benchbook benchbook "
+                 "uv tool install --python 3.13 --from git+https://github.com/Jake-Network/benchbook benchbook "
                  f"(then remove {found[0]})")
 
 
 def check_plugin_hooks() -> Check | None:
     """Claude Code keeps an installed plugin version's files until the plugin is updated, so an older install keeps
     its older hooks: before 0.1.1 the SubagentStop matcher ran the hook only for benchbook-worker, whatever
-    BENCHBOOK_HOOK_AGENTS says; before 0.1.3 no hook saw Bash results or task completions."""
+    BENCHBOOK_HOOK_AGENTS says; before 0.1.3 no hook saw Bash results or task completions; before 0.2.7 the merge gate
+    did not hold a git cherry-pick."""
     stale: list[tuple[str, Path, str]] = []
     for plugin, path in _installed_plugin_paths():
         hooks = _read_json(path / "hooks" / "hooks.json").get("hooks")
@@ -430,6 +433,11 @@ def check_plugin_hooks() -> Check | None:
         elif missing := sorted(set(CHECK_HOOKS) - _hook_commands(hooks)):
             stale.append((plugin, path, f"predates 0.1.3 and does not run {' or '.join(f'`{m}`' for m in missing)}, "
                                         "so declared check runs are not recorded and task completions are not gated"))
+        elif not any(isinstance(h, dict) and h.get("if") == CHERRY_PICK_GATE
+                     for e in hooks.get("PreToolUse") or [] if isinstance(e, dict)
+                     for h in e.get("hooks") or []):
+            stale.append((plugin, path, "predates 0.2.7, so a lead's git cherry-pick of a reported commit does not "
+                                        "wait for its re-run's verdict"))
     if not stale:
         return None
     plugin, path, why = stale[0]
@@ -439,6 +447,50 @@ def check_plugin_hooks() -> Check | None:
         fix = (f"claude plugin marketplace add Jake-Network/benchbook && claude plugin install {PLUGIN}, then remove "
                f"{LEGACY_PLUGIN} and restart Claude Code")
     return Check("plugin hooks", False, f"the installed plugin ({path}) {why}", fix)
+
+
+def check_pin(url: str, root: Path) -> Check | None:
+    """The project's newest pin against the working tree's config.toml. check verify runs that pin when the merge-base
+    has no config.toml, so a config.toml edited after it (a [verify] copy added, say) is not what runs, and a failure
+    it causes reads like the piece's. None outside a code project with [checks], or when the newest pin was not taken
+    from config.toml, or when config.toml is committed at the merge-base of HEAD and the base check verify reads
+    ([guard] base, else origin/main), which is where a piece branched from HEAD is verified. Staging it, committing it
+    on a branch alone or on the base after HEAD branched changes nothing for verify, so none hides the line."""
+    import subprocess
+
+    import psycopg
+    from psycopg.rows import dict_row
+
+    from ..checks.declarations import PROJECT_PIN, pin_from_row, pin_hash, pin_query
+    from ..core.ids import short
+
+    cfg = config.load(root)
+    if not cfg.project or not cfg.checks or cfg.path is None:
+        return None
+    from ..checks.gitrepo import _Unreadable, config_at, toplevel
+    from ..checks.verify import DEFAULT_BASE
+    from ..errors import BenchbookError
+
+    try:
+        repo = toplevel(cfg.path.parent)
+        mb = subprocess.run(["git", "-C", str(repo), "merge-base", "HEAD", cfg.guard_base or DEFAULT_BASE],
+                            capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=10).stdout.strip()
+        if mb and config_at(repo, mb) is not None:
+            return None
+    except BenchbookError:  # not a git repository: check verify cannot run here
+        return None
+    except _Unreadable:  # committed but not TOML: check verify reports that itself
+        return None
+    sql, params = pin_query(cfg.project, PROJECT_PIN)
+    with psycopg.connect(url, connect_timeout=10, row_factory=dict_row) as c:
+        rows = c.execute(sql, params).fetchall()
+    pin = next((p for r in rows if (p := pin_from_row(r, PROJECT_PIN)) is not None), None)
+    if pin is None or pin.source != "config":
+        return None
+    if pin_hash(cfg.checks, cfg.guard_paths, cfg.verify.table()) == pin.sha256:
+        return Check("checks pin", True, f"{short('claim', pin.id)} matches {cfg.path}")
+    return Check("checks pin", False, f"{cfg.path} changed after pin {short('claim', pin.id)}; check verify still "
+                                      "runs the pin", "benchbook --agent lead check pin")
 
 
 def _guarded(name: str, fn: Any, *args: Any) -> list[Check]:

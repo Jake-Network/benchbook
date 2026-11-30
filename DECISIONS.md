@@ -7,14 +7,16 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
 
 ## Positioning
 
-- **A ledger for agent swarms first.** The README and the package summary present benchbook as a Postgres ledger
-  for agent swarms: subagents write their results to the database instead of the lead's context, and the lead reads
-  them back as a budgeted brief and by SQL, so a swarm can grow without filling the lead's context window. That is
-  the problem benchbook was built for. Re-running a reported "done" and replicating experiment results are presented
-  as what makes those results safe to build on, not as the headline. From 2026-11-22 to 2026-11-26 the README led
-  with verification, because the SWE-bench run supported it (17.9% of reported completions failed a re-run) while
-  the H5 fan-in sweep missed its gate; the owner chose the swarm framing on 2026-11-26. The README states H5 as
-  measured: report tokens to the lead fell by more than half, peak lead context did not.
+- **A ledger for agent swarms, opened by the two problems people search for.** The package summary and the README's
+  title present benchbook as a Postgres ledger for agent swarms: subagents write their results to the database
+  instead of the lead's context, and the lead reads them back as a budgeted brief and by SQL. The README's first two
+  sentences name what someone asking for a multi-agent coding setup looks for: a subagent's "done" is re-run before
+  it counts (on its own only with the Claude Code plugin, by `check verify` in other harnesses), and what agents
+  record and the hooks see stays in one Postgres ledger. They name those limits because a lede that promises more
+  than a harness does is the first claim a user tests. Why: an opening that promised a smaller lead
+  context claimed what the measurements do not show yet, while the strongest measurement (17.9% of reported
+  completions failed a re-run, SWE-bench Verified) sat further down. The README states H5 as measured: report tokens
+  to the lead fell by more than half, peak lead context did not.
 
 ## Name
 
@@ -254,10 +256,12 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   piece's implementers, and refuses without one. A config.toml there (at either path) must declare valid `[checks]`: a pin
   does not stand in for an empty or broken table. Default `[guard] paths`: `tests/**`, `**/conftest.py`,
   `.benchbook/config.toml`.
-- **Pins (T01).** `checks_source`, `checks_pin` and `checks_sha256` are written only on pinned runs, so other runs keep
-  exactly their metrics. The newest pin is in effect; a re-pin counts as a `[checks]` change only when the pin in effect
+- **Pins (T01).** `checks_source`, `checks_pin`, `checks_pin_id`, `checks_pin_piece` and `checks_sha256` are written
+  only on pinned runs, so other runs keep exactly their metrics. The newest pin is in effect; a re-pin counts as a `[checks]` change only when the pin in effect
   at the first attempt is missing or has another sha256, so re-pinning the same declarations sends no piece to a person.
-  Only a pin taken from config.toml is compared with the working tree.
+  Only a pin taken from config.toml is compared with the working tree. When it no longer matches, the run is marked
+  `checks_pin_stale` and says to re-pin, and `doctor` checks the same before any run: the field case was a `[verify]
+  copy` added after `init`, whose failure was reported as the commit changing `[checks]`.
 - **The guard diff uses `--no-renames`,** so a test moved out of a guarded folder shows as the deletion it is.
 - **Added tests are not weakened tests (T04).** A piece usually adds tests, so the guard splits changed guarded files
   into added and weakened (table in docs/code-verify.md, "Added tests and weakened tests"); only a weakening or a
@@ -369,7 +373,8 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
 - **check run looks up only after a failure,** in a 2 s thread with one plain connection, and never starts the embedded
   server, so a passing run pays nothing.
 - **Discarded approaches.** One per (piece, signature, approach) under the fixed domain `benchbook:discarded\0`; later
-  failures add evidence, runs with uncommitted changes leave none, and the claim survives verification. Writing it never
+  failures add evidence, runs with uncommitted changes leave none, nor do runs on a pin config.toml no longer matches
+  (they ran old declarations, so the failure may be the pin's, not the approach's), and the claim survives verification. Writing it never
   raises, so the spool never records an attempt twice.
 
 ### Pieces and findings
@@ -457,7 +462,15 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
 - **A merge waits for its verdict (the merge gate).** Leads merge a piece before its verdict even when the docs say to
   wait. A hook acts where the merge happens and asks nothing new of the lead, unlike a `piece merge` command. It waits
   up to 30 s and holds a merge at most once per commit, so the lead and a person can still merge, and it runs only for
-  `git merge` (the manifest's `if`). A merge the parser misses (`cd x && git merge` in another checkout) is not held.
+  `git merge` and `git cherry-pick` (the manifest's two `if`s): a lead that integrates pieces by cherry-picking them
+  onto an integration branch merges nothing, so a gate on merge alone never held it. The ref is looked up where the
+  command can run it: after a `cd` earlier in the command (`cd integration && git cherry-pick part`, which the `if`
+  matches too) and `git -C`, since two checkouts can hold the same branch name at different commits, and also where
+  the command started, since a `cd` can fail (`cd missing || git merge a`). Holding when either place names a pending
+  commit costs at most one extra hold; following only the `cd` let a failed one through. A command
+  that starts with `git -C <dir> merge` or `git -C <dir> cherry-pick` matches neither `if` and is not held: an `if`
+  per `-C` form would start the hook for every `git -C` call. A command the parser
+  misses or a cherry-picked range (`a..b`, no single commit) is not held.
 - **The spool's lanes.** Re-runs have their own lane, processor and lock (`.verify.lock`), so a worker's attempt is
   recorded at once instead of waiting behind every re-run. The verify lane drains the records lane once before each
   re-run, so everything queued before a request is recorded before it runs. `hook replay` and adoption take both locks,

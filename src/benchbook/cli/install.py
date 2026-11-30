@@ -16,8 +16,10 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -39,7 +41,7 @@ class Plan:
 
     def run(self, argv: list[str], *, optional: bool = False) -> bool:
         """Run argv (or, dry or without the program, print it). optional: a failure is reported, not raised."""
-        shown = " ".join(argv)
+        shown = shlex.join(argv)  # pasted into a shell: a path with a space stays one argument
         if self.dry_run:
             self.done.append(f"would run: {shown}")
             return True
@@ -95,16 +97,34 @@ def install_source() -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
+def running_python() -> str:
+    """The interpreter a reinstall asks uv for: the base interpreter of this environment by path, the one whose ABI is
+    known to work. A version alone (3.14) lets uv choose a free-threaded 3.14t found earlier on PATH. The tool's own
+    venv interpreter is not it: the reinstall replaces that venv. When the path is gone, the version with its variant
+    named, 3.14+gil or 3.14t, since 3.14 alone accepts either."""
+    import sysconfig
+
+    base = getattr(sys, "_base_executable", None) or sys.executable
+    if base and os.path.isfile(base):
+        return str(base)
+    variant = "t" if sysconfig.get_config_var("Py_GIL_DISABLED") else "+gil"
+    return f"{sys.version_info.major}.{sys.version_info.minor}{variant}"
+
+
 def cli_install_command(v: str | None = None, source: Any = _UNREAD) -> list[str] | None:
     """The command that installs this build's CLI again, or None when no source reproduces it.
 
     A release is on PyPI under its version. A development build (`0.1.devN+g<commit>`) never is: it is reinstalled
     from the git repository and commit it was installed from, and from the same subdirectory when the package was not
     at the repository's root. A build from a local directory, a modified checkout or a source this function cannot
-    write back as a uv requirement has nothing to pin, and its CLI is left as it is."""
+    write back as a uv requirement has nothing to pin, and its CLI is left as it is.
+
+    Every command names the interpreter running now (--python, running_python()), so the tool keeps its ABI: uv may
+    otherwise pick a free-threaded build, for which the embedded server's wheel does not exist."""
     v = version() if v is None else v
+    uv = ["uv", "tool", "install", "--python", running_python()]
     if RELEASE.fullmatch(v):
-        return ["uv", "tool", "install", f"benchbook=={v}"]
+        return [*uv, f"benchbook=={v}"]
     src = install_source() if source is _UNREAD else source
     vcs = (src or {}).get("vcs_info") or {}
     url, commit, subdir = (src or {}).get("url"), vcs.get("commit_id"), (src or {}).get("subdirectory")
@@ -112,9 +132,9 @@ def cli_install_command(v: str | None = None, source: Any = _UNREAD) -> list[str
             and isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{7,64}", commit)):
         return None
     if subdir is None:
-        return ["uv", "tool", "install", "--from", f"git+{url}@{commit}", "benchbook"]
+        return [*uv, "--from", f"git+{url}@{commit}", "benchbook"]
     if isinstance(subdir, str) and re.fullmatch(r"[\w.\-/]+", subdir) and ".." not in subdir.split("/"):
-        return ["uv", "tool", "install", "--from", f"git+{url}@{commit}#subdirectory={subdir}", "benchbook"]
+        return [*uv, "--from", f"git+{url}@{commit}#subdirectory={subdir}", "benchbook"]
     return None
 
 
@@ -188,8 +208,8 @@ def install(harness: str = "claude-code", *, dry_run: bool = False, mcp: bool = 
             plan.run(cmd, optional=True)
         else:
             plan.done.append(f"kept the current benchbook CLI: build {version()} has no source to install it from "
-                             f"again (a local or modified checkout); install one with uv tool install --from "
-                             f"{GIT_SOURCE} benchbook, or pass --no-cli")
+                             f"again (a local or modified checkout); install one with uv tool install --python 3.13 "
+                             f"--from {GIT_SOURCE} benchbook, or pass --no-cli")
     if harness == "claude-code":
         plugins = [PLUGINS[0], *([PLUGINS[1]] if mcp else [])]
         if plan.run(["claude", "plugin", "marketplace", "add", MARKETPLACE]):

@@ -9,7 +9,7 @@ It contains no autoresearch code: clone the original and attach benchbook to it.
 
 ```bash
 git clone https://github.com/karpathy/autoresearch && cd autoresearch && uv run prepare.py
-uv tool install --from git+https://github.com/Jake-Network/benchbook benchbook
+uv tool install --python 3.13 --from git+https://github.com/Jake-Network/benchbook benchbook
 bash <(curl -fsSL https://raw.githubusercontent.com/Jake-Network/benchbook/main/integrations/autoresearch/launch_local.sh) 4
 ```
 
