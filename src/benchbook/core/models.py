@@ -69,7 +69,7 @@ class ExperimentRecord(ExperimentSummary):
     sample (metrics, trace_ref), the original it repeats, and whether it was invalidated."""
 
     metrics: dict[str, Any]
-    trace_ref: dict[str, Any] | None
+    trace_ref: Any  # stored as given: exp record --trace-ref takes any JSON value, an object from exp run
     duplicate_of: UUID | None
     invalidated: bool
 

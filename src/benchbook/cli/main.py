@@ -72,6 +72,10 @@ def deny_decider(e: PermissionDenied, as_: str | None) -> NoReturn:
     """decide and finding accept given --as: say that --as names an agent, not a role (a new name is a worker)."""
     if as_ is None or "only orchestrator or human" not in str(e):
         raise e
+    if env("TOKEN"):  # the token names the agent, so --as human is refused as another identity
+        die(f"{e}. Under BENCHBOOK_TOKEN the token names the agent and --as cannot change it: decide with the token of "
+            "an agent whose role is orchestrator or human (an operator issues one with benchbook agent add NAME "
+            "--role orchestrator)")
     die(f"{e}. --as is an agent name, not a role, and a name used for the first time is registered as a worker: use "
         "--as human, or a name that was registered with role orchestrator first (benchbook agent add NAME --role "
         "orchestrator; a name already registered keeps its role)")
