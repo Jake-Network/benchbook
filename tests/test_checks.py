@@ -593,6 +593,10 @@ def test_a_stale_pin_does_not_hide_a_commit_that_changes_the_checks(tmp_path: Pa
     text = render(v, rec)
     assert "checks from pin" in text and "the commit adds or changes .benchbook/config.toml" in text
     assert rec.outcome is not None and rec.outcome.person and "the commit changed [checks]" in rec.outcome.reason
+    from benchbook.checks.verify_requests import _result_line
+
+    line = _result_line(v, rec)  # review of #35: the lead's line named only the stale pin
+    assert "tests weakened or check declarations changed" in line and "lead check pin)" in line
 
 
 def test_a_replayed_receipt_keeps_the_commits_checks_change_under_a_stale_pin(tmp_path: Path, vtmp: Path,
