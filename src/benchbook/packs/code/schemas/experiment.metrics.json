@@ -76,6 +76,20 @@
       "description": "A guarded file was weakened (lines deleted or changed, a skip marker added, a conftest.py changed) or a JUnit check ran fewer tests than it did at the merge-base (fewer_tests_checks). Tests only added are not.",
       "type": "boolean"
     },
+    "guard_base_source": {
+      "description": "Where the base of the guard came from: cli (check verify --base), piece (the base a lead recorded with benchbook piece base), config ([guard] base) or default (origin/main). Left out with the guard columns when they could not be computed.",
+      "enum": [
+        "cli",
+        "piece",
+        "config",
+        "default"
+      ]
+    },
+    "guard_base_sha": {
+      "description": "The commit the base resolved to; the guard compares the commit with its merge-base with this one.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
     "guard_weakened_files": {
       "type": "array",
       "items": {

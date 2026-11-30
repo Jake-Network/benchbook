@@ -97,6 +97,10 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
 - A run on a pin that the working tree's config.toml no longer matches says so and names `benchbook --agent lead check
   pin [PIECE]`, with the piece when the pin that ran was a piece's (in `check verify` and in the re-run's line to the lead), records `checks_pin_stale`, and leaves no discarded
   approach; `benchbook doctor` reports the mismatch as `checks pin`, and `check pin` without an agent names the lead.
+- Stacked pieces: `benchbook --agent lead piece base <piece> <ref>` (or `piece start --base <ref>`) records the commit a
+  piece branches from, and every run of the piece (`check verify`, the hook's re-run, `check run`, the Bash hook) computes
+  its guard against it, ignoring records by the piece's implementers; attempts record `guard_base_source` and
+  `guard_base_sha`.
 - `benchbook check run <name>` runs a declared check from the checkout with its own output and exit code and records it
   through the hook spool.
 - Path occupancy: `benchbook piece start <piece> --paths 'glob'...` refuses paths a live piece holds (exit 2); `piece

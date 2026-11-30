@@ -16,10 +16,11 @@ from typing import Any
 import pytest
 
 from benchbook import Ledger
+from benchbook.checks import attempts, declarations
 from benchbook.checks import verify as checks
 from benchbook.errors import BenchbookError, InvalidTransition
 from benchbook.packs import VerifyPolicy, load_pack, read_verify
-from tests.conftest import make_project, make_repo, piece
+from tests.conftest import TEST_IMPL, git, make_project, make_repo, piece
 from tests.writer import as_writer, issue
 
 SHA = "a" * 40
@@ -548,3 +549,80 @@ def test_cli_verify_under_a_lead_token(repo: Path, vtmp: Path, db_url: str, code
     assert p.returncode == 0, p.stderr
     out = json.loads(p.stdout)
     assert out["verifier"] == "lead" and out["reported_by"] == "impl" and out["decision"] == "verified"
+
+
+# ------------------------------------------------------------------------------------------- stacked pieces
+
+def stacked(repo: Path) -> tuple[str, str]:
+    """piece-a changes an assertion of an existing test (a weakening), piece-b on top of it changes impl.txt only."""
+    a = piece(repo, "piece-a", {"tests/test_impl.py": TEST_IMPL.replace('== "fixed"', 'in ("fixed", "done")')})
+    return a, piece(repo, "piece-b", {"impl.txt": "fixed\n"}, start="piece-a")
+
+
+def own_run(repo: Path, project: str, sha: str, monkeypatch: pytest.MonkeyPatch, db_url: str) -> dict[str, Any]:
+    """The implementer's `check run unit` of piece-b, recorded as the spool processor records it."""
+    monkeypatch.setenv("BENCHBOOK_DATABASE_URL", db_url)
+    data = {"piece": "piece-b", "check": "unit", "status": "ok", "exit_code": 0, "duration_ms": 5, "sha": sha,
+            "repo": str(repo), "agent": "impl", "dirty": False, "changed": 0, "failed_tests": [],
+            "last_line_hash": None}
+    out = attempts.record_spooled("check-run", data, project, uuid.uuid4())
+    [row] = open_as(db_url, project, "lead").sql_internal(
+        "SELECT metrics FROM benchbook.experiments WHERE project_id = %s AND author = 'impl'"
+        " ORDER BY created_at DESC LIMIT 1", (project,))
+    assert out.startswith("recorded:")
+    return dict(row["metrics"])
+
+
+def test_a_stacked_piece_without_a_recorded_base_counts_the_piece_below(repo: Path, vtmp: Path, db_url: str,
+                                                                        code_project: str) -> None:
+    _, b = stacked(repo)
+    lead = open_as(db_url, code_project, "lead")
+    v, rec = checks.verify(lead, "piece-b", b, repo=repo, reported_by="impl")
+    assert v.all_passed and v.integrity.guard_weakened_files == ["tests/test_impl.py"]  # piece-a's change
+    assert (v.metrics()["guard_base_source"], v.metrics()["guard_base_sha"]) == ("config", git(repo, "rev-parse",
+                                                                                               "main"))
+    assert rec.outcome is not None and rec.outcome.person and rec.outcome.decision is None
+
+
+def test_the_base_a_lead_records_is_the_guard_base_of_every_run(repo: Path, vtmp: Path, db_url: str,
+                                                               code_project: str,
+                                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    """The lead records piece-a's tip as piece-b's base: the implementer's check run and the lead's re-run both judge
+    piece-b's own change only, and the re-run verifies the completion."""
+    a, b = stacked(repo)
+    lead = open_as(db_url, code_project, "lead")
+    declarations.record_piece_base(lead, "piece-b", "piece-a", a)
+    m = own_run(repo, code_project, b, monkeypatch, db_url)
+    assert (m["guard_weakened"], m["guard_files"], m["guard_base_source"], m["guard_base_sha"]) == (
+        False, [], "piece", a)
+    v, rec = checks.verify(lead, "piece-b", b, repo=repo, reported_by="impl")
+    assert v.base.merge_base == a and not v.integrity.guard_touched
+    assert v.metrics()["guard_base_source"] == "piece" and v.metrics()["guard_base_sha"] == a
+    assert rec.outcome is not None and rec.outcome.decision == "verified", rec.outcome
+    assert lead.claim_status(rec.claim_id) == "verified"
+    # the brief's scope on piece-b's checkout is piece-b's own change too
+    from benchbook.packs.code.brief import changed_scope
+
+    git(repo, "checkout", "-q", "piece-b")
+    assert "file:tests/" in changed_scope(repo) and "file:tests/" not in changed_scope(repo, lg=lead)
+
+
+def test_a_base_the_implementer_records_is_ignored(repo: Path, vtmp: Path, db_url: str, code_project: str,
+                                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    a, b = stacked(repo)
+    declarations.record_piece_base(open_as(db_url, code_project, "impl"), "piece-b", "piece-a", a)
+    m = own_run(repo, code_project, b, monkeypatch, db_url)  # its own run: the record is its agent's
+    assert m["guard_weakened"] is True and m["guard_base_source"] == "config"
+    lead = open_as(db_url, code_project, "lead")
+    v, rec = checks.verify(lead, "piece-b", b, repo=repo, reported_by="impl")
+    assert v.integrity.guard_weakened and v.metrics()["guard_base_source"] == "config"
+    assert rec.outcome is not None and rec.outcome.person and lead.claim_status(rec.claim_id) == "proposed"
+
+
+def test_an_explicit_base_comes_before_the_recorded_one(repo: Path, vtmp: Path, db_url: str,
+                                                        code_project: str) -> None:
+    a, b = stacked(repo)
+    lead = open_as(db_url, code_project, "lead")
+    declarations.record_piece_base(lead, "piece-b", "piece-a", a)
+    v, _ = checks.verify(lead, "piece-b", b, repo=repo, base="main", reported_by="impl")
+    assert v.metrics()["guard_base_source"] == "cli" and v.base.ref == "main" and v.integrity.guard_weakened

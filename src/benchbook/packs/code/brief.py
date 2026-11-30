@@ -190,25 +190,32 @@ WITH {PIECES}, last AS (
 SELECT *, count(*) OVER () AS total FROM last ORDER BY decided_at DESC, piece LIMIT %(n)s"""
 
 
-def changed_scope(repo: Path, base: str | None = None) -> list[str]:
+def changed_scope(repo: Path, base: str | None = None, lg: Ledger | None = None) -> list[str]:
     """The brief's scope for the checkout at repo (T06, `benchbook brief --here` and the boundary hooks): the
-    directories the current branch changed since its merge-base with the base ref ([guard] base, else origin/main)
-    plus the working tree's changes, as file:<prefix> tags (checks.path_prefixes), and piece:<branch>. Empty on the
-    base branch itself, or when the base ref or HEAD cannot be read."""
-    from ... import config as localcfg
+    directories the current branch changed since its merge-base with the base ref (as check verify picks it,
+    declarations.guard_base_ref: with lg, the base recorded for the piece named like the branch; else [guard] base,
+    else origin/main) plus the working tree's changes, as file:<prefix> tags (checks.path_prefixes), and
+    piece:<branch>. Empty on the base branch itself, or when the base ref or HEAD cannot be read."""
+    from ...checks.declarations import DEFAULT_BASE, PIECE, guard_base_ref
     from ...checks.gitrepo import _git, path_prefixes
-    from ...checks.verify import DEFAULT_BASE
 
     def out(*args: str) -> str:
         return _git(repo, *args, check=False).stdout
 
-    try:
-        ref = base or localcfg.load(repo).guard_base or DEFAULT_BASE
-    except Exception:  # noqa: BLE001 - an unreadable config.toml leaves the default base
-        ref = DEFAULT_BASE
     head = out("rev-parse", "--verify", "--quiet", "HEAD").strip()
-    tip = out("rev-parse", "--verify", "--quiet", "--end-of-options", f"{ref}^{{commit}}").strip()
     branch_ref = out("symbolic-ref", "--quiet", "HEAD").strip()
+    branch = branch_ref.removeprefix("refs/heads/")
+    piece = branch if lg is not None and head and PIECE.fullmatch(branch) else None
+    try:
+        exclude: set[str] = set()
+        if piece is not None and lg is not None:
+            from ...checks.verify import implementers_of
+
+            exclude = implementers_of(lg, piece, head, None)
+        ref = guard_base_ref(repo, base, lg, piece, exclude)[0]
+    except Exception:  # noqa: BLE001 - an unreadable config.toml or ledger leaves the default base: only a scope
+        ref = DEFAULT_BASE
+    tip = out("rev-parse", "--verify", "--quiet", "--end-of-options", f"{ref}^{{commit}}").strip()
     base_ref = out("rev-parse", "--symbolic-full-name", "--verify", "--quiet", "--end-of-options", ref).strip()
     if base_ref.startswith("refs/remotes/"):
         base_ref = "refs/heads/" + base_ref.split("/", 3)[-1]
@@ -221,7 +228,6 @@ def changed_scope(repo: Path, base: str | None = None) -> list[str]:
              *out("diff", "--name-only", "--no-renames", "-z", "HEAD").split("\0"),
              *out("ls-files", "--others", "--exclude-standard", "-z").split("\0")]
     tags = [FILE_TAG + p for p in path_prefixes(paths)]
-    branch = branch_ref.removeprefix("refs/heads/")
     return tags + ([f"piece:{branch}"] if branch else [])
 
 

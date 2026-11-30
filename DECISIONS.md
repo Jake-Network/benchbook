@@ -262,6 +262,16 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   Only a pin taken from config.toml is compared with the working tree. When it no longer matches, the run is marked
   `checks_pin_stale` and says to re-pin, and `doctor` checks the same before any run: the field case was a `[verify]
   copy` added after `init`, whose failure was reported as the commit changing `[checks]`.
+- **A piece's guard base is the lead's record in the ledger.** Stacked pieces branch from other pieces, so one ref per
+  project (`[guard] base`) counted every test the pieces below changed as weakened by the piece above: in the field
+  all eight automatic re-runs of a stack passed and all eight went to a person. `benchbook piece base` records the
+  commit as a note claim, read with the pin's trust model: before the work, append-only, records by the piece's
+  implementers left out. One function picks the base for every run (`--base`, the record, `[guard] base`,
+  `origin/main`), because one weakened attempt of any run sends the completion to a person, so a re-run on the right
+  base alone would still be blocked by the implementer's own runs. Not chosen: reading a `base:` line from the
+  implementer's report (an implementer naming its own last commit empties its guard, and the guard is there so the
+  implementer is not trusted), and inferring the fork point from branches (a branch the implementer makes on a commit
+  of its own piece moves the base past its earlier commits and hides their weakenings).
 - **The guard diff uses `--no-renames`,** so a test moved out of a guarded folder shows as the deletion it is.
 - **Added tests are not weakened tests (T04).** A piece usually adds tests, so the guard splits changed guarded files
   into added and weakened (table in docs/code-verify.md, "Added tests and weakened tests"); only a weakening or a

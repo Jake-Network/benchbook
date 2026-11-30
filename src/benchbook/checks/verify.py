@@ -33,12 +33,23 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4, uuid5
 
-from .. import config as localcfg
 from ..core.runner import Interrupted, _trap_signals
 from ..errors import BenchbookError, InvalidTransition
 from . import failures, rerun
 from .baseline import EarlyBaseline, classify_environment, count_tests, passed_elsewhere
-from .declarations import DEFAULT_GUARD_PATHS, PIECE, Base, Pin, pin_changed, pin_command, pin_stale, pinned, read_base
+from .declarations import DEFAULT_BASE as DEFAULT_BASE  # callers import it from here
+from .declarations import (
+    DEFAULT_GUARD_PATHS,
+    PIECE,
+    Base,
+    Pin,
+    guard_base_ref,
+    pin_changed,
+    pin_command,
+    pin_stale,
+    pinned,
+    read_base,
+)
 from .gitrepo import changed_paths, merged_from, path_prefixes, paths_of, resolve_commit, toplevel, trailer_pieces
 from .guard import MAX_GUARD_FILES, Integrity, integrity
 from .rerun import STATUSES, CheckResult, Prepared, _signals_held, check_env, failure_signature
@@ -46,7 +57,6 @@ from .rerun import STATUSES, CheckResult, Prepared, _signals_held, check_env, fa
 if TYPE_CHECKING:
     from ..core.ledger import Ledger
 
-DEFAULT_BASE = "origin/main"
 MAX_REPORT_BYTES = 10_000_000
 
 
@@ -154,6 +164,8 @@ class Verification:
             "guard_files": self.integrity.guard_files[:MAX_GUARD_FILES],
             "checks_changed": self.integrity.checks_changed,
             "guard_weakened": self.integrity.guard_weakened,
+            "guard_base_source": self.base.base_source,
+            "guard_base_sha": self.base.sha,
             **({"guard_weakened_files": self.integrity.guard_weakened_files[:MAX_GUARD_FILES]}
                if self.integrity.guard_weakened_files else {}),
             **({"guard_added_files": (self.integrity.guard_added + self.integrity.guard_appended)[:MAX_GUARD_FILES]}
@@ -339,7 +351,8 @@ def verify(lg: Ledger, piece: str, commit: str, *, repo: Path, base: str | None 
         ran[:] = [p] if (p := pinned(lg, piece, impl)) is not None else []
         return p
 
-    b = read_base(repo, base or localcfg.load(repo).guard_base or DEFAULT_BASE, sha, pin_in_use)
+    ref, source = guard_base_ref(repo, base, lg, piece, impl)
+    b = read_base(repo, ref, sha, pin_in_use, source)
     names = list(b.checks) if not only else list(dict.fromkeys(only))
     if unknown := [n for n in names if n not in b.checks]:
         raise BenchbookError(f"--checks: {', '.join(unknown)} not declared at the merge-base "

@@ -175,7 +175,8 @@ def test_declared_check_runs_are_recorded_by_the_hook(gate_repo: Path, tmp_path:
     assert ok["metrics"] == {"checks_passed": 1, "checks_total": 1, "checks": {"unit": "ok"},
                              "checks_declared": ["unit", "quick"], "failure_signature": None, "guard_touched": False,
                              "guard_files": [], "guard_weakened": False, "checks_changed": False, "via": "bash-hook",
-                             "worktree_dirty": False,
+                             "worktree_dirty": False, "guard_base_source": "config",
+                             "guard_base_sha": git(gate_repo, "rev-parse", "main"),
                              "check_definitions": {"unit": config.load(gate_repo).checks["unit"].definition},
                              "run_by": "benchbook-worker"}
     assert bad["metrics"]["checks"] == {"quick": "fail"}

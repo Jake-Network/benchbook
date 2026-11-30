@@ -168,6 +168,40 @@ merge-base run of the JUnit checks in the same environment as the candidate (aft
 with `[verify] parallel_baseline`), made when a guarded file changed. The PR summary's "tests changed" column says
 "added" and "weakened" apart.
 
+### Stacked pieces
+
+The guard compares a commit with its merge-base with the piece's base. A piece that branches from another piece
+(stacked branches, each on the one below it) must be compared with that piece's tip: against `origin/main` every test
+the pieces below it changed counts as its own, and a weakening there sends every piece above it to a person. So the
+lead records each piece's base in the ledger before the piece starts:
+
+```bash
+benchbook --agent lead piece base piece-2 piece-1            # piece-2 branches from piece-1's branch
+benchbook --agent lead piece start piece-3 --paths 'src/x/**' --base piece-2   # the same, when starting it
+```
+
+A record is a `note` claim tagged `guard-base` and `piece:<piece>`, payload `{"ref", "sha"}`: the ref as typed and
+the commit it named then, so moving the branch later does not move the base. When the newest record is the same
+agent's and names the same commit, recording it again records nothing. Every run of the piece picks its base in one order:
+
+1. `check verify --base REF` (`guard_base_source = "cli"`), as the GitHub Action passes the pull request's base;
+2. the newest record for the piece by an agent that is not its implementer (`"piece"`);
+3. `[guard] base` in config.toml (`"config"`);
+4. `origin/main` (`"default"`).
+
+`check verify`, the hook's automatic re-run, `check run` and the Bash hook's attempts all use it, and each attempt
+records `guard_base_source` and `guard_base_sha` (the commit the base resolved to). The re-run and the implementer's
+runs must agree: one attempt of the piece at the commit that weakened a test sends the completion to a person,
+whichever run it was.
+
+Records by the piece's implementers are left out, as for [pins](#checks-pinned-in-the-ledger): the reporters of its
+completion claims at the commit and, for `check run` and Bash hook attempts, the run's own agent. An implementer that
+records its own last commit as the base would leave its guard empty; the guard exists so that the implementer's word
+is not what decides.
+
+Record the base before the piece starts. Attempts are append-only, so a run recorded before the base keeps the guard
+it was recorded with: if it counted the pieces below as weakened, a person decides that completion.
+
 ## The implementer's runs: `benchbook check run`
 
 Verification above is the lead's. The implementer's own runs of the declared checks are recorded as well, without
@@ -200,7 +234,7 @@ ran at, notes naming the checkout, and two more metrics, `"via": "check-run"` an
   commit the run started from), but the run tested something else: the notes give the number of paths, and the
   completion gate does not count the run. Commit first.
 - The guard columns are computed when the processor records the attempt, against the merge-base of the guard base
-  and HEAD, as check verify does (uncommitted changes are not in them). When they cannot be computed (no base ref
+  and HEAD, as check verify does ([Stacked pieces](#stacked-pieces); a base recorded by the run's own agent is left out) (uncommitted changes are not in them). When they cannot be computed (no base ref
   locally, no declarations at the merge-base, the checkout is gone) they are left out and the notes say why; a
   missing `guard_touched` is not `false`.
 - The author is `--agent` or `BENCHBOOK_AGENT`; without either, `hook` (harness role), or under `BENCHBOOK_TOKEN`

@@ -160,9 +160,9 @@ def make_repo(root: Path, cfg: str = CONFIG) -> Path:
     return root
 
 
-def piece(repo: Path, branch: str, files: dict[str, str | None]) -> str:
-    """A commit on a new branch from main (None deletes the file); main stays checked out."""
-    git(repo, "checkout", "-q", "-b", branch, "main")
+def piece(repo: Path, branch: str, files: dict[str, str | None], start: str = "main") -> str:
+    """A commit on a new branch from start (None deletes the file); main stays checked out."""
+    git(repo, "checkout", "-q", "-b", branch, start)
     for path, text in files.items():
         if text is None:
             git(repo, "rm", "-q", path)

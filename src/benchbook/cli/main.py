@@ -301,11 +301,11 @@ def brief(task: Annotated[str | None, typer.Option("--task")] = None,
     from ..config import load
 
     scope = csv(tags)
+    lg = ledger(read_only=True)
     if here:
         from ..packs.code.brief import changed_scope
 
-        scope = [*changed_scope(_repo_root()), *scope]
-    lg = ledger(read_only=True)
+        scope = [*changed_scope(_repo_root(), lg=lg), *scope]
     b = lg.brief(task_id=task, budget_tokens=load().default_budget_tokens if budget is None else budget,
                  tags=scope or None, repo=_repo_root() if here else None)
     if lg.pack.name == "code":

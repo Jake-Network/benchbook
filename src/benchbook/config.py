@@ -190,7 +190,8 @@ class LocalConfig:
     legacy: bool = False  # read from .assay/config.toml (the folder's name before the rename)
     checks: dict[str, CheckSpec] = field(default_factory=dict)  # [checks.<name>], in file order
     guard_paths: list[str] = field(default_factory=list)  # [guard] paths: globs a completion should not touch
-    guard_base: str | None = None  # [guard] base: the ref a piece branched from (check verify --base)
+    # [guard] base: the ref pieces branch from (check verify --base and a piece's recorded base, piece base, come first)
+    guard_base: str | None = None
     # [report] out_of_scope_heading: the heading of the out-of-scope section in an implementer's final report
     out_of_scope_heading: str | None = None
     verify: VerifyPrep = field(default_factory=VerifyPrep)  # [verify] copy, prepare, prepare_timeout

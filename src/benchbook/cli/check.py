@@ -28,8 +28,8 @@ def verify(
     report_file: Annotated[Path | None, typer.Option(
         "--report-file", help="Its report; only a hash, the size and the check names it mentions are kept")] = None,
     base: Annotated[str | None, typer.Option(
-        "--base", help="The ref the piece branched from (default: base in config.toml's guard table, else "
-                       "origin/main)")] = None,
+        "--base", help="The ref the piece branched from (default: the base a lead recorded with piece base, else "
+                       "base in config.toml's guard table, else origin/main)")] = None,
     checks: Annotated[str | None, typer.Option(
         "--checks", help="Run only these declared checks (comma separated). The run is recorded as partial and never "
                          "verifies the completion")] = None,
