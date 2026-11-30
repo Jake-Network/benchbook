@@ -100,6 +100,25 @@ def test_code_init_points_to_the_code_commands(cli, tmp_path: Path) -> None:  # 
     assert "exp record" not in r.stdout
 
 
+def test_init_with_another_pack_refuses_an_existing_project(cli, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+    """A project made as core (the assay days) cannot become a code project: init --pack code said "using existing
+    project ... (pack core)" and exited 0, leaving the code pack's rules out of reach without a word."""
+    pid = f"cli-{uuid.uuid4().hex[:6]}"
+    assert cli("init", "--project", pid, "--metric", "loss", "--direction", "min").returncode == 0
+    cfg = tmp_path / ".benchbook" / "config.toml"
+    before = cfg.read_text()
+    r = cli("init", "--project", pid, "--pack", "code", "--yes")
+    assert r.returncode != 0
+    assert f"project {pid} already exists with pack core; a project's pack cannot change" in r.stderr
+    assert "--project <new name>" in r.stderr
+    assert cfg.read_text() == before
+    # without --pack an existing project is used as it is, whatever the default pack would be
+    again = cli("init", "--project", pid)
+    assert again.returncode == 0, again.stderr
+    assert f"using existing project {pid} (pack core)" in again.stdout
+    assert cli("init", "--project", pid, "--pack", "core").returncode == 0
+
+
 def test_module_entry_shares_global_options(tmp_path: Path) -> None:
     """`python -m benchbook.cli --json ar ...` must see --json/--project (one STATE, not two)."""
     for mod in ("benchbook", "benchbook.cli"):

@@ -48,6 +48,8 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
 
 ### Command line
 
+- `benchbook init --pack P` on an existing project of another pack exits 1 and writes nothing: a project's pack
+  cannot change, and init names `--project <new name>`. Without `--pack` an existing project is used as it is.
 - The install lines say `uv tool install --python 3.13 ...`: uv may otherwise pick a free-threaded Python, for which
   the embedded server's `pixeltable-pgserver` has no wheel, and the install fails.
 - `benchbook` with `--json` and exit codes 0/1/2/3: `init`, `doctor`, `migrate`, `status`, `statusline`, `brief`, `get`,

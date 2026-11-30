@@ -136,7 +136,9 @@ def init(
     """Create a project and write .benchbook/config.toml in the repository root.
 
     Without --metric and --pack the project is a code project: init proposes the test and lint commands the
-    repository declares as its checks (asking first on a terminal), keeps .benchbook/ out of git and pins them."""
+    repository declares as its checks (asking first on a terminal), keeps .benchbook/ out of git and pins them.
+    An existing project keeps its pack: --pack naming another one fails before anything is written."""
+    explicit_pack = pack is not None
     if pack is None:
         pack = "core" if metric is not None else "code"
     import re
@@ -153,6 +155,9 @@ def init(
     p, created = Ledger.init_project(pid, title=title, goal=goal or "", metric=metric, direction=direction,
                                      epsilon=epsilon, config_schema=schema, pack=pack,
                                      settings=dict(defaults.get("settings", {})) or None)
+    if not created and explicit_pack and p.pack != pack:
+        raise BenchbookError(f"project {p.id} already exists with pack {p.pack}; a project's pack cannot change. "
+                             "Use --project <new name>")
     from ..config import write_config
 
     cfg = write_config(root, p.id)
