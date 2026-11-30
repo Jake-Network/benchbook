@@ -142,6 +142,15 @@ def test_every_reinstall_names_the_running_python(v: str, source: dict[str, obje
     assert Path(cmd[4]).is_file() and cmd[4] == getattr(sys, "_base_executable", sys.executable)
 
 
+def test_without_its_path_a_reinstall_still_names_the_variant(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Review of #34: a copied venv can outlive its base interpreter; then 3.14 alone could resolve to 3.14t.
+    monkeypatch.setattr(sys, "_base_executable", "/gone/python3", raising=False)
+    monkeypatch.setattr(sys, "executable", "/gone/python3")
+    py = install.running_python()
+    major_minor = f"{sys.version_info.major}.{sys.version_info.minor}"
+    assert py in (f"{major_minor}+gil", f"{major_minor}t")
+
+
 def test_a_printed_command_keeps_a_path_with_a_space_as_one_argument() -> None:
     # Review of #34: --dry-run and "run yourself" printed " ".join(argv), which a shell splits at the space.
     import shlex
