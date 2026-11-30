@@ -167,7 +167,7 @@ these hold; otherwise it is refused, and the message says why and that a person 
 - no valid finished attempt of that piece at that commit, cited or not and by anyone, failed a check, weakened a
   test or changed `[checks]`. A clean re-run does not wash out another run's guard flag, and runs that
   disagree are a person's call. A lead who finds a run was broken (no network, wrong machine) invalidates it
-  (`benchbook decide <attempt> invalidated --oracle human ...`) and it stops counting;
+  (`benchbook decide <attempt> invalidated --oracle environment ...`) and it stops counting;
 - the deciding agent is not the implementer, whatever the oracle (`human` included).
 
 The `human` oracle stays open for everything else: a person can verify a commit that changed a test on purpose,
@@ -249,7 +249,7 @@ A lead who finds a failure is not the piece's (a flaky test, the machine) invali
 `check verify` itself, with `--reported-by`, which then decides from the passing runs:
 
 ```bash
-benchbook --agent lead decide e:<failed run> invalidated --oracle human --rationale "flaky socket test, not the piece"
+benchbook --agent lead decide e:<failed run> invalidated --oracle environment --rationale "flaky socket test, not the piece"
 benchbook --agent lead check verify <piece> <sha> --reported-by <worker>
 ```
 

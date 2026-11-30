@@ -167,14 +167,14 @@ FAILED = "benchbook: media abc1234: re-run failed (2 checks, 1.0s), tests not we
 
 @pytest.mark.parametrize(("line", "wanted", "unwanted"), [
     # the third boundary pilot's case: a flaky failure outside the piece; the lead can settle it itself
-    (FLAKY, ["benchbook --agent lead decide e:73d83ab7 invalidated --oracle human",
+    (FLAKY, ["benchbook --agent lead decide e:73d83ab7 invalidated --oracle environment",
              "benchbook --agent lead check verify media {sha} --reported-by general-purpose",
              "benchbook decide c:5f3bebad verified|refuted"], []),
     (TWICE, ["failed twice the same way", "reports a new commit", "benchbook decide c:5f3bebad"], ["check verify"]),
     (OTHER, ["decide e:11111111 invalidated", "decide e:22222222 invalidated",
              "check verify media {sha} --reported-by general-purpose"], []),
     # a line from before the retry (a cached verdict): either way, with the commands
-    (FAILED, ["reports a new commit", "invalidated --oracle human", "check verify media {sha}"], []),
+    (FAILED, ["reports a new commit", "invalidated --oracle environment", "check verify media {sha}"], []),
     (WEAK, ["a re-run cannot verify it", "benchbook decide c:1"], ["check verify"]),
 ])
 def test_a_held_merge_names_what_the_lead_can_run(setup: dict[str, Any], line: str, wanted: list[str],

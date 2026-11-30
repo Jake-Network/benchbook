@@ -269,7 +269,7 @@ def _verify(piece: str, commit: str | None, rec: dict[str, Any]) -> str:
 
 
 def _invalidate(run: str) -> str:
-    return f"`benchbook --agent lead decide {run} invalidated --oracle human --rationale \"...\"`"
+    return f"`benchbook --agent lead decide {run} invalidated --oracle environment --rationale \"...\"`"
 
 
 def next_step(line: str, piece: str, commit: str | None, rec: dict[str, Any]) -> str:

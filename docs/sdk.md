@@ -36,7 +36,8 @@ Workers:
 Orchestrator / human only (`PermissionDenied` otherwise): `create_tasks([...])`, `cancel_task(id, reason)`,
 `update_settings(patch)` (JSON merge patch, audited in `settings_events`),
 `decide(target, new_status, oracle, rationale, evidence_ids, oracle_detail=None, force=False)`.
-`force` allows a transition outside the claim graph. The oracle and evidence requirements still apply.
+`force` allows a transition outside the claim graph. The oracle and evidence requirements still apply. Oracle
+`environment` (the run's environment spoiled it) only invalidates an experiment; on a claim it raises `ValidationFailed`.
 `sql(query)` (read-only, `v_*` views) is open to every role in the SDK; the MCP server offers it in the orchestrator
 tool set only.
 

@@ -222,7 +222,9 @@ def build(project: str | None = None, toolset: str = "all", legacy_names: bool |
                                evidence_ids: list[str] | None = None,
                                oracle_detail: dict[str, Any] | None = None) -> dict[str, Any]:
             """Call when evidence settles a claim (supported|refuted|inconclusive|verified|superseded|retracted) or
-            an experiment must be invalidated. verified needs oracle metric|rerun|pytest|lean|human and evidence.
+            an experiment must be invalidated (oracle environment when its environment spoiled it: the machine slept,
+            a usage limit, a network error; experiments only). verified needs oracle metric|rerun|pytest|lean|human
+            and evidence.
             For rerun, cite the original experiment in the supported decision or link it as support. Verification
             requires valid runs of the same config and code across >=3 seeds, with a rerun by another agent.
             Orchestrator only."""

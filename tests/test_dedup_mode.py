@@ -16,7 +16,7 @@ import pytest
 from benchbook import Ledger, packs
 from benchbook.cli import main as cli
 from benchbook.core import ledger as ledger_module
-from benchbook.core.lookup import checked
+from benchbook.core import lookup
 from benchbook.db import conn as dbconn
 from benchbook.db import migrate as dbmigrate
 from benchbook.errors import BenchbookError, ValidationFailed
@@ -411,7 +411,8 @@ def test_environment_oracle_only_invalidates_experiments(db_url: str, lead: Ledg
     assert d.oracle == "environment" and d.new_status == "invalidated"
     again = worker.record_experiment({"x": 1}, {"score": 1.5}, seed=0)
     assert again.duplicate_of == spoiled.id  # measured again as its repeat
-    assert checked("environment") == "environment"
+    assert lookup.LABELS["environment"] == "environment"  # checked() falls back to the name, so look at the tables
+    assert packs.load_pack("code").brief_labels["environment"] == "environment"
     claim = worker.propose_claim("hypothesis", "x=2 scores 1.0", evidence=[(good.id, "supports")])
     for status in ("supported", "verified"):
         with pytest.raises(ValidationFailed, match="environment"):

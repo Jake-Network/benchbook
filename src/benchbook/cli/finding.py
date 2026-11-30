@@ -43,6 +43,9 @@ def accept(
         problems.append("--issue: the follow-up issue's URL, such as https://github.com/org/repo/issues/12")
     if oracle not in ORACLES:
         problems.append(f"--oracle: must be one of {', '.join(ORACLES)}")
+    elif oracle == "environment":  # decide refuses it on a claim; refuse here, before the source is written
+        problems.append("--oracle: environment only invalidates an experiment; accept a finding with human or "
+                        "llm_judge")
     if len(why) > 1000:
         problems.append("--rationale: at most 1000 characters")
     if problems:
