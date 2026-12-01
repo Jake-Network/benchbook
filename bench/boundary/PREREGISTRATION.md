@@ -285,3 +285,19 @@ any rerun before paying for it.
   parts of the largest prompt and the first prompt (`bench.analyze_cost`), total API cost per run and the C/A
   ratio, final best, duplicate ratio, the runs in which the lead passed `shared`, and the worker reports the hook
   sent back. No expected value is part of the gate.
+- **2026-12-01, C evaluation-path pilot (PR #48).** Written before any call of this run; the owner decided to run it.
+  It compares configuration C before and after PR #48, which has C's workers check, evaluate and record each
+  evaluation in one allowed Bash call (`python tools/benchbook_eval.py`, around `exp run`) instead of an evaluator
+  call plus `check_tried` and `record_experiment`. A pilot, not a measurement: one run per arm, no gate. Old C is
+  benchbook and the runner at `b66e27e` (main); new C is the commit that adds this amendment. Both hold the H5
+  re-measurement's conditions at width 8 (circle packing n=26, `claude-sonnet-5-5` for lead and subagents, USD 5 per
+  run, 3 rounds, 8 workers, about 5 evaluations per task, Claude Code **2.1.333** with `DISABLE_AUTOUPDATER=1`), each
+  run from its own detached worktree built with `SETUPTOOLS_SCM_PRETEND_VERSION=0.0.0+costpilot`. Each run is one
+  `bench.run --configs C --runs 1` in `costpilot-runs/<arm>-C-try<k>`, old first, then new. The pilot runs are also
+  the smoke runs: the old run is checked for the model, the delivered worker count and the CLI version before the
+  new one starts. Total cap USD 12, stopped runs included; a run stopped by the five-hour usage limit is kept,
+  reported and repeated after the reset as `try<k+1>`. Reported for each arm: total API USD and USD per evaluation,
+  lead and worker model turns, Bash evaluation calls and `check_tried`/`record_experiment` calls, evaluator receipts,
+  integrated receipts, unmatched receipts, final best, duplicate ratio, the lead's largest prompt, and whether
+  workers set the Bash timeout the task asks for. The width-8 C runs of the H5 re-measurement (USD 2.00-2.08) are
+  shown beside them as a reference, not as a paired arm. No expected value is registered.
