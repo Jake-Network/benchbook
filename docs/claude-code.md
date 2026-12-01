@@ -24,8 +24,9 @@ claim the run itself recorded, is asked to rewrite it as one sentence and every 
 and the results are in the ledger. Both the long report and the rewrite are spooled as usual, and the long report is
 also kept whole as a note (tag `sent-back`), since the rewrite may drop what was never recorded. This applies to a
 report that is the subagent's final message. A report handed back through `SubagentHandback` (Claude Code 2.1.271 or
-later) reaches the lead before the stop and is captured, not shortened; whether background subagents hand back this
-way has not been observed yet. Outside a
+later) reaches the lead before the stop and is captured, not shortened. A background `benchbook-worker`
+(`run_in_background`, Claude Code 2.1.333) ended with a final message, not a handback: it was sent back, and the
+lead's completion notification carried the rewrite. Outside a
 benchbook project they leave without touching the database.
 
 ## Install
