@@ -133,6 +133,51 @@ the token's agent under `BENCHBOOK_TOKEN`.
 Verifying the same commit again is recorded too (the pack's `dedup_mode = "notify"`): the new attempt names the
 first one in `duplicate_of`, and its link goes to the same completion claim.
 
+### Fast checks for individual pieces
+
+For a Python repository with media unit tests in `tests/media/` and cross-module tests in `tests/integration/`,
+declare the media tests for a media piece. Run `python -m pytest -q tests/integration` in the regular PR CI job on
+the combined changes. Keep shared tests and configuration guarded as usual.
+
+In a local project where the merge-base has no committed Benchbook config, the lead can pin the module's full check
+set before the implementer starts. Run these from the repository root with pytest installed in the verifier's Python
+environment. This example uses a `main` branch and a piece branch called `media`.
+
+```bash
+benchbook init --pack code --yes
+benchbook --agent lead piece start media --base main --paths 'media/**' \
+  --check 'unit-media=python -m pytest -q tests/media --junitxml={junit}'
+git switch -c media main
+# Implement and commit the change, then report DONE <full SHA>.
+```
+
+If the lead already started the piece, run
+`benchbook --agent lead check pin media --check 'unit-media=python -m pytest -q tests/media --junitxml={junit}'`
+before work begins. When the implementer reports `DONE <full SHA>`, the automatic re-run uses the declarations, or
+the lead can run the same verification directly:
+
+```bash
+benchbook --agent lead check verify media "$reported_sha" --reported-by impl-media
+```
+
+Set `reported_sha` to the full SHA in the report. A passing run of the entire pin can verify the piece under the
+usual policy. A passing subset selected with `check verify --checks` is recorded as partial. Check changes, test
+weakening and independence are still evaluated. [Checks pinned in the ledger](code-verify.md#checks-pinned-in-the-ledger).
+
+In team mode, commit the module's check set as `[checks]` on a lead-maintained base before the piece branches.
+The `media-base` branch in this example carries this declaration.
+
+```toml
+[checks.unit-media]
+cmd = "python -m pytest -q tests/media --junitxml={junit}"
+junit = true
+```
+
+Start the piece with `benchbook --agent lead piece start media --base media-base --paths 'media/**'` and branch
+it from `media-base`. If CI runs the piece verification, use the same trusted base for that run. The GitHub Action
+passes the PR's base explicitly. The committed declarations at the merge-base take precedence over a piece pin.
+[Stacked pieces](code-verify.md#stacked-pieces).
+
 ## Verified completion
 
 `verified` for a completion means exactly this: **the declared checks passed in an independent re-run** of the
@@ -179,6 +224,34 @@ Claim status is the latest decision (`v_claim_status`); refuting links are count
 change the status by themselves. What keeps a completion with a failing re-run from being verified is the third
 rule above, not the view. The state graph still applies: a claim goes `proposed -> supported -> verified`, and
 `refuted` is final.
+
+### Reuse a CI re-run
+
+When CI records an independent `check verify --no-decide` attempt in the shared ledger, the lead can cite it in a
+decision after checking its provenance and scope. The GitHub Action records the attempt this way by default.
+[CI evidence and the PR summary](code-ci.md#ci-evidence-and-the-pr-summary).
+
+- Confirm that the attempt and completion refer to the same piece and full commit SHA. Match the recorded
+  `guard_base_sha` to the intended base SHA and confirm the effective check definitions, guard and worktree setup.
+  For a committed config, inspect the declarations at the merge-base of that recorded base and the commit.
+  For a pin, inspect the claim identified by `checks_pin_id` and compare the attempt's `checks_sha256` to the
+  intended pin's hash.
+- Check that the attempt is valid and came from a clean, independent `check verify` run, that all declared checks
+  passed, and that `guard_weakened` and `checks_changed` are both false. Confirm the recorded author and
+  `trace_ref` against the trusted CI run. A PR URL or green badge alone cannot establish those facts.
+- Check the other attempts of the piece at the same commit under the policy above. If the record or trusted CI
+  provenance cannot establish any required fact, run `check verify` again with the intended base and declarations.
+
+Use `benchbook --json get "$attempt"` to inspect the ledger record and `benchbook --json get "$claim"` to check the
+completion's status. Substitute the saved experiment and claim IDs. For a claim still in `proposed`, record
+`supported` first. Run the last command for a supported claim.
+
+```bash
+benchbook --agent lead decide "$claim" supported --oracle rerun --evidence "$attempt" \
+  --rationale "Independent CI ran and passed this piece's complete declared checks"
+benchbook --agent lead decide "$claim" verified --oracle rerun --evidence "$attempt" \
+  --rationale "CI provenance, commit, base and check definitions confirmed"
+```
 
 ### Who the implementer is
 
