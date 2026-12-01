@@ -123,15 +123,16 @@ def _main(event: str, harness: str | None) -> spooler.ReplaySummary | None:
         else:
             spooler.log(f"{event}: not captured: no benchbook project for {cwd} (no .benchbook/config.toml there or "
                         f"above, and BENCHBOOK_PROJECT unset; agent_type={data.get('agent_type')!r})")
-        if not spooler._locked(spool):
-            subprocess.Popen([sys.executable, "-m", "benchbook.hooks", str(spool)], stdin=subprocess.DEVNULL,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
-                             close_fds=True)
+        _start_processor(spool)
         if project and _is_handback(data):
             _mark_handback(data)  # now, not when the processor gets to it: the closing SubagentStop reads it next
         # Decided only once the report is spooled: whatever happens here (a slow transcript, a timeout, an error),
         # the report itself is kept.
         if project and (rewrite := _report_too_long(data, harness)) is not None:
+            # The rewrite may drop what the report says beyond its ids (a failure the worker could not record):
+            # the full report goes to the ledger as a note, whatever it cites.
+            spooler._write_spool(spool, {**entry, "sent_back": True})
+            _start_processor(spool)
             sys.stdout.write(rewrite)
             spooler.log(f"{event}: report of {len(data['last_assistant_message'])} characters sent back for a "
                         f"rewrite (agent_type={data.get('agent_type')!r})")
@@ -177,6 +178,12 @@ def _report_too_long(data: dict[str, Any], harness: str | None) -> str | None:
         f"Your final message has {prose} characters besides its record ids. The lead reads only the ids: rewrite it "
         f"as one sentence of at most {REPORT_MAX_CHARS} characters, followed by every record id. Your results are "
         "already in the ledger.")})
+
+
+def _start_processor(spool: Path) -> None:
+    if not spooler._locked(spool):
+        subprocess.Popen([sys.executable, "-m", "benchbook.hooks", str(spool)], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
 
 
 # ---------------------------------------------------------------------- which runs count
@@ -249,7 +256,7 @@ def _mark_handback(data: dict[str, Any]) -> None:
 
 def process(event: str, data: dict[str, Any], cwd: str | None = None, *, project: str | None = None,
             fired_at: float | None = None, accepted: bool = False, out_of_scope_heading: str | None = None,
-            findings_only: bool = False) -> str:
+            findings_only: bool = False, sent_back: bool = False) -> str:
     """Returns 'skipped:<reason>', 'cited' or 'captured:<claim id>'. accepted: the hook entry point already decided
     to capture this event (spool entries record it), so the current BENCHBOOK_HOOK_AGENTS is not consulted again.
     out_of_scope_heading: [report] out_of_scope_heading as the hook read it; without a project the config of the
@@ -285,19 +292,20 @@ def process(event: str, data: dict[str, Any], cwd: str | None = None, *, project
               "agent_id": data.get("agent_id"), "agent_type": data.get("agent_type"),
               "tool_name": data.get("tool_name"), "harness": data.get("harness"),
               "harness_version": data.get("harness_version")}
-    if out_of_scope_heading and lg.pack.name == "code":
+    if out_of_scope_heading and lg.pack.name == "code" and not sent_back:  # the first entry of this report took them
         _capture_findings(lg, event, text, out_of_scope_heading, data, when,
                           {k: v for k, v in source.items() if v})
     if findings_only:  # taken by [report] agents, not as a worker: no note of the report itself (T05)
         return "findings-only"
-    if _cites_own_record(lg, text, data, when):
+    # sent_back: the hook asked for a shorter rewrite, which keeps the ids but may drop what was never recorded
+    if not sent_back and _cites_own_record(lg, text, data, when):
         return "cited"
     head = " ".join(text.split())[:STATEMENT_HEAD]
     # The display excerpt can match independently written reports. The digest covers the entire text.
     digest = hashlib.sha256(CAPTURE_DOMAIN + text.encode()).hexdigest()
     r = lg._propose_claim("note", "[auto-captured] " + head,
                           payload={"text": text[:PAYLOAD_TEXT], "source": {k: v for k, v in source.items() if v}},
-                          tags=["auto-captured"], _dedup_hash=digest)
+                          tags=["auto-captured", *(["sent-back"] if sent_back else [])], _dedup_hash=digest)
     return f"captured:c:{str(r.id)[:8]}"
 
 

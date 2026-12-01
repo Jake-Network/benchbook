@@ -21,7 +21,11 @@ Hooks never write to stderr and always exit 0, except the completion gate, which
 keep a task open. The SubagentStop hook exits 0 too, but once per run it can answer `{"decision": "block", ...}`: a
 `benchbook-worker` whose final message has over 600 characters besides its record ids, and cites an experiment or
 claim the run itself recorded, is asked to rewrite it as one sentence and every id, since the lead reads every report
-and the results are in the ledger. Both the long report and the rewrite are spooled as usual. Outside a
+and the results are in the ledger. Both the long report and the rewrite are spooled as usual, and the long report is
+also kept whole as a note (tag `sent-back`), since the rewrite may drop what was never recorded. This applies to a
+report that is the subagent's final message. A report handed back through `SubagentHandback` (Claude Code 2.1.271 or
+later) reaches the lead before the stop and is captured, not shortened; whether background subagents hand back this
+way has not been observed yet. Outside a
 benchbook project they leave without touching the database.
 
 ## Install

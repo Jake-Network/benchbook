@@ -53,8 +53,11 @@ a decision. Claude Code hooks reference (https://code.claude.com/docs/en/hooks, 
 
 So the hook prints `{"decision": "block", "reason": ...}` and exits 0 for a `benchbook-worker` report with over 600
 characters besides its record ids that cites an experiment or claim the run itself recorded, only when
-`stop_hook_active` is false. It spools that report first and the rewrite from the next SubagentStop. With
-`--harness` it never answers this way.
+`stop_hook_active` is false. It spools that report first, again marked to be kept whole as a note, and the rewrite
+from the next SubagentStop. With `--harness` it never answers this way. The same reference, "SubagentStop input": "a
+subagent that runs with the `SubagentHandback` tool delivers its report through that tool before it stops. The
+`last_assistant_message` field then holds the subagent's closing text, if any, which is not the delivered report."
+So a handed-back report is not shortened: the hook captures it from `PostToolUse` on `SubagentHandback`.
 
 ## Codex CLI
 

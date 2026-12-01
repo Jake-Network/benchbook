@@ -236,10 +236,11 @@ def test_long_report_after_a_handback_is_not_sent_back(repo: Path, worker: Ledge
     assert hooks._report_too_long(data, None) is None
 
 
-def test_long_report_hook_answers_block_and_still_spools(repo: Path, worker: Ledger) -> None:
+def test_long_report_hook_answers_block_and_keeps_the_full_report(repo: Path, worker: Ledger) -> None:
     """Through the console script: the first stop of a long report that cites this run's own record prints the block
-    answer and exits 0, and is spooled as before (it cites its records, so nothing is written; were no rewrite ever
-    to stop, nothing would be lost). The rewritten report's stop (stop_hook_active) prints nothing."""
+    answer and exits 0. Review of #47: the report also tells of a failure the worker could not record, which the
+    one-sentence rewrite may drop, so the full report becomes a note (tag sent-back) although it cites its records;
+    the rewrite's stop (stop_hook_active) prints nothing and adds no second note."""
     e = worker.record_experiment({"a": 1}, {"score": 1})
     ref = f"e:{str(e.id)[:8]}"
     run = _transcript(repo / "t.jsonl", datetime.now(UTC) - timedelta(seconds=6), agent=worker.agent,
@@ -248,23 +249,26 @@ def test_long_report_hook_answers_block_and_still_spools(repo: Path, worker: Led
     env = {**os.environ, "XDG_STATE_HOME": str(state)}
     env.pop("BENCHBOOK_HOOK_AGENTS", None)
     script = str(Path(sys.executable).parent / "benchbook")
-    first = _stop(repo, LONG_REPORT.replace("e:91c0a2f1", ref), agent_transcript_path=str(run))
+    report = (LONG_REPORT.replace("e:91c0a2f1", ref)
+              + " The iters=5000 run crashed with a MemoryError and could not be recorded.")
+    first = _stop(repo, report, agent_transcript_path=str(run))
     p = subprocess.run([script, "hook", "subagent-stop"], input=json.dumps(first), text=True,
                        capture_output=True, cwd=repo, timeout=30, env=env)
     assert p.returncode == 0 and p.stderr == ""
     assert json.loads(p.stdout)["decision"] == "block"
-    again = {**first, "last_assistant_message": f"Rewritten: hex won. {ref}", "stop_hook_active": True}
+    again = {**first, "last_assistant_message": f"Hex won. {ref}", "stop_hook_active": True}
     p2 = subprocess.run([script, "hook", "subagent-stop"], input=json.dumps(again), text=True, capture_output=True,
                         cwd=repo, timeout=30, env=env)
     assert p2.returncode == 0 and p2.stdout == "" and p2.stderr == ""
     log = state / "benchbook" / "hook.log"
-    for _ in range(100):
-        if log.exists() and log.read_text().count("cited") >= 2:
+    for _ in range(150):
+        if log.exists() and log.read_text().count("subagent-stop: ") >= 4:
             break
         time.sleep(0.1)
-    text = log.read_text()
-    assert "sent back for a rewrite" in text and text.count("cited") >= 2, text
-    assert _notes(worker) == []
+    assert "sent back for a rewrite" in log.read_text()
+    [note] = _notes(worker)
+    assert note["payload"]["text"] == report and "MemoryError" in note["payload"]["text"]
+    assert "sent-back" in note["tags"]
 
 
 def test_long_report_outside_a_project_is_not_held(tmp_path: Path) -> None:

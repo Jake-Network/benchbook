@@ -36,8 +36,8 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
   invalidated (an evaluator bug, or an environment that spoiled it) is stored as its repeat; refuse mode keeps one valid
   repeat at a time, and `exp run` runs it.
 - `create_tasks(tasks, shared=...)` (MCP `benchbook_create_tasks` too) merges what every task shares into each task's
-  spec (nested objects too), so a lead writes the run command and recording instructions once instead of once per task; the lead skill
-  uses it.
+  spec (one level: a task's own key replaces shared's), so a lead writes the run command and recording instructions
+  once instead of once per task; the lead skill uses it.
 - `Ledger.experiments(config, code_ref=None, include_invalidated=False)` returns every run of a config and code_ref
   (metrics, notes, trace_ref, `duplicate_of`, `invalidated`) with no limit; `check_tried` keeps its 20 latest.
   `exp run` uses it to find an earlier run of its seed among more than 20.
@@ -134,7 +134,8 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
   other setups. Worker instructions use `exp run` where a shell exists.
 - `hook subagent-stop` captures the types in `BENCHBOOK_HOOK_AGENTS` (default `benchbook-worker`) and confirms cited ids
   against write receipts; compaction's SubagentStop is never captured. A `benchbook-worker` report with over 600 characters
-  besides its ids, citing the run's own records, is sent back once for a rewrite (`decision: "block"`).
+  besides its ids, citing the run's own records, is sent back once for a rewrite (`decision: "block"`) and kept whole
+  as a `sent-back` note; a report handed back through `SubagentHandback` is not shortened.
   `hook bash-result` records a declared check run (exit code and last-line hash, never the output) and returns within
   50 ms for any other command; a raw Bash JUnit pass is observed only.
 - The completion gate (`hook task-completed`) keeps a task open on a live piece's branch (or with `BENCHBOOK_PIECE`)

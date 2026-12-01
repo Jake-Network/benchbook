@@ -456,8 +456,12 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   out-of-scope section. The hook spools the report before it decides: a first version decided first and skipped the
   spool for a held report, and review found two ways that lost a report (no second stop after max turns or an
   interruption; the transcript read running past the hook's timeout), so keeping the report no longer depends on the
-  decision at all. When the processor does not count the citation as the run's own (its author check is stricter
-  than the receipt), the long report and the rewrite can both become notes; that duplicate is accepted. Not chosen:
+  decision at all. Review of the PR then found a third way: a report citing its own experiment and also telling of a
+  failure it could not record was "cited", so nothing was written, and the rewrite dropped the failure. So a report
+  that is sent back is also kept whole as a note (tag `sent-back`), whatever it cites; the dedup hash keeps it to one
+  note. Scope: a report handed back through `SubagentHandback` reaches the lead before any stop, so it is captured but
+  not shortened; holding it would mean refusing the handback in `PreToolUse`, which waits for a run that shows how a
+  worker answers a refused handback. Not chosen:
   shortening what the lead sees with `PostToolUse` `updatedToolOutput` on `Agent`, because the hooks reference
   gives no example of the Agent result's shape and ignores an output that does not match it.
 - **Compaction's SubagentStop is never a report.** It has `agent_type: ""` and the summary as `last_assistant_message`,

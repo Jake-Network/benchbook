@@ -85,6 +85,20 @@ def test_every_arm_keeps_tool_search(tmp_path: Path, mode: str, monkeypatch: pyt
     assert "ToolSearch" in cmd[cmd.index("--allowedTools") + 1].split(",")
 
 
+def test_printed_command_drops_tool_search_too(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                               capsys: pytest.CaptureFixture[str]) -> None:
+    """Review of #47: without --execute the runner prints the command to run by hand; run from the same shell, it
+    must not keep the ENABLE_TOOL_SEARCH that prepare() drops from a real run."""
+    monkeypatch.setenv("ENABLE_TOOL_SEARCH", "false")
+    assert real.run_real("C", tmp_path / "C-1", 1, args()) is None
+    printed = capsys.readouterr().out
+    assert "unset BENCHBOOK_PROJECT ASSAY_PROJECT ENABLE_TOOL_SEARCH && export " in printed
+    shell = printed.split("] ", 1)[1].split(" && ")
+    env = subprocess.run(["bash", "-c", " && ".join([*shell[1:3], "env"])], capture_output=True, text=True,
+                         env={**os.environ, "ENABLE_TOOL_SEARCH": "false"}, check=True).stdout
+    assert "ENABLE_TOOL_SEARCH=" not in env
+
+
 def test_capture_keeps_stream_timestamps_and_rejects_process_failure(tmp_path: Path) -> None:
     prepared = real.prepare("A", tmp_path / "A-1", args())
     prepared.cmd = [sys.executable, "-c", """print('{"type":"assistant"}'); print('{"type":"result"}')"""]

@@ -111,6 +111,11 @@ class PreparedRun:
         return overrides
 
 
+# Taken out of every run's environment: a project the runner's shell names (and its pre-rename spelling), and a tool
+# search setting, so every arm defers MCP tools the default way whatever the shell says.
+DROPPED_ENV = ("BENCHBOOK_PROJECT", "ASSAY_PROJECT", "ENABLE_TOOL_SEARCH")
+
+
 def prepare(mode: str, out: Path, args: Any) -> PreparedRun:
     out = out.resolve()
     work = out / "work"
@@ -129,9 +134,8 @@ def prepare(mode: str, out: Path, args: Any) -> PreparedRun:
            # lead's first prompt). --setting-sources '' does not cover them; this variable is the documented switch.
            "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
            "PATH": os.pathsep.join((str(Path(sys.executable).parent), os.environ.get("PATH", "")))}
-    for inherited in ("BENCHBOOK_PROJECT", "ASSAY_PROJECT"):  # the pre-rename name is read as a fallback
+    for inherited in DROPPED_ENV:
         env.pop(inherited, None)
-    env.pop("ENABLE_TOOL_SEARCH", None)  # every arm defers MCP tools the default way, whatever the runner's shell says
     prompt = LEAD[mode].format(task=TASK, rounds=args.rounds, workers=args.workers, evals=args.evals) + REPORT
     tools = "Agent,Bash(python tools/evaluate.py:*),Read,Write,Glob,ToolSearch"
     # Sessions are saved: a stream message carries the output count from the start of its response (the input classes
@@ -392,6 +396,8 @@ def run_real(mode: str, out: Path, run: int, args: Any) -> RunMetrics | None:
     write_meta()
     if not args.execute:
         commands = [f"cd {shlex.quote(str(prepared.work))}"]
+        # what prepare() dropped from the run's environment, so the printed command runs the same way
+        commands.append("unset " + " ".join(DROPPED_ENV))
         commands.append("export " + shlex.join([f"{k}={v}" for k, v in prepared.command_env().items()]))
         if prepared.init:
             commands.append(shlex.join(prepared.init))
