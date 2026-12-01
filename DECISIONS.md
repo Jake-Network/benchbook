@@ -445,6 +445,15 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   `Agent` (`tool_response` text blocks).
 - **Uncited output is captured:** subagent output that cites no existing `e:/c:/t:` id. A hash of the full report gives
   idempotence while keeping distinct reports with the same opening.
+- **A worker's report length is held by the hook, not only asked for.** Every worker report stays in the lead's
+  context: in the 16-worker H5 runs of C, 48 reports of about 530 tokens each were the second largest part of the
+  lead's peak context, although the worker definition asked for "a short summary plus a list of record ids". The
+  SubagentStop hook answers `decision: "block"` once (`stop_hook_active` false) when a `benchbook-worker` report is
+  over 600 characters and cites an `e:`/`c:` id; the reason asks for one sentence and the ids, and the rewritten
+  report is the one spooled. A report citing no record is not held, since it may be the only record of the results,
+  and an implementer's (code pack) is not, since the lead reads its `DONE <sha>` and out-of-scope section. Not chosen:
+  shortening what the lead sees with `PostToolUse` `updatedToolOutput` on `Agent`, because the hooks reference
+  gives no example of the Agent result's shape and ignores an output that does not match it.
 - **Compaction's SubagentStop is never a report.** It has `agent_type: ""` and the summary as `last_assistant_message`,
   which repeats the conversation's findings; the capture hook drops it before reading the wildcard settings.
 - **The spool.** Entries are written atomically under `~/.local/state/benchbook/spool/` by database target; a detached

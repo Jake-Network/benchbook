@@ -18,7 +18,10 @@ more than one that kept progress files ([results](results.md)). The re-run of a 
 weakened-test guard do not depend on it.
 
 Hooks never write to stderr and always exit 0, except the completion gate, which exits 2 with a message on stderr to
-keep a task open. Outside a benchbook project they leave without touching the database.
+keep a task open. The SubagentStop hook exits 0 too, but once per run it can answer `{"decision": "block", ...}`: a
+`benchbook-worker` whose final message is over 600 characters and cites an experiment or claim id is asked to rewrite
+it as one sentence and the ids, since the lead reads every report and the results are in the ledger. Outside a
+benchbook project they leave without touching the database.
 
 ## Install
 

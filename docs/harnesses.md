@@ -38,6 +38,23 @@ the option the hook reads Claude Code's input, so the Claude Code plugin is unch
 `hook.log`; the hook still exits 0. The hook does not guess the harness from the input: Codex and Claude Code both
 name the shell tool `Bash` and send `tool_input.command`.
 
+## Claude Code: a long worker report
+
+The SubagentStop hook reads `stop_hook_active` besides `agent_type` and `last_assistant_message`, and can answer with
+a decision. Claude Code hooks reference (https://code.claude.com/docs/en/hooks, read on 2026-12-01):
+
+- "SubagentStop input": "SubagentStop hooks receive `stop_hook_active`, `agent_id`, `agent_type`,
+  `agent_transcript_path`, and `last_assistant_message`."
+- "Stop input": "The `stop_hook_active` field is `true` when Claude Code is already continuing as a result of a stop
+  hook. Check this value or process the transcript to avoid blocking on a condition that will never resolve."
+- "SubagentStop": "Returning `decision: "block"` with a `reason` keeps the subagent running and delivers `reason` to
+  the subagent as its next instruction."
+- "JSON output": "Instead of exiting with code 2 to block, exit 0 and print a JSON object to stdout."
+
+So the hook prints `{"decision": "block", "reason": ...}` and exits 0 for a `benchbook-worker` report over 600
+characters that cites an experiment or claim id, only when `stop_hook_active` is false, and spools the rewritten
+report from the next SubagentStop. With `--harness` it never answers this way.
+
 ## Codex CLI
 
 **Manifest.** codex_hooks.md, "Where Codex looks for hooks": "Local Codex looks for `hooks.json` in the locations

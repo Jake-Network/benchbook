@@ -173,6 +173,68 @@ def _stop(repo: Path, text: str, **kw: object) -> dict:
             "agent_type": "benchbook:benchbook-worker", "last_assistant_message": text, **kw}
 
 
+LONG_REPORT = "Tried hex and grid inits over seeds 0-3; hex won at 2.63. " * 12 + "Records: e:91c0a2f1, c:1a2b3c4d."
+REPORT_LIMIT_ROWS = [
+    ("long-report-citing-records", {}, None, True),
+    ("plugin-prefix-and-old-name", {"agent_type": "assay:assay-worker"}, None, True),
+    ("short-report", {"last_assistant_message": "hex won: e:91c0a2f1"}, None, False),
+    ("no-record-id", {"last_assistant_message": LONG_REPORT.replace("e:91c0a2f1, c:1a2b3c4d", "none")}, None, False),
+    ("task-id-only", {"last_assistant_message": LONG_REPORT.replace("e:91c0a2f1, c:1a2b3c4d", "t:91c0a2f1")}, None,
+     False),
+    ("second-stop", {"stop_hook_active": True}, None, False),
+    ("implementer", {"agent_type": "implementer"}, None, False),
+    ("codex", {}, "codex", False),
+    ("not-a-stop", {"hook_event_name": "PostToolUse"}, None, False),
+]
+
+
+@pytest.mark.parametrize(("change", "harness", "blocked"), [r[1:] for r in REPORT_LIMIT_ROWS],
+                         ids=[r[0] for r in REPORT_LIMIT_ROWS])
+def test_long_worker_report_is_sent_back(tmp_path: Path, change: dict, harness: str | None, blocked: bool) -> None:
+    data = {**_stop(tmp_path, LONG_REPORT), **change}
+    out = hooks._report_too_long(data, harness)
+    assert (out is not None) == blocked
+    if blocked:
+        assert out is not None
+        answer = json.loads(out)
+        assert answer["decision"] == "block"
+        assert f"has {len(LONG_REPORT)} characters" in answer["reason"] and "at most 600" in answer["reason"]
+
+
+def test_long_report_hook_answers_block_and_spools_nothing(repo: Path, worker: Ledger) -> None:
+    """Through the console script: the first stop of a long report prints the block answer, exits 0 and spools
+    nothing; the rewritten report's stop (stop_hook_active) is spooled as before and prints nothing."""
+    state = repo / "state"
+    env = {**os.environ, "XDG_STATE_HOME": str(state)}
+    env.pop("BENCHBOOK_HOOK_AGENTS", None)
+    script = str(Path(sys.executable).parent / "benchbook")
+    p = subprocess.run([script, "hook", "subagent-stop"], input=json.dumps(_stop(repo, LONG_REPORT)), text=True,
+                       capture_output=True, cwd=repo, timeout=30, env=env)
+    assert p.returncode == 0 and p.stderr == ""
+    assert json.loads(p.stdout)["decision"] == "block"
+    assert not list(state.glob("benchbook/spool/**/*.json"))
+    again = _stop(repo, "Rewritten: hex won. e:91c0a2f1", stop_hook_active=True)
+    p2 = subprocess.run([script, "hook", "subagent-stop"], input=json.dumps(again), text=True, capture_output=True,
+                        cwd=repo, timeout=30, env=env)
+    assert p2.returncode == 0 and p2.stdout == "" and p2.stderr == ""
+    for _ in range(100):
+        if _notes(worker):
+            break
+        time.sleep(0.1)
+    [note] = _notes(worker)  # e:91c0a2f1 is no record of this run: captured as a note
+    assert note["payload"]["text"] == "Rewritten: hex won. e:91c0a2f1"
+
+
+def test_long_report_outside_a_project_is_not_held(tmp_path: Path) -> None:
+    env = {**os.environ, "XDG_STATE_HOME": str(tmp_path / "state")}
+    for k in ("BENCHBOOK_HOOK_AGENTS", "BENCHBOOK_PROJECT", "ASSAY_PROJECT"):
+        env.pop(k, None)
+    p = subprocess.run([str(Path(sys.executable).parent / "benchbook"), "hook", "subagent-stop"],
+                       input=json.dumps(_stop(tmp_path, LONG_REPORT)), text=True, capture_output=True, cwd=tmp_path,
+                       timeout=30, env=env)
+    assert p.returncode == 0 and p.stdout == "" and p.stderr == ""
+
+
 def test_task_id_alone_is_not_a_citation(repo: Path, lead: Ledger, worker: Ledger) -> None:
     [tid] = lead.create_tasks([{"title": "lr sweep"}])
     data = _stop(repo, f"{tid} done, lr=3e-4 gave 2.91")

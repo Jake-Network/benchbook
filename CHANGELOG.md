@@ -126,13 +126,14 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
 
 ### Hooks and plugins
 
-- Claude Code plugins `benchbook` 0.2.7 (hooks only) and `benchbook-mcp` 0.2.3 (the MCP server, the `benchbook-worker`
+- Claude Code plugins `benchbook` 0.2.8 (hooks only) and `benchbook-mcp` 0.2.3 (the MCP server, the `benchbook-worker`
   subagent and the lead skill `/benchbook-mcp:benchbook-lead`). Manual install files and an AGENTS.md snippet cover
   other setups. Worker instructions use `exp run` where a shell exists.
 - `hook subagent-stop` captures the types in `BENCHBOOK_HOOK_AGENTS` (default `benchbook-worker`) and confirms cited ids
-  against write receipts; compaction's SubagentStop is never captured. `hook bash-result` records a declared check run
-  (exit code and last-line hash, never the output) and returns within 50 ms for any other command; a raw Bash JUnit pass
-  is observed only.
+  against write receipts; compaction's SubagentStop is never captured. A `benchbook-worker` report over 600 characters
+  that cites records is sent back once for a rewrite (`decision: "block"`), so the lead's context holds short reports.
+  `hook bash-result` records a declared check run (exit code and last-line hash, never the output) and returns within
+  50 ms for any other command; a raw Bash JUnit pass is observed only.
 - The completion gate (`hook task-completed`) keeps a task open on a live piece's branch (or with `BENCHBOOK_PIECE`)
   until HEAD passes every declared check.
 - The merge gate (`hook bash-start` on `git merge` and `git cherry-pick`) holds a merge or cherry-pick once when the

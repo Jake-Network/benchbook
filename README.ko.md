@@ -34,8 +34,9 @@ Code에서 `/benchbook-mcp:benchbook-lead Minimise val_loss of train.py; 3 round
 - **결과는 쌓아 올리기 전에 확인한다.** 실험 결과는 다른 에이전트가 재현한 뒤에야 기준이 되고, worker의 `DONE <sha>`는
   그 commit의 깨끗한 worktree에서 다시 돌린다([코딩 작업](docs/code.md)).
 
-hook은 stderr에 쓰지 않고 0으로 끝난다. 예외는 task를 열어 두려고 2로 끝나는 완료 게이트다. benchbook 프로젝트
-밖에서는 아무것도 하지 않는다.
+hook은 stderr에 쓰지 않고 0으로 끝난다. 예외는 task를 열어 두려고 2로 끝나는 완료 게이트, 그리고 record를 인용한
+600자 넘는 worker 보고를 한 번 돌려보내 짧게 다시 쓰게 하는 SubagentStop hook이다. benchbook 프로젝트 밖에서는
+아무것도 하지 않는다.
 
 ## 리드가 쓰는 명령
 

@@ -39,8 +39,9 @@ to watch at http://127.0.0.1:7466.
   agents replicate it, and a worker's `DONE <sha>` is re-run on that commit in a clean worktree
   ([coding work](docs/code.md)).
 
-Hooks never write to stderr and exit 0, except the completion gate, which exits 2 to keep a task open; outside a
-benchbook project they do nothing.
+Hooks never write to stderr and exit 0, except the completion gate, which exits 2 to keep a task open, and a worker's
+report over 600 characters that cites records, which the SubagentStop hook sends back once for a shorter rewrite;
+outside a benchbook project they do nothing.
 
 ## Commands for the lead
 

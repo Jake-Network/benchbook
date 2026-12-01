@@ -35,12 +35,15 @@ from typing import Any
 from .. import config
 from ..config import env
 from . import spooler
-from .citations import _cites_own_record, _run_receipts, extract_text
+from .citations import CITABLE, _cites_own_record, _run_receipts, extract_text
 
 MAX_INPUT = 2_000_000
 STATEMENT_HEAD = 300
 PAYLOAD_TEXT = 4000
 MARKER_TTL = 86400
+# A worker's final message is all the lead reads of it, and every one stays in the lead's context: one sentence and
+# the record ids fit in this. A longer one that cites records is sent back once for a rewrite (_report_too_long).
+REPORT_MAX_CHARS = 600
 # the worker subagent of the plugin, under its current name and the one it had before the rename
 WORKER_TYPES = frozenset({"benchbook-worker", "assay-worker"})
 # Domain separator of the auto-capture dedup hash. It is stored with every captured note, so it keeps the old name:
@@ -108,6 +111,12 @@ def _main(event: str, harness: str | None) -> spooler.ReplaySummary | None:
         cfg = config.load(cwd)
         project = cfg.project
         _log_notices()  # after load: BENCHBOOK_PROJECT is read there
+        if project and (rewrite := _report_too_long(data, harness)) is not None:
+            # Not spooled: the rewritten report ends the run with another SubagentStop, which is.
+            sys.stdout.write(rewrite)
+            spooler.log(f"{event}: report of {len(data['last_assistant_message'])} characters sent back for a "
+                        f"rewrite (agent_type={data.get('agent_type')!r})")
+            return None
         if project:
             # The capture decision is made here, under the environment Claude Code ran the hook with. A later
             # `benchbook hook replay` from a shell with another BENCHBOOK_HOOK_AGENTS must not undo it.
@@ -133,6 +142,30 @@ def _main(event: str, harness: str | None) -> spooler.ReplaySummary | None:
             s.queued = 1
             return s
     return None
+
+
+def _report_too_long(data: dict[str, Any], harness: str | None) -> str | None:
+    """Claude Code's SubagentStop answer that sends a plugin worker's long report back for a rewrite, or None to let
+    the run end. Only a benchbook worker (the plugin's type, not BENCHBOOK_HOOK_AGENTS or [report] agents: an
+    implementer's report and its out-of-scope section are for the lead to read), only on its first stop
+    (stop_hook_active), only over REPORT_MAX_CHARS, and only when the report cites an experiment or claim id: without
+    one the report may be the only record of the results. Reads the input alone, no database."""
+    if harness or data.get("hook_event_name") != "SubagentStop" or data.get("stop_hook_active"):
+        return None
+    t = data.get("agent_type")
+    if not isinstance(t, str) or (t not in WORKER_TYPES and t.rsplit(":", 1)[-1] not in WORKER_TYPES):
+        return None
+    text = data.get("last_assistant_message")
+    if not isinstance(text, str) or len(text) <= REPORT_MAX_CHARS:
+        return None
+    from ..core.ids import SHORT_ID_RE
+
+    if not any(pfx in CITABLE for pfx, _ in SHORT_ID_RE.findall(text)):
+        return None
+    return json.dumps({"decision": "block", "reason": (
+        f"Your final message has {len(text)} characters. The lead reads only record ids: rewrite it as one "
+        f"sentence and the record ids, in at most {REPORT_MAX_CHARS} characters. Your results are already in the "
+        "ledger.")})
 
 
 # ---------------------------------------------------------------------- which runs count
