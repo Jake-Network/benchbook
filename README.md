@@ -58,10 +58,9 @@ Python SDK and the CLI work without any harness.
 
 ## Measured so far
 
-- **The lead reads less than half the report tokens, but its peak context is not lower yet.** Circle packing at 8
-  and 16 workers: 6.9k and 13.8k report tokens reached the lead with benchbook, against 15.4k and 31.1k with plain
-  subagents; peak lead context was 55.2k against 47.2k and 85.9k against 83.5k. At 30 workers both benchbook runs
-  ran under other conditions (Haiku workers, or 28 of 90 workers), so they are observations, not a comparison.
+- **The lead's peak context is lower, and it reads less than half the report tokens.** Circle packing at 8 and 16
+  workers: peak lead context was 40.2k against 47.9k and 58.5k against 88.0k with plain subagents; 7.0k and 14.1k
+  report tokens reached the lead, against 15.7k and 32.0k. Wider swarms are not yet measured like for like.
 - **Swarms lose nothing.** No lost results and fewer duplicate evaluations than plain subagents (22.5% vs 29.4%,
   within one standard deviation), at 1.8x the API cost.
 - **Memory across restarts is not proven.** In four one-trial pilots a lead reading the brief answered fewer state

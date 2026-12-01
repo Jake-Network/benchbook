@@ -44,6 +44,19 @@ half of A's report tokens, but its peak context is higher at 8 and 16. At 30 nei
 to stay under USD 5, one lead ran its workers on Haiku and the other ran 28 of 90 workers. Width 30 ran on Claude Code
 2.1.331. Details: [bench/results/2026-11-25-h5-sweep/](../bench/results/2026-11-25-h5-sweep/README.md).
 
+**Fan-in after the lead-context changes (2026-12-01).** H5 again at 8 and 16 workers, after the lead started writing
+shared task fields once (`create_tasks(shared=...)`), long worker reports started being sent back once, and every arm
+kept `ToolSearch`. 3 runs per configuration and width, Claude Code 2.1.333, USD 5 cap per run:
+
+| workers | lead context (max), A | lead context (max), C | report tokens to the lead, A | report tokens to the lead, C | API cost, C / A |
+|---|---|---|---|---|---|
+| 8 | 47.9k | 40.2k | 15.7k | 7.0k | 1.84x |
+| 16 | 88.0k | 58.5k | 32.0k | 14.1k | 1.76x |
+
+Pre-registered gate, C's peak lead context below A's at 8 and at 16: **met**, in every pair. Most of the drop is in
+the lead's delegation prompts and in the reports it reads. All runs reached the same best, and none lost a result.
+Details: [bench/results/2026-12-01-h5-lead-context/](../bench/results/2026-12-01-h5-lead-context/README.md).
+
 ## Coding work
 
 **How often "done" is not done (SWE-bench Verified, 2026-11-23):** 7 of 39 completions that Claude Code
