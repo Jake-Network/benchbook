@@ -1,0 +1,975 @@
+{
+  "conditions": {
+    "configs": "AC",
+    "runs": 3,
+    "dry": false,
+    "workers": 8,
+    "rounds": 3,
+    "evals": 5,
+    "budget": 40000,
+    "max_budget_usd": 5.0,
+    "drop_rate": 0.15,
+    "compact_at": 3000,
+    "seed": 0,
+    "model": "claude-sonnet-5-5",
+    "max_turns": 80,
+    "wall_clock": 60,
+    "execute": true,
+    "claude_version": "2.1.333",
+    "claude_bin": "/home/jaewook/.local/share/claude/versions/2.1.333",
+    "claude_code": "2.1.333 (Claude Code)",
+    "rebuilt_from": [
+      "h5lc-runs/8-A-1-try1/A-1",
+      "h5lc-runs/8-A-2-try1/A-1:A-2",
+      "h5lc-runs/8-A-3-try1/A-1:A-3",
+      "h5lc-runs/8-C-1-try1/C-1",
+      "h5lc-runs/8-C-2-try1/C-1:C-2",
+      "h5lc-runs/8-C-3-try1/C-1:C-3"
+    ],
+    "failed": []
+  },
+  "runs": [
+    {
+      "config": "A",
+      "run": 1,
+      "evaluations": 120,
+      "duplicate_ratio": 0.225,
+      "lost_results": 0,
+      "lead_context_max": 45993,
+      "tokens_total": 137829,
+      "final_best": 2.6359830849,
+      "curve": [
+        [
+          137829,
+          2.6359830849
+        ]
+      ],
+      "cost_usd": 1.1052302999999999,
+      "curve_source": "final aggregate only",
+      "usage_check": {
+        "final": {
+          "lead": {
+            "input_tokens": 8,
+            "cache_creation_input_tokens": 45991,
+            "cache_read_input_tokens": 64628,
+            "output_tokens": 27202,
+            "total": 137829
+          },
+          "session": {
+            "input_tokens": 120,
+            "cache_creation_input_tokens": 128781,
+            "cache_read_input_tokens": 386913,
+            "output_tokens": 67536,
+            "total": 583350
+          },
+          "models": {
+            "claude-sonnet-5-5": {
+              "input_tokens": 120,
+              "cache_creation_input_tokens": 128781,
+              "cache_read_input_tokens": 386913,
+              "output_tokens": 67536,
+              "total": 583350
+            }
+          }
+        },
+        "sources": {
+          "stream": {
+            "messages": 60,
+            "lead_messages": 4,
+            "unusable_records": 0,
+            "lead": {
+              "input_tokens": 8,
+              "cache_creation_input_tokens": 45991,
+              "cache_read_input_tokens": 64628,
+              "output_tokens": 20,
+              "total": 110647
+            },
+            "session": {
+              "input_tokens": 120,
+              "cache_creation_input_tokens": 128781,
+              "cache_read_input_tokens": 386913,
+              "output_tokens": 22529,
+              "total": 538343
+            },
+            "difference": {
+              "lead": {
+                "input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "output_tokens": -27182,
+                "total": -27182
+              },
+              "session": {
+                "input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "output_tokens": -45007,
+                "total": -45007
+              }
+            },
+            "models": {
+              "claude-sonnet-5-5": {
+                "input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "output_tokens": -45007,
+                "total": -45007
+              }
+            },
+            "models_without_messages": {},
+            "matches": {
+              "lead": false,
+              "session": false,
+              "prompt_side": true
+            }
+          },
+          "transcripts": {
+            "messages": 60,
+            "lead_messages": 4,
+            "unusable_records": 0,
+            "lead": {
+              "input_tokens": 8,
+              "cache_creation_input_tokens": 45991,
+              "cache_read_input_tokens": 64628,
+              "output_tokens": 27202,
+              "total": 137829
+            },
+            "session": {
+              "input_tokens": 120,
+              "cache_creation_input_tokens": 128781,
+              "cache_read_input_tokens": 386913,
+              "output_tokens": 67536,
+              "total": 583350
+            },
+            "difference": {
+              "lead": {
+                "input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "output_tokens": 0,
+                "total": 0
+              },
+              "session": {
+                "input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "output_tokens": 0,
+                "total": 0
+              }
+            },
+            "models": {
+              "claude-sonnet-5-5": {
+                "input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "output_tokens": 0,
+                "total": 0
+              }
+            },
+            "models_without_messages": {},
+            "matches": {
+              "lead": true,
+              "session": true,
+              "prompt_side": true
+            }
+          }
+        },
+        "reconciled": true,
+        "source": "transcripts"
+      },
+      "lead_report_tokens": 15125,
+      "delivered_worker_reports": 24,
+      "subagent_models": {
+        "claude-sonnet-5-5": 56
+      },
+      "agent_model_params": {
+        "(none)": 24
+      }
+    },
+    {
+      "config": "A",
+      "run": 2,
+      "evaluations": 121,
+      "duplicate_ratio": 0.3884297520661157,
+      "lost_results": 0,
+      "lead_context_max": 49714,
+      "tokens_total": 150585,
+      "final_best": 2.6359317682,
+      "curve": [
+        [
+          150585,
+          2.6359317682
+        ]
+      ],
+      "cost_usd": 1.1995427,
+      "curve_source": "final aggregate only",
+      "usage_check": {
+        "final": {
+          "lead": {
+            "input_tokens": 8,
+            "cache_creation_input_tokens": 44410,
+            "cache_read_input_tokens": 73994,
+            "output_tokens": 32173,
+            "total": 150585
+          },
+          "session": {
+            "input_tokens": 140,
+            "cache_creation_input_tokens": 133315,
+            "cache_read_input_tokens": 474402,
+            "output_tokens": 75192,
+            "total": 683049
+          },
+          "models": {
+            "claude-sonnet-5-5": {
+              "input_tokens": 140,
+              "cache_creation_input_tokens": 133315,
+              "cache_read_input_tokens": 474402,
+              "output_tokens": 75192,
+              "total": 683049
+            }
+          }
+        },
+        "sources": {
+          "stream": {
+            "messages": 70,
+            "lead_messages": 4,
+            "unusable_records": 0,
+            "lead": {
+              "input_tokens": 8,
+              "cache_creation_input_tokens": 44410,
+              "cache_read_input_tokens": 73994,
+              "output_tokens": 20,
+              "total": 118432
+            },
+            "session": {
+              "input_tokens": 140,
+              "cache_creation_input_tokens": 133315,
+              "cache_read_input_tokens": 474402,
+              "output_tokens": 23043,
+              "total": 630900
+            },
+            "difference": {
+              "lead": {
+                "input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "output_tokens": -32153,
+                "total": -32153
+              },
+              "session": {
+                "input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "output_tokens": -52149,
+                "total": -52149
+              }
+            },
+            "models": {
+              "claude-sonnet-5-5": {
+                "input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "output_tokens": -52149,
+                "total": -52149
+              }
+            },
+            "models_without_messages": {},
+            "matches": {
+              "lead": false,
+              "session": false,
+              "prompt_side": true
+            }
+          },
+          "transcripts": {
+            "messages": 70,
+            "lead_messages": 4,
+            "unusable_records": 0,
+            "lead": {
+              "input_tokens": 8,
+              "cache_creation_input_tokens": 44410,
+              "cache_read_input_tokens": 73994,
+              "output_tokens": 32173,
+              "total": 150585
+            },
+            "session": {
+              "input_tokens": 140,
+              "cache_creation_input_tokens": 133315,
+              "cache_read_input_tokens": 474402,
+              "output_tokens": 75192,
+              "total": 683049
+            },
+            "difference": {
+              "lead": {
+                "input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "output_tokens": 0,
+                "total": 0
+              },
+              "session": {
+                "input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "output_tokens": 0,
+                "total": 0
+              }
+            },
+            "models": {
+              "claude-sonnet-5-5": {
+                "input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "output_tokens": 0,
+                "total": 0
+              }
+            },
+            "models_without_messages": {},
+            "matches": {
+              "lead": true,
+              "session": true,
+              "prompt_side": true
+            }
+          }
+        },
+        "reconciled": true,
+        "source": "transcripts"
+      },
+      "lead_report_tokens": 15471,
+      "delivered_worker_reports": 24,
+      "subagent_models": {
+        "claude-sonnet-5-5": 66
+      },
+      "agent_model_params": {
+        "(none)": 24
+      }
+    },
+    {
+      "config": "A",
+      "run": 3,
+      "evaluations": 119,
+      "duplicate_ratio": 0.3949579831932773,
+      "lost_results": 0,
+      "lead_context_max": 47952,
+      "tokens_total": 140983,
+      "final_best": 2.6359317682,
+      "curve": [
+        [
+          140983,
+          2.6359317682
+        ]
+      ],
+      "cost_usd": 1.0212520999999999,
+      "curve_source": "final aggregate only",
+      "usage_check": {
+        "final": {
+          "lead": {
+            "input_tokens": 8,
+            "cache_creation_input_tokens": 42648,
+            "cache_read_input_tokens": 71129,
+            "output_tokens": 27198,
+            "total": 140983
+          },
+          "session": {
+            "input_tokens": 108,
+            "cache_creation_input_tokens": 117745,
+            "cache_read_input_tokens": 350616,
+            "output_tokens": 62764,
+            "total": 531233
+          },
+          "models": {
+            "claude-sonnet-5-5": {
+              "input_tokens": 108,
+              "cache_creation_input_tokens": 117745,
+              "cache_read_input_tokens": 350616,
+              "output_tokens": 62764,
+              "total": 531233
+            }
+          }
+        },
+        "sources": {
+          "stream": {
+            "messages": 54,
+            "lead_messages": 4,
+            "unusable_records": 0,
+            "lead": {
+              "input_tokens": 8,
+              "cache_creation_input_tokens": 42648,
+              "cache_read_input_tokens": 71129,
+              "output_tokens": 21,
+              "total": 113806
+            },
+            "session": {
+              "input_tokens": 108,
+              "cache_creation_input_tokens": 117745,
+              "cache_read_input_tokens": 350616,
+              "output_tokens": 23529,
+              "total": 491998
+            },
+            "difference": {
+              "lead": {
+                "input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "output_tokens": -27177,
+                "total": -27177
+              },
+              "session": {
+                "input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "output_tokens": -39235,
+                "total": -39235
+              }
+            },
+            "models": {
+              "claude-sonnet-5-5": {
+                "input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "output_tokens": -39235,
+                "total": -39235
+              }
+            },
+            "models_without_messages": {},
+            "matches": {
+              "lead": false,
+              "session": false,
+              "prompt_side": true
+            }
+          },
+          "transcripts": {
+            "messages": 54,
+            "lead_messages": 4,
+            "unusable_records": 0,
+            "lead": {
+              "input_tokens": 8,
+              "cache_creation_input_tokens": 42648,
+              "cache_read_input_tokens": 71129,
+              "output_tokens": 27198,
+              "total": 140983
+            },
+            "session": {
+              "input_tokens": 108,
+              "cache_creation_input_tokens": 117745,
+              "cache_read_input_tokens": 350616,
+              "output_tokens": 62764,
+              "total": 531233
+            },
+            "difference": {
+              "lead": {
+                "input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "output_tokens": 0,
+                "total": 0
+              },
+              "session": {
+                "input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "output_tokens": 0,
+                "total": 0
+              }
+            },
+            "models": {
+              "claude-sonnet-5-5": {
+                "input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "output_tokens": 0,
+                "total": 0
+              }
+            },
+            "models_without_messages": {},
+            "matches": {
+              "lead": true,
+              "session": true,
+              "prompt_side": true
+            }
+          }
+        },
+        "reconciled": true,
+        "source": "transcripts"
+      },
+      "lead_report_tokens": 16370,
+      "delivered_worker_reports": 24,
+      "subagent_models": {
+        "claude-sonnet-5-5": 50
+      },
+      "agent_model_params": {
+        "(none)": 24
+      }
+    },
+    {
+      "config": "C",
+      "run": 1,
+      "evaluations": 112,
+      "duplicate_ratio": 0.36607142857142855,
+      "lost_results": 0,
+      "lead_context_max": 40088,
+      "tokens_total": 319887,
+      "final_best": 2.6359317682,
+      "curve": [
+        [
+          319887,
+          2.6359317682
+        ]
+      ],
+      "cost_usd": 2.0226798000000015,
+      "curve_source": "final aggregate only",
+      "usage_check": {
+        "final": {
+          "lead": {
+            "input_tokens": 24,
+            "cache_creation_input_tokens": 34258,
+            "cache_read_input_tokens": 275832,
+            "output_tokens": 9773,
+            "total": 319887
+          },
+          "session": {
+            "input_tokens": 508,
+            "cache_creation_input_tokens": 239936,
+            "cache_read_input_tokens": 2938368,
+            "output_tokens": 107660,
+            "total": 3286472
+          },
+          "models": {
+            "claude-sonnet-5-5": {
+              "input_tokens": 508,
+              "cache_creation_input_tokens": 239936,
+              "cache_read_input_tokens": 2938368,
+              "output_tokens": 107660,
+              "total": 3286472
+            }
+          }
+        },
+        "sources": {
+          "stream": {
+            "messages": 254,
+            "lead_messages": 12,
+            "unusable_records": 0,
+            "lead": {
+              "input_tokens": 24,
+              "cache_creation_input_tokens": 34258,
+              "cache_read_input_tokens": 275832,
+              "output_tokens": 243,
+              "total": 310357
+            },
+            "session": {
+              "input_tokens": 508,
+              "cache_creation_input_tokens": 239936,
+              "cache_read_input_tokens": 2938368,
+              "output_tokens": 14894,
+              "total": 3193706
+            },
+            "difference": {
+              "lead": {
+                "input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "output_tokens": -9530,
+                "total": -9530
+              },
+              "session": {
+                "input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "output_tokens": -92766,
+                "total": -92766
+              }
+            },
+            "models": {
+              "claude-sonnet-5-5": {
+                "input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "output_tokens": -92766,
+                "total": -92766
+              }
+            },
+            "models_without_messages": {},
+            "matches": {
+              "lead": false,
+              "session": false,
+              "prompt_side": true
+            }
+          },
+          "transcripts": {
+            "messages": 254,
+            "lead_messages": 12,
+            "unusable_records": 0,
+            "lead": {
+              "input_tokens": 24,
+              "cache_creation_input_tokens": 34258,
+              "cache_read_input_tokens": 275832,
+              "output_tokens": 9773,
+              "total": 319887
+            },
+            "session": {
+              "input_tokens": 508,
+              "cache_creation_input_tokens": 239936,
+              "cache_read_input_tokens": 2938368,
+              "output_tokens": 107660,
+              "total": 3286472
+            },
+            "difference": {
+              "lead": {
+                "input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "output_tokens": 0,
+                "total": 0
+              },
+              "session": {
+                "input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "output_tokens": 0,
+                "total": 0
+              }
+            },
+            "models": {
+              "claude-sonnet-5-5": {
+                "input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "output_tokens": 0,
+                "total": 0
+              }
+            },
+            "models_without_messages": {},
+            "matches": {
+              "lead": true,
+              "session": true,
+              "prompt_side": true
+            }
+          }
+        },
+        "reconciled": true,
+        "source": "transcripts"
+      },
+      "lead_report_tokens": 7260,
+      "delivered_worker_reports": 24,
+      "subagent_models": {
+        "claude-sonnet-5-5": 242
+      },
+      "agent_model_params": {
+        "(none)": 24
+      }
+    },
+    {
+      "config": "C",
+      "run": 2,
+      "evaluations": 112,
+      "duplicate_ratio": 0.4732142857142857,
+      "lost_results": 0,
+      "lead_context_max": 39933,
+      "tokens_total": 394317,
+      "final_best": 2.6359317682,
+      "curve": [
+        [
+          394317,
+          2.6359317682
+        ]
+      ],
+      "cost_usd": 2.080389900000001,
+      "curve_source": "final aggregate only",
+      "usage_check": {
+        "final": {
+          "lead": {
+            "input_tokens": 28,
+            "cache_creation_input_tokens": 34103,
+            "cache_read_input_tokens": 349856,
+            "output_tokens": 10330,
+            "total": 394317
+          },
+          "session": {
+            "input_tokens": 502,
+            "cache_creation_input_tokens": 257308,
+            "cache_read_input_tokens": 2936914,
+            "output_tokens": 109127,
+            "total": 3303851
+          },
+          "models": {
+            "claude-sonnet-5-5": {
+              "input_tokens": 502,
+              "cache_creation_input_tokens": 257308,
+              "cache_read_input_tokens": 2936914,
+              "output_tokens": 109127,
+              "total": 3303851
+            }
+          }
+        },
+        "sources": {
+          "stream": {
+            "messages": 251,
+            "lead_messages": 14,
+            "unusable_records": 0,
+            "lead": {
+              "input_tokens": 28,
+              "cache_creation_input_tokens": 34103,
+              "cache_read_input_tokens": 349856,
+              "output_tokens": 398,
+              "total": 384385
+            },
+            "session": {
+              "input_tokens": 502,
+              "cache_creation_input_tokens": 257308,
+              "cache_read_input_tokens": 2936914,
+              "output_tokens": 16961,
+              "total": 3211685
+            },
+            "difference": {
+              "lead": {
+                "input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "output_tokens": -9932,
+                "total": -9932
+              },
+              "session": {
+                "input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "output_tokens": -92166,
+                "total": -92166
+              }
+            },
+            "models": {
+              "claude-sonnet-5-5": {
+                "input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "output_tokens": -92166,
+                "total": -92166
+              }
+            },
+            "models_without_messages": {},
+            "matches": {
+              "lead": false,
+              "session": false,
+              "prompt_side": true
+            }
+          },
+          "transcripts": {
+            "messages": 251,
+            "lead_messages": 14,
+            "unusable_records": 0,
+            "lead": {
+              "input_tokens": 28,
+              "cache_creation_input_tokens": 34103,
+              "cache_read_input_tokens": 349856,
+              "output_tokens": 10330,
+              "total": 394317
+            },
+            "session": {
+              "input_tokens": 502,
+              "cache_creation_input_tokens": 257308,
+              "cache_read_input_tokens": 2936914,
+              "output_tokens": 109127,
+              "total": 3303851
+            },
+            "difference": {
+              "lead": {
+                "input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "output_tokens": 0,
+                "total": 0
+              },
+              "session": {
+                "input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "output_tokens": 0,
+                "total": 0
+              }
+            },
+            "models": {
+              "claude-sonnet-5-5": {
+                "input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "output_tokens": 0,
+                "total": 0
+              }
+            },
+            "models_without_messages": {},
+            "matches": {
+              "lead": true,
+              "session": true,
+              "prompt_side": true
+            }
+          }
+        },
+        "reconciled": true,
+        "source": "transcripts"
+      },
+      "lead_report_tokens": 6780,
+      "delivered_worker_reports": 24,
+      "subagent_models": {
+        "claude-sonnet-5-5": 237
+      },
+      "agent_model_params": {
+        "(none)": 24
+      }
+    },
+    {
+      "config": "C",
+      "run": 3,
+      "evaluations": 112,
+      "duplicate_ratio": 0.375,
+      "lost_results": 0,
+      "lead_context_max": 40638,
+      "tokens_total": 448161,
+      "final_best": 2.6359317682,
+      "curve": [
+        [
+          448161,
+          2.6359317682
+        ]
+      ],
+      "cost_usd": 2.0017421,
+      "curve_source": "final aggregate only",
+      "usage_check": {
+        "final": {
+          "lead": {
+            "input_tokens": 32,
+            "cache_creation_input_tokens": 34808,
+            "cache_read_input_tokens": 402551,
+            "output_tokens": 10770,
+            "total": 448161
+          },
+          "session": {
+            "input_tokens": 476,
+            "cache_creation_input_tokens": 240130,
+            "cache_read_input_tokens": 2810831,
+            "output_tokens": 106717,
+            "total": 3158154
+          },
+          "models": {
+            "claude-sonnet-5-5": {
+              "input_tokens": 476,
+              "cache_creation_input_tokens": 240130,
+              "cache_read_input_tokens": 2810831,
+              "output_tokens": 106717,
+              "total": 3158154
+            }
+          }
+        },
+        "sources": {
+          "stream": {
+            "messages": 238,
+            "lead_messages": 16,
+            "unusable_records": 0,
+            "lead": {
+              "input_tokens": 32,
+              "cache_creation_input_tokens": 34808,
+              "cache_read_input_tokens": 402551,
+              "output_tokens": 333,
+              "total": 437724
+            },
+            "session": {
+              "input_tokens": 476,
+              "cache_creation_input_tokens": 240130,
+              "cache_read_input_tokens": 2810831,
+              "output_tokens": 13807,
+              "total": 3065244
+            },
+            "difference": {
+              "lead": {
+                "input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "output_tokens": -10437,
+                "total": -10437
+              },
+              "session": {
+                "input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "output_tokens": -92910,
+                "total": -92910
+              }
+            },
+            "models": {
+              "claude-sonnet-5-5": {
+                "input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "output_tokens": -92910,
+                "total": -92910
+              }
+            },
+            "models_without_messages": {},
+            "matches": {
+              "lead": false,
+              "session": false,
+              "prompt_side": true
+            }
+          },
+          "transcripts": {
+            "messages": 238,
+            "lead_messages": 16,
+            "unusable_records": 0,
+            "lead": {
+              "input_tokens": 32,
+              "cache_creation_input_tokens": 34808,
+              "cache_read_input_tokens": 402551,
+              "output_tokens": 10770,
+              "total": 448161
+            },
+            "session": {
+              "input_tokens": 476,
+              "cache_creation_input_tokens": 240130,
+              "cache_read_input_tokens": 2810831,
+              "output_tokens": 106717,
+              "total": 3158154
+            },
+            "difference": {
+              "lead": {
+                "input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "output_tokens": 0,
+                "total": 0
+              },
+              "session": {
+                "input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "output_tokens": 0,
+                "total": 0
+              }
+            },
+            "models": {
+              "claude-sonnet-5-5": {
+                "input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "output_tokens": 0,
+                "total": 0
+              }
+            },
+            "models_without_messages": {},
+            "matches": {
+              "lead": true,
+              "session": true,
+              "prompt_side": true
+            }
+          }
+        },
+        "reconciled": true,
+        "source": "transcripts"
+      },
+      "lead_report_tokens": 6976,
+      "delivered_worker_reports": 24,
+      "subagent_models": {
+        "claude-sonnet-5-5": 222
+      },
+      "agent_model_params": {
+        "(none)": 24
+      }
+    }
+  ]
+}
