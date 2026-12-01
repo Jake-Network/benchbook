@@ -56,8 +56,9 @@ Gemini CLI, OpenCode, Pi도 brief와 검사 기록을 받는다([하네스](docs
 - **리드 context 최대치가 더 낮고, 리드가 읽는 보고 token은 절반 이하다.** worker 8명과 16명의 circle packing: 리드
   context 최대치는 benchbook이 40.2k, 58.5k, 일반 subagent가 47.9k, 88.0k였고, 리드에게 간 보고 token은 7.0k, 14.1k 대
   15.7k, 32.0k였다. 그보다 큰 swarm은 아직 같은 조건으로 재지 않았다.
-- **swarm은 잃는 것이 없다.** 잃은 결과 0, 중복 평가는 일반 subagent보다 적었다(22.5% 대 29.4%, 표준편차 안). 대신
-  API 비용은 1.8배였다.
+- **swarm은 잃는 것이 없고, API 비용도 비슷하다.** 잃은 결과 0, 중복 평가는 일반 subagent보다 적었다(22.5% 대 29.4%,
+  표준편차 안). 평가마다 확인, 실행, 기록을 Bash 한 번으로 하면서 worker 8명에서 비용은 일반 subagent의 0.96배였다(USD
+  1.11 대 1.16, 각 3회).
 - **재시작 너머의 기억은 증명되지 않았다.** 한 번씩 돌린 파일럿 네 번에서 brief를 읽은 리드는 진행 파일을 쓴 리드보다
   상태 질문에 덜 답했다. compaction까지 간 파일럿은 없다.
 - **worker의 "완료"는 확인이 필요하다.** SWE-bench Verified에서 Claude Code가 완료라고 보고한 39개 중 7개가 재실행에서

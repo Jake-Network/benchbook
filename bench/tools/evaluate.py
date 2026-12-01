@@ -18,6 +18,8 @@ from pathlib import Path
 sys.path.insert(0, os.environ["BENCH_ROOT"])
 from bench.common import SPACE, EvalLog  # noqa: E402
 
+RECEIPT_FIELDS = ("eval_id", "config", "code_ref", "seed", "run_status", "value", "notes")
+
 
 def config_arg(raw: str) -> dict:
     try:
@@ -33,16 +35,21 @@ def config_arg(raw: str) -> dict:
         raise argparse.ArgumentTypeError("invalid configuration value; see --help")
     return cfg
 
-ap = argparse.ArgumentParser()
-ap.add_argument("--config", type=config_arg, required=True,
-                help="JSON object with init (grid|hex|random|lattice_perturb), optimizer (slsqp|penalty), "
-                     "iters (10..5000), perturb (0..0.2; default 0)")
-ap.add_argument("--seed", type=int, default=0)
-ap.add_argument("--agent", default="unknown")
-a = ap.parse_args()
-log = EvalLog(Path(os.environ["BENCH_EVALS"]))
-try:
-    row = log.evaluate(a.agent, a.config, a.seed, tokens_so_far=-1)
-finally:
-    log.close()
-print(json.dumps({key: row[key] for key in ("eval_id", "config", "code_ref", "seed", "run_status", "value", "notes")}))
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--config", type=config_arg, required=True,
+                    help="JSON object with init (grid|hex|random|lattice_perturb), optimizer (slsqp|penalty), "
+                         "iters (10..5000), perturb (0..0.2; default 0)")
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--agent", default="unknown")
+    a = ap.parse_args()
+    log = EvalLog(Path(os.environ["BENCH_EVALS"]))
+    try:
+        row = log.evaluate(a.agent, a.config, a.seed, tokens_so_far=-1)
+    finally:
+        log.close()
+    print(json.dumps({key: row[key] for key in RECEIPT_FIELDS}))
+
+
+if __name__ == "__main__":
+    main()
