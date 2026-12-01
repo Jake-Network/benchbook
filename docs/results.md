@@ -67,6 +67,18 @@ started checking, evaluating and recording each evaluation in one Bash call (`ex
 One run per arm, so a direction only. Details:
 [bench/results/2026-12-01-c-eval-path-pilot/](../bench/results/2026-12-01-c-eval-path-pilot/README.md).
 
+**A against C after one-call recording (2026-12-02).** The same conditions, 3 runs per configuration:
+
+| | API cost per run | USD per evaluation | model calls (lead + subagents) | lead context (max) | lost results |
+|---|---|---|---|---|---|
+| A | 1.159 | 0.0098 | 4.0 + 76.3 | 47.5k | 0 |
+| C | 1.110 | 0.0100 | 12.7 + 139.3 | 41.8k | 0 |
+
+C cost 0.96x A, down from 1.84x in the batch above. The per-run ranges overlap, so the costs are about equal. C still
+makes about twice A's model calls, mostly cache reads, and none of them are lookups or records. All 332 of C's
+receipts were recorded through `exp run`. Details:
+[bench/results/2026-12-02-h5-c-eval-path/](../bench/results/2026-12-02-h5-c-eval-path/README.md).
+
 ## Coding work
 
 **How often "done" is not done (SWE-bench Verified, 2026-11-23):** 7 of 39 completions that Claude Code

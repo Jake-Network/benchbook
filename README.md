@@ -61,8 +61,9 @@ Python SDK and the CLI work without any harness.
 - **The lead's peak context is lower, and it reads less than half the report tokens.** Circle packing at 8 and 16
   workers: peak lead context was 40.2k against 47.9k and 58.5k against 88.0k with plain subagents; 7.0k and 14.1k
   report tokens reached the lead, against 15.7k and 32.0k. Wider swarms are not yet measured like for like.
-- **Swarms lose nothing.** No lost results and fewer duplicate evaluations than plain subagents (22.5% vs 29.4%,
-  within one standard deviation), at 1.8x the API cost.
+- **Swarms lose nothing, at about the same API cost.** No lost results and fewer duplicate evaluations than plain
+  subagents (22.5% vs 29.4%, within one standard deviation). With each evaluation checked, run and recorded in one
+  Bash call, C cost 0.96x plain subagents at 8 workers (USD 1.11 vs 1.16, 3 runs each).
 - **Memory across restarts is not proven.** In four one-trial pilots a lead reading the brief answered fewer state
   questions than one keeping progress files. No pilot reached compaction.
 - **Workers' "done" needs checking.** On SWE-bench Verified, 7 of 39 completions Claude Code reported done failed the
