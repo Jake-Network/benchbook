@@ -10,6 +10,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import psycopg
 import pytest
@@ -106,7 +107,9 @@ def test_prepared_c_serializes_duplicates_and_keeps_concurrent_receipts(prepared
         results = [job.result() for job in jobs]
     assert sorted(p.returncode for p in results) == [0, 0, 2], [(p.stdout, p.stderr) for p in results]
     summaries = [json.loads(p.stdout) for p in results]
-    assert next(s for s in summaries if s.get("ran") is False)["duplicate_of"]
+    # The racer either finds the key in progress or, arriving after the first run, its record.
+    racer = next(s for s in summaries if s.get("ran") is False)
+    assert racer.get("in_progress") or racer.get("duplicate_of"), racer
     assert all(s["recorded"] for p, s in zip(results, summaries, strict=True) if p.returncode == 0)
     rows = load_evals(Path(prepared_c.env["BENCH_EVALS"]))
     assert len(rows) == 2 and len({row["eval_id"] for row in rows}) == 2
@@ -117,6 +120,28 @@ def test_prepared_c_serializes_duplicates_and_keeps_concurrent_receipts(prepared
     real.export_ledger(out, prepared_c.env, prepared_c.work)
     archive = real._saved_ledger_receipts(out)
     assert archive is not None and real._retained(rows, archive[1]) == 2
+
+
+def wrapper_module(prepared: real.PreparedRun, monkeypatch: pytest.MonkeyPatch) -> Any:
+    for key in ("BENCH_ROOT", "BENCH_EVALS", "BENCHBOOK_PROJECT", "XDG_STATE_HOME"):
+        monkeypatch.setenv(key, prepared.env[key])
+    from bench.tools import benchbook_eval
+
+    return benchbook_eval
+
+
+def test_c_returns_at_once_for_a_key_in_progress(prepared_c: real.PreparedRun,
+                                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review of PR #48: a second attempt on the same key waited, silently, for the whole first evaluation."""
+    benchbook_eval = wrapper_module(prepared_c, monkeypatch)
+    log = Path(prepared_c.env["BENCH_EVALS"])
+    pending = "a" * 32
+    with benchbook_eval.attempt_lock(log, CFG, 0) as lock:  # an evaluation of this key is running
+        benchbook_eval.set_pending(lock, pending)
+        busy = evaluate_c(prepared_c, "--config", json.dumps(CFG), "--seed", "0")
+    assert busy.returncode == 2, busy.stdout + busy.stderr
+    assert json.loads(busy.stdout) == {"ok": False, "ran": False, "in_progress": True, "pending_eval_id": pending}
+    assert not load_evals(log)
 
 
 def test_c_recovers_a_failed_ledger_write_without_another_evaluation(prepared_c: real.PreparedRun, db_url: str) -> None:
@@ -158,10 +183,8 @@ def test_c_recovers_a_failed_ledger_write_without_another_evaluation(prepared_c:
 def test_c_matches_failed_receipts(prepared_c: real.PreparedRun, tmp_path: Path,
                                   monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     pytest.importorskip("scipy")
-    for key in ("BENCH_ROOT", "BENCH_EVALS", "BENCHBOOK_PROJECT", "XDG_STATE_HOME"):
-        monkeypatch.setenv(key, prepared_c.env[key])
+    benchbook_eval = wrapper_module(prepared_c, monkeypatch)
     monkeypatch.chdir(prepared_c.work)
-    from bench.tools import benchbook_eval
 
     # Exercise the real receipt supervisor and the CLI. Supply an invalid result and enforce a short timeout.
     injected = tmp_path / "bench" / "tools" / "_exp_evaluator.py"

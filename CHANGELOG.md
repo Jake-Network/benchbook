@@ -200,7 +200,8 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
 - Every arm passes `ToolSearch` in `--tools`, so C's lead defers the benchbook MCP tool definitions as an interactive
   session does, and `command.json` records `ENABLE_TOOL_SEARCH`.
 - Real circle-packing configuration C checks, evaluates and records in one allowed Bash call through `exp run`.
-  Its evaluator receipts support write-only recovery, and the cost report counts integrations, MCP fallback and losses.
+  An attempt on a key already in progress returns at once. Evaluator receipts support write-only recovery, and the
+  cost report counts integrations, MCP fallback and losses.
 - Results are in bench/results/ and docs/results.md.
 
 ### Project

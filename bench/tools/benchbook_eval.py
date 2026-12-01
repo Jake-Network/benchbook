@@ -30,14 +30,22 @@ def trace_ref(eval_id: str) -> dict[str, str]:
     return {"system": TRACE_SYSTEM, "trace_id": eval_id, "source": EXP_RUN_SOURCE}
 
 
+class Busy(Exception):
+    """Another attempt holds this key; the argument is the receipt ID it reserved, or an empty string."""
+
+
 @contextmanager
-def attempt_lock(log: Path, config: dict, seed: int) -> Iterator[TextIO]:
-    """Serialize the check, evaluation and record for a key within this run."""
+def attempt_lock(log: Path, config: dict, seed: int, *, wait: bool = True) -> Iterator[TextIO]:
+    """Serialize the check, evaluation and record for a key within this run. Without wait, raise Busy at once."""
     locks = log.parent / "attempt-locks"
     locks.mkdir(exist_ok=True)
     key = hashlib.sha256(canonical_json([config, CODE_REF, seed]).encode()).hexdigest()
     with (locks / key).open("a+", encoding="ascii") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+        except BlockingIOError:
+            lock.seek(0)
+            raise Busy(lock.read().strip()) from None
         lock.seek(0)
         yield lock
 
@@ -65,6 +73,25 @@ def suggest_recovery(agent: str, eval_id: str) -> None:
 
 
 def run(log: Path, agent: str, config: dict, seed: int) -> int:
+    try:
+        # Never wait for another attempt on this key: it can hold the key for the whole evaluation.
+        with attempt_lock(log, config, seed, wait=False) as lock:
+            return run_locked(lock, log, agent, config, seed)
+    except Busy as busy:
+        print(json.dumps({"ok": False, "ran": False, "in_progress": True, "pending_eval_id": busy.args[0] or None}))
+        return 2
+
+
+def run_locked(lock: TextIO, log: Path, agent: str, config: dict, seed: int) -> int:
+    pending = lock.read().strip()
+    if pending and (earlier := find_receipt(log, pending)) is not None:
+        if earlier["agent"] == agent:
+            emit_receipt(earlier, None)
+            suggest_recovery(agent, pending)
+        else:
+            print(json.dumps({"ok": False, "ran": False, "pending_eval_id": pending,
+                              "pending_agent": earlier["agent"]}))
+        return 2
     eval_id = uuid4().hex
     command = [
         sys.executable, "-m", "benchbook", "--agent", agent, "--json", "exp", "run",
@@ -72,45 +99,35 @@ def run(log: Path, agent: str, config: dict, seed: int) -> int:
         "--trace-ref", json.dumps(trace_ref(eval_id)), "--timeout", str(EXP_RUN_TIMEOUT), "--",
         sys.executable, str(ROOT / "bench" / "tools" / "_exp_evaluator.py"), "--evaluate", agent, eval_id,
     ]
-    with attempt_lock(log, config, seed) as lock:
-        pending = lock.read().strip()
-        if pending and (earlier := find_receipt(log, pending)) is not None:
-            if earlier["agent"] == agent:
-                emit_receipt(earlier, None)
-                suggest_recovery(agent, pending)
-            else:
-                print(json.dumps({"ok": False, "ran": False, "pending_eval_id": pending,
-                                  "pending_agent": earlier["agent"]}))
-            return 2
-        set_pending(lock, eval_id)
-        # Keep the key reserved if the outer Bash call stops while exp run is still recording.
-        result = subprocess.run(command, capture_output=True, text=True, stdin=subprocess.DEVNULL,
-                                pass_fds=(lock.fileno(),))
-        lines = result.stdout.splitlines()
-        try:
-            summary = json.loads(lines[-1]) if lines else {}
-        except ValueError:
-            summary = {}
-        row = find_receipt(log, eval_id)
-        if row is None:
-            set_pending(lock)
-            if summary.get("ran") is False:
-                print(lines[-1])
-                return result.returncode
-            print(result.stdout + result.stderr or "Evaluation did not produce a receipt.", file=sys.stderr)
-            return result.returncode or 1
-        record_id = None
-        if (summary.get("ok") and summary.get("ran") and summary.get("run_status") == row["run_status"]
-                and summary.get("metrics", {}).get("sum_radii") == row["value"]):
-            record_id = summary.get("id")
-        emit_receipt(row, record_id)
-        if record_id is not None:
-            set_pending(lock)
-        else:
-            if message := summary.get("error") or result.stderr:
-                print(message, file=sys.stderr)
-            suggest_recovery(agent, eval_id)
-        return result.returncode if record_id else (result.returncode or 1)
+    set_pending(lock, eval_id)
+    # Keep the key reserved if the outer Bash call stops while exp run is still recording.
+    result = subprocess.run(command, capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                            pass_fds=(lock.fileno(),))
+    lines = result.stdout.splitlines()
+    try:
+        summary = json.loads(lines[-1]) if lines else {}
+    except ValueError:
+        summary = {}
+    row = find_receipt(log, eval_id)
+    if row is None:
+        set_pending(lock)
+        if summary.get("ran") is False:
+            print(lines[-1])
+            return result.returncode
+        print(result.stdout + result.stderr or "Evaluation did not produce a receipt.", file=sys.stderr)
+        return result.returncode or 1
+    record = None
+    if (summary.get("ok") and summary.get("ran") and summary.get("run_status") == row["run_status"]
+            and summary.get("metrics", {}).get("sum_radii") == row["value"]):
+        record = summary.get("id")
+    emit_receipt(row, record)
+    if record is not None:
+        set_pending(lock)
+    else:
+        if message := summary.get("error") or result.stderr:
+            print(message, file=sys.stderr)
+        suggest_recovery(agent, eval_id)
+    return result.returncode if record else (result.returncode or 1)
 
 
 def recover(log: Path, agent: str, eval_id: str) -> int:

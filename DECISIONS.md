@@ -654,7 +654,8 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   runs"). Real runs share an API dollar cap and use separate project ids; evaluation receipts tie each result across
   lead reports, files and the ledger. C allows a benchmark-specific Bash wrapper around `exp run`. It assigns the
   evaluator ID before execution so the evaluator log and ledger share an exact receipt without a model turn.
-  A failed write is recovered from that receipt. Token curves use reconciled usage checkpoints or a measured endpoint.
+  A failed write is recovered from that receipt. An attempt on a key that another attempt holds returns at once:
+  the holder keeps the key for its whole evaluation, so waiting could run past the Bash tool's 600 seconds. Token curves use reconciled usage checkpoints or a measured endpoint.
 - **Arm A of the autoresearch bench** is collected by a `uv` shim on PATH (wrap_train.sh); its "false best" is a keep
   whose 3-run re-run mean is worse than its reported value by more than B's calibrated epsilon.
 - **Token accounting.** The benchmark keeps sessions, so the SubagentStop hook can verify citations. Output counts in
