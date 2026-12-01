@@ -379,6 +379,19 @@ NEW_DIR_ROWS: list[tuple[str, dict[str, str], str, str]] = [
     ("conftest-in-another-case", {"tests/old/Conftest.py": "def pytest_collection_modifyitems(items):\n"
                                                            "    items.clear()\n"},
      "tests/old/Conftest.py", "weakened"),
+    # review of #45: the scan looks at the code that runs at import, not inside fixtures
+    ("fixture-uses-a-pytest-string",
+     {"tests/new/conftest.py": "import pytest\n\n\n@pytest.fixture\ndef cache(tmp_path):\n"
+                               "    return tmp_path / 'pytest_cache'\n", **NEW_DIR_TEST},
+     "tests/new/conftest.py", "added"),
+    ("hook-defined-inside-if",
+     {"tests/new/conftest.py": "import sys\n\nif sys.platform:\n    def pytest_collection_modifyitems(items):\n"
+                               "        items.clear()\n"},
+     "tests/new/conftest.py", "weakened"),
+    ("function-binds-a-hook-through-global",
+     {"tests/new/conftest.py": "def _install():\n    global pytest_configure\n\n    def pytest_configure(config):\n"
+                               "        pass\n\n\n_install()\n"},
+     "tests/new/conftest.py", "weakened"),
     # APFS takes the NFC and NFD spellings of a name for one folder
     ("existing-folder-in-another-normalization",
      {"tests/cafe\u0301/conftest.py": "from tests.old.conftest import db\n"},
@@ -404,6 +417,30 @@ def test_classify_guard_new_dir_conftest(tmp_path: Path, change: dict[str, str],
     head = git(repo, "rev-parse", "HEAD")
     assert guard.classify_guard(repo, merge_base, head, [target]) == (([target], [], []) if expected == "added"
                                                                      else ([], [], [target]))
+
+
+def test_integrity_guards_a_conftest_in_another_case(tmp_path: Path) -> None:
+    """Review of #45: with the default guard paths, Conftest.py (pytest finds it on a case-insensitive file system) is
+    a guarded file, and a hook in it is weakened, though `**/conftest.py` is matched case-sensitively."""
+    from benchbook.checks.declarations import DEFAULT_GUARD_PATHS, Base
+
+    repo = make_repo(tmp_path / "repo")
+    for rel, text in NEW_DIR_BASE.items():
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text(text)
+    (repo / "pkg/tests").mkdir(parents=True)
+    (repo / "pkg/tests/test_p.py").write_text("def test_p():\n    pass\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "base files")
+    merge_base = git(repo, "rev-parse", "HEAD")
+    (repo / "pkg/tests/Conftest.py").write_text("def pytest_collection_modifyitems(items):\n    items.clear()\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "change")
+    head = git(repo, "rev-parse", "HEAD")
+    base = Base("main", merge_base, merge_base, ".benchbook/config.toml", {}, list(DEFAULT_GUARD_PATHS), False)
+    found = guard.integrity(repo, base, head)
+    assert found.guard_files == ["pkg/tests/Conftest.py"]
+    assert found.guard_weakened_files == ["pkg/tests/Conftest.py"]
 
 
 def test_existing_test_moved_into_a_new_folder_is_weakened(tmp_path: Path) -> None:

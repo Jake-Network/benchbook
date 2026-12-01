@@ -63,7 +63,7 @@ class Integrity:
 
 def integrity(repo: Path, base: Base, commit: str, pin_moved: bool = False) -> Integrity:
     """Step 2. pin_moved: the pinned checks changed under the work (pin_changed), which counts as a [checks] change."""
-    guard_files = matching(changed_paths(repo, base.merge_base, commit), base.guard_paths)
+    guard_files = _guarded(changed_paths(repo, base.merge_base, commit), base.guard_paths)
     added, appended, weakened = classify_guard(repo, base.merge_base, commit, guard_files)
     try:
         found = config_at(repo, commit)
@@ -74,6 +74,17 @@ def integrity(repo: Path, base: Base, commit: str, pin_moved: bool = False) -> I
     new = found[0].get("checks") if found else None
     # parsed tables: comments and layout are no change
     return Integrity(guard_files, old != new or pin_moved, added, appended, weakened, config_changed=old != new)
+
+
+def _guarded(paths: Sequence[str], globs: Sequence[str]) -> list[str]:
+    """The paths a guard glob matches. A conftest.py in another case (Conftest.py) is matched as conftest.py: pytest
+    finds it with is_file(), which a case-insensitive file system answers for it, so `**/conftest.py` must not miss
+    it."""
+    chosen = set(matching(paths, globs))
+    as_conftest = {str(PurePosixPath(p).with_name("conftest.py")): p for p in paths
+                   if p not in chosen and PurePosixPath(p).name.casefold() in ALWAYS_WEAKENING}
+    chosen.update(as_conftest[v] for v in matching(list(as_conftest), globs))
+    return [p for p in paths if p in chosen]
 
 
 def classify_guard(repo: Path, merge_base: str, commit: str,
@@ -242,37 +253,58 @@ def _new_dir_conftest(repo: Path, commit: str, path: str) -> bool:
     """Whether a new conftest.py in a new folder (_new_directory) counts as tests added. pytest applies a conftest's
     fixtures, autouse ones included, only to the tests in its folder and below, all of them new; its top-level code
     runs at collection like a new test module's, which is added too. Its hooks reach every test, so it must not be
-    able to define or import one: it parses (a symlink does not), has no * import, and no def, class, import, name,
-    attribute, argument or string anywhere in it starts with pytest_ (pytest_plugins, a hook bound inside an if or
-    try, globals()["pytest_..."], and `import pytest_asyncio`, which is no hook, are all weakened)."""
+    able to bind one when pytest imports it: it parses (a symlink does not), has no * import, and the code that runs
+    at import binds no pytest_ name (_binds_pytest_name). Function bodies run later, when pytest has registered the
+    module's hooks, so what they do is a fixture's business, like a new test's."""
     tree = _parsed_at(repo, commit, path)
     if tree is None:
         return False
-    for node in ast.walk(tree):
-        names: list[str] = []
+    if any(isinstance(n, ast.alias) and n.name == "*" for n in ast.walk(tree)):
+        return False
+    return not _binds_pytest_name(tree)
+
+
+def _binds_pytest_name(tree: ast.Module) -> bool:
+    """Whether importing the module can bind a pytest_ name in it (pytest registers a hook by its name). Looked at:
+    the code that runs at import, which is everything but function and lambda bodies (decorators, defaults, class
+    bodies and the bodies of if, try, with and for statements included), for a def or class named pytest_..., an
+    import binding or naming a pytest_ module (`import pytest_asyncio`, no hook, included: one rule, not a list), an
+    assignment target, or a string starting with pytest_ (`globals()["pytest_..."]`); and anywhere, `global
+    pytest_...`, which lets a function bind the module name. A string inside a fixture (`tmp_path / "pytest_cache"`)
+    is not looked at."""
+    def names(node: ast.AST) -> list[str]:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            names = [node.name]
-        elif isinstance(node, ast.alias):
-            if node.name == "*":
-                return False
-            names = [*node.name.split("."), *([node.asname] if node.asname else [])]
-        elif isinstance(node, ast.ImportFrom):
-            names = (node.module or "").split(".")
-        elif isinstance(node, ast.Name):
-            names = [node.id]
-        elif isinstance(node, ast.Attribute):
-            names = [node.attr]
-        elif isinstance(node, ast.arg):
-            names = [node.arg]
-        elif isinstance(node, ast.keyword):
-            names = [node.arg or ""]
-        elif isinstance(node, (ast.Global, ast.Nonlocal)):
-            names = list(node.names)
-        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-            names = [node.value]
-        if any(n.startswith("pytest_") for n in names):
-            return False
-    return True
+            return [node.name]
+        if isinstance(node, ast.alias):
+            return [*node.name.split("."), *([node.asname] if node.asname else [])]
+        if isinstance(node, ast.ImportFrom):
+            return (node.module or "").split(".")
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            return [node.id]
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return [node.value]
+        return []
+
+    if any(isinstance(n, ast.Global) and any(x.startswith("pytest_") for x in n.names) for n in ast.walk(tree)):
+        return True
+    todo: list[ast.AST] = [tree]
+    while todo:
+        node = todo.pop()
+        if any(n.startswith("pytest_") for n in names(node)):
+            return True
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            # what a def statement evaluates: decorators, defaults, annotations; not the body
+            a = node.args
+            todo.extend([*node.decorator_list, *a.defaults, *(d for d in a.kw_defaults if d is not None)])
+            todo.extend(x.annotation for x in [*a.posonlyargs, *a.args, *a.kwonlyargs, a.vararg, a.kwarg]
+                        if x is not None and x.annotation is not None)
+            if node.returns is not None:
+                todo.append(node.returns)
+        elif isinstance(node, ast.Lambda):
+            todo.extend([*node.args.defaults, *(d for d in node.args.kw_defaults if d is not None)])
+        else:
+            todo.extend(ast.iter_child_nodes(node))
+    return False
 
 
 def _imports_only_conftest(repo: Path, merge_base: str, commit: str, path: str) -> bool:
