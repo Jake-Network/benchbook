@@ -311,8 +311,8 @@ Every task completion in a piece's checkout is gated, the agent's own to-do item
 each check at HEAD opens all of them until the next commit. A branch is a piece's checkout only while its piece is
 live: an implementer that works on a branch without `piece start` is not gated (set `BENCHBOOK_PIECE` to gate it).
 
-The gate is on TaskCompleted, not SubagentStop: the plugin does not keep a subagent running from its stop hook
-(DECISIONS.md).
+The gate is on TaskCompleted, not SubagentStop: the stop hook keeps a subagent running only to shorten a worker's
+long report (above), never to hold a completion (DECISIONS.md).
 
 ### Under a token
 

@@ -35,6 +35,9 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
   stores it with `duplicate_of` and a notice (`exp record` exits 0). In both modes a run whose original was
   invalidated (an evaluator bug, or an environment that spoiled it) is stored as its repeat; refuse mode keeps one valid
   repeat at a time, and `exp run` runs it.
+- `create_tasks(tasks, shared=...)` (MCP `benchbook_create_tasks` too) merges what every task shares into each task's
+  spec, so a lead writes the run command and recording instructions once instead of once per task; the lead skill
+  uses it.
 - `Ledger.experiments(config, code_ref=None, include_invalidated=False)` returns every run of a config and code_ref
   (metrics, notes, trace_ref, `duplicate_of`, `invalidated`) with no limit; `check_tried` keeps its 20 latest.
   `exp run` uses it to find an earlier run of its seed among more than 20.
@@ -131,7 +134,7 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
   other setups. Worker instructions use `exp run` where a shell exists.
 - `hook subagent-stop` captures the types in `BENCHBOOK_HOOK_AGENTS` (default `benchbook-worker`) and confirms cited ids
   against write receipts; compaction's SubagentStop is never captured. A `benchbook-worker` report over 600 characters
-  that cites records is sent back once for a rewrite (`decision: "block"`), so the lead's context holds short reports.
+  that cites the run's own records is sent back once for a rewrite (`decision: "block"`), so the lead's context holds short reports.
   `hook bash-result` records a declared check run (exit code and last-line hash, never the output) and returns within
   50 ms for any other command; a raw Bash JUnit pass is observed only.
 - The completion gate (`hook task-completed`) keeps a task open on a live piece's branch (or with `BENCHBOOK_PIECE`)
@@ -182,9 +185,6 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
   their keeps candidates that others re-run; `benchbook ar gate on [--from <skill>]` turns on the reproduction gate in
   one command.
 - A CPU simulator with scripted agents, and the circle-packing demo with an LLM-free swarm.
-- `create_tasks(tasks, shared=...)` (MCP `benchbook_create_tasks` too) merges what every task shares into each task's
-  spec, so a lead writes the run command and recording instructions once instead of once per task; the lead skill
-  uses it.
 
 ### Benchmarks and measurements
 

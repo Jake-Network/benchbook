@@ -185,13 +185,22 @@ REPORT_LIMIT_ROWS = [
     ("implementer", {"agent_type": "implementer"}, None, False),
     ("codex", {}, "codex", False),
     ("not-a-stop", {"hook_event_name": "PostToolUse"}, None, False),
+    # review: ids this run did not write (another worker's, a made-up one) may leave the report the only copy
+    ("cites-only-others-records",
+     {"last_assistant_message": LONG_REPORT.replace("e:91c0a2f1, c:1a2b3c4d", "e:0badc0de")}, None, False),
+    ("no-transcript", {"agent_transcript_path": "/nonexistent/t.jsonl"}, None, False),
 ]
 
 
 @pytest.mark.parametrize(("change", "harness", "blocked"), [r[1:] for r in REPORT_LIMIT_ROWS],
                          ids=[r[0] for r in REPORT_LIMIT_ROWS])
-def test_long_worker_report_is_sent_back(tmp_path: Path, change: dict, harness: str | None, blocked: bool) -> None:
-    data = {**_stop(tmp_path, LONG_REPORT), **change}
+def test_long_worker_report_is_sent_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: dict,
+                                         harness: str | None, blocked: bool) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    # this run wrote e:91c0a2f1 (its write receipt is in its own transcript)
+    run = _transcript(tmp_path / "t.jsonl", datetime.now(UTC) - timedelta(seconds=6), agent="worker-1",
+                      result={"id": "e:91c0a2f1"})
+    data = {**_stop(tmp_path, LONG_REPORT, agent_transcript_path=str(run)), **change}
     out = hooks._report_too_long(data, harness)
     assert (out is not None) == blocked
     if blocked:
@@ -201,28 +210,46 @@ def test_long_worker_report_is_sent_back(tmp_path: Path, change: dict, harness: 
         assert f"has {len(LONG_REPORT)} characters" in answer["reason"] and "at most 600" in answer["reason"]
 
 
-def test_long_report_hook_answers_block_and_spools_nothing(repo: Path, worker: Ledger) -> None:
-    """Through the console script: the first stop of a long report prints the block answer, exits 0 and spools
-    nothing; the rewritten report's stop (stop_hook_active) is spooled as before and prints nothing."""
+def test_long_report_after_a_handback_is_not_sent_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The lead reads the handed-back report, so the closing message's length costs it nothing."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    run = _transcript(tmp_path / "t.jsonl", datetime.now(UTC) - timedelta(seconds=6), agent="worker-1",
+                      result={"id": "e:91c0a2f1"})
+    data = _stop(tmp_path, LONG_REPORT, agent_transcript_path=str(run))
+    assert hooks._report_too_long(data, None) is not None
+    hooks._mark_handback(data)
+    assert hooks._report_too_long(data, None) is None
+
+
+def test_long_report_hook_answers_block_and_still_spools(repo: Path, worker: Ledger) -> None:
+    """Through the console script: the first stop of a long report that cites this run's own record prints the block
+    answer and exits 0, and is spooled as before (it cites its records, so nothing is written; were no rewrite ever
+    to stop, nothing would be lost). The rewritten report's stop (stop_hook_active) prints nothing."""
+    e = worker.record_experiment({"a": 1}, {"score": 1})
+    ref = f"e:{str(e.id)[:8]}"
+    run = _transcript(repo / "t.jsonl", datetime.now(UTC) - timedelta(seconds=6), agent=worker.agent,
+                      result={"id": ref})
     state = repo / "state"
     env = {**os.environ, "XDG_STATE_HOME": str(state)}
     env.pop("BENCHBOOK_HOOK_AGENTS", None)
     script = str(Path(sys.executable).parent / "benchbook")
-    p = subprocess.run([script, "hook", "subagent-stop"], input=json.dumps(_stop(repo, LONG_REPORT)), text=True,
+    first = _stop(repo, LONG_REPORT.replace("e:91c0a2f1", ref), agent_transcript_path=str(run))
+    p = subprocess.run([script, "hook", "subagent-stop"], input=json.dumps(first), text=True,
                        capture_output=True, cwd=repo, timeout=30, env=env)
     assert p.returncode == 0 and p.stderr == ""
     assert json.loads(p.stdout)["decision"] == "block"
-    assert not list(state.glob("benchbook/spool/**/*.json"))
-    again = _stop(repo, "Rewritten: hex won. e:91c0a2f1", stop_hook_active=True)
+    again = {**first, "last_assistant_message": f"Rewritten: hex won. {ref}", "stop_hook_active": True}
     p2 = subprocess.run([script, "hook", "subagent-stop"], input=json.dumps(again), text=True, capture_output=True,
                         cwd=repo, timeout=30, env=env)
     assert p2.returncode == 0 and p2.stdout == "" and p2.stderr == ""
+    log = state / "benchbook" / "hook.log"
     for _ in range(100):
-        if _notes(worker):
+        if log.exists() and log.read_text().count("cited") >= 2:
             break
         time.sleep(0.1)
-    [note] = _notes(worker)  # e:91c0a2f1 is no record of this run: captured as a note
-    assert note["payload"]["text"] == "Rewritten: hex won. e:91c0a2f1"
+    text = log.read_text()
+    assert "sent back for a rewrite" in text and text.count("cited") >= 2, text
+    assert _notes(worker) == []
 
 
 def test_long_report_outside_a_project_is_not_held(tmp_path: Path) -> None:

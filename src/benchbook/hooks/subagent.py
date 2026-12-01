@@ -112,11 +112,11 @@ def _main(event: str, harness: str | None) -> spooler.ReplaySummary | None:
         project = cfg.project
         _log_notices()  # after load: BENCHBOOK_PROJECT is read there
         if project and (rewrite := _report_too_long(data, harness)) is not None:
-            # Not spooled: the rewritten report ends the run with another SubagentStop, which is.
+            # Spooled all the same: it cites this run's own records, so processing it writes nothing, and if no
+            # rewrite ever stops (max turns, an interruption) nothing is lost.
             sys.stdout.write(rewrite)
             spooler.log(f"{event}: report of {len(data['last_assistant_message'])} characters sent back for a "
                         f"rewrite (agent_type={data.get('agent_type')!r})")
-            return None
         if project:
             # The capture decision is made here, under the environment Claude Code ran the hook with. A later
             # `benchbook hook replay` from a shell with another BENCHBOOK_HOOK_AGENTS must not undo it.
@@ -146,10 +146,13 @@ def _main(event: str, harness: str | None) -> spooler.ReplaySummary | None:
 
 def _report_too_long(data: dict[str, Any], harness: str | None) -> str | None:
     """Claude Code's SubagentStop answer that sends a plugin worker's long report back for a rewrite, or None to let
-    the run end. Only a benchbook worker (the plugin's type, not BENCHBOOK_HOOK_AGENTS or [report] agents: an
-    implementer's report and its out-of-scope section are for the lead to read), only on its first stop
-    (stop_hook_active), only over REPORT_MAX_CHARS, and only when the report cites an experiment or claim id: without
-    one the report may be the only record of the results. Reads the input alone, no database."""
+    the run end. Only a benchbook worker (the plugin's type; BENCHBOOK_HOOK_AGENTS and [report] agents never add
+    others, since an implementer's report and its out-of-scope section are for the lead to read, and a
+    BENCHBOOK_HOOK_AGENTS that leaves the worker out turns this off too), only on its first stop (stop_hook_active),
+    only when it did not hand its report back (the lead reads the handback), only over REPORT_MAX_CHARS, and only
+    when the report cites an experiment or claim this run wrote (write receipts in its own transcript): otherwise the
+    report may be the only copy of the results. Reads the input, the transcript and the handback marker; no
+    database."""
     if harness or data.get("hook_event_name") != "SubagentStop" or data.get("stop_hook_active"):
         return None
     t = data.get("agent_type")
@@ -160,7 +163,10 @@ def _report_too_long(data: dict[str, Any], harness: str | None) -> str | None:
         return None
     from ..core.ids import SHORT_ID_RE
 
-    if not any(pfx in CITABLE for pfx, _ in SHORT_ID_RE.findall(text)):
+    cited = {f"{pfx}:{body}" for pfx, body in SHORT_ID_RE.findall(text) if pfx in CITABLE}
+    if not cited or ((m := _marker(data)) is not None and m.exists()):
+        return None
+    if not cited & set(_run_receipts(data, datetime.now(UTC))[1]):
         return None
     return json.dumps({"decision": "block", "reason": (
         f"Your final message has {len(text)} characters. The lead reads only record ids: rewrite it as one "
