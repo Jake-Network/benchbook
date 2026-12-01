@@ -111,6 +111,11 @@ class PreparedRun:
         return overrides
 
 
+# Taken out of every run's environment: a project the runner's shell names (and its pre-rename spelling), and a tool
+# search setting, so every arm defers MCP tools the default way whatever the shell says.
+DROPPED_ENV = ("BENCHBOOK_PROJECT", "ASSAY_PROJECT", "ENABLE_TOOL_SEARCH")
+
+
 def prepare(mode: str, out: Path, args: Any) -> PreparedRun:
     out = out.resolve()
     work = out / "work"
@@ -129,10 +134,10 @@ def prepare(mode: str, out: Path, args: Any) -> PreparedRun:
            # lead's first prompt). --setting-sources '' does not cover them; this variable is the documented switch.
            "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
            "PATH": os.pathsep.join((str(Path(sys.executable).parent), os.environ.get("PATH", "")))}
-    for inherited in ("BENCHBOOK_PROJECT", "ASSAY_PROJECT"):  # the pre-rename name is read as a fallback
+    for inherited in DROPPED_ENV:
         env.pop(inherited, None)
     prompt = LEAD[mode].format(task=TASK, rounds=args.rounds, workers=args.workers, evals=args.evals) + REPORT
-    tools = "Agent,Bash(python tools/evaluate.py:*),Read,Write,Glob"
+    tools = "Agent,Bash(python tools/evaluate.py:*),Read,Write,Glob,ToolSearch"
     # Sessions are saved: a stream message carries the output count from the start of its response (the input classes
     # are final), and only the saved transcripts have the final output counts and the subagents' own files. The ID is
     # chosen here because the transcript folder is named after the working directory by an undocumented rule; the ID
@@ -141,7 +146,10 @@ def prepare(mode: str, out: Path, args: Any) -> PreparedRun:
     cmd = [
         claude_bin(args), "-p", prompt, "--output-format", "stream-json", "--verbose", "--forward-subagent-text",
         "--session-id", session_id, "--setting-sources", "", "--model", args.model, "--max-turns", str(args.max_turns),
-        "--max-budget-usd", str(args.max_budget_usd), "--tools", "Agent,Bash,Read,Write,Glob",
+        # ToolSearch as in an interactive session: left out of --tools, MCP tools load upfront instead of deferred
+        # (Claude Code MCP docs, "Configure tool search"). In H5 the 15 benchbook tool definitions then sat in a C
+        # lead's first prompt whenever the server connected before it (11,363 characters, 2 of 3 runs at 16 workers).
+        "--max-budget-usd", str(args.max_budget_usd), "--tools", "Agent,Bash,Read,Write,Glob,ToolSearch",
         "--json-schema", json.dumps(REPORT_SCHEMA),
     ]
     project_id = None
@@ -372,6 +380,8 @@ def run_real(mode: str, out: Path, run: int, args: Any) -> RunMetrics | None:
     meta: dict[str, Any] = {
         "cmd": prepared.cmd, "cwd": str(prepared.work), "env": prepared.command_env(),
         "init": prepared.init, "project_id": prepared.project_id, "max_budget_usd": args.max_budget_usd,
+        # unset (deferred, Claude Code MCP docs): prepare() drops a value inherited from the runner's shell
+        "enable_tool_search": prepared.env.get("ENABLE_TOOL_SEARCH"),
         "session_id": prepared.session_id,
         # Filled in after the run. Until then: where the transcripts will appear.
         "transcripts": {"config_dir": str(config_dir), "lead": None, "subagents": [], "copy": None,
@@ -386,6 +396,8 @@ def run_real(mode: str, out: Path, run: int, args: Any) -> RunMetrics | None:
     write_meta()
     if not args.execute:
         commands = [f"cd {shlex.quote(str(prepared.work))}"]
+        # what prepare() dropped from the run's environment, so the printed command runs the same way
+        commands.append("unset " + " ".join(DROPPED_ENV))
         commands.append("export " + shlex.join([f"{k}={v}" for k, v in prepared.command_env().items()]))
         if prepared.init:
             commands.append(shlex.join(prepared.init))

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -171,6 +172,113 @@ def _transcript(path: Path, start: datetime, agent: str | None = None, result: d
 def _stop(repo: Path, text: str, **kw: object) -> dict:
     return {"cwd": str(repo), "hook_event_name": "SubagentStop", "session_id": "s", "agent_id": "a",
             "agent_type": "benchbook:benchbook-worker", "last_assistant_message": text, **kw}
+
+
+LONG_REPORT = "Tried hex and grid inits over seeds 0-3; hex won at 2.63. " * 12 + "Records: e:91c0a2f1, c:1a2b3c4d."
+REPORT_LIMIT_ROWS = [
+    ("long-report-citing-records", {}, None, True),
+    ("plugin-prefix-and-old-name", {"agent_type": "assay:assay-worker"}, None, True),
+    ("short-report", {"last_assistant_message": "hex won: e:91c0a2f1"}, None, False),
+    ("no-record-id", {"last_assistant_message": LONG_REPORT.replace("e:91c0a2f1, c:1a2b3c4d", "none")}, None, False),
+    ("task-id-only", {"last_assistant_message": LONG_REPORT.replace("e:91c0a2f1, c:1a2b3c4d", "t:91c0a2f1")}, None,
+     False),
+    ("second-stop", {"stop_hook_active": True}, None, False),
+    ("implementer", {"agent_type": "implementer"}, None, False),
+    ("codex", {}, "codex", False),
+    ("not-a-stop", {"hook_event_name": "PostToolUse"}, None, False),
+    # review: ids this run did not write (another worker's, a made-up one) may leave the report the only copy
+    ("cites-only-others-records",
+     {"last_assistant_message": LONG_REPORT.replace("e:91c0a2f1, c:1a2b3c4d", "e:0badc0de")}, None, False),
+    ("no-transcript", {"agent_transcript_path": "/nonexistent/t.jsonl"}, None, False),
+    # review: the ids do not count, or a worker that recorded many runs could only comply by dropping some
+    ("many-ids-short-prose", {"last_assistant_message": "hex best. " + ", ".join(["e:91c0a2f1"] * 70)}, None, False),
+]
+
+
+@pytest.mark.parametrize(("change", "harness", "blocked"), [r[1:] for r in REPORT_LIMIT_ROWS],
+                         ids=[r[0] for r in REPORT_LIMIT_ROWS])
+def test_long_worker_report_is_sent_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: dict,
+                                         harness: str | None, blocked: bool) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    # this run wrote e:91c0a2f1 (its write receipt is in its own transcript)
+    run = _transcript(tmp_path / "t.jsonl", datetime.now(UTC) - timedelta(seconds=6), agent="worker-1",
+                      result={"id": "e:91c0a2f1"})
+    data = {**_stop(tmp_path, LONG_REPORT, agent_transcript_path=str(run)), **change}
+    out = hooks._report_too_long(data, harness)
+    assert (out is not None) == blocked
+    if blocked:
+        assert out is not None
+        answer = json.loads(out)
+        assert answer["decision"] == "block"
+        prose = len(re.sub(r"\b[ectsdl]:[0-9a-f]{8}\b", "", data["last_assistant_message"]))
+        assert f"has {prose} characters besides its record ids" in answer["reason"]
+        assert "at most 600" in answer["reason"]
+
+
+def test_long_report_after_a_handback_is_not_sent_back(repo: Path, worker: Ledger,
+                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    """The lead reads the handed-back report, so the closing message's length costs it nothing. The handback hook
+    itself marks the run (review: the processor may not have reached the handback when the SubagentStop comes)."""
+    state = repo / "state"
+    monkeypatch.setenv("XDG_STATE_HOME", str(state))
+    run = _transcript(repo / "t.jsonl", datetime.now(UTC) - timedelta(seconds=6), agent="worker-1",
+                      result={"id": "e:91c0a2f1"})
+    data = _stop(repo, LONG_REPORT, agent_transcript_path=str(run))
+    assert hooks._report_too_long(data, None) is not None
+    handback = {**{k: data[k] for k in ("cwd", "session_id", "agent_id", "agent_type")},
+                "hook_event_name": "PostToolUse", "tool_name": "SubagentHandback",
+                "tool_input": {"message": "Full report: hex won. e:91c0a2f1"}}
+    env = {**os.environ, "XDG_STATE_HOME": str(state)}
+    env.pop("BENCHBOOK_HOOK_AGENTS", None)
+    p = subprocess.run([str(Path(sys.executable).parent / "benchbook"), "hook", "subagent-handback"],
+                       input=json.dumps(handback), text=True, capture_output=True, cwd=repo, timeout=30, env=env)
+    assert p.returncode == 0 and p.stdout == "" and p.stderr == ""
+    assert hooks._report_too_long(data, None) is None
+
+
+def test_long_report_hook_answers_block_and_keeps_the_full_report(repo: Path, worker: Ledger) -> None:
+    """Through the console script: the first stop of a long report that cites this run's own record prints the block
+    answer and exits 0. Review of #47: the report also tells of a failure the worker could not record, which the
+    one-sentence rewrite may drop, so the full report becomes a note (tag sent-back) although it cites its records;
+    the rewrite's stop (stop_hook_active) prints nothing and adds no second note."""
+    e = worker.record_experiment({"a": 1}, {"score": 1})
+    ref = f"e:{str(e.id)[:8]}"
+    run = _transcript(repo / "t.jsonl", datetime.now(UTC) - timedelta(seconds=6), agent=worker.agent,
+                      result={"id": ref})
+    state = repo / "state"
+    env = {**os.environ, "XDG_STATE_HOME": str(state)}
+    env.pop("BENCHBOOK_HOOK_AGENTS", None)
+    script = str(Path(sys.executable).parent / "benchbook")
+    report = (LONG_REPORT.replace("e:91c0a2f1", ref)
+              + " The iters=5000 run crashed with a MemoryError and could not be recorded.")
+    first = _stop(repo, report, agent_transcript_path=str(run))
+    p = subprocess.run([script, "hook", "subagent-stop"], input=json.dumps(first), text=True,
+                       capture_output=True, cwd=repo, timeout=30, env=env)
+    assert p.returncode == 0 and p.stderr == ""
+    assert json.loads(p.stdout)["decision"] == "block"
+    again = {**first, "last_assistant_message": f"Hex won. {ref}", "stop_hook_active": True}
+    p2 = subprocess.run([script, "hook", "subagent-stop"], input=json.dumps(again), text=True, capture_output=True,
+                        cwd=repo, timeout=30, env=env)
+    assert p2.returncode == 0 and p2.stdout == "" and p2.stderr == ""
+    log = state / "benchbook" / "hook.log"
+    for _ in range(150):
+        if log.exists() and log.read_text().count("subagent-stop: ") >= 4:
+            break
+        time.sleep(0.1)
+    assert "sent back for a rewrite" in log.read_text()
+    [note] = _notes(worker)
+    assert note["payload"]["text"] == report and "MemoryError" in note["payload"]["text"]
+    assert "sent-back" in note["tags"]
+
+
+def test_long_report_outside_a_project_is_not_held(tmp_path: Path) -> None:
+    env = {**os.environ, "XDG_STATE_HOME": str(tmp_path / "state")}
+    for k in ("BENCHBOOK_HOOK_AGENTS", "BENCHBOOK_PROJECT", "ASSAY_PROJECT"):
+        env.pop(k, None)
+    p = subprocess.run([str(Path(sys.executable).parent / "benchbook"), "hook", "subagent-stop"],
+                       input=json.dumps(_stop(tmp_path, LONG_REPORT)), text=True, capture_output=True, cwd=tmp_path,
+                       timeout=30, env=env)
+    assert p.returncode == 0 and p.stdout == "" and p.stderr == ""
 
 
 def test_task_id_alone_is_not_a_citation(repo: Path, lead: Ledger, worker: Ledger) -> None:

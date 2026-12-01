@@ -34,8 +34,9 @@ Code에서 `/benchbook-mcp:benchbook-lead Minimise val_loss of train.py; 3 round
 - **결과는 쌓아 올리기 전에 확인한다.** 실험 결과는 다른 에이전트가 재현한 뒤에야 기준이 되고, worker의 `DONE <sha>`는
   그 commit의 깨끗한 worktree에서 다시 돌린다([코딩 작업](docs/code.md)).
 
-hook은 stderr에 쓰지 않고 0으로 끝난다. 예외는 task를 열어 두려고 2로 끝나는 완료 게이트다. benchbook 프로젝트
-밖에서는 아무것도 하지 않는다.
+hook은 stderr에 쓰지 않고 0으로 끝난다. 예외는 task를 열어 두려고 2로 끝나는 완료 게이트, 그리고 자기가 쓴
+record를 인용하면서 id를 빼고도 600자가 넘는 worker 보고를 한 번 돌려보내 짧게 다시 쓰게 하는 SubagentStop hook이다.
+benchbook 프로젝트 밖에서는 아무것도 하지 않는다.
 
 ## 리드가 쓰는 명령
 
@@ -52,10 +53,9 @@ Gemini CLI, OpenCode, Pi도 brief와 검사 기록을 받는다([하네스](docs
 
 ## 지금까지 잰 것
 
-- **리드가 읽는 보고 token은 절반 이하지만, context 최대치는 아직 낮지 않다.** worker 8명과 16명의 circle packing:
-  리드에게 간 보고 token은 benchbook이 6.9k, 13.8k, 일반 subagent가 15.4k, 31.1k였고, 리드 context 최대치는 55.2k 대
-  47.2k, 85.9k 대 83.5k였다. 30명에서는 benchbook 실행 둘 다 다른 조건(Haiku worker, 또는 90명 중 28명)으로 돌아서
-  비교가 아니라 관측값이다.
+- **리드 context 최대치가 더 낮고, 리드가 읽는 보고 token은 절반 이하다.** worker 8명과 16명의 circle packing: 리드
+  context 최대치는 benchbook이 40.2k, 58.5k, 일반 subagent가 47.9k, 88.0k였고, 리드에게 간 보고 token은 7.0k, 14.1k 대
+  15.7k, 32.0k였다. 그보다 큰 swarm은 아직 같은 조건으로 재지 않았다.
 - **swarm은 잃는 것이 없다.** 잃은 결과 0, 중복 평가는 일반 subagent보다 적었다(22.5% 대 29.4%, 표준편차 안). 대신
   API 비용은 1.8배였다.
 - **재시작 너머의 기억은 증명되지 않았다.** 한 번씩 돌린 파일럿 네 번에서 brief를 읽은 리드는 진행 파일을 쓴 리드보다

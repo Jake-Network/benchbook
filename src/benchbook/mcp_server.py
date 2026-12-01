@@ -211,10 +211,12 @@ def build(project: str | None = None, toolset: str = "all", legacy_names: bool |
     # ---------------------------------------------------------------- orchestrator set
     if orchestrator:
         @tool
-        async def benchbook_create_tasks(agent: str, tasks: list[dict[str, Any]]) -> dict[str, Any]:
+        async def benchbook_create_tasks(agent: str, tasks: list[dict[str, Any]],
+                                         shared: dict[str, Any] | None = None) -> dict[str, Any]:
             """Call to split the search space into independent tasks. Each: {title, spec: {config_space: ...},
-            tags, priority, depends_on}. Orchestrator only."""
-            ids = await _run(lambda: srv.lg(agent).create_tasks(tasks))
+            tags, priority, depends_on}. Put what every task shares (the run command, recording instructions) in
+            shared once; each task's spec holds only its own part, such as config_space. Orchestrator only."""
+            ids = await _run(lambda: srv.lg(agent).create_tasks(tasks, shared))
             return {"ids": [short("task", i) for i in ids]}
 
         @tool

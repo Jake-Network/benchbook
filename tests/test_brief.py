@@ -94,6 +94,15 @@ def test_long_header_and_small_budget_fit_or_reject(db_url: str) -> None:
         lead.brief(task, budget_tokens=30)
 
 
+def test_task_spec_shows_config_space_before_shared_keys(lead: Ledger) -> None:
+    """Review: create_tasks(shared=) merges long shared keys (a run command) into every spec; the brief's 400-character
+    Spec line must still show what the task explores."""
+    [task] = lead.create_tasks([{"title": "hex", "spec": {"config_space": {"init": ["hex"]}}}],
+                               shared={"command": "python tools/evaluate.py --config '<json>' " * 12})
+    brief = lead.brief(task)
+    assert 'Spec: {"config_space":{"init":["hex"]},"command":' in brief
+
+
 def test_recent_brief_excludes_invalidated_experiments(lead: Ledger, worker: Ledger) -> None:
     lead.brief()
     dropped = worker.record_experiment({"method": "broken"}, {"score": 99})

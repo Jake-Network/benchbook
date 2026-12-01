@@ -35,6 +35,9 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
   stores it with `duplicate_of` and a notice (`exp record` exits 0). In both modes a run whose original was
   invalidated (an evaluator bug, or an environment that spoiled it) is stored as its repeat; refuse mode keeps one valid
   repeat at a time, and `exp run` runs it.
+- `create_tasks(tasks, shared=...)` (MCP `benchbook_create_tasks` too) merges what every task shares into each task's
+  spec (one level: a task's own key replaces shared's), so a lead writes the run command and recording instructions
+  once instead of once per task; the lead skill uses it.
 - `Ledger.experiments(config, code_ref=None, include_invalidated=False)` returns every run of a config and code_ref
   (metrics, notes, trace_ref, `duplicate_of`, `invalidated`) with no limit; `check_tried` keeps its 20 latest.
   `exp run` uses it to find an earlier run of its seed among more than 20.
@@ -127,13 +130,15 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
 
 ### Hooks and plugins
 
-- Claude Code plugins `benchbook` 0.2.7 (hooks only) and `benchbook-mcp` 0.2.2 (the MCP server, the `benchbook-worker`
+- Claude Code plugins `benchbook` 0.2.8 (hooks only) and `benchbook-mcp` 0.2.3 (the MCP server, the `benchbook-worker`
   subagent and the lead skill `/benchbook-mcp:benchbook-lead`). Manual install files and an AGENTS.md snippet cover
   other setups. Worker instructions use `exp run` where a shell exists.
 - `hook subagent-stop` captures the types in `BENCHBOOK_HOOK_AGENTS` (default `benchbook-worker`) and confirms cited ids
-  against write receipts; compaction's SubagentStop is never captured. `hook bash-result` records a declared check run
-  (exit code and last-line hash, never the output) and returns within 50 ms for any other command; a raw Bash JUnit pass
-  is observed only.
+  against write receipts; compaction's SubagentStop is never captured. A `benchbook-worker` report with over 600 characters
+  besides its ids, citing the run's own records, is sent back once for a rewrite (`decision: "block"`) and kept whole
+  as a `sent-back` note; a report handed back through `SubagentHandback` is not shortened.
+  `hook bash-result` records a declared check run (exit code and last-line hash, never the output) and returns within
+  50 ms for any other command; a raw Bash JUnit pass is observed only.
 - The completion gate (`hook task-completed`) keeps a task open on a live piece's branch (or with `BENCHBOOK_PIECE`)
   until HEAD passes every declared check.
 - The merge gate (`hook bash-start` on `git merge` and `git cherry-pick`) holds a merge or cherry-pick once when the
@@ -156,7 +161,7 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
 ### Brief and status
 
 - A deterministic brief within a token budget (`Ledger.brief`, `compile_brief`), footer `benchbook get <id>`; a task's
-  brief shows the unjudged findings under its tags.
+  brief shows the unjudged findings under its tags, and its spec with `config_space` first.
 - The code brief: verified pieces marked `applies at HEAD`, `changed since (N commits)` or `not merged into this
   branch`; "Re-run, not decided" with why; "Reported done, not re-run"; discarded approaches; findings; occupied paths
   (`test changed since`, `commit not in this checkout`; pack.toml `[brief] rerun` and `[brief.labels]`). `brief --here`
@@ -192,6 +197,8 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
 - `bench.boundary`: a six-arm boundary benchmark (H1-H6, a model-free dry run, `--force-compact`, `--compact-pct`) and
   its pilot. `scripts/qa_boundary_hooks.sh` checks on real sessions what the hooks rely on;
   `scripts/measure_rerun_queue.py` times the spool.
+- Every arm passes `ToolSearch` in `--tools`, so C's lead defers the benchbook MCP tool definitions as an interactive
+  session does, and `command.json` records `ENABLE_TOOL_SEARCH`.
 - Results are in bench/results/ and docs/results.md.
 
 ### Project

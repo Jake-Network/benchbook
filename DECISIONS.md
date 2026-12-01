@@ -462,6 +462,25 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   `Agent` (`tool_response` text blocks).
 - **Uncited output is captured:** subagent output that cites no existing `e:/c:/t:` id. A hash of the full report gives
   idempotence while keeping distinct reports with the same opening.
+- **A worker's report length is held by the hook, not only asked for.** Every worker report stays in the lead's
+  context: in the 16-worker H5 runs of C, 48 reports of about 530 tokens each were the second largest part of the
+  lead's peak context, although the worker definition asked for "a short summary plus a list of record ids". The
+  SubagentStop hook answers `decision: "block"` once (`stop_hook_active` false) when a `benchbook-worker` report has
+  over 600 characters besides its record ids (a worker that recorded 60 runs lists 60) and cites an `e:`/`c:` id the
+  run itself wrote (write receipts in its transcript); the reason asks for one sentence and every id. A report citing
+  no record of its own is not held, since it may be the only copy of the results, nor one already handed back (the
+  handback hook marks the run at once), nor an implementer's (code pack), since the lead reads its `DONE <sha>` and
+  out-of-scope section. The hook spools the report before it decides: a first version decided first and skipped the
+  spool for a held report, and review found two ways that lost a report (no second stop after max turns or an
+  interruption; the transcript read running past the hook's timeout), so keeping the report no longer depends on the
+  decision at all. Review of the PR then found a third way: a report citing its own experiment and also telling of a
+  failure it could not record was "cited", so nothing was written, and the rewrite dropped the failure. So a report
+  that is sent back is also kept whole as a note (tag `sent-back`), whatever it cites; the dedup hash keeps it to one
+  note. Scope: a report handed back through `SubagentHandback` reaches the lead before any stop, so it is captured but
+  not shortened; holding it would mean refusing the handback in `PreToolUse`, which waits for a run that shows how a
+  worker answers a refused handback. Not chosen:
+  shortening what the lead sees with `PostToolUse` `updatedToolOutput` on `Agent`, because the hooks reference
+  gives no example of the Agent result's shape and ignores an output that does not match it.
 - **Compaction's SubagentStop is never a report.** It has `agent_type: ""` and the summary as `last_assistant_message`,
   which repeats the conversation's findings; the capture hook drops it before reading the wildcard settings.
 - **The spool.** Entries are written atomically under `~/.local/state/benchbook/spool/` by database target; a detached
@@ -486,7 +505,8 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   config switch would add a setting and leave the lead blocked by default. The cost: a branch without `piece start` is
   not gated, so docs/code.md tells the lead to run it per worker. Gating every branch waits for a false completion seen
   reaching a merge without it.
-- **Whether SubagentStop can block** is open question 1 (docs/claude-code.md); the plugin gates on TaskCompleted only.
+- **The completion gate is on TaskCompleted, not SubagentStop.** The SubagentStop hook blocks only to shorten a
+  worker's long report (Hooks, "A worker's report length is held by the hook").
 
 ### Other harnesses
 
@@ -639,6 +659,11 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   the stream are taken at the start of each response, so only transcripts reconcile all four token classes. "tokens
   total" is the lead's own `result.usage`; whole-session totals (`modelUsage`) are in `cost-breakdown.md`. A resumed
   call's own spend is its receipt minus the session's previous one, for its cap, the batch budget and the report.
+- **Every arm keeps ToolSearch.** Left out of `--tools`, Claude Code loads MCP tools upfront instead of deferring them,
+  unlike an interactive session. In H5 the 15 benchbook tool definitions (11,363 characters) were then in a C lead's
+  first prompt whenever the plugin's server connected before it: 15,592 tokens against 10,801 for the 16-worker C run
+  whose server connected later, and none of the 8-worker C runs. `ToolSearch` is in `--tools` and `--allowedTools` of
+  every arm, and a run records `ENABLE_TOOL_SEARCH` (unset: deferred) in `command.json`.
 - **Arms exclude account connectors.** Configuration C needs the plugin's MCP server, so it cannot use
   `--strict-mcp-config`; `ENABLE_CLAUDEAI_MCP_SERVERS=false` is set for every arm. The baseline for comparisons is the
   batch at `d65441a` with C's runs without connectors.

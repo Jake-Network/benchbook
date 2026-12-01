@@ -223,7 +223,12 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
             head[-1] += f" · tags: {tags}"
             header.append(("Tags: ", tags, ""))
         if spec:
-            spec_s = json.dumps(spec, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+            # config_space first: what the task explores must survive the cut, ahead of keys every task shares
+            # (create_tasks shared=: a run command, recording instructions)
+            spec_s = "{" + ",".join(
+                json.dumps(k, ensure_ascii=False) + ":"
+                + json.dumps(spec[k], ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+                for k in sorted(spec, key=lambda k: (k != "config_space", k))) + "}"
             spec_s = spec_s if len(spec_s) <= 400 else spec_s[:399] + "…"
             head.append("Spec: " + spec_s)
             header.append(("Spec: ", spec_s, ""))

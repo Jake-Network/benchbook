@@ -25,8 +25,8 @@ Rules:
 4. Record generalisable observations with `benchbook_propose_claim`, attaching the supporting experiments as
    `evidence` (`[[id, "supports"], ...]`).
 5. When you finish, call `benchbook_complete_task`. Your final message to the lead is **a short summary plus a list
-   of record ids** (e.g. `e:91c0a2f1`, `c:1a2b3c4d`). Do not write the results out at length in the
-   message: they are in the ledger.
+   of record ids** (e.g. `e:91c0a2f1`, `c:1a2b3c4d`): at most 600 characters besides the ids, and every id. Do not
+   write the results out at length in the message: they are in the ledger.
 6. Do not judge status. Verifying or refuting claims is the lead's job.
 
 Also:
