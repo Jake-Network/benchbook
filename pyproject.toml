@@ -77,6 +77,8 @@ cache-keys = [{ file = "pyproject.toml" }, { git = { commit = true, tags = true 
 [tool.hatch.build.targets.sdist]
 # Only what the repository tracks: hatch reads .gitignore but not .git/info/exclude or the global excludes, so local
 # files (.claude/, working notes) would otherwise ship. tests/test_packaging.py keeps this list in step with git.
+# .python-version stays out: it pins the clone's development Python, and an unpacked sdist built with 3.11 or 3.12
+# (requires-python allows both) must not ask for 3.13.
 only-include = [".claude-plugin", ".github", ".gitignore", "CHANGELOG.md", "CLAUDE.md", "DECISIONS.md", "LICENSE",
                 "MANUAL_QA.md", "README.ko.md", "README.md", "bench", "docker-compose.yml", "docs", "examples",
                 "integrations", "pyproject.toml", "scripts", "src", "tests", "uv.lock"]
