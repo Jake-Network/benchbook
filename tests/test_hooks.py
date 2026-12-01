@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -189,6 +190,8 @@ REPORT_LIMIT_ROWS = [
     ("cites-only-others-records",
      {"last_assistant_message": LONG_REPORT.replace("e:91c0a2f1, c:1a2b3c4d", "e:0badc0de")}, None, False),
     ("no-transcript", {"agent_transcript_path": "/nonexistent/t.jsonl"}, None, False),
+    # review: the ids do not count, or a worker that recorded many runs could only comply by dropping some
+    ("many-ids-short-prose", {"last_assistant_message": "hex best. " + ", ".join(["e:91c0a2f1"] * 70)}, None, False),
 ]
 
 
@@ -207,17 +210,29 @@ def test_long_worker_report_is_sent_back(tmp_path: Path, monkeypatch: pytest.Mon
         assert out is not None
         answer = json.loads(out)
         assert answer["decision"] == "block"
-        assert f"has {len(LONG_REPORT)} characters" in answer["reason"] and "at most 600" in answer["reason"]
+        prose = len(re.sub(r"\b[ectsdl]:[0-9a-f]{8}\b", "", data["last_assistant_message"]))
+        assert f"has {prose} characters besides its record ids" in answer["reason"]
+        assert "at most 600" in answer["reason"]
 
 
-def test_long_report_after_a_handback_is_not_sent_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The lead reads the handed-back report, so the closing message's length costs it nothing."""
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    run = _transcript(tmp_path / "t.jsonl", datetime.now(UTC) - timedelta(seconds=6), agent="worker-1",
+def test_long_report_after_a_handback_is_not_sent_back(repo: Path, worker: Ledger,
+                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    """The lead reads the handed-back report, so the closing message's length costs it nothing. The handback hook
+    itself marks the run (review: the processor may not have reached the handback when the SubagentStop comes)."""
+    state = repo / "state"
+    monkeypatch.setenv("XDG_STATE_HOME", str(state))
+    run = _transcript(repo / "t.jsonl", datetime.now(UTC) - timedelta(seconds=6), agent="worker-1",
                       result={"id": "e:91c0a2f1"})
-    data = _stop(tmp_path, LONG_REPORT, agent_transcript_path=str(run))
+    data = _stop(repo, LONG_REPORT, agent_transcript_path=str(run))
     assert hooks._report_too_long(data, None) is not None
-    hooks._mark_handback(data)
+    handback = {**{k: data[k] for k in ("cwd", "session_id", "agent_id", "agent_type")},
+                "hook_event_name": "PostToolUse", "tool_name": "SubagentHandback",
+                "tool_input": {"message": "Full report: hex won. e:91c0a2f1"}}
+    env = {**os.environ, "XDG_STATE_HOME": str(state)}
+    env.pop("BENCHBOOK_HOOK_AGENTS", None)
+    p = subprocess.run([str(Path(sys.executable).parent / "benchbook"), "hook", "subagent-handback"],
+                       input=json.dumps(handback), text=True, capture_output=True, cwd=repo, timeout=30, env=env)
+    assert p.returncode == 0 and p.stdout == "" and p.stderr == ""
     assert hooks._report_too_long(data, None) is None
 
 

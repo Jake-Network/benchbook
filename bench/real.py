@@ -131,6 +131,7 @@ def prepare(mode: str, out: Path, args: Any) -> PreparedRun:
            "PATH": os.pathsep.join((str(Path(sys.executable).parent), os.environ.get("PATH", "")))}
     for inherited in ("BENCHBOOK_PROJECT", "ASSAY_PROJECT"):  # the pre-rename name is read as a fallback
         env.pop(inherited, None)
+    env.pop("ENABLE_TOOL_SEARCH", None)  # every arm defers MCP tools the default way, whatever the runner's shell says
     prompt = LEAD[mode].format(task=TASK, rounds=args.rounds, workers=args.workers, evals=args.evals) + REPORT
     tools = "Agent,Bash(python tools/evaluate.py:*),Read,Write,Glob,ToolSearch"
     # Sessions are saved: a stream message carries the output count from the start of its response (the input classes
@@ -375,8 +376,7 @@ def run_real(mode: str, out: Path, run: int, args: Any) -> RunMetrics | None:
     meta: dict[str, Any] = {
         "cmd": prepared.cmd, "cwd": str(prepared.work), "env": prepared.command_env(),
         "init": prepared.init, "project_id": prepared.project_id, "max_budget_usd": args.max_budget_usd,
-        # unset means deferred (Claude Code MCP docs); recorded because a value in the runner's shell changes the lead's
-        # first prompt
+        # unset (deferred, Claude Code MCP docs): prepare() drops a value inherited from the runner's shell
         "enable_tool_search": prepared.env.get("ENABLE_TOOL_SEARCH"),
         "session_id": prepared.session_id,
         # Filled in after the run. Until then: where the transcripts will appear.

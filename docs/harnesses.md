@@ -51,9 +51,10 @@ a decision. Claude Code hooks reference (https://code.claude.com/docs/en/hooks, 
   the subagent as its next instruction."
 - "JSON output": "Instead of exiting with code 2 to block, exit 0 and print a JSON object to stdout."
 
-So the hook prints `{"decision": "block", "reason": ...}` and exits 0 for a `benchbook-worker` report over 600
-characters that cites an experiment or claim id, only when `stop_hook_active` is false, and spools the rewritten
-report from the next SubagentStop. With `--harness` it never answers this way.
+So the hook prints `{"decision": "block", "reason": ...}` and exits 0 for a `benchbook-worker` report with over 600
+characters besides its record ids that cites an experiment or claim the run itself recorded, only when
+`stop_hook_active` is false. It spools that report first and the rewrite from the next SubagentStop. With
+`--harness` it never answers this way.
 
 ## Codex CLI
 

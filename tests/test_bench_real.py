@@ -74,10 +74,13 @@ def test_real_evaluator_writes_unique_receipts_from_work_dir(tmp_path: Path, mon
 
 
 @pytest.mark.parametrize("mode", ["A", "C"])
-def test_every_arm_keeps_tool_search(tmp_path: Path, mode: str) -> None:
+def test_every_arm_keeps_tool_search(tmp_path: Path, mode: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """Without ToolSearch in --tools Claude Code loads MCP tools upfront: C's lead would carry every benchbook tool
-    definition in its first prompt, which an interactive session defers."""
-    cmd = real.prepare(mode, tmp_path / f"{mode}-1", args()).cmd
+    definition in its first prompt, which an interactive session defers. A runner's ENABLE_TOOL_SEARCH is dropped."""
+    monkeypatch.setenv("ENABLE_TOOL_SEARCH", "false")
+    prepared = real.prepare(mode, tmp_path / f"{mode}-1", args())
+    assert "ENABLE_TOOL_SEARCH" not in prepared.env
+    cmd = prepared.cmd
     assert "ToolSearch" in cmd[cmd.index("--tools") + 1].split(",")
     assert "ToolSearch" in cmd[cmd.index("--allowedTools") + 1].split(",")
 

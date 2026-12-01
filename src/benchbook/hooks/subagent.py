@@ -111,12 +111,6 @@ def _main(event: str, harness: str | None) -> spooler.ReplaySummary | None:
         cfg = config.load(cwd)
         project = cfg.project
         _log_notices()  # after load: BENCHBOOK_PROJECT is read there
-        if project and (rewrite := _report_too_long(data, harness)) is not None:
-            # Spooled all the same: it cites this run's own records, so processing it writes nothing, and if no
-            # rewrite ever stops (max turns, an interruption) nothing is lost.
-            sys.stdout.write(rewrite)
-            spooler.log(f"{event}: report of {len(data['last_assistant_message'])} characters sent back for a "
-                        f"rewrite (agent_type={data.get('agent_type')!r})")
         if project:
             # The capture decision is made here, under the environment Claude Code ran the hook with. A later
             # `benchbook hook replay` from a shell with another BENCHBOOK_HOOK_AGENTS must not undo it.
@@ -133,6 +127,14 @@ def _main(event: str, harness: str | None) -> spooler.ReplaySummary | None:
             subprocess.Popen([sys.executable, "-m", "benchbook.hooks", str(spool)], stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
                              close_fds=True)
+        if project and _is_handback(data):
+            _mark_handback(data)  # now, not when the processor gets to it: the closing SubagentStop reads it next
+        # Decided only once the report is spooled: whatever happens here (a slow transcript, a timeout, an error),
+        # the report itself is kept.
+        if project and (rewrite := _report_too_long(data, harness)) is not None:
+            sys.stdout.write(rewrite)
+            spooler.log(f"{event}: report of {len(data['last_assistant_message'])} characters sent back for a "
+                        f"rewrite (agent_type={data.get('agent_type')!r})")
     except Exception as e:  # noqa: BLE001
         spooler.log("hook spool failed: " + traceback.format_exc())
         _log_notices()
@@ -149,10 +151,10 @@ def _report_too_long(data: dict[str, Any], harness: str | None) -> str | None:
     the run end. Only a benchbook worker (the plugin's type; BENCHBOOK_HOOK_AGENTS and [report] agents never add
     others, since an implementer's report and its out-of-scope section are for the lead to read, and a
     BENCHBOOK_HOOK_AGENTS that leaves the worker out turns this off too), only on its first stop (stop_hook_active),
-    only when it did not hand its report back (the lead reads the handback), only over REPORT_MAX_CHARS, and only
-    when the report cites an experiment or claim this run wrote (write receipts in its own transcript): otherwise the
-    report may be the only copy of the results. Reads the input, the transcript and the handback marker; no
-    database."""
+    only when it did not hand its report back (the lead reads the handback), only over REPORT_MAX_CHARS without its
+    record ids, and only when the report cites an experiment or claim this run wrote (write receipts in its own
+    transcript): otherwise the report may be the only copy of the results. Reads the input, the transcript and the
+    handback marker; no database. The caller spools the report first, so this decides nothing about keeping it."""
     if harness or data.get("hook_event_name") != "SubagentStop" or data.get("stop_hook_active"):
         return None
     t = data.get("agent_type")
@@ -163,15 +165,18 @@ def _report_too_long(data: dict[str, Any], harness: str | None) -> str | None:
         return None
     from ..core.ids import SHORT_ID_RE
 
+    prose = len(SHORT_ID_RE.sub("", text))  # the ids do not count: a worker that recorded 60 runs lists 60 of them
+    if prose <= REPORT_MAX_CHARS:
+        return None
     cited = {f"{pfx}:{body}" for pfx, body in SHORT_ID_RE.findall(text) if pfx in CITABLE}
     if not cited or ((m := _marker(data)) is not None and m.exists()):
         return None
     if not cited & set(_run_receipts(data, datetime.now(UTC))[1]):
         return None
     return json.dumps({"decision": "block", "reason": (
-        f"Your final message has {len(text)} characters. The lead reads only record ids: rewrite it as one "
-        f"sentence and the record ids, in at most {REPORT_MAX_CHARS} characters. Your results are already in the "
-        "ledger.")})
+        f"Your final message has {prose} characters besides its record ids. The lead reads only the ids: rewrite it "
+        f"as one sentence of at most {REPORT_MAX_CHARS} characters, followed by every record id. Your results are "
+        "already in the ledger.")})
 
 
 # ---------------------------------------------------------------------- which runs count

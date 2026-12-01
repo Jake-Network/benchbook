@@ -113,6 +113,15 @@ def test_create_tasks_rejects_shared_that_is_not_an_object(project: str) -> None
     assert lead.create_tasks([{"title": "t", "spec": {"a": 2}}], shared={}) and lead.create_tasks([{"title": "u"}])
 
 
+def test_create_tasks_merges_nested_shared_objects(project: str) -> None:
+    """Review: a shared config_space key stays beside a task's own config_space instead of being dropped."""
+    lead = Ledger.open(project=project, agent="lead")
+    [tid] = lead.create_tasks([{"title": "hex", "spec": {"config_space": {"init": ["hex"], "seed": [9]}}}],
+                              shared={"config_space": {"seed": [0, 1], "iters": [100]}, "command": "x"})
+    [row] = lead.sql_internal("SELECT spec FROM benchbook.tasks WHERE id = %s", (tid,))
+    assert row["spec"] == {"command": "x", "config_space": {"init": ["hex"], "seed": [9], "iters": [100]}}
+
+
 def test_errors_are_actionable(project: str) -> None:
     mcp = build(project, "all")
     with pytest.raises(Exception) as ei:

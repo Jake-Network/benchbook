@@ -19,8 +19,9 @@ weakened-test guard do not depend on it.
 
 Hooks never write to stderr and always exit 0, except the completion gate, which exits 2 with a message on stderr to
 keep a task open. The SubagentStop hook exits 0 too, but once per run it can answer `{"decision": "block", ...}`: a
-`benchbook-worker` whose final message is over 600 characters and cites an experiment or claim id is asked to rewrite
-it as one sentence and the ids, since the lead reads every report and the results are in the ledger. Outside a
+`benchbook-worker` whose final message has over 600 characters besides its record ids, and cites an experiment or
+claim the run itself recorded, is asked to rewrite it as one sentence and every id, since the lead reads every report
+and the results are in the ledger. Both the long report and the rewrite are spooled as usual. Outside a
 benchbook project they leave without touching the database.
 
 ## Install

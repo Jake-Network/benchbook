@@ -40,8 +40,8 @@ to watch at http://127.0.0.1:7466.
   ([coding work](docs/code.md)).
 
 Hooks never write to stderr and exit 0, except the completion gate, which exits 2 to keep a task open, and a worker's
-report over 600 characters that cites records, which the SubagentStop hook sends back once for a shorter rewrite;
-outside a benchbook project they do nothing.
+report with over 600 characters besides the ids of records it wrote, which the SubagentStop hook sends back once for a
+shorter rewrite; outside a benchbook project they do nothing.
 
 ## Commands for the lead
 

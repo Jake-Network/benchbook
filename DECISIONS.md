@@ -448,12 +448,16 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
 - **A worker's report length is held by the hook, not only asked for.** Every worker report stays in the lead's
   context: in the 16-worker H5 runs of C, 48 reports of about 530 tokens each were the second largest part of the
   lead's peak context, although the worker definition asked for "a short summary plus a list of record ids". The
-  SubagentStop hook answers `decision: "block"` once (`stop_hook_active` false) when a `benchbook-worker` report is
-  over 600 characters and cites an `e:`/`c:` id the run itself wrote (write receipts in its transcript); the reason
-  asks for one sentence and the ids. A report citing no record of its own is not held, since it may be the only copy
-  of the results, nor a report already handed back, nor an implementer's (code pack), since the lead reads its
-  `DONE <sha>` and out-of-scope section. The held report is spooled as before: it cites its own records, so nothing
-  is written, and a rewrite that never stops (max turns, an interruption) loses nothing. Not chosen:
+  SubagentStop hook answers `decision: "block"` once (`stop_hook_active` false) when a `benchbook-worker` report has
+  over 600 characters besides its record ids (a worker that recorded 60 runs lists 60) and cites an `e:`/`c:` id the
+  run itself wrote (write receipts in its transcript); the reason asks for one sentence and every id. A report citing
+  no record of its own is not held, since it may be the only copy of the results, nor one already handed back (the
+  handback hook marks the run at once), nor an implementer's (code pack), since the lead reads its `DONE <sha>` and
+  out-of-scope section. The hook spools the report before it decides: a first version decided first and skipped the
+  spool for a held report, and review found two ways that lost a report (no second stop after max turns or an
+  interruption; the transcript read running past the hook's timeout), so keeping the report no longer depends on the
+  decision at all. When the processor does not count the citation as the run's own (its author check is stricter
+  than the receipt), the long report and the rewrite can both become notes; that duplicate is accepted. Not chosen:
   shortening what the lead sees with `PostToolUse` `updatedToolOutput` on `Agent`, because the hooks reference
   gives no example of the Agent result's shape and ignores an output that does not match it.
 - **Compaction's SubagentStop is never a report.** It has `agent_type: ""` and the summary as `last_assistant_message`,

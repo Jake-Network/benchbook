@@ -36,7 +36,7 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
   invalidated (an evaluator bug, or an environment that spoiled it) is stored as its repeat; refuse mode keeps one valid
   repeat at a time, and `exp run` runs it.
 - `create_tasks(tasks, shared=...)` (MCP `benchbook_create_tasks` too) merges what every task shares into each task's
-  spec, so a lead writes the run command and recording instructions once instead of once per task; the lead skill
+  spec (nested objects too), so a lead writes the run command and recording instructions once instead of once per task; the lead skill
   uses it.
 - `Ledger.experiments(config, code_ref=None, include_invalidated=False)` returns every run of a config and code_ref
   (metrics, notes, trace_ref, `duplicate_of`, `invalidated`) with no limit; `check_tried` keeps its 20 latest.
@@ -133,8 +133,8 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
   subagent and the lead skill `/benchbook-mcp:benchbook-lead`). Manual install files and an AGENTS.md snippet cover
   other setups. Worker instructions use `exp run` where a shell exists.
 - `hook subagent-stop` captures the types in `BENCHBOOK_HOOK_AGENTS` (default `benchbook-worker`) and confirms cited ids
-  against write receipts; compaction's SubagentStop is never captured. A `benchbook-worker` report over 600 characters
-  that cites the run's own records is sent back once for a rewrite (`decision: "block"`), so the lead's context holds short reports.
+  against write receipts; compaction's SubagentStop is never captured. A `benchbook-worker` report with over 600 characters
+  besides its ids, citing the run's own records, is sent back once for a rewrite (`decision: "block"`).
   `hook bash-result` records a declared check run (exit code and last-line hash, never the output) and returns within
   50 ms for any other command; a raw Bash JUnit pass is observed only.
 - The completion gate (`hook task-completed`) keeps a task open on a live piece's branch (or with `BENCHBOOK_PIECE`)
@@ -159,7 +159,7 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
 ### Brief and status
 
 - A deterministic brief within a token budget (`Ledger.brief`, `compile_brief`), footer `benchbook get <id>`; a task's
-  brief shows the unjudged findings under its tags.
+  brief shows the unjudged findings under its tags, and its spec with `config_space` first.
 - The code brief: verified pieces marked `applies at HEAD`, `changed since (N commits)` or `not merged into this
   branch`; "Re-run, not decided" with why; "Reported done, not re-run"; discarded approaches; findings; occupied paths
   (`test changed since`, `commit not in this checkout`; pack.toml `[brief] rerun` and `[brief.labels]`). `brief --here`

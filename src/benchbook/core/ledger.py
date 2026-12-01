@@ -106,6 +106,15 @@ def _num(v: Any) -> float | None:
     return f if math.isfinite(f) else None
 
 
+
+def _merged(shared: dict[str, Any], own: dict[str, Any]) -> dict[str, Any]:
+    """own over shared, object by object: a value both have as an object is merged the same way, any other value of
+    own replaces shared's."""
+    out = dict(shared)
+    for k, v in own.items():
+        out[k] = _merged(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
+
 class Ledger:
     """A handle on one project's ledger, acting as one agent."""
 
@@ -376,13 +385,14 @@ class Ledger:
 
     def create_tasks(self, tasks: Sequence[dict[str, Any]], shared: dict[str, Any] | None = None) -> list[UUID]:
         """shared: spec keys every task has (a run command, recording instructions), written once by the caller and
-        merged into each task's spec, the task's own keys winning. Each task stores the merged spec, so next_task, the
-        brief and spec_match read it as if every task had spelled it out."""
+        merged into each task's spec, nested objects too (a shared config_space key stays beside a task's own), the
+        task's values winning. Each task stores the merged spec, so next_task, the brief and spec_match read it as if
+        every task had spelled it out."""
         self._require_decider()
         if shared is not None and not isinstance(shared, dict):
             raise ValidationFailed(["shared: must be an object"])
         if shared:  # a spec that is no object stays as it is, for the check below to report
-            tasks = [{**t, "spec": {**shared, **t.get("spec", {})}} if isinstance(t.get("spec", {}), dict) else t
+            tasks = [{**t, "spec": _merged(shared, t.get("spec", {}))} if isinstance(t.get("spec", {}), dict) else t
                      for t in tasks]
         problems: list[str] = []
         for i, t in enumerate(tasks):
