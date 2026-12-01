@@ -324,9 +324,11 @@ def test_new_files_that_can_change_existing_tests_are_weakened(tmp_path: Path, b
 
 # A new conftest.py in a folder that had no files at the merge-base: pytest applies its fixtures, autouse ones included,
 # only to the tests below it, all new, so it is added like a new test module unless it can define or import a hook.
-# The base has tests/old/test_a.py (it requests db), tests/old/conftest.py (fixture db) and tests/old/sub/data.json.
+# The base has tests/old/test_a.py and tests/caf\u00e9/test_c.py (NFC; both request db), tests/old/conftest.py
+# (fixture db) and tests/old/sub/data.json.
 NEW_DIR_BASE = {
     "tests/old/test_a.py": "def test_a(db):\n    assert db\n",
+    "tests/caf\u00e9/test_c.py": "def test_c(db):\n    assert db\n",
     "tests/old/conftest.py": "import pytest\n\n\n@pytest.fixture\ndef db():\n    return 1\n",
     "tests/old/sub/data.json": "{}\n",
 }
@@ -368,6 +370,19 @@ NEW_DIR_ROWS: list[tuple[str, dict[str, str], str, str]] = [
      "tests/Old/sub/conftest.py", "weakened"),
     ("existing-conftest-changed", {"tests/old/conftest.py": NEW_DIR_BASE["tests/old/conftest.py"] + "\n# more\n"},
      "tests/old/conftest.py", "weakened"),
+    # review of the new-folder rule: a skip marker weakens it as it weakens a new test module
+    ("skips-the-new-tests",
+     {"tests/new/conftest.py": "import pytest\n\n\n@pytest.fixture(autouse=True)\ndef _s():\n"
+                               "    pytest.skip('later')\n", **NEW_DIR_TEST},
+     "tests/new/conftest.py", "weakened"),
+    # pytest's is_file() finds Conftest.py as conftest.py on a case-insensitive file system
+    ("conftest-in-another-case", {"tests/old/Conftest.py": "def pytest_collection_modifyitems(items):\n"
+                                                           "    items.clear()\n"},
+     "tests/old/Conftest.py", "weakened"),
+    # APFS takes the NFC and NFD spellings of a name for one folder
+    ("existing-folder-in-another-normalization",
+     {"tests/cafe\u0301/conftest.py": "from tests.old.conftest import db\n"},
+     "tests/cafe\u0301/conftest.py", "weakened"),
 ]
 
 

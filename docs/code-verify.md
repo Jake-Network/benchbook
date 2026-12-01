@@ -169,15 +169,19 @@ merge-base run of the JUnit checks in the same environment as the candidate (aft
 with `[verify] parallel_baseline`), made when a guarded file changed. The PR summary's "tests changed" column says
 "added" and "weakened" apart.
 
-**A new conftest.py in a new folder** (no file at the merge-base sits in its folder or below it; folder names compared
-case-insensitively, the repository root never new) is a test added like a new test module, unless it can bring a
-hook. pytest applies a conftest's fixtures, autouse ones included, only to the tests in its folder and below, and
-every one of those is new. Its top-level code runs at collection like a new test module's, and a new test module is
-added too. Hooks are different: they reach every test of the session. So it is weakened when it does not parse (a
+**A new conftest.py in a new folder** (no file at the merge-base sits in its folder or below it; folder names are
+compared as macOS compares them, ignoring case and Unicode normalization, and the repository root is never new) is a
+test added like a new test module, unless it can bring a hook. pytest applies a conftest's fixtures, autouse ones
+included, only to the tests in its folder and below, and every one of those is new. Its top-level code runs at
+collection like a new test module's, and a new test module is added too. Hooks are different: they reach every test
+of the session. So it is weakened when it carries a skip marker (as a new test module is), does not parse (a
 symlink), has a `*` import, or anywhere in it a def, class, import, name, attribute, argument or string starts with
-`pytest_`: `pytest_plugins`, a hook defined or imported (inside an `if` or `try` too),
-`globals()["pytest_..."]`, and `import pytest_asyncio`, which is no hook, are all weakened. A test moved into the new
-folder is no exception: its old file is deleted, and the deletion is weakened.
+`pytest_`: `pytest_plugins`, a hook defined or imported (inside an `if` or `try` too), `globals()["pytest_..."]`,
+and `import pytest_asyncio`, which is no hook, are all weakened. A test moved into the new folder is no exception:
+its old file is deleted, and the deletion is weakened. Code written to bring a hook another way, or to change
+something global for the tests that run after it, passes here as it passes in a new test module (DECISIONS.md, "A new
+conftest.py in a new folder is a new test module"). `Conftest.py` in any case counts as `conftest.py`, since pytest
+finds it on a case-insensitive file system.
 
 **A new conftest.py that only imports**, in a folder that had files at the merge-base, is a test added when all of
 these hold, and weakened otherwise:

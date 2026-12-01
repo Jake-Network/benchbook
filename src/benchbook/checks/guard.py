@@ -6,6 +6,7 @@ import ast
 import codecs
 import re
 import subprocess
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -81,10 +82,10 @@ def classify_guard(repo: Path, merge_base: str, commit: str,
     and none deleted is appended, unless an added line carries a SKIP_MARKERS entry or the file is a conftest.py;
     everything else (deleted, rewritten, a binary change) is weakened. A new binary file is added: it cannot change an
     assertion, and a test that reads it is classified on its own. A new conftest.py is added when its folder had no
-    files at the merge-base and it binds no pytest_ name (_new_dir_conftest: its fixtures reach only the new tests
-    below it), or, in a folder that had files, when it only imports (_imports_only_conftest). A Python file whose
-    deleted lines are all in import statements can also count as lines added when the import bindings are preserved
-    (_imports_extended)."""
+    files at the merge-base and it carries no skip marker (as a new test module) and no pytest_ name
+    (_new_dir_conftest: its fixtures reach only the new tests below it), or, in a folder that had files, when it only
+    imports (_imports_only_conftest). A Python file whose deleted lines are all in import statements can also count
+    as lines added when the import bindings are preserved (_imports_extended)."""
     if not files:
         return [], [], []
     out = _git(repo, "diff", "--numstat", "--no-renames", "-z", merge_base, commit, "--", *files).stdout
@@ -101,15 +102,23 @@ def classify_guard(repo: Path, merge_base: str, commit: str,
     added: list[str] = []
     appended: list[str] = []
     weakened: list[str] = []
+    folders: set[str] | None = None
     for f in files:
         st, dels = status.get(f, ""), deleted.get(f)
-        if st == "A" and Path(f).name in ALWAYS_WEAKENING:
-            ok = (_new_dir_conftest(repo, commit, f) if _new_directory(repo, merge_base, f)
-                  else _imports_only_conftest(repo, merge_base, commit, f))
+        # pytest finds conftest.py with is_file(), which a case-insensitive file system also answers for Conftest.py
+        conftest = Path(f).name.casefold() in ALWAYS_WEAKENING
+        if st == "A" and conftest:
+            if folders is None:
+                folders = _merge_base_folders(repo, merge_base)
+            if _new_directory(folders, f):
+                ok = dels is not None and not _adds_skip(_diff_u0(repo, merge_base, commit, f)) \
+                     and _new_dir_conftest(repo, commit, f)
+            else:
+                ok = _imports_only_conftest(repo, merge_base, commit, f)
             (added if ok else weakened).append(f)
         elif st == "A" and dels is None:  # a new binary file
             (added if _new_data_file(repo, commit, f) else weakened).append(f)
-        elif Path(f).name in ALWAYS_WEAKENING or st not in ("A", "M") or dels is None:
+        elif conftest or st not in ("A", "M") or dels is None:
             weakened.append(f)
         elif _adds_skip(diff := _diff_u0(repo, merge_base, commit, f)):
             weakened.append(f)
@@ -201,18 +210,32 @@ def _body(tree: ast.Module) -> list[ast.stmt]:
     return b
 
 
-def _new_directory(repo: Path, merge_base: str, path: str) -> bool:
-    """Whether the folder of path (its subfolders included) held no file at the merge-base, so no test that existed
-    then sits below it. Folders are compared case-insensitively: on a case-insensitive file system (macOS) tests/New
-    and tests/new are one folder. The repository root is never new."""
-    folder = PurePosixPath(path).parent
-    if str(folder) == ".":
-        return False
-    prefix = str(folder).casefold() + "/"
+def _merge_base_folders(repo: Path, merge_base: str) -> set[str] | None:
+    """Every folder that held a file at the merge-base, each ancestor included, as _folder_key spells it; None when
+    the tree cannot be listed."""
     out = _git(repo, "ls-tree", "-r", "--name-only", "-z", merge_base, check=False)
     if out.returncode != 0:
-        return False
-    return not any(p.casefold().startswith(prefix) for p in out.stdout.split("\0") if p)
+        return None
+    folders: set[str] = set()
+    for p in out.stdout.split("\0"):
+        parent = PurePosixPath(p).parent
+        while p and str(parent) != "." and (key := _folder_key(str(parent))) not in folders:
+            folders.add(key)
+            parent = parent.parent
+    return folders
+
+
+def _folder_key(folder: str) -> str:
+    """A folder name as a case-insensitive file system (macOS, Windows) compares it: one Unicode normalization (APFS
+    takes NFC and NFD spellings for one name) and no case."""
+    return unicodedata.normalize("NFC", folder).casefold()
+
+
+def _new_directory(folders: set[str] | None, path: str) -> bool:
+    """Whether the folder of path held no file at the merge-base (folders: _merge_base_folders), its subfolders
+    included, so no test that existed then sits below it. The repository root is never new."""
+    folder = str(PurePosixPath(path).parent)
+    return folders is not None and folder != "." and _folder_key(folder) not in folders
 
 
 def _new_dir_conftest(repo: Path, commit: str, path: str) -> bool:

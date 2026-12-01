@@ -97,9 +97,9 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
 - A `junit = true` check that exits 0 fails unless tests ran and none failed. Tests added are not tests weakened:
   deleted or changed lines (adding an import name excepted), skip markers, conftest.py changes and fewer JUnit tests
   than at the merge-base are (`guard_weakened`). A new binary data file, a new conftest.py in a folder that had no
-  files at the merge-base (unless a `pytest_` name or a `*` import in it could bring a hook), and elsewhere a new
-  conftest.py that only imports plain functions from inert repository modules (no autouse fixture, hook,
-  `pytest_plugins`, code run on import, or fixture name the repository already uses), are tests added.
+  files at the merge-base (unless it carries a skip marker, or a `pytest_` name or a `*` import in it could bring a
+  hook), and elsewhere a new conftest.py that only imports plain functions from inert repository modules (no autouse
+  fixture, hook, `pytest_plugins`, code run on import, or fixture name the repository already uses), are tests added.
 - A check that fails the same way at the merge-base, after an implementer passed it, is an environment failure: no
   refutation and no discarded approach.
 - Failure signatures (first failing test, TypeScript codes, or exit code and last-line hash; never the output). A failed

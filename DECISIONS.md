@@ -309,8 +309,12 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   is weakened. Not chosen: widening `_inert` to classes and assignments (a class body or an assignment's right side
   runs arbitrary code, so the list would never end and real modules would still fail it), and dropping the fixture
   name check (in an existing folder a new conftest can replace a fixture its tests use). In a folder that had files
-  the import-only rule stays. Code run at collection that patches something global (`unittest.TestCase.assertEqual`)
-  is not caught in a new conftest.py or a new test module.
+  the import-only rule stays. The scan stops the plain ways a conftest brings a hook, not code written to dodge it
+  (a name built at run time, `globals().update(...)`, a fixture that calls `pluginmanager.register`), and code that
+  changes something global for the tests that run later (a patch never undone, a module that shadows another on
+  `sys.path`) passes too: a new test module can do all of these and is added, and a list of such patterns would never
+  end, the lesson of the import-only rule. A conftest.py is found by name case-insensitively and folders are compared
+  case- and normalization-insensitively, as macOS does.
 - **Names added to an import are lines added.** A Python test file whose deleted lines all sit inside import statements,
   and that still imports every (module, level, name, alias) it did, counts as appended; otherwise adding one name to a
   multi-line import sends a verified piece to a person. Both versions are parsed: a textual rule also passes
