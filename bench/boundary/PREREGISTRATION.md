@@ -301,3 +301,19 @@ any rerun before paying for it.
   integrated receipts, unmatched receipts, final best, duplicate ratio, the lead's largest prompt, and whether
   workers set the Bash timeout the task asks for. The width-8 C runs of the H5 re-measurement (USD 2.00-2.08) are
   shown beside them as a reference, not as a paired arm. No expected value is registered.
+- **2026-12-01, A against C after PR #48 at width 8.** Written before any call of this run; the owner decided to run it.
+  It re-measures the C/A API cost ratio at width 8 (1.84x in the H5 re-measurement) after PR #48's one-Bash-call
+  evaluation path, which a one-run pilot (amendment above) suggested halves C's cost. Conditions of the H5
+  re-measurement at width 8 (circle packing n=26, configurations A and C with the prompts of this commit, A's
+  unchanged, `claude-sonnet-5-5` for lead and subagents, USD 5 per run, 3 rounds, 8 workers, about 5 evaluations per
+  task, Claude Code **2.1.333** with `DISABLE_AUTOUPDATER=1`). benchbook and the runner at the commit that adds this
+  amendment, run from a detached worktree built with `SETUPTOOLS_SCM_PRETEND_VERSION=0.0.0+costac`. 3 completed runs
+  per configuration, each one `bench.run --runs 1` in `costac-runs/<config>-<n>-try<k>`, in the order A, C for each
+  n. Before them one smoke run of A (`costac-runs/smoke-A-try<k>`, same command), checked for the model, the
+  delivered worker count and the CLI version; C's smoke run is the pilot's `new-C-try1`, whose code this commit
+  does not change. Smoke runs are reported and not counted. Total cap USD 15, stopped runs included; a run stopped
+  by the five-hour usage limit is kept, reported and repeated after the reset as `try<k+1>`. Reported, with no gate
+  and no expected value: total API USD per run and the C/A ratio of the means, USD per evaluation, model calls of
+  lead and workers, `check_tried`/`record_experiment` calls, integrated and unmatched receipts, the lead's largest
+  prompt, lead report tokens, final best and duplicate ratio. The C/A cost ratio in README and docs/results.md is
+  replaced by this one.
