@@ -634,6 +634,11 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   the stream are taken at the start of each response, so only transcripts reconcile all four token classes. "tokens
   total" is the lead's own `result.usage`; whole-session totals (`modelUsage`) are in `cost-breakdown.md`. A resumed
   call's own spend is its receipt minus the session's previous one, for its cap, the batch budget and the report.
+- **Every arm keeps ToolSearch.** Left out of `--tools`, Claude Code loads MCP tools upfront instead of deferring them,
+  unlike an interactive session. In H5 the 15 benchbook tool definitions (11,363 characters) were then in a C lead's
+  first prompt whenever the plugin's server connected before it: 15,592 tokens against 10,801 for the 16-worker C run
+  whose server connected later, and none of the 8-worker C runs. `ToolSearch` is in `--tools` and `--allowedTools` of
+  every arm, and a run records `ENABLE_TOOL_SEARCH` (unset: deferred) in `command.json`.
 - **Arms exclude account connectors.** Configuration C needs the plugin's MCP server, so it cannot use
   `--strict-mcp-config`; `ENABLE_CLAUDEAI_MCP_SERVERS=false` is set for every arm. The baseline for comparisons is the
   batch at `d65441a` with C's runs without connectors.

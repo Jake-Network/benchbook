@@ -73,6 +73,15 @@ def test_real_evaluator_writes_unique_receipts_from_work_dir(tmp_path: Path, mon
     assert [row["eval_id"] for row in rows] == [receipt["eval_id"] for receipt in receipts]
 
 
+@pytest.mark.parametrize("mode", ["A", "C"])
+def test_every_arm_keeps_tool_search(tmp_path: Path, mode: str) -> None:
+    """Without ToolSearch in --tools Claude Code loads MCP tools upfront: C's lead would carry every benchbook tool
+    definition in its first prompt, which an interactive session defers."""
+    cmd = real.prepare(mode, tmp_path / f"{mode}-1", args()).cmd
+    assert "ToolSearch" in cmd[cmd.index("--tools") + 1].split(",")
+    assert "ToolSearch" in cmd[cmd.index("--allowedTools") + 1].split(",")
+
+
 def test_capture_keeps_stream_timestamps_and_rejects_process_failure(tmp_path: Path) -> None:
     prepared = real.prepare("A", tmp_path / "A-1", args())
     prepared.cmd = [sys.executable, "-c", """print('{"type":"assistant"}'); print('{"type":"result"}')"""]

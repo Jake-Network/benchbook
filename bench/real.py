@@ -132,7 +132,7 @@ def prepare(mode: str, out: Path, args: Any) -> PreparedRun:
     for inherited in ("BENCHBOOK_PROJECT", "ASSAY_PROJECT"):  # the pre-rename name is read as a fallback
         env.pop(inherited, None)
     prompt = LEAD[mode].format(task=TASK, rounds=args.rounds, workers=args.workers, evals=args.evals) + REPORT
-    tools = "Agent,Bash(python tools/evaluate.py:*),Read,Write,Glob"
+    tools = "Agent,Bash(python tools/evaluate.py:*),Read,Write,Glob,ToolSearch"
     # Sessions are saved: a stream message carries the output count from the start of its response (the input classes
     # are final), and only the saved transcripts have the final output counts and the subagents' own files. The ID is
     # chosen here because the transcript folder is named after the working directory by an undocumented rule; the ID
@@ -141,7 +141,10 @@ def prepare(mode: str, out: Path, args: Any) -> PreparedRun:
     cmd = [
         claude_bin(args), "-p", prompt, "--output-format", "stream-json", "--verbose", "--forward-subagent-text",
         "--session-id", session_id, "--setting-sources", "", "--model", args.model, "--max-turns", str(args.max_turns),
-        "--max-budget-usd", str(args.max_budget_usd), "--tools", "Agent,Bash,Read,Write,Glob",
+        # ToolSearch as in an interactive session: left out of --tools, MCP tools load upfront instead of deferred
+        # (Claude Code MCP docs, "Configure tool search"). In H5 the 15 benchbook tool definitions then sat in a C
+        # lead's first prompt whenever the server connected before it (11,363 characters, 2 of 3 runs at 16 workers).
+        "--max-budget-usd", str(args.max_budget_usd), "--tools", "Agent,Bash,Read,Write,Glob,ToolSearch",
         "--json-schema", json.dumps(REPORT_SCHEMA),
     ]
     project_id = None
@@ -372,6 +375,9 @@ def run_real(mode: str, out: Path, run: int, args: Any) -> RunMetrics | None:
     meta: dict[str, Any] = {
         "cmd": prepared.cmd, "cwd": str(prepared.work), "env": prepared.command_env(),
         "init": prepared.init, "project_id": prepared.project_id, "max_budget_usd": args.max_budget_usd,
+        # unset means deferred (Claude Code MCP docs); recorded because a value in the runner's shell changes the lead's
+        # first prompt
+        "enable_tool_search": prepared.env.get("ENABLE_TOOL_SEARCH"),
         "session_id": prepared.session_id,
         # Filled in after the run. Until then: where the transcripts will appear.
         "transcripts": {"config_dir": str(config_dir), "lead": None, "subagents": [], "copy": None,

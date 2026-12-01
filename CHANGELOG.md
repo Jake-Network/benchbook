@@ -195,6 +195,8 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
 - `bench.boundary`: a six-arm boundary benchmark (H1-H6, a model-free dry run, `--force-compact`, `--compact-pct`) and
   its pilot. `scripts/qa_boundary_hooks.sh` checks on real sessions what the hooks rely on;
   `scripts/measure_rerun_queue.py` times the spool.
+- Every arm passes `ToolSearch` in `--tools`, so C's lead defers the benchbook MCP tool definitions as an interactive
+  session does, and `command.json` records `ENABLE_TOOL_SEARCH`.
 - Results are in bench/results/ and docs/results.md.
 
 ### Project
