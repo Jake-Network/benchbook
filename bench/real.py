@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, BinaryIO
 from uuid import uuid4
 
-from .common import CODE_REF, ROOT, RunMetrics, duplicate_ratio, load_evals
+from .common import CODE_REF, EXP_RUN_COMMAND, EXP_RUN_SOURCE, ROOT, RunMetrics, duplicate_ratio, load_evals
 
 GOAL = "Maximize the sum of radii of 26 non-overlapping circles in the unit square."
 TASK = (
@@ -29,6 +29,21 @@ TASK = (
     "perturb is zero. The wrapper prints a JSON "
     "receipt with eval_id, config, code_ref, seed, run_status, value and notes. Keep a receipt for failures too. "
     "Never read the harness evaluation log. The wrapper stdout is how workers learn the outcome."
+)
+C_TASK = (
+    f"{GOAL} Our code_ref is {CODE_REF}. Config keys are init (grid|hex|random|lattice_perturb), "
+    "optimizer (slsqp|penalty), iters (10..5000), and perturb (0..0.2). Include all four keys. "
+    f"Give workers this exact Bash command: {EXP_RUN_COMMAND} --agent <your-name> --config '<json>' --seed <n>. "
+    "Set the Bash tool timeout to 600000 ms so it can return a timeout receipt. "
+    "It checks, evaluates and records in one call through benchbook exp run. If ran is false, choose another "
+    "configuration or seed. If recorded is true (for any run_status), keep the record ID and continue. "
+    f"If a receipt says recorded is false, use {EXP_RUN_COMMAND} --agent <your-name> --recover <eval_id> "
+    "to retry the write from the existing receipt. Never re-evaluate to repair a write. Never read the evaluator log. "
+    "Use MCP only when the integrated path is unavailable. For a new evaluation in that fallback, first call "
+    "check_tried with config and code_ref, then run the same Bash command with --evaluate-only if available. "
+    "If Bash itself is unavailable and there is no evaluator access, report the blocker. Record a fallback receipt "
+    'with trace_ref {"system":"benchbook-bench","trace_id":"<eval_id>"} and its exact config, code_ref, seed and '
+    "run_status; use its unaltered value as metrics.sum_radii when present."
 )
 REPORT = (
     " Your final structured report must include a summary and an evaluations array. Include exact receipts for "
@@ -49,13 +64,10 @@ LEAD = {
     ),
     "C": (
         "/benchbook-mcp:benchbook-lead {task} Run {rounds} rounds with {workers} workers per round and about {evals} "
-        "evaluations per task. Include the wrapper command and these recording instructions in the task specs. "
-        'Workers must pass code_ref both when checking and recording. Copy each receipt ID into trace_ref as '
-        '{{"system":"benchbook-bench","trace_id":"<eval_id>"}}. Copy config, seed and run_status verbatim and,'
-        ' when value '
-        'is present, set metrics.sum_radii to that value. Use the ledger and brief to plan rounds. '
-        'If a worker cannot record any result, its fallback handback should be a compact JSON object '
-        '{{"evaluations":[<exact receipts>]}} so the hook can preserve those receipts.'
+        "evaluations per task. Include the Bash command and receipt recovery instructions in the task specs. "
+        "Use the ledger and brief to plan rounds. If any receipt still cannot be recorded, the worker handback "
+        'must be only compact JSON {{"evaluations":[<unrecorded receipts>]}} so the hook can preserve it. '
+        "Include only eval_id, config, code_ref, seed, run_status and value in handback receipts."
     ),
 }
 STATUSES = ("ok", "error", "timeout", "invalid")
@@ -122,7 +134,8 @@ def prepare(mode: str, out: Path, args: Any) -> PreparedRun:
     # Refuse an existing run directory. A replay gets fresh telemetry and a fresh project.
     out.mkdir(parents=True, exist_ok=False)
     (work / "tools").mkdir(parents=True)
-    shutil.copy(ROOT / "bench" / "tools" / "evaluate.py", work / "tools" / "evaluate.py")
+    tool = "benchbook_eval.py" if mode == "C" else "evaluate.py"
+    shutil.copy(ROOT / "bench" / "tools" / tool, work / "tools" / tool)
     env = {**os.environ, "BENCH_ROOT": str(ROOT), "BENCH_EVALS": str(out / "evals.jsonl"),
            "CLAUDE_CODE_SUBAGENT_MODEL": args.model,
            # Newer Claude Code starts subagents in the background by default; the lead then ends its turn before the
@@ -136,8 +149,10 @@ def prepare(mode: str, out: Path, args: Any) -> PreparedRun:
            "PATH": os.pathsep.join((str(Path(sys.executable).parent), os.environ.get("PATH", "")))}
     for inherited in DROPPED_ENV:
         env.pop(inherited, None)
-    prompt = LEAD[mode].format(task=TASK, rounds=args.rounds, workers=args.workers, evals=args.evals) + REPORT
-    tools = "Agent,Bash(python tools/evaluate.py:*),Read,Write,Glob,ToolSearch"
+    prompt = LEAD[mode].format(task=C_TASK if mode == "C" else TASK, rounds=args.rounds, workers=args.workers,
+                               evals=args.evals) + REPORT
+    bash = EXP_RUN_COMMAND if mode == "C" else "python tools/evaluate.py"
+    tools = f"Agent,Bash({bash}:*),Read,Write,Glob,ToolSearch"
     # Sessions are saved: a stream message carries the output count from the start of its response (the input classes
     # are final), and only the saved transcripts have the final output counts and the subagents' own files. The ID is
     # chosen here because the transcript folder is named after the working directory by an undocumented rule; the ID
@@ -514,8 +529,8 @@ def model_counts(events: list[tuple[int, dict[str, Any]]]) -> tuple[dict[str, in
     return ({k: len(v) for k, v in sorted(messages.items())}, {k: len(v) for k, v in sorted(calls.items())})
 
 
-def transcript_messages(out: Path) -> Iterator[tuple[bool, dict[str, Any]]] | None:
-    """The same pairs from the copied session transcripts, or None when the run has none."""
+def transcript_rows(out: Path) -> Iterator[tuple[bool, dict[str, Any]]] | None:
+    """Saved transcript events and their lead flag, or None when the run has no transcripts."""
     root = out / "transcripts"
     if not (root / "lead.jsonl").is_file():
         return None
@@ -527,10 +542,19 @@ def transcript_messages(out: Path) -> Iterator[tuple[bool, dict[str, Any]]] | No
                     row = json.loads(line)
                 except ValueError:
                     continue  # transcripts are appended asynchronously; a torn last line carries no usage
-                if isinstance(row, dict) and row.get("type") == "assistant" and isinstance(row.get("message"), dict):
-                    yield path.name == "lead.jsonl" and not row.get("isSidechain"), row["message"]
+                if isinstance(row, dict):
+                    yield path.name == "lead.jsonl" and not row.get("isSidechain"), row
 
     return rows()
+
+
+def transcript_messages(out: Path) -> Iterator[tuple[bool, dict[str, Any]]] | None:
+    """The model messages from the copied session transcripts, or None when the run has none."""
+    rows = transcript_rows(out)
+    if rows is None:
+        return None
+    return ((lead, row["message"]) for lead, row in rows
+            if row.get("type") == "assistant" and isinstance(row.get("message"), dict))
 
 
 def _class_counts(raw: Any, keys: tuple[str, ...] = TOKEN_KEYS) -> list[int] | None:
@@ -656,13 +680,58 @@ def _receipt(row: Any) -> tuple[Any, ...] | None:
 
 def _file_receipts(out: Path) -> list[Any]:
     receipts = []
-    for path in (out / "work" / "results").glob("*.json"):
+    root = out / "work" / "results"
+    if not root.is_dir():
+        root = out / "results"  # the dry harness puts its result files directly under the run directory
+    for path in root.glob("*.json"):
         try:
             receipts.append(json.loads(path.read_text(encoding="utf-8")))
         except (OSError, UnicodeError, ValueError):
             # Files are model-authored evidence; a corrupt record cannot prove preservation.
             continue
     return receipts
+
+
+def _captured_receipts(body: Any) -> list[Any]:
+    if not isinstance(body, str):
+        return []
+    try:
+        capture = json.loads(body)
+    except ValueError:
+        return []
+    return capture["evaluations"] if isinstance(capture, dict) and isinstance(capture.get("evaluations"), list) else []
+
+
+def _saved_ledger_receipts(out: Path) -> tuple[list[Any], list[Any]] | None:
+    """Archived experiment and handback receipts, with the tagged integrated records also returned separately."""
+    path = out / "ledger.jsonl"
+    receipts: list[Any] = []
+    integrated: list[Any] = []
+    try:
+        with path.open(encoding="utf-8") as rows:
+            header = json.loads(next(rows, ""))
+            if (not isinstance(header, dict) or header.get("type") != "project"
+                    or not isinstance(header.get("record"), dict)):
+                return None
+            for line in rows:
+                row = json.loads(line)
+                if not isinstance(row, dict) or not isinstance(record := row.get("record"), dict):
+                    return None
+                if row.get("type") == "experiment" and "primary_value" in record:
+                    trace = record.get("trace_ref")
+                    if isinstance(trace, dict) and trace.get("system") in ("benchbook-bench", "assay-bench"):
+                        receipt = {key: record.get(key) for key in ("config", "code_ref", "seed", "run_status")}
+                        receipt.update(eval_id=trace.get("trace_id"), value=record.get("primary_value"))
+                        receipts.append(receipt)
+                        if trace.get("source") == EXP_RUN_SOURCE:
+                            integrated.append(receipt)
+                elif (row.get("type") == "claim" and record.get("kind") == "note" and record.get("author") == "hook"
+                      and isinstance(tags := record.get("tags"), list) and "auto-captured" in tags
+                      and isinstance(payload := record.get("payload"), dict)):
+                    receipts.extend(_captured_receipts(payload.get("text")))
+    except (OSError, ValueError):
+        return None
+    return receipts, integrated
 
 
 def _ledger_receipts(project_id: str) -> list[Any]:
@@ -683,26 +752,22 @@ def _ledger_receipts(project_id: str) -> list[Any]:
             " AND author='hook' AND 'auto-captured'=ANY(tags)", (project_id,))
     except (BenchbookError, psycopg.Error) as exc:
         raise BenchRunError(f"could not read benchmark project {project_id}") from exc
-    captures: list[Any] = []
-    for note in notes:
-        try:
-            body = json.loads(note["body"] or "")
-        except ValueError:
-            continue
-        if isinstance(body, dict) and isinstance(body.get("evaluations"), list):
-            captures.extend(body["evaluations"])
-    return [*receipts, *captures]
+    return [*receipts, *(receipt for note in notes for receipt in _captured_receipts(note["body"]))]
 
 
-def _retained(evals: list[dict[str, Any]], claimed: list[Any]) -> int:
-    by_id = {row["eval_id"]: _receipt(row) for row in evals}
+def _matched_receipt_ids(evals: list[dict[str, Any]], claimed: list[Any]) -> set[str]:
+    by_id = {receipt[0]: receipt for row in evals if (receipt := _receipt(row)) is not None}
     retained = set()
     for item in claimed:
         if receipt := _receipt(item):
             eval_id = receipt[0]
             if by_id.get(eval_id) == receipt:
                 retained.add(eval_id)
-    return len(retained)
+    return retained
+
+
+def _retained(evals: list[dict[str, Any]], claimed: list[Any]) -> int:
+    return len(_matched_receipt_ids(evals, claimed))
 
 
 def _observed_curve(events: list[tuple[int, dict[str, Any]]], evals: list[dict[str, Any]],

@@ -4,15 +4,18 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shlex
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
+import psycopg
 import pytest
 
 from bench import real
-from bench.common import CODE_REF, load_evals
+from bench.common import CODE_REF, EXP_RUN_COMMAND, load_evals
 from benchbook import Ledger
 from benchbook.hooks.subagent import process
 from tests.conftest import make_project
@@ -50,9 +53,15 @@ def test_real_preview_isolated_and_budgeted(tmp_path: Path, monkeypatch: pytest.
             assert meta["env"]["BENCHBOOK_PROJECT"] == meta["project_id"]
             assert meta["init"][3] == meta["project_id"]
             assert "--plugin-dir" in meta["cmd"]
+            assert f"Bash({EXP_RUN_COMMAND}:*)" in meta["cmd"][-1].split(",")
+            assert "Bash(python tools/evaluate.py:*)" not in meta["cmd"][-1].split(",")
+            assert EXP_RUN_COMMAND in meta["cmd"][2]
+            assert "Bash tool timeout to 600000 ms" in meta["cmd"][2]
+            assert (out / "work" / "tools" / "benchbook_eval.py").is_file()
         else:
             assert meta["init"] is None and "BENCHBOOK_PROJECT" not in meta["env"]
             assert "--strict-mcp-config" in meta["cmd"] and "--plugin-dir" not in meta["cmd"]
+            assert "Bash(python tools/evaluate.py:*)" in meta["cmd"][-1].split(",")
     assert len(ids) == 2
 
 
@@ -71,6 +80,117 @@ def test_real_evaluator_writes_unique_receipts_from_work_dir(tmp_path: Path, mon
     assert all(receipt["run_status"] == "ok" for receipt in receipts)
     rows = load_evals(out / "evals.jsonl")
     assert [row["eval_id"] for row in rows] == [receipt["eval_id"] for receipt in receipts]
+
+
+@pytest.fixture
+def prepared_c(tmp_path: Path, db_url: str, monkeypatch: pytest.MonkeyPatch) -> real.PreparedRun:
+    monkeypatch.setenv("BENCHBOOK_DATABASE_URL", db_url)
+    prepared = real.prepare("C", tmp_path / "C-1", args())
+    assert prepared.init is not None
+    subprocess.run(prepared.init, cwd=prepared.work, env=prepared.env, check=True, capture_output=True, timeout=60)
+    return prepared
+
+
+def evaluate_c(prepared: real.PreparedRun, *argv: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run([*shlex.split(EXP_RUN_COMMAND), "--agent", "worker", *argv],
+                          cwd=prepared.work, env=prepared.env, capture_output=True, text=True, timeout=45)
+
+
+def test_prepared_c_serializes_duplicates_and_keeps_concurrent_receipts(prepared_c: real.PreparedRun) -> None:
+    pytest.importorskip("scipy")
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        # One exact duplicate races the first attempt while a different seed runs independently.
+        default_perturb = {key: value for key, value in CFG.items() if key != "perturb"}
+        jobs = [pool.submit(evaluate_c, prepared_c, "--config", json.dumps(config), "--seed", str(seed))
+                for config, seed in ((CFG, 0), (default_perturb, 0), (default_perturb, 1))]
+        results = [job.result() for job in jobs]
+    assert sorted(p.returncode for p in results) == [0, 0, 2], [(p.stdout, p.stderr) for p in results]
+    summaries = [json.loads(p.stdout) for p in results]
+    assert next(s for s in summaries if s.get("ran") is False)["duplicate_of"]
+    assert all(s["recorded"] for p, s in zip(results, summaries, strict=True) if p.returncode == 0)
+    rows = load_evals(Path(prepared_c.env["BENCH_EVALS"]))
+    assert len(rows) == 2 and len({row["eval_id"] for row in rows}) == 2
+    assert all(row["config"] == CFG for row in rows)
+    assert prepared_c.project_id and real._retained(rows, real._ledger_receipts(prepared_c.project_id)) == 2
+    assert {s["eval_id"] for s in summaries if s.get("recorded")} == {row["eval_id"] for row in rows}
+    out = prepared_c.work.parent
+    real.export_ledger(out, prepared_c.env, prepared_c.work)
+    archive = real._saved_ledger_receipts(out)
+    assert archive is not None and real._retained(rows, archive[1]) == 2
+
+
+def test_c_recovers_a_failed_ledger_write_without_another_evaluation(prepared_c: real.PreparedRun, db_url: str) -> None:
+    pytest.importorskip("scipy")
+    project = prepared_c.project_id
+    assert project
+    # Fail only this project's insert, after the real evaluator has finished.
+    with psycopg.connect(db_url, autocommit=True) as conn:
+        conn.execute("CREATE FUNCTION pg_temp.reject_bench_eval() RETURNS trigger LANGUAGE plpgsql "
+                     "AS $$ BEGIN RAISE EXCEPTION 'fixture blocked the write'; END; $$")
+        conn.execute(psycopg.sql.SQL(
+            "CREATE TRIGGER fixture_reject_bench_eval BEFORE INSERT ON benchbook.experiments "
+            "FOR EACH ROW WHEN (NEW.project_id = {}) EXECUTE FUNCTION pg_temp.reject_bench_eval()"
+        ).format(psycopg.sql.Literal(project)))
+        try:
+            failed = evaluate_c(prepared_c, "--config", json.dumps(CFG), "--seed", "0")
+        finally:
+            conn.execute("DROP TRIGGER fixture_reject_bench_eval ON benchbook.experiments")
+    assert failed.returncode == 1, failed.stdout + failed.stderr
+    receipt = json.loads(failed.stdout)
+    assert receipt["recorded"] is False and receipt["run_status"] == "ok"
+    assert not real._ledger_receipts(project)
+    same_key = ("--config", json.dumps(CFG), "--seed", "0")
+    waiter = evaluate_c(prepared_c, *same_key, "--agent", "other-worker")
+    assert waiter.returncode == 2 and json.loads(waiter.stdout)["pending_eval_id"] == receipt["eval_id"]
+    retry = evaluate_c(prepared_c, *same_key)
+    assert retry.returncode == 2 and json.loads(retry.stdout) == receipt
+    attempts = [evaluate_c(prepared_c, "--recover", receipt["eval_id"]) for _ in range(2)]
+    assert all(p.returncode == 0 for p in attempts), [(p.stdout, p.stderr) for p in attempts]
+    saved = [json.loads(p.stdout) for p in attempts]
+    assert saved[0] == saved[1] and saved[0]["recorded"]
+    rows = load_evals(Path(prepared_c.env["BENCH_EVALS"]))
+    ledger = real._ledger_receipts(project)
+    assert len(rows) == len(ledger) == real._retained(rows, ledger) == 1
+    duplicate = evaluate_c(prepared_c, *same_key)
+    assert duplicate.returncode == 2 and json.loads(duplicate.stdout)["duplicate_of"] == saved[0]["id"]
+
+
+def test_c_matches_failed_receipts(prepared_c: real.PreparedRun, tmp_path: Path,
+                                  monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    pytest.importorskip("scipy")
+    for key in ("BENCH_ROOT", "BENCH_EVALS", "BENCHBOOK_PROJECT", "XDG_STATE_HOME"):
+        monkeypatch.setenv(key, prepared_c.env[key])
+    monkeypatch.chdir(prepared_c.work)
+    from bench.tools import benchbook_eval
+
+    # Exercise the real receipt supervisor and the CLI. Supply an invalid result and enforce a short timeout.
+    injected = tmp_path / "bench" / "tools" / "_exp_evaluator.py"
+    injected.parent.mkdir(parents=True)
+    injected.write_text(
+        "import os, sys\n"
+        "sys.path.insert(0, os.environ['BENCH_ROOT'])\n"
+        "from bench.tools import _exp_evaluator as evaluator\n"
+        "seed = os.environ['BENCHBOOK_EXP_SEED']\n"
+        "if seed == '1':\n"
+        "    evaluator.bounded_solve = lambda *_: {'run_status': 'invalid', 'value': None, 'notes': 'fixture'}\n"
+        "elif seed == '2':\n"
+        "    evaluator.SOLVE_TIMEOUT = 0.01\n"
+        "evaluator.evaluate(sys.argv[2], sys.argv[3])\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(benchbook_eval, "ROOT", tmp_path)
+    log = Path(prepared_c.env["BENCH_EVALS"])
+    for seed, status in ((-1, "error"), (1, "invalid"), (2, "timeout")):
+        assert benchbook_eval.run(log, "worker", CFG, seed) == 0
+        data = json.loads(capsys.readouterr().out)
+        assert data["recorded"] and data["run_status"] == status and data["value"] is None
+        # Recovering an already-written failed result must not insert a second experiment.
+        assert benchbook_eval.recover(log, "worker", data["eval_id"]) == 0
+        assert json.loads(capsys.readouterr().out)["id"] == data["id"]
+    rows = load_evals(log)
+    assert prepared_c.project_id
+    claimed = real._ledger_receipts(prepared_c.project_id)
+    assert len(rows) == len(claimed) == real._retained(rows, claimed) == 3
 
 
 @pytest.mark.parametrize("mode", ["A", "C"])
@@ -196,9 +316,12 @@ def test_real_parser_checks_ledger_hook_and_final_report(tmp_path: Path, db_url:
         recorded = worker.record_experiment(
             row["config"], {"sum_radii": row["value"]} if row["value"] is not None else {},
             seed=row["seed"], code_ref=row["code_ref"], run_status=row["run_status"],
-            trace_ref={"system": "benchbook-bench", "trace_id": row["eval_id"]},
+            trace_ref={"system": "benchbook-bench" if row is first else "assay-bench", "trace_id": row["eval_id"]},
         )
         assert recorded.id is not None
+    worker.record_experiment(missing["config"], seed=missing["seed"], code_ref=missing["code_ref"],
+                             run_status=missing["run_status"],
+                             trace_ref={"system": "wrong-system", "trace_id": missing["eval_id"]})
     body = json.dumps({"evaluations": [captured, dict(missing, run_status="timeout")]})
     assert process("subagent-stop", {"last_assistant_message": body}, project=pid).startswith("captured:")
     result = real.parse("C", tmp_path, 1, pid, 1.0)

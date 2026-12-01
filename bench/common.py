@@ -18,6 +18,9 @@ from benchbook.core.dedup import canonical_json  # noqa: E402
 
 SPACE = {"init": ["grid", "hex", "random", "lattice_perturb"], "optimizer": ["slsqp", "penalty"],
          "iters": [10, 30, 100, 300, 1000], "perturb": [0.0, 0.01, 0.02, 0.05]}
+EXP_RUN_COMMAND = "python tools/benchbook_eval.py"
+EXP_RUN_SOURCE = "exp_run"
+EXP_RUN_TIMEOUT = 570  # seconds, leaving time for the ledger write within the Bash tool's 600 seconds
 SOLVER_DIR = ROOT / "examples" / "circle-packing"
 CODE_REF = "packing-" + hashlib.sha256(
     (SOLVER_DIR / "packing.py").read_bytes() + b"\0" + (SOLVER_DIR / "evaluator.py").read_bytes()
@@ -53,10 +56,16 @@ class EvalLog:
 
     def evaluate(self, agent: str, cfg: dict[str, Any], seed: int, tokens_so_far: int) -> dict[str, Any]:
         res = _solve_cached(json.dumps(cfg, sort_keys=True, allow_nan=False), seed)
+        return self.append(agent, cfg, seed, tokens_so_far, res)
+
+    def append(self, agent: str, cfg: dict[str, Any], seed: int, tokens_so_far: int,
+               result: dict[str, Any], *, eval_id: str | None = None) -> dict[str, Any]:
         self.n += 1
-        row = {"i": self.n, "eval_id": uuid.uuid4().hex, "t": time.time(), "finished_ns": time.monotonic_ns(),
-               "agent": agent, "config": cfg, "code_ref": CODE_REF, "seed": seed, "tokens_cum": tokens_so_far,
-               **res}
+        row = {"i": self.n, "eval_id": eval_id or uuid.uuid4().hex, "t": time.time(),
+               "finished_ns": time.monotonic_ns(), "agent": agent, "config": cfg, "code_ref": CODE_REF,
+               "seed": seed, "tokens_cum": tokens_so_far, **result}
+        if eval_id is not None:
+            row["source"] = EXP_RUN_SOURCE
         self.f.write((json.dumps(row, allow_nan=False) + "\n").encode())
         return row
 

@@ -24,6 +24,7 @@ from typing import Any
 import pytest
 
 from bench import analyze_cost, real
+from bench.common import EXP_RUN_COMMAND, EXP_RUN_SOURCE
 
 FIXTURES = Path(__file__).parent / "fixtures" / "bench"
 C1, A1 = FIXTURES / "C-1", FIXTURES / "A-1"
@@ -141,6 +142,8 @@ def test_attribution_of_the_fixture_run() -> None:
     assert run["session"]["total"] == 63391 and run["lead_usage"]["total"] == 37412 and run["cost_usd"] == 0.0612
     assert run["tool_calls"]["benchbook check_tried"] == 2 and run["tool_calls"]["benchbook record_experiment"] == 1
     assert run["attachments"] == {"skill_listing": {"lines": 1, "estimated": 24}}
+    assert run["receipt_census"] == {"evaluator_receipts": 5, "integrated_receipts": None,
+                                     "mcp_fallback_calls": 3, "unmatched_receipts": None}
 
 
 def test_categories_cover_both_plugin_names() -> None:
@@ -149,6 +152,8 @@ def test_categories_cover_both_plugin_names() -> None:
         assert analyze_cost.tool_category(name, {}) == "benchbook check_tried"
     assert analyze_cost.tool_category("mcp__plugin_assay_assay__assay_status", {}) == "benchbook other"
     assert analyze_cost.tool_category("Bash", {"command": "python tools/evaluate.py --seed 1"}) == "evaluation Bash"
+    assert analyze_cost.tool_category("Bash", {"command": EXP_RUN_COMMAND + " --seed 1"}) == "evaluation Bash"
+    assert analyze_cost.tool_category("Bash", {"command": "echo " + EXP_RUN_COMMAND}) == "other Bash"
     assert analyze_cost.tool_category("Bash", {"command": "ls results"}) == "other Bash"
     assert analyze_cost.tool_category("mcp__other__tool", {}) == "other tool"
 
@@ -158,6 +163,64 @@ X = {"init": "hex", "optimizer": "slsqp", "iters": 1000, "perturb": 0.01}
 
 def evaluation(n: int, seed: int = 0, **config: Any) -> dict[str, Any]:
     return {"eval_id": f"{n:032x}", "config": {**X, **config}, "code_ref": "c", "seed": seed, "finished_ns": n}
+
+
+def test_receipt_census_reconciles_archived_integrated_legacy_and_handback_records(tmp_path: Path) -> None:
+    run = tmp_path / "C-1"
+    shutil.copytree(C1, run)
+    evals = [dict(evaluation(i), run_status="ok", value=2.1234567890123, source=EXP_RUN_SOURCE)
+             for i in range(1, 9)]
+    for row, status in zip(evals[1:4], ("error", "timeout", "invalid"), strict=True):
+        row.update(run_status=status, value=None)
+    evals[4].pop("source")
+    (run / "evals.jsonl").write_text("".join(json.dumps(row) + "\n" for row in evals))
+
+    def archived(row: dict[str, Any], system: str = "benchbook-bench", **overrides: Any) -> dict[str, Any]:
+        trace = {"system": system, "trace_id": row["eval_id"]}
+        if "source" in row:
+            trace["source"] = row["source"]
+        return {"type": "experiment", "record": {**row, "primary_value": row["value"],
+                                                   "trace_ref": trace, **overrides}}
+
+    records = [{"type": "project", "record": {}}, *(archived(row) for row in evals[:4]),
+               archived(evals[4], system="assay-bench"), archived(evals[5], system="wrong-system"),
+               archived(evals[6], primary_value=2.12346),
+               {"type": "claim", "record": {"author": "hook", "kind": "note", "tags": ["auto-captured"],
+                                            "payload": {"text": json.dumps({"evaluations": [evals[7]]})}}}]
+    (run / "ledger.jsonl").write_text("".join(json.dumps(record) + "\n" for record in records))
+    transcript = next((run / "transcripts" / "subagents").glob("*.jsonl"))
+    lines = transcript.read_text().splitlines()
+    first_mcp_call = next(line for line in lines if '"name": "mcp__' in line)
+    transcript.write_text(first_mcp_call + "\n" + "\n".join(lines) + "\n")
+    stream = run / "lead.stream.jsonl"
+    stream.write_text(stream.read_text().replace("python tools/evaluate.py", EXP_RUN_COMMAND))
+
+    analysis = analyze_cost.analyze_run(run)
+    assert analysis["tool_calls"]["evaluation Bash"] == 1
+    assert analysis["receipt_census"] == {"evaluator_receipts": 8, "integrated_receipts": 4,
+                                          "mcp_fallback_calls": 3, "unmatched_receipts": 2}
+    assert "| C-1 | 8 | 4 (50.0%) | 3 | 2 |" in analyze_cost.render([analysis], 0.25)
+
+
+def test_receipt_census_leaves_evaluator_rows_without_ids_unconfirmed(tmp_path: Path) -> None:
+    run = tmp_path / "A-1"
+    shutil.copytree(A1, run)
+    evaluator_log = run / "evals.jsonl"
+    evals = [json.loads(line) for line in evaluator_log.read_text().splitlines()]
+    for row in evals:
+        del row["eval_id"]
+    evaluator_log.write_text("".join(json.dumps(row) + "\n" for row in evals))
+    analysis = analyze_cost.analyze_run(run)
+    assert analysis["receipt_census"] == {"evaluator_receipts": 2, "integrated_receipts": None,
+                                          "mcp_fallback_calls": None, "unmatched_receipts": None}
+
+
+def test_receipt_census_does_not_count_missing_worker_transcript_as_zero(tmp_path: Path) -> None:
+    run = tmp_path / "C-1"
+    shutil.copytree(C1, run, ignore=shutil.ignore_patterns("subagents"))
+    analysis = analyze_cost.analyze_run(run)
+    assert analysis["tool_calls"]["benchbook check_tried"] == 2
+    assert analysis["receipt_census"]["mcp_fallback_calls"] is None
 
 
 def test_repeated_evaluations_are_told_apart_from_near_configs() -> None:
@@ -206,6 +269,7 @@ def test_cost_breakdown_document(tmp_path: Path) -> None:
     doc = out.read_text()
     assert "| C-1 | 3 + 4 | 63,391 | 37,412 | yes | yes | transcripts |" in doc
     assert "| A-1 | 2 + 2 | 29,212 | 18,707 | yes | no | stream (output_tokens -486) |" in doc
+    assert "| C-1 | 5 | unconfirmed | 3 | unconfirmed |" in doc
     assert "| C | tokens total (lead, as in report.md) | 30,000 | 37,412 | 1.25 |" in doc
     assert "| C | lead context max (tokens) | 10,000 | 12,705 | 1.27 |" in doc
     for heading in ("Hypothesis 1", "Hypothesis 2", "Hypothesis 3"):
@@ -369,3 +433,5 @@ def test_dry_run_leaves_what_a_real_run_leaves(tmp_path: Path, monkeypatch: pyte
     assert analyze_cost.main([str(tmp_path / "batch")]) == 0
     doc = (tmp_path / "batch" / "cost-breakdown.md").read_text()
     assert "benchbook check_tried" in doc and doc.count("**Verdict: ") == 3
+    for mode in ("A", "C"):
+        assert f"| {mode}-1 | 4 | unconfirmed | unconfirmed | unconfirmed |" in doc

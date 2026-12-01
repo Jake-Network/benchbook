@@ -130,9 +130,9 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
 
 ### Hooks and plugins
 
-- Claude Code plugins `benchbook` 0.2.8 (hooks only) and `benchbook-mcp` 0.2.3 (the MCP server, the `benchbook-worker`
+- Claude Code plugins `benchbook` 0.2.9 (hooks only) and `benchbook-mcp` 0.2.4 (the MCP server, the `benchbook-worker`
   subagent and the lead skill `/benchbook-mcp:benchbook-lead`). Manual install files and an AGENTS.md snippet cover
-  other setups. Worker instructions use `exp run` where a shell exists.
+  other setups. Workers use the task's integrated evaluation command or `exp run`, and recover saved receipts first.
 - `hook subagent-stop` captures the types in `BENCHBOOK_HOOK_AGENTS` (default `benchbook-worker`) and confirms cited ids
   against write receipts; compaction's SubagentStop is never captured. A `benchbook-worker` report with over 600 characters
   besides its ids, citing the run's own records, is sent back once for a rewrite (`decision: "block"`) and kept whole
@@ -199,6 +199,8 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
   `scripts/measure_rerun_queue.py` times the spool.
 - Every arm passes `ToolSearch` in `--tools`, so C's lead defers the benchbook MCP tool definitions as an interactive
   session does, and `command.json` records `ENABLE_TOOL_SEARCH`.
+- Real circle-packing configuration C checks, evaluates and records in one allowed Bash call through `exp run`.
+  Its evaluator receipts support write-only recovery, and the cost report counts integrations, MCP fallback and losses.
 - Results are in bench/results/ and docs/results.md.
 
 ### Project

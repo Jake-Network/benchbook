@@ -652,7 +652,9 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   tokens, 400 tokens per evaluation step); its report, like `--sim` numbers (dominated by CLI start-up), is labelled a
   pipeline check, not evidence. Real mode prints the `claude -p` commands unless `--execute` is passed (CLAUDE.md, "Paid
   runs"). Real runs share an API dollar cap and use separate project ids; evaluation receipts tie each result across
-  lead reports, files and the ledger. Token curves use reconciled usage checkpoints or a measured endpoint.
+  lead reports, files and the ledger. C allows a benchmark-specific Bash wrapper around `exp run`. It assigns the
+  evaluator ID before execution so the evaluator log and ledger share an exact receipt without a model turn.
+  A failed write is recovered from that receipt. Token curves use reconciled usage checkpoints or a measured endpoint.
 - **Arm A of the autoresearch bench** is collected by a `uv` shim on PATH (wrap_train.sh); its "false best" is a keep
   whose 3-run re-run mean is worse than its reported value by more than B's calibrated epsilon.
 - **Token accounting.** The benchmark keeps sessions, so the SubagentStop hook can verify citations. Output counts in

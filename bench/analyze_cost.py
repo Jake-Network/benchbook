@@ -4,8 +4,8 @@
     python -m bench.analyze_cost bench/out/<batch>/A-1 .../C-1     # or the run directories themselves
     python -m bench.analyze_cost bench/out/<batch> --out bench/results/<name>/cost-breakdown.md
 
-Reads what bench.real leaves in a run directory: lead.stream.jsonl (every model call of the lead and of the
-subagents, with its usage), evals.jsonl and, when the run saved its sessions, transcripts/. Writes cost-breakdown.md.
+Reads what bench.real leaves in a run directory: lead.stream.jsonl (model calls of the lead and subagents, with
+usage), evals.jsonl, and any saved transcripts and receipt evidence. Writes cost-breakdown.md.
 
 How the attribution works. A model call's prompt is input + cache-creation + cache-read tokens. Between two calls
 of the same agent the prompt grows by what entered the context in between: the blocks the model wrote (text, tool
@@ -30,8 +30,22 @@ from typing import Any
 from benchbook.core.dedup import canonical_json
 from benchbook.core.tokens import estimate_tokens
 
-from .common import duplicate_ratio, load_evals
-from .real import SYNTHETIC_MODEL, TOKEN_KEYS, BenchRunError, _read_stream, _usage, usage_check
+from .common import EXP_RUN_COMMAND, EXP_RUN_SOURCE, duplicate_ratio, load_evals
+from .real import (
+    SYNTHETIC_MODEL,
+    TOKEN_KEYS,
+    BenchRunError,
+    _file_receipts,
+    _matched_receipt_ids,
+    _read_stream,
+    _receipt,
+    _saved_ledger_receipts,
+    _usage,
+    stream_messages,
+    transcript_messages,
+    transcript_rows,
+    usage_check,
+)
 
 # A hypothesis is "supported" when its mechanism accounts for at least SUPPORT of the gap it is meant to explain,
 # "contradicted" below CONTRADICT, "partly supported" in between. The report prints both next to every verdict.
@@ -49,6 +63,7 @@ BENCHBOOK_TOOLS = {
 OTHER_BENCHBOOK = "benchbook other"  # status, search, sql, q, get
 LOOKUP_AND_RECORD = ("benchbook check_tried", "benchbook record_experiment")
 EVAL_BASH, OTHER_BASH = "evaluation Bash", "other Bash"
+EXP_RUN_WORDS = EXP_RUN_COMMAND.split()
 FILE_READ, FILE_WRITE = "file Read", "file Write"
 DELEGATION, REPORT, FINAL = "subagent delegation", "subagent report", "final report"
 MODEL_TEXT, INJECTED, OTHER_TOOL = "model text and thinking", "skill and system text", "other tool"
@@ -79,7 +94,10 @@ def tool_category(name: str, tool_input: Any) -> str:
         return OTHER_TOOL
     if name == "Bash":
         command = tool_input.get("command") if isinstance(tool_input, dict) else None
-        return EVAL_BASH if isinstance(command, str) and "tools/evaluate.py" in command else OTHER_BASH
+        if isinstance(command, str) and ("tools/evaluate.py" in command
+                                         or command.split(maxsplit=2)[:2] == EXP_RUN_WORDS):
+            return EVAL_BASH
+        return OTHER_BASH
     return {"Read": FILE_READ, "Glob": FILE_READ, "Grep": FILE_READ, "Write": FILE_WRITE, "Edit": FILE_WRITE,
             "Agent": DELEGATION, "Task": DELEGATION, "StructuredOutput": FINAL, "Skill": INJECTED}.get(name, OTHER_TOOL)
 
@@ -280,24 +298,76 @@ def attachment_census(run_dir: Path) -> dict[str, dict[str, int]] | None:
     """Context the harness injected (system reminders, skill and agent listings), from the saved transcripts: lines
     of type "attachment" by attachment type, with a chars/4 estimate of the text as rendered into the prompt when
     the transcript records it. None when the run has no transcripts."""
-    root = run_dir / "transcripts"
-    if not (root / "lead.jsonl").is_file():
+    rows = transcript_rows(run_dir)
+    if rows is None:
         return None
     census: dict[str, dict[str, int]] = {}
-    for path in (root / "lead.jsonl", *sorted((root / "subagents").glob("agent-*.jsonl"))):
-        for line in path.read_text(encoding="utf-8").splitlines():
-            try:
-                row = json.loads(line)
-            except ValueError:
-                continue
-            if not isinstance(row, dict) or row.get("type") != "attachment":
-                continue
-            attachment = row.get("attachment")
-            kind = str(attachment.get("type")) if isinstance(attachment, dict) else "unknown"
-            entry = census.setdefault(kind, {"lines": 0, "estimated": 0})
-            entry["lines"] += 1
-            entry["estimated"] += estimate_tokens(_text_of(row["rendered"])) if "rendered" in row else 0
+    for _, row in rows:
+        if row.get("type") != "attachment":
+            continue
+        attachment = row.get("attachment")
+        kind = str(attachment.get("type")) if isinstance(attachment, dict) else "unknown"
+        entry = census.setdefault(kind, {"lines": 0, "estimated": 0})
+        entry["lines"] += 1
+        entry["estimated"] += estimate_tokens(_text_of(row["rendered"])) if "rendered" in row else 0
     return census
+
+
+def _mcp_fallback_ids(messages: Iterable[tuple[bool, dict[str, Any]]]) -> set[str]:
+    ids: set[str] = set()
+    for _, message in messages:
+        content = message.get("content")
+        for block in content if isinstance(content, list) else ():
+            if (isinstance(block, dict) and block.get("type") == "tool_use"
+                    and isinstance(call_id := block.get("id"), str)
+                    and tool_category(str(block.get("name")), block.get("input")) in LOOKUP_AND_RECORD):
+                ids.add(call_id)
+    return ids
+
+
+def _mcp_fallback_calls(run_dir: Path, events: list[tuple[int, dict[str, Any]]]) -> int | None:
+    messages = transcript_messages(run_dir)
+    if messages is None:
+        return None
+    saved = _mcp_fallback_ids(messages)
+    forwarded = _mcp_fallback_ids(stream_messages(events))
+    return len(saved) if forwarded <= saved else None
+
+
+def _receipt_census(run_dir: Path, config: str, evals: list[dict[str, Any]],
+                    result: dict[str, Any], events: list[tuple[int, dict[str, Any]]], *,
+                    scripted: bool) -> dict[str, int | None]:
+    """Reconcile exact receipts using the archived evidence, with unknown counts for missing sources."""
+    has_evals = (run_dir / "evals.jsonl").is_file()
+    count = len(evals) if has_evals else None
+    if scripted:
+        # The dry harness's final report omits receipts and its SDK writes omit their trace links.
+        return {"evaluator_receipts": count, "integrated_receipts": None,
+                "mcp_fallback_calls": None, "unmatched_receipts": None}
+    report = result.get("structured_output")
+    reported = report.get("evaluations") if isinstance(report, dict) else None
+    claimed = list(reported) if isinstance(reported, list) else []
+    complete = isinstance(reported, list)
+    integrated: int | None = 0
+    if config == "B":
+        claimed.extend(_file_receipts(run_dir))
+        complete = complete and any((run_dir / path).is_dir() for path in ("work/results", "results"))
+    if config == "C":
+        integrated = None
+        archive = _saved_ledger_receipts(run_dir)
+        complete = complete and archive is not None
+        if archive is not None:
+            ledger, tagged = archive
+            claimed.extend(ledger)
+            traced_evals = [row for row in evals if row.get("source") == EXP_RUN_SOURCE]
+            integrated = len(_matched_receipt_ids(traced_evals, tagged))
+    unmatched = len(evals) - len(_matched_receipt_ids(evals, claimed))
+    has_receipt_ids = (has_evals and all(_receipt(row) is not None for row in evals)
+                       and len({row["eval_id"] for row in evals}) == len(evals))
+    return {"evaluator_receipts": count,
+            "integrated_receipts": integrated if has_receipt_ids else None,
+            "mcp_fallback_calls": _mcp_fallback_calls(run_dir, events),
+            "unmatched_receipts": unmatched if has_receipt_ids and (complete or not unmatched) else None}
 
 
 def run_config(run_dir: Path) -> str:
@@ -317,13 +387,18 @@ def analyze_run(run_dir: Path) -> dict[str, Any]:
     workers = [attribute(agent_calls) for agent, agent_calls in calls.items() if agent is not None]
     result = next((event for _, event in reversed(events) if event.get("type") == "result"), {})
     cost = result.get("total_cost_usd")
+    evals = load_evals(run_dir / "evals.jsonl")
+    config = run_config(run_dir)
+    scripted = any(event.get("type") == "system" and event.get("subtype") == "init"
+                   and event.get("claude_code_version") == "dry" for _, event in events)
     return {
-        "name": run_dir.name, "config": run_config(run_dir), "usage_check": check,
+        "name": run_dir.name, "config": config, "usage_check": check,
         # The final result event is the authority for totals; the stream's own sum stands in when it has none.
         "session": final["session"] or stream["session"], "lead_usage": final["lead"] or stream["lead"],
         "lead": attribute(calls[None]), "subagents": _merge(workers),
         "largest_lead_prompt": largest_lead_prompt(calls[None]), "tool_calls": dict(tool_calls),
-        "repeats": repeats(load_evals(run_dir / "evals.jsonl")), "attachments": attachment_census(run_dir),
+        "repeats": repeats(evals), "attachments": attachment_census(run_dir),
+        "receipt_census": _receipt_census(run_dir, config, evals, result, events, scripted=scripted),
         "cost_usd": cost if type(cost) in (int, float) else None,
     }
 
@@ -720,6 +795,23 @@ def render(runs: list[dict[str, Any]], rel_tol: float, earlier: dict[str, Any] |
         doc.append(f"| {run['name']} | {d['evaluations']} | {d['duplicate_ratio']:.1%} | {first['exact_repeat']} | "
                    f"{first['replicate']} | "
                    + " | ".join(str(d["by_tolerance"][str(tol)]["near"]) for tol in REL_TOLERANCES) + " |")
+    doc.append("")
+
+    doc += ["## 7. Evaluation and recording paths", "",
+            "Integrated receipts have matching evaluator and ledger records marked `exp_run`. Their share uses all "
+            "evaluator receipts as the denominator. MCP calls count observed `check_tried` and `record_experiment` "
+            "calls in saved transcripts, including retries. Unmatched evaluator receipts have no exact match in the "
+            "arm's archived report, files, or ledger and handback notes. Scripted runs and missing evidence are "
+            "marked unconfirmed where the recording path cannot be determined.", "",
+            "| run | evaluator receipts | integrated receipts (share) | MCP fallback calls | unmatched receipts |",
+            "|---|---|---|---|---|"]
+    for run in runs:
+        row = run["receipt_census"]
+        total, integrated = row["evaluator_receipts"], row["integrated_receipts"]
+        share = f"{integrated} ({_pct(integrated, total or 0)})" if integrated is not None else "unconfirmed"
+        values = [str(value) if value is not None else "unconfirmed"
+                  for value in (total, row["mcp_fallback_calls"], row["unmatched_receipts"])]
+        doc.append(f"| {run['name']} | {values[0]} | {share} | {values[1]} | {values[2]} |")
     doc.append("")
 
     doc += ["## Hypotheses (spec §10)", "",
