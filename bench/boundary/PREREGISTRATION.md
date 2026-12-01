@@ -264,3 +264,24 @@ any rerun before paying for it.
   only, set beside the three earlier pilots, with the containment scoring as a sensitivity, and for F says which of
   the third pilot's six misses each fix was meant to remove, what F answered, and every retry and held merge, read
   from the copied transcripts.
+- **2026-12-01, H5 re-measurement after the lead-context changes.** Written before any call of this run; the owner
+  decided to run it. It measures H5 again at widths 8 and 16 after PR #47 (branch `lead-context`): tasks created
+  with `shared`, a `benchbook-worker` report over 600 characters besides its record ids sent back once by the
+  SubagentStop hook, and `ToolSearch` in every arm's `--tools` (H5's C runs loaded the benchbook MCP tool
+  definitions upfront whenever the server connected before the first request). Everything the H5 budget fixes holds
+  (circle packing n=26, configurations A and C with the same prompts, `claude-sonnet-5-5` for lead and subagents,
+  USD 5 per run, 3 rounds, about 5 evaluations per task), except the following. Widths 8 and 16 only; 3 completed
+  runs per configuration and width (12), none of H5's reused. Claude Code **2.1.333** for every run
+  (`--claude-version 2.1.333`, `DISABLE_AUTOUPDATER=1`). benchbook and the runner at the commit that adds this
+  amendment (tag `bench-h5-lead-context`), run from a detached worktree built with
+  `SETUPTOOLS_SCM_PRETEND_VERSION=0.0.0+h5lc`. Each run is one `bench.run --runs 1` in its own output directory
+  (`h5lc-runs/<width>-<config>-<n>-try<k>`), in the order 8-A, 8-C, 16-A, 16-C for each n. Before them, one smoke
+  run per configuration and width (`h5lc-runs/smoke-<width>-<config>-try<k>`, same command), checked for the
+  model, the delivered worker count, the CLI version and the deferred MCP tools before the matrix starts; smoke runs
+  are reported and not counted. Total cap USD 60 across all runs of this amendment, stopped ones included. A run
+  stopped by the five-hour usage limit is kept, reported and repeated after the reset as `try<k+1>`. Gate,
+  pre-registered: C's peak lead context (largest lead prompt, mean of the completed runs) is below A's at width 8
+  and at width 16. Reported beside it, not gated: lead report tokens, the `benchbook tasks` and `subagent report`
+  parts of the largest prompt and the first prompt (`bench.analyze_cost`), total API cost per run and the C/A
+  ratio, final best, duplicate ratio, the runs in which the lead passed `shared`, and the worker reports the hook
+  sent back. No expected value is part of the gate.
