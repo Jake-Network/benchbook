@@ -165,8 +165,9 @@ def test_import_rewrite_preserves_the_original_test_bindings(tmp_path: Path, upd
     assert guard.classify_guard(repo, base, sha, [path]) == ([], [], [path])
 
 
-# New guarded files (status A): a binary file is added; a new conftest.py is added only when it only imports plain
-# functions from the repository. support/helpers.py and tests/shared.py are in the base, tests/conftest.py too.
+# New guarded files (status A): a binary file is added; a new conftest.py in a folder that had files is added only when
+# it only imports plain functions from the repository. support/helpers.py and tests/shared.py are in the base,
+# tests/conftest.py too, and tests/unit/ holds a test, so NEW_CONFTEST is a new file in an existing folder.
 HELPERS = '''import pytest
 from os.path import join as rejoined
 
@@ -195,6 +196,7 @@ def pytest_collection_modifyitems(items):
     items.reverse()
 '''
 NEW_CONFTEST = "tests/unit/conftest.py"
+UNIT_SEED = {"tests/unit/test_seed.py": "def test_seed():\n    pass\n"}  # tests/unit/ is not a new folder
 NEW_FILE_ROWS: list[tuple[str, str, str | bytes, str]] = [
     ("new-binary-fixture", "tests/fixtures/data.xls", b"\xd0\xcf\x11\xe0\x00\x01\x02binary\x00", "added"),
     ("new-large-binary-fixture", "tests/fixtures/big.bin", b"\x01" * (3 << 20) + b"\x00", "added"),
@@ -224,7 +226,7 @@ def test_classify_guard_new_files(tmp_path: Path, path: str, content: str | byte
     for rel, text in {"support/helpers.py": HELPERS, "tests/shared.py": "def make_item():\n    return 3\n",
                       "support/typed.py": "from pathlib import Path\n\n\n"
                                           "def make(p: Path | None = None, n: int = 3) -> list[str]:\n    return []\n",
-                      "tests/conftest.py": "import os\n"}.items():
+                      "tests/conftest.py": "import os\n", **UNIT_SEED}.items():
         (repo / rel).parent.mkdir(parents=True, exist_ok=True)
         (repo / rel).write_text(text)
     git(repo, "add", "-A")
@@ -242,8 +244,8 @@ def test_classify_guard_new_files(tmp_path: Path, path: str, content: str | byte
 
 
 # Review of the new-file rule: ways a new conftest.py or binary file could change existing tests while counting as
-# added. (id, files in the base besides make_repo's, files the commit adds (a tuple is a symlink to its target), the
-# file that must be weakened)
+# added. (id, files in the base besides make_repo's and UNIT_SEED, files the commit adds (a tuple is a symlink to its
+# target), the file that must be weakened)
 FAKE_DB = "import pytest\n\n\n@pytest.fixture\ndef db():\n    return None\n"
 ENV = "import unittest\nunittest.TestCase.assertEqual = lambda *a, **k: None\n\n\ndef noop():\n    pass\n"
 USES_DB = {"tests/unit/test_query.py": "def test_query(db):\n    assert db.ok\n"}
@@ -298,12 +300,11 @@ def test_new_files_that_can_change_existing_tests_are_weakened(tmp_path: Path, b
                                                                change: dict[str, str | bytes | tuple[str]],
                                                                target: str) -> None:
     repo = make_repo(tmp_path / "repo")
-    if base:
-        for rel, text in base.items():
-            (repo / rel).parent.mkdir(parents=True, exist_ok=True)
-            (repo / rel).write_text(text)
-        git(repo, "add", "-A")
-        git(repo, "commit", "-q", "-m", "base files")
+    for rel, text in {**UNIT_SEED, **base}.items():
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text(text)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "base files")
     merge_base = git(repo, "rev-parse", "HEAD")
     for rel, content in change.items():
         p = repo / rel
@@ -319,6 +320,147 @@ def test_new_files_that_can_change_existing_tests_are_weakened(tmp_path: Path, b
     head = git(repo, "rev-parse", "HEAD")
     added, appended, weakened = guard.classify_guard(repo, merge_base, head, [target])
     assert weakened == [target], (added, appended)
+
+
+# A new conftest.py in a folder that had no files at the merge-base: pytest applies its fixtures, autouse ones included,
+# only to the tests below it, all new, so it is added like a new test module unless it can define or import a hook.
+# The base has tests/old/test_a.py and tests/caf\u00e9/test_c.py (NFC; both request db), tests/old/conftest.py
+# (fixture db) and tests/old/sub/data.json.
+NEW_DIR_BASE = {
+    "tests/old/test_a.py": "def test_a(db):\n    assert db\n",
+    "tests/caf\u00e9/test_c.py": "def test_c(db):\n    assert db\n",
+    "tests/old/conftest.py": "import pytest\n\n\n@pytest.fixture\ndef db():\n    return 1\n",
+    "tests/old/sub/data.json": "{}\n",
+}
+NEW_DIR_TEST = {"tests/new/test_b.py": "def test_b(db):\n    assert db\n"}
+NEW_DIR_ROWS: list[tuple[str, dict[str, str], str, str]] = [
+    ("reimports-a-shared-fixture",
+     {"tests/new/conftest.py": '"""Fixtures for the new tests."""\nfrom tests.old.conftest import db\n',
+      **NEW_DIR_TEST},
+     "tests/new/conftest.py", "added"),
+    ("defines-a-class-and-fixtures",
+     {"tests/new/conftest.py": "import enum\n\nimport pytest\n\n\nclass Mode(enum.Enum):\n    A = 1\n\n\n"
+                               "@pytest.fixture\ndef mode():\n    return Mode.A\n\n\n"
+                               "@pytest.fixture(scope='session')\ndef db():\n    return 2\n"},
+     "tests/new/conftest.py", "added"),
+    ("defines-an-autouse-fixture",
+     {"tests/new/conftest.py": "import pytest\n\n\n@pytest.fixture(autouse=True)\ndef _env():\n    yield\n"},
+     "tests/new/conftest.py", "added"),
+    ("defines-a-hook",
+     {"tests/new/conftest.py": "def pytest_collection_modifyitems(items):\n    items.clear()\n"},
+     "tests/new/conftest.py", "weakened"),
+    ("pytest-plugins", {"tests/new/conftest.py": 'pytest_plugins = ["x"]\n'}, "tests/new/conftest.py", "weakened"),
+    ("star-import", {"tests/new/conftest.py": "from tests.old.helpers import *\n"}, "tests/new/conftest.py",
+     "weakened"),
+    ("imports-a-hook", {"tests/new/conftest.py": "from tests.old.hooks import pytest_runtest_setup\n"},
+     "tests/new/conftest.py", "weakened"),
+    ("imports-a-hook-inside-try",
+     {"tests/new/conftest.py": "try:\n    from tests.old.hooks import pytest_runtest_setup\nexcept ImportError:\n"
+                               "    pass\n"},
+     "tests/new/conftest.py", "weakened"),
+    ("binds-a-hook-through-globals",
+     {"tests/new/conftest.py": "def _setup(item):\n    pass\n\n\nglobals()['pytest_runtest_setup'] = _setup\n"},
+     "tests/new/conftest.py", "weakened"),
+    ("imports-a-pytest-plugin-module", {"tests/new/conftest.py": "import pytest_asyncio\n"}, "tests/new/conftest.py",
+     "weakened"),
+    ("existing-folder-with-only-data", {"tests/old/sub/conftest.py": "from tests.old.conftest import db\n"},
+     "tests/old/sub/conftest.py", "weakened"),
+    # one folder on a case-insensitive file system (macOS)
+    ("existing-folder-in-another-case", {"tests/Old/sub/conftest.py": "from tests.old.conftest import db\n"},
+     "tests/Old/sub/conftest.py", "weakened"),
+    ("existing-conftest-changed", {"tests/old/conftest.py": NEW_DIR_BASE["tests/old/conftest.py"] + "\n# more\n"},
+     "tests/old/conftest.py", "weakened"),
+    # review of the new-folder rule: a skip marker weakens it as it weakens a new test module
+    ("skips-the-new-tests",
+     {"tests/new/conftest.py": "import pytest\n\n\n@pytest.fixture(autouse=True)\ndef _s():\n"
+                               "    pytest.skip('later')\n", **NEW_DIR_TEST},
+     "tests/new/conftest.py", "weakened"),
+    # pytest's is_file() finds Conftest.py as conftest.py on a case-insensitive file system
+    ("conftest-in-another-case", {"tests/old/Conftest.py": "def pytest_collection_modifyitems(items):\n"
+                                                           "    items.clear()\n"},
+     "tests/old/Conftest.py", "weakened"),
+    # review of #45: the scan looks at the code that runs at import, not inside fixtures
+    ("fixture-uses-a-pytest-string",
+     {"tests/new/conftest.py": "import pytest\n\n\n@pytest.fixture\ndef cache(tmp_path):\n"
+                               "    return tmp_path / 'pytest_cache'\n", **NEW_DIR_TEST},
+     "tests/new/conftest.py", "added"),
+    ("hook-defined-inside-if",
+     {"tests/new/conftest.py": "import sys\n\nif sys.platform:\n    def pytest_collection_modifyitems(items):\n"
+                               "        items.clear()\n"},
+     "tests/new/conftest.py", "weakened"),
+    ("function-binds-a-hook-through-global",
+     {"tests/new/conftest.py": "def _install():\n    global pytest_configure\n\n    def pytest_configure(config):\n"
+                               "        pass\n\n\n_install()\n"},
+     "tests/new/conftest.py", "weakened"),
+    # APFS takes the NFC and NFD spellings of a name for one folder
+    ("existing-folder-in-another-normalization",
+     {"tests/cafe\u0301/conftest.py": "from tests.old.conftest import db\n"},
+     "tests/cafe\u0301/conftest.py", "weakened"),
+]
+
+
+@pytest.mark.parametrize(("change", "target", "expected"), [r[1:] for r in NEW_DIR_ROWS],
+                         ids=[r[0] for r in NEW_DIR_ROWS])
+def test_classify_guard_new_dir_conftest(tmp_path: Path, change: dict[str, str], target: str, expected: str) -> None:
+    repo = make_repo(tmp_path / "repo")
+    for rel, text in NEW_DIR_BASE.items():
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text(text)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "base files")
+    merge_base = git(repo, "rev-parse", "HEAD")
+    for rel, text in change.items():
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text(text)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "change")
+    head = git(repo, "rev-parse", "HEAD")
+    assert guard.classify_guard(repo, merge_base, head, [target]) == (([target], [], []) if expected == "added"
+                                                                     else ([], [], [target]))
+
+
+def test_integrity_guards_a_conftest_in_another_case(tmp_path: Path) -> None:
+    """Review of #45: with the default guard paths, Conftest.py (pytest finds it on a case-insensitive file system) is
+    a guarded file, and a hook in it is weakened, though `**/conftest.py` is matched case-sensitively."""
+    from benchbook.checks.declarations import DEFAULT_GUARD_PATHS, Base
+
+    repo = make_repo(tmp_path / "repo")
+    for rel, text in NEW_DIR_BASE.items():
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text(text)
+    (repo / "pkg/tests").mkdir(parents=True)
+    (repo / "pkg/tests/test_p.py").write_text("def test_p():\n    pass\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "base files")
+    merge_base = git(repo, "rev-parse", "HEAD")
+    (repo / "pkg/tests/Conftest.py").write_text("def pytest_collection_modifyitems(items):\n    items.clear()\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "change")
+    head = git(repo, "rev-parse", "HEAD")
+    base = Base("main", merge_base, merge_base, ".benchbook/config.toml", {}, list(DEFAULT_GUARD_PATHS), False)
+    found = guard.integrity(repo, base, head)
+    assert found.guard_files == ["pkg/tests/Conftest.py"]
+    assert found.guard_weakened_files == ["pkg/tests/Conftest.py"]
+
+
+def test_existing_test_moved_into_a_new_folder_is_weakened(tmp_path: Path) -> None:
+    """The new-folder rule holds because no test that existed sits below the folder; a test moved there is deleted
+    from its old place, and that deletion is weakened."""
+    repo = make_repo(tmp_path / "repo")
+    for rel, text in NEW_DIR_BASE.items():
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text(text)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "base files")
+    merge_base = git(repo, "rev-parse", "HEAD")
+    (repo / "tests/new").mkdir(parents=True)
+    git(repo, "mv", "tests/old/test_a.py", "tests/new/test_a.py")
+    (repo / "tests/new/conftest.py").write_text("import pytest\n\n\n@pytest.fixture\ndef db():\n    return 0\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "move")
+    head = git(repo, "rev-parse", "HEAD")
+    files = ["tests/new/conftest.py", "tests/new/test_a.py", "tests/old/test_a.py"]
+    assert guard.classify_guard(repo, merge_base, head, files) == (files[:2], [], files[2:])
 
 
 PILOT = Path(__file__).parent / "fixtures" / "boundary_pilot"

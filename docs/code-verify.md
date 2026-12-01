@@ -155,7 +155,7 @@ A piece usually adds tests. `check verify` splits the guarded files a commit cha
 | change | metrics | a person decides? |
 | --- | --- | --- |
 | a new file, or lines added to a file with none deleted or changed; a new binary file only when it is data (really binary, not a format Python loads code from: `.so`, `.pyd`, `.pyc`, `.pth`, `.zip`, `.egg`, `.whl`...) | `guard_added_files` | no |
-| a new `conftest.py` that only imports (see below) | `guard_added_files` | no |
+| a new `conftest.py` in a new folder that binds no `pytest_` name, or elsewhere one that only imports (see below) | `guard_added_files` | no |
 | names added to an import in a Python file: every deleted line is inside an import statement (`get_path)` → `get_path,` + `run_length)`, `from x import a` → `from x import a, b`) and the file still imports every name, module and alias it did | `guard_added_files` | no |
 | any other line deleted or changed (an imported name removed, renamed or re-aliased; an import changed in a file that is not Python or does not parse), a file deleted, a binary change | `guard_weakened_files` | yes |
 | an added line with a skip marker (`pytest.mark.skip`, `pytest.mark.xfail`, `pytest.skip(`, `unittest.skip`, `it.skip(`, `describe.skip(`, `test.skip(`, `xit(`, `t.Skip(`, `#[ignore]`, `@Disabled`, `@Ignore`) | `guard_weakened_files` | yes |
@@ -169,7 +169,24 @@ merge-base run of the JUnit checks in the same environment as the candidate (aft
 with `[verify] parallel_baseline`), made when a guarded file changed. The PR summary's "tests changed" column says
 "added" and "weakened" apart.
 
-**A new conftest.py that only imports** is a test added when all of these hold, and weakened otherwise:
+**A new conftest.py in a new folder** (no file at the merge-base sits in its folder or below it; folder names are
+compared as macOS compares them, ignoring case and Unicode normalization, and the repository root is never new) is a
+test added like a new test module, unless it can bring a hook. pytest applies a conftest's fixtures, autouse ones
+included, only to the tests in its folder and below, and every one of those is new. Its top-level code runs at
+collection like a new test module's, and a new test module is added too. Hooks are different: they reach every test
+of the session. So it is weakened when it carries a skip marker (as a new test module is), does not parse (a
+symlink), has a `*` import, or the code that runs when pytest imports it (everything but function bodies: decorators,
+defaults, class bodies and the bodies of `if`, `try` and `with` included) binds or names a `pytest_` name: a def,
+class, import or assignment target, or a string such as `globals()["pytest_..."]`. `pytest_plugins`, a hook defined
+or imported inside an `if` or `try`, `global pytest_...` in a function, and `import pytest_asyncio`, which is no
+hook, are all weakened; a string inside a fixture (`tmp_path / "pytest_cache"`) is not looked at. A test moved into the new folder is no exception:
+its old file is deleted, and the deletion is weakened. Code written to bring a hook another way, or to change
+something global for the tests that run after it, passes here as it passes in a new test module (DECISIONS.md, "A new
+conftest.py in a new folder is a new test module"). `Conftest.py` in any case counts as `conftest.py`, since pytest
+finds it on a case-insensitive file system.
+
+**A new conftest.py that only imports**, in a folder that had files at the merge-base, is a test added when all of
+these hold, and weakened otherwise:
 
 - every top-level statement is an import (a module docstring aside): no `pytest_plugins = [...]` or other code;
 - no `*` import, and no bound name starts with `pytest_` (pytest registers a hook by its name);

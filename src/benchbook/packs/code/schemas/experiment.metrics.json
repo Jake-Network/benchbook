@@ -73,7 +73,7 @@
       "type": "boolean"
     },
     "guard_weakened": {
-      "description": "A guarded file was weakened (lines deleted or changed, a skip marker added, a conftest.py changed other than a new one that only imports) or a JUnit check ran fewer tests than it did at the merge-base (fewer_tests_checks). Tests only added are not.",
+      "description": "A guarded file was weakened (lines deleted or changed, a skip marker added, a conftest.py changed other than a new one in a folder that had no files at the merge-base and can bind no pytest_ hook, or a new one that only imports) or a JUnit check ran fewer tests than it did at the merge-base (fewer_tests_checks). Tests only added are not.",
       "type": "boolean"
     },
     "guard_base_source": {

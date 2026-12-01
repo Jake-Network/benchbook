@@ -300,6 +300,23 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   repository does not use yet, since a request can reach it from any test, fixture or ini file. A new binary file is
   added when it is data: it cannot change an assertion, a test that reads it is classified on its own, and a
   compiled module or archive Python can import from stays weakened.
+- **A new conftest.py in a new folder is a new test module.** In a real repository the import-only rule passed almost
+  nothing: nearly every module a conftest reaches defines an enum, a constant or `__all__` (not inert), and
+  re-importing a shared fixture, the main use of an import-only conftest, always reuses a name the repository has. But
+  pytest applies a conftest's fixtures only to the tests below its folder, so in a folder that held no file at the
+  merge-base it cannot change an existing test; its top-level code runs at collection just as a new test module's,
+  which the guard already counts as added. Only hooks reach every test, so a `*` import, or a `pytest_` name bound
+  or named by the code that runs at import, is weakened. Function bodies are not looked at: they run after pytest has
+  registered the module's hooks, and a first version that also read them sent a fixture returning
+  `tmp_path / "pytest_cache"` to a person. Not chosen: widening `_inert` to classes and assignments (a class body or an assignment's right side
+  runs arbitrary code, so the list would never end and real modules would still fail it), and dropping the fixture
+  name check (in an existing folder a new conftest can replace a fixture its tests use). In a folder that had files
+  the import-only rule stays. The scan stops the plain ways a conftest brings a hook, not code written to dodge it
+  (a name built at run time, `globals().update(...)`, a fixture that calls `pluginmanager.register`), and code that
+  changes something global for the tests that run later (a patch never undone, a module that shadows another on
+  `sys.path`) passes too: a new test module can do all of these and is added, and a list of such patterns would never
+  end, the lesson of the import-only rule. A conftest.py is found by name case-insensitively and folders are compared
+  case- and normalization-insensitively, as macOS does.
 - **Names added to an import are lines added.** A Python test file whose deleted lines all sit inside import statements,
   and that still imports every (module, level, name, alias) it did, counts as appended; otherwise adding one name to a
   multi-line import sends a verified piece to a person. Both versions are parsed: a textual rule also passes
