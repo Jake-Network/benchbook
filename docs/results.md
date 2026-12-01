@@ -57,6 +57,16 @@ Pre-registered gate, C's peak lead context below A's at 8 and at 16: **met**, in
 the lead's delegation prompts and in the reports it reads. All runs reached the same best, and none lost a result.
 Details: [bench/results/2026-12-01-h5-lead-context/](../bench/results/2026-12-01-h5-lead-context/README.md).
 
+**One Bash call per evaluation (pilot, 2026-12-01).** C at 8 workers, one run before and one after its workers
+started checking, evaluating and recording each evaluation in one Bash call (`exp run`), with no `check_tried` and
+`record_experiment` turns. Same conditions as above:
+- API cost fell from USD 2.08 to 1.09, and cost per evaluation from USD 0.0189 to 0.0091.
+- Worker model calls fell from 269 to 141. Every receipt was recorded, and none was lost.
+- The A runs above cost USD 1.02-1.20 at this width.
+
+One run per arm, so a direction only. Details:
+[bench/results/2026-12-01-c-eval-path-pilot/](../bench/results/2026-12-01-c-eval-path-pilot/README.md).
+
 ## Coding work
 
 **How often "done" is not done (SWE-bench Verified, 2026-11-23):** 7 of 39 completions that Claude Code
