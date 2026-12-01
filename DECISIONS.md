@@ -300,6 +300,17 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   repository does not use yet, since a request can reach it from any test, fixture or ini file. A new binary file is
   added when it is data: it cannot change an assertion, a test that reads it is classified on its own, and a
   compiled module or archive Python can import from stays weakened.
+- **A new conftest.py in a new folder is a new test module.** In a real repository the import-only rule passed almost
+  nothing: nearly every module a conftest reaches defines an enum, a constant or `__all__` (not inert), and
+  re-importing a shared fixture, the main use of an import-only conftest, always reuses a name the repository has. But
+  pytest applies a conftest's fixtures only to the tests below its folder, so in a folder that held no file at the
+  merge-base it cannot change an existing test; its top-level code runs at collection just as a new test module's,
+  which the guard already counts as added. Only hooks reach every test, so any `pytest_` name or `*` import in it
+  is weakened. Not chosen: widening `_inert` to classes and assignments (a class body or an assignment's right side
+  runs arbitrary code, so the list would never end and real modules would still fail it), and dropping the fixture
+  name check (in an existing folder a new conftest can replace a fixture its tests use). In a folder that had files
+  the import-only rule stays. Code run at collection that patches something global (`unittest.TestCase.assertEqual`)
+  is not caught in a new conftest.py or a new test module.
 - **Names added to an import are lines added.** A Python test file whose deleted lines all sit inside import statements,
   and that still imports every (module, level, name, alias) it did, counts as appended; otherwise adding one name to a
   multi-line import sends a verified piece to a person. Both versions are parsed: a textual rule also passes

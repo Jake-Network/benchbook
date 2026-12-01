@@ -20,7 +20,8 @@ MAX_GUARD_FILES = 100  # stored in metrics; guard_touched is computed from all o
 SKIP_MARKERS = ("pytest.mark.skip", "pytest.mark.xfail", "pytest.skip(", "unittest.skip", "it.skip(", "describe.skip(",
                 "test.skip(", "xit(", "t.Skip(", "#[ignore]", "@Disabled", "@Ignore")
 # Files whose any change can weaken every test (an autouse fixture, a collection hook): never "added only", except a
-# new one that only imports plain functions from the repository (_imports_only_conftest).
+# new one in a folder that had no files at the merge-base and binds no pytest_ name (_new_dir_conftest), or a new one
+# that only imports plain functions from the repository (_imports_only_conftest).
 ALWAYS_WEAKENING = ("conftest.py",)
 
 
@@ -29,8 +30,9 @@ class Integrity:
     guard_files: list[str]  # changed files (deleted ones included) that match a guard glob
     checks_changed: bool  # the commit's [checks] differ from the merge-base's, or the pin moved under the work
     # T04: guard_files split by what the change did. added: new files (binary ones included; a new conftest.py only
-    # when it only imports, _imports_only_conftest); appended: lines added, none deleted or changed; weakened:
-    # anything else, a skip marker added, or any other change to a conftest.py.
+    # in a new folder without pytest_ names, _new_dir_conftest, or when it only imports, _imports_only_conftest);
+    # appended: lines added, none deleted or changed; weakened: anything else, a skip marker added, or any other change
+    # to a conftest.py.
     guard_added: list[str] = field(default_factory=list)
     guard_appended: list[str] = field(default_factory=list)
     guard_weakened_files: list[str] = field(default_factory=list)
@@ -78,9 +80,11 @@ def classify_guard(repo: Path, merge_base: str, commit: str,
     """T04: (added, appended, weakened) of the changed guarded files. A new file is added and a file with lines added
     and none deleted is appended, unless an added line carries a SKIP_MARKERS entry or the file is a conftest.py;
     everything else (deleted, rewritten, a binary change) is weakened. A new binary file is added: it cannot change an
-    assertion, and a test that reads it is classified on its own. A new conftest.py is added only when it only
-    imports (_imports_only_conftest). A Python file whose deleted lines are all in import statements can also count as
-    lines added when the import bindings are preserved (_imports_extended)."""
+    assertion, and a test that reads it is classified on its own. A new conftest.py is added when its folder had no
+    files at the merge-base and it binds no pytest_ name (_new_dir_conftest: its fixtures reach only the new tests
+    below it), or, in a folder that had files, when it only imports (_imports_only_conftest). A Python file whose
+    deleted lines are all in import statements can also count as lines added when the import bindings are preserved
+    (_imports_extended)."""
     if not files:
         return [], [], []
     out = _git(repo, "diff", "--numstat", "--no-renames", "-z", merge_base, commit, "--", *files).stdout
@@ -100,7 +104,9 @@ def classify_guard(repo: Path, merge_base: str, commit: str,
     for f in files:
         st, dels = status.get(f, ""), deleted.get(f)
         if st == "A" and Path(f).name in ALWAYS_WEAKENING:
-            (added if _imports_only_conftest(repo, merge_base, commit, f) else weakened).append(f)
+            ok = (_new_dir_conftest(repo, commit, f) if _new_directory(repo, merge_base, f)
+                  else _imports_only_conftest(repo, merge_base, commit, f))
+            (added if ok else weakened).append(f)
         elif st == "A" and dels is None:  # a new binary file
             (added if _new_data_file(repo, commit, f) else weakened).append(f)
         elif Path(f).name in ALWAYS_WEAKENING or st not in ("A", "M") or dels is None:
@@ -195,8 +201,60 @@ def _body(tree: ast.Module) -> list[ast.stmt]:
     return b
 
 
+def _new_directory(repo: Path, merge_base: str, path: str) -> bool:
+    """Whether the folder of path (its subfolders included) held no file at the merge-base, so no test that existed
+    then sits below it. Folders are compared case-insensitively: on a case-insensitive file system (macOS) tests/New
+    and tests/new are one folder. The repository root is never new."""
+    folder = PurePosixPath(path).parent
+    if str(folder) == ".":
+        return False
+    prefix = str(folder).casefold() + "/"
+    out = _git(repo, "ls-tree", "-r", "--name-only", "-z", merge_base, check=False)
+    if out.returncode != 0:
+        return False
+    return not any(p.casefold().startswith(prefix) for p in out.stdout.split("\0") if p)
+
+
+def _new_dir_conftest(repo: Path, commit: str, path: str) -> bool:
+    """Whether a new conftest.py in a new folder (_new_directory) counts as tests added. pytest applies a conftest's
+    fixtures, autouse ones included, only to the tests in its folder and below, all of them new; its top-level code
+    runs at collection like a new test module's, which is added too. Its hooks reach every test, so it must not be
+    able to define or import one: it parses (a symlink does not), has no * import, and no def, class, import, name,
+    attribute, argument or string anywhere in it starts with pytest_ (pytest_plugins, a hook bound inside an if or
+    try, globals()["pytest_..."], and `import pytest_asyncio`, which is no hook, are all weakened)."""
+    tree = _parsed_at(repo, commit, path)
+    if tree is None:
+        return False
+    for node in ast.walk(tree):
+        names: list[str] = []
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names = [node.name]
+        elif isinstance(node, ast.alias):
+            if node.name == "*":
+                return False
+            names = [*node.name.split("."), *([node.asname] if node.asname else [])]
+        elif isinstance(node, ast.ImportFrom):
+            names = (node.module or "").split(".")
+        elif isinstance(node, ast.Name):
+            names = [node.id]
+        elif isinstance(node, ast.Attribute):
+            names = [node.attr]
+        elif isinstance(node, ast.arg):
+            names = [node.arg]
+        elif isinstance(node, ast.keyword):
+            names = [node.arg or ""]
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            names = list(node.names)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            names = [node.value]
+        if any(n.startswith("pytest_") for n in names):
+            return False
+    return True
+
+
 def _imports_only_conftest(repo: Path, merge_base: str, commit: str, path: str) -> bool:
-    """Whether a new conftest.py at commit cannot change an existing test. Every top-level statement (a module
+    """Whether a new conftest.py at commit, in a folder that had files at the merge-base, cannot change an existing
+    test. Every top-level statement (a module
     docstring aside) is an import; none is a * import or binds a pytest_ name (pytest registers a hook by name). Each
     repository module it imports, and every repository module those import in turn, is inert (_inert: imports and
     plainly decorated defs only, so importing it runs nothing). Each name of `from M import ...` with M in the
