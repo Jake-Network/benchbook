@@ -144,6 +144,32 @@ def test_c_returns_at_once_for_a_key_in_progress(prepared_c: real.PreparedRun,
     assert not load_evals(log)
 
 
+def test_c_reports_a_recorded_receipt_its_call_left_reserved(prepared_c: real.PreparedRun,
+                                                             monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review of PR #48: after a Bash call stopped between the ledger write and releasing the key, a retry was told
+    recorded false for a recorded run and spent a --recover turn."""
+    pytest.importorskip("scipy")
+    benchbook_eval = wrapper_module(prepared_c, monkeypatch)
+    log = Path(prepared_c.env["BENCH_EVALS"])
+    same_key = ("--config", json.dumps(CFG), "--seed", "0")
+    first = evaluate_c(prepared_c, *same_key)
+    assert first.returncode == 0, first.stdout + first.stderr
+    receipt = json.loads(first.stdout)
+
+    def stop_before_release() -> None:
+        with benchbook_eval.attempt_lock(log, CFG, 0) as lock:
+            benchbook_eval.set_pending(lock, receipt["eval_id"])
+
+    stop_before_release()
+    retry = evaluate_c(prepared_c, *same_key)
+    assert retry.returncode == 0, retry.stdout + retry.stderr
+    assert json.loads(retry.stdout) == receipt
+    stop_before_release()
+    other = evaluate_c(prepared_c, *same_key, "--agent", "other-worker")
+    assert other.returncode == 2 and json.loads(other.stdout)["duplicate_of"] == receipt["id"]
+    assert len(load_evals(log)) == 1
+
+
 def test_c_recovers_a_failed_ledger_write_without_another_evaluation(prepared_c: real.PreparedRun, db_url: str) -> None:
     pytest.importorskip("scipy")
     project = prepared_c.project_id

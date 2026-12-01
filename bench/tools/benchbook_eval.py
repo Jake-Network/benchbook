@@ -14,7 +14,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TextIO
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 sys.path.insert(0, os.environ["BENCH_ROOT"])
 from bench.common import CODE_REF, EXP_RUN_COMMAND, EXP_RUN_SOURCE, EXP_RUN_TIMEOUT, ROOT, load_evals  # noqa: E402
@@ -85,13 +85,23 @@ def run(log: Path, agent: str, config: dict, seed: int) -> int:
 def run_locked(lock: TextIO, log: Path, agent: str, config: dict, seed: int) -> int:
     pending = lock.read().strip()
     if pending and (earlier := find_receipt(log, pending)) is not None:
+        try:
+            record_id = recorded_id(Ledger.open(agent=agent), earlier)
+        except Exception:  # noqa: BLE001 - keep the receipt reserved; --recover reports the error
+            record_id = None
+        if record_id is None:
+            if earlier["agent"] == agent:
+                emit_receipt(earlier, None)
+                suggest_recovery(agent, pending)
+            else:
+                print(json.dumps({"ok": False, "ran": False, "pending_eval_id": pending,
+                                  "pending_agent": earlier["agent"]}))
+            return 2
+        # The earlier call recorded its receipt but stopped before it released the key.
+        set_pending(lock)
         if earlier["agent"] == agent:
-            emit_receipt(earlier, None)
-            suggest_recovery(agent, pending)
-        else:
-            print(json.dumps({"ok": False, "ran": False, "pending_eval_id": pending,
-                              "pending_agent": earlier["agent"]}))
-        return 2
+            emit_receipt(earlier, short("experiment", record_id))
+            return 0
     eval_id = uuid4().hex
     command = [
         sys.executable, "-m", "benchbook", "--agent", agent, "--json", "exp", "run",
@@ -130,29 +140,33 @@ def run_locked(lock: TextIO, log: Path, agent: str, config: dict, seed: int) -> 
     return result.returncode if record else (result.returncode or 1)
 
 
+def recorded_id(ledger: Ledger, row: dict) -> UUID | None:
+    """The experiment written from this receipt by exp run or an earlier recovery, failed runs included."""
+    mark = trace_ref(row["eval_id"])
+    existing = next((e for e in ledger.experiments(row["config"], row["code_ref"], include_invalidated=True)
+                     if e.seed == row["seed"] and e.run_status == row["run_status"]
+                     and e.primary_value == row["value"]
+                     and isinstance(e.trace_ref, dict)
+                     and all(e.trace_ref.get(k) == v for k, v in mark.items())), None)
+    return existing.id if existing is not None else None
+
+
 def recover(log: Path, agent: str, eval_id: str) -> int:
     row = find_receipt(log, eval_id)
     if row is None or row["agent"] != agent or row["code_ref"] != CODE_REF:
         print(f"No integrated receipt {eval_id} for {agent} and the current evaluator.", file=sys.stderr)
         return 1
-    mark = trace_ref(eval_id)
     with attempt_lock(log, row["config"], row["seed"]) as lock:
         pending = lock.read().strip()
         try:
             ledger = Ledger.open(agent=agent)
             # A lost acknowledgement or repeated recovery must keep the first write, including a failed run.
-            existing = next((e for e in ledger.experiments(row["config"], row["code_ref"], include_invalidated=True)
-                             if e.seed == row["seed"] and e.run_status == row["run_status"]
-                             and e.primary_value == row["value"]
-                             and isinstance(e.trace_ref, dict)
-                             and all(e.trace_ref.get(k) == v for k, v in mark.items())), None)
-            if existing is None:
+            record_id = recorded_id(ledger, row)
+            if record_id is None:
                 metrics = {"sum_radii": row["value"]} if row["value"] is not None else {}
-                record = ledger.record_experiment(row["config"], metrics, seed=row["seed"], code_ref=row["code_ref"],
-                                                  run_status=row["run_status"], notes=row["notes"], trace_ref=mark)
-                record_id = record.id
-            else:
-                record_id = existing.id
+                record_id = ledger.record_experiment(row["config"], metrics, seed=row["seed"],
+                                                     code_ref=row["code_ref"], run_status=row["run_status"],
+                                                     notes=row["notes"], trace_ref=trace_ref(eval_id)).id
         except Exception as exc:  # the existing receipt still belongs in the fallback handback
             emit_receipt(row, None)
             print(f"Could not recover the existing receipt: {exc}", file=sys.stderr)
