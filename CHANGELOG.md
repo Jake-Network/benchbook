@@ -126,7 +126,7 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
 
 ### Hooks and plugins
 
-- Claude Code plugins `benchbook` 0.2.7 (hooks only) and `benchbook-mcp` 0.2.2 (the MCP server, the `benchbook-worker`
+- Claude Code plugins `benchbook` 0.2.7 (hooks only) and `benchbook-mcp` 0.2.3 (the MCP server, the `benchbook-worker`
   subagent and the lead skill `/benchbook-mcp:benchbook-lead`). Manual install files and an AGENTS.md snippet cover
   other setups. Worker instructions use `exp run` where a shell exists.
 - `hook subagent-stop` captures the types in `BENCHBOOK_HOOK_AGENTS` (default `benchbook-worker`) and confirms cited ids
@@ -181,6 +181,9 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
   their keeps candidates that others re-run; `benchbook ar gate on [--from <skill>]` turns on the reproduction gate in
   one command.
 - A CPU simulator with scripted agents, and the circle-packing demo with an LLM-free swarm.
+- `create_tasks(tasks, shared=...)` (MCP `benchbook_create_tasks` too) merges what every task shares into each task's
+  spec, so a lead writes the run command and recording instructions once instead of once per task; the lead skill
+  uses it.
 
 ### Benchmarks and measurements
 

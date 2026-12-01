@@ -14,6 +14,7 @@ from mcp.client.stdio import StdioServerParameters, stdio_client
 
 from benchbook import Ledger
 from benchbook.config import write_config
+from benchbook.errors import ValidationFailed
 from benchbook.mcp_server import build, tool_names
 from tests.conftest import make_project
 
@@ -79,6 +80,37 @@ def test_round_trip(project: str) -> None:
     assert rows["rows"] == [{"status": "supported"}]
     got = call(mcp, "benchbook_get", agent="worker-1", id=c["id"])
     assert got["links_in"][0]["src"] == r["id"]
+
+
+def test_create_tasks_shared_spec(project: str) -> None:
+    """What every task shares is written once (shared) and merged into each spec, the task's own keys winning; the
+    worker's next_task and the stored row see the merged spec."""
+    mcp = build(project, "all")
+    run = {"command": "python eval.py", "record": "exp run", "seed_range": [0, 3]}
+    out = call(mcp, "benchbook_create_tasks", agent="lead", shared=run,
+               tasks=[{"title": "hex", "tags": ["a"], "spec": {"config_space": {"init": ["hex"]}}},
+                      {"title": "grid", "spec": {"config_space": {"init": ["grid"]}, "seed_range": [5, 6]}},
+                      {"title": "plain"}])
+    assert len(out["ids"]) == 3
+    lead = Ledger.open(project=project, agent="lead")
+    specs = {r["title"]: r["spec"] for r in lead.sql_internal(
+        "SELECT title, spec FROM benchbook.tasks WHERE project_id = %s", (lead.project_id,))}
+    assert specs == {"hex": {**run, "config_space": {"init": ["hex"]}},
+                     "grid": {**run, "config_space": {"init": ["grid"]}, "seed_range": [5, 6]},
+                     "plain": run}
+    t = call(mcp, "benchbook_next_task", agent="worker-1")
+    assert t["task"]["spec"]["command"] == "python eval.py"
+    with pytest.raises(Exception, match="shared"):  # the tool's input schema refuses it before the ledger does
+        call(mcp, "benchbook_create_tasks", agent="lead", shared=["x"], tasks=[{"title": "t"}])
+
+
+def test_create_tasks_rejects_shared_that_is_not_an_object(project: str) -> None:
+    lead = Ledger.open(project=project, agent="lead")
+    with pytest.raises(ValidationFailed, match="shared: must be an object"):
+        lead.create_tasks([{"title": "t"}], shared="run it")  # type: ignore[arg-type]
+    with pytest.raises(ValidationFailed, match=r"tasks\[0\]\.spec"):
+        lead.create_tasks([{"title": "t", "spec": "x"}], shared={"a": 1})
+    assert lead.create_tasks([{"title": "t", "spec": {"a": 2}}], shared={}) and lead.create_tasks([{"title": "u"}])
 
 
 def test_errors_are_actionable(project: str) -> None:
