@@ -203,5 +203,6 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
 
 ### Project
 
-- Python 3.11 to 3.13 on Linux and macOS; CI tests 3.11 and 3.13 on Linux and 3.13 on macOS. The version comes from git;
+- Python 3.11 to 3.13 on Linux and macOS; CI tests 3.11 and 3.13 on Linux and 3.13 on macOS. `.python-version` makes
+  a clone's `uv sync` use 3.13, the version the install commands name. The version comes from git;
   a `v*` tag publishes to PyPI with Trusted Publishing after a wheel smoke test on both systems (docs/releasing.md).

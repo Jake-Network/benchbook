@@ -30,6 +30,11 @@ RUNTIME_FILES = (
 )
 
 
+# Tracked for development only, left out of the sdist: the clone's Python (an unpacked sdist built with another
+# supported version must not ask for it).
+DEV_ONLY = {".python-version"}
+
+
 def _git_files(*args: str) -> set[str]:
     """Paths git lists for these ls-files arguments that exist as files in the working tree."""
     try:
@@ -43,7 +48,7 @@ def test_sdist_only_include_matches_tracked_top_level() -> None:
     top = {f.split("/", 1)[0] for f in _git_files()}
     config = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     only = set(config["tool"]["hatch"]["build"]["targets"]["sdist"]["only-include"])
-    assert only == top
+    assert only == top - DEV_ONLY
 
 
 @pytest.fixture(scope="module")
@@ -101,7 +106,8 @@ def test_sdist_ships_the_tracked_files_and_nothing_local(dists: tuple[Path, Path
     with tarfile.open(dists[0]) as t:
         names = {m.name.split("/", 1)[1] for m in t.getmembers() if m.isfile()}
     known = _git_files("--cached", "--others", "--exclude-standard")
-    _between(names, _git_files(), known | {"PKG-INFO", "src/benchbook/_version.py"})
+    assert not names & DEV_ONLY
+    _between(names, _git_files() - DEV_ONLY, known | {"PKG-INFO", "src/benchbook/_version.py"})
 
 
 def _wheel_text(wheel: Path, suffix: str) -> str:
