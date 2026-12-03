@@ -253,8 +253,13 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   minutes and found no ruff, and no install step for a clean worktree. A Makefile target is proposed as it is, and the
   Makefile guarded. Lifting a lone pytest command out of it, to keep the JUnit report, was tried and dropped: prerequisites,
   other rules, conditionals, variables and includes all change what the recipe does, and each way of reading them halfway
-  proposed half a suite, or a suite without its environment. init names the JUnit command instead. Test runner configs are guarded by file name and test folders whole; the configs are code, and reading `setupFiles`
-  out of them with a pattern would be right only for the simple ones.
+  proposed half a suite, or a suite without its environment. init names the JUnit command instead.
+  Test runner configs are guarded by file name and test folders whole; the configs are code, and reading `setupFiles`
+  out of them with a pattern would be right only for the simple ones. `[verify]` is proposed from what a clean worktree
+  has, never from what this checkout happens to hold: the tracked lockfile decides the package manager, and a generated
+  file (`next-env.d.ts`) is made by `prepare`. Copying it was the first proposal, and in a new clone, which has no such
+  file, the copy failed before any check ran. Where the Next.js version may lack `next typegen`, init says what is missing
+  instead of proposing a command that could block every check.
 - **Worktrees.** With no `.benchbook/config.toml` upward, the main worktree's copy is used
   (`git rev-parse --git-common-dir`).
 - **uninstall** removes the whole state directory, dropping unrecorded spool entries by decision, and lists what it

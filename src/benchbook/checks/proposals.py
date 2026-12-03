@@ -24,7 +24,6 @@ class Proposal:
     base: str | None = None
     found_in: list[str] = field(default_factory=list)
     prepare: str | None = None  # [verify]: what a clean worktree needs before the checks run
-    copy: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)  # why something expected is not proposed, for init's output
     make_runs_node: bool = False  # a proposed Makefile target may need node_modules
     no_tests: str | None = None  # the note for a repository without tests, unless another file has a unit check
@@ -50,12 +49,8 @@ class Proposal:
             out += ["[guard]", f"paths = {json.dumps([*self.guard_paths, '.benchbook/config.toml'])}"]
             if self.base:
                 out.append(f"base = {json.dumps(self.base)}")
-        if (self.copy or self.prepare) and "verify" not in present:
-            out += ["", "[verify]"]
-            if self.copy:
-                out.append(f"copy = {json.dumps(self.copy)}")
-            if self.prepare:
-                out.append(f"prepare = {json.dumps(self.prepare)}")
+        if self.prepare and "verify" not in present:
+            out += ["", "[verify]", f"prepare = {json.dumps(self.prepare)}"]
         return "\n".join(out) + "\n"
 
 
@@ -192,7 +187,8 @@ def _node(root: Path, prop: Proposal) -> None:
     if not text:  # a lockfile alone is a leftover: its install command fails
         return
     try:
-        scripts = json.loads(text).get("scripts") or {}
+        package = json.loads(text)
+        scripts = package.get("scripts") or {}
     except (ValueError, AttributeError):
         return
     if not isinstance(scripts, dict):
@@ -214,10 +210,26 @@ def _node(root: Path, prop: Proposal) -> None:
         prop.add("typecheck", f"{pm} run typecheck", "package.json")
     if prop.checks != before or prop.make_runs_node or (prop.checks and not (root / "pyproject.toml").is_file()):
         prop.prepare = install
-        # Next.js writes this file (the types of image imports) and its template ignores it: without it the type check
-        # of a clean worktree fails on every commit.
-        if (root / "next-env.d.ts").is_file() and not _tracked(root, "next-env.d.ts"):
-            prop.copy.append("next-env.d.ts")
+        if install and re.search(r"\btsc\b", text + _read(root / "Makefile")):
+            _next_env(root, package, pm, prop)
+
+
+def _next_env(root: Path, package: dict[str, Any], pm: str, prop: Proposal) -> None:
+    """Next.js writes next-env.d.ts (the types of image imports) and its template ignores it: without it the type check
+    of a clean worktree fails on every commit. prepare generates it there, since a copy needs a checkout where Next.js
+    has run. `next typegen` does it from 15.5; before that the command is an error, so the version must be certain."""
+    wanted = next((str(deps["next"]) for kind in ("dependencies", "devDependencies")
+                   if isinstance(deps := package.get(kind), dict) and "next" in deps), None)
+    if wanted is None or _tracked(root, "next-env.d.ts"):
+        return
+    m = re.fullmatch(r"[\^~>=v ]*(\d+)(?:\.(\d+))?(?:\.[\dx*]+)*", wanted)  # one version or its lower bound
+    if m and (int(m[1]), int(m[2] or 0)) >= (15, 5):
+        run = {"npm": "npx", "pnpm": "pnpm exec", "yarn": "yarn", "bun": "bunx"}[pm]
+        prop.prepare = f"{prop.prepare} && {run} next typegen"
+    else:
+        prop.notes.append("the type check needs next-env.d.ts, which git does not track, and package.json's next "
+                          f"({wanted}) may be older than 15.5, the first with `next typegen`: add a command that "
+                          "writes the file to [verify] prepare (`next build` does)")
 
 
 def _tracked(root: Path, name: str) -> bool:

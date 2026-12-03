@@ -89,7 +89,8 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
   test runner configs that exist) and base, pins them, excludes `.benchbook/` from git, writes `[report] agents = ["*"]`
   and `worker_intents = true`, and ends with the next commands. `--yes` does not ask. A Makefile's targets come first, a
   `typecheck` script joins the lint check, ruff runs through `uvx` where uv's default groups have none, and a Node repository gets
-  `[verify] prepare` from its tracked lockfile, whose package manager runs the checks too.
+  `[verify] prepare` from its tracked lockfile, whose package manager runs the checks too, with `next typegen` where the
+  type check needs `next-env.d.ts`.
 - `benchbook check verify <piece> <commit>` re-runs the checks declared at the merge-base (or pinned with `check pin` or
   `piece start --check`) on the commit in a clean worktree, without the ledger's credentials, and records the completion
   claim and the attempt linked supports or refutes. Options: `--reported-by`, `--claim`, `--base`, `--checks`,
