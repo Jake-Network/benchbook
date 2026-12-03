@@ -17,6 +17,9 @@ uv tool install --python 3.13 --from git+https://github.com/Jake-Network/benchbo
 benchbook install --no-cli --mcp   # Claude Code plugins: the hooks, plus the MCP server and the worker agent
 ```
 
+Keep `--python 3.13`: without it uv may pick a free-threaded Python, and the install stops at `pixeltable-pgserver` with
+"no wheels with a free-threading compatible ABI tag".
+
 **A coding swarm.** `cd your-repo && benchbook init` proposes your test and lint commands as checks. Then work as
 usual; the one convention is that an implementer ends its report with `DONE <sha>`.
 
