@@ -24,11 +24,24 @@ benchbook init --pack code        # same as --pack code --metric checks_passed -
 The pack's defaults also set `partition_key = "piece"`, so best results and outcomes are computed per piece, and
 `worker_intents = true`, so implementers can start their own pieces ([Path occupancy](code-pieces.md#path-occupancy)).
 
-`benchbook init` proposes the checks it finds (`pyproject.toml`, `package.json`, a `Makefile`, `go.mod`,
+`benchbook init` proposes the checks it finds (a `Makefile`, `pyproject.toml`, `package.json`, `go.mod`,
 `Cargo.toml`) and writes them to `.benchbook/config.toml` when you confirm (`--yes` writes them without asking),
 with guard paths for the language (Python `**/tests/**`, `**/conftest.py`, `**/test_*.py`; Node `**/*.test.*`,
-`**/*.spec.*`, `**/__tests__/**`; Go `**/*_test.go`; Rust `tests/**`; always `.benchbook/config.toml`) and
-`base` from `origin/HEAD`, else a local `main` or `master`. It adds `.benchbook/` to `.git/info/exclude` and pins
+`**/*.spec.*`, `**/__tests__/**`, the `tests`, `test` and `e2e` folders and the Vitest, Jest and Playwright config
+files that exist; Go `**/*_test.go`; Rust `tests/**`; always `.benchbook/config.toml`) and `base` from `origin/HEAD`,
+else a local `main` or `master`:
+
+- A Makefile's `test` and `lint` targets come first, as `make test` and `make lint`, and the Makefile is guarded with
+  them. `make test` writes no JUnit report: for the failing tests' names and the test count, write the unit check as a
+  pytest command yourself (init says so when the Makefile runs pytest).
+- A package.json `typecheck` script is joined to the `lint` script, or is its own check when lint comes from elsewhere.
+- ruff runs through `uv run` when the project installs it there, else through `uvx` at the version pyproject.toml names.
+- When none of pytest's `testpaths` exists, nor any other test file, no unit check is proposed and init says so.
+- In a Node repository `[verify] prepare` is the tracked lockfile's install command, and `copy` has `next-env.d.ts` when it
+  exists and git does not track it ([the worktree](code-verify.md#the-verification-worktree)). A checkout that never ran
+  Next.js has no such file (CI, say): there, let `prepare` write it and drop the `copy`.
+
+It adds `.benchbook/` to `.git/info/exclude` and pins
 the checks in the ledger ([Checks pinned in the ledger](code-verify.md#checks-pinned-in-the-ledger)), so nothing needs committing.
 For the team mode (CI as the verifier) commit the config to the branch the pieces start from with
 `git add -f .benchbook/config.toml`. The declarations look like this:

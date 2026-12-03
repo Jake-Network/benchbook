@@ -362,7 +362,34 @@ def test_purge_removes_a_cluster_only_after_its_server_is_confirmed_stopped(
     ({"package.json": json.dumps({"scripts": {"test": 'echo "Error: no test specified" && exit 1'}})}, {}),
     ({"go.mod": "module x\n"}, {"unit": "go test ./...", "lint": "go vet ./..."}),
     ({"Cargo.toml": "[package]\nname = 'x'\n"}, {"unit": "cargo test"}),
+    # a Makefile target is proposed as it is: what it runs also depends on prerequisites, variables and includes
     ({"Makefile": "test:\n\tpytest\nlint:\n\truff check\n"}, {"unit": "make test", "lint": "make lint"}),
+    ({"Makefile": ".PHONY: test\ntest: build ## run the tests\n\tpytest\n", "pyproject.toml": "[tool.pytest]\n"},
+     {"unit": "make test"}),
+    ({"Makefile": "test := 1\n"}, {}),
+    ({"Makefile": "test ::= 1\n"}, {}),
+    ({"pyproject.toml": "[tool.pytest.ini_options]\ntestpaths = ['tests']\npython_files = ['check_*.py']\n"},
+     {"unit": "python -m pytest -q --junitxml={junit}"}),
+    ({"pyproject.toml": "[tool.pytest.ini_options]\ntestpaths = ['tests']\n"}, {}),
+    ({"pyproject.toml": "[tool.pytest.ini_options]\ntestpaths = ['tests']\n", "pkg/test_a.py": ""},  # pytest finds it
+     {"unit": "python -m pytest -q --junitxml={junit}"}),
+    ({"pyproject.toml": "[tool.pytest.ini_options]\ntestpaths = ['.']\n"},
+     {"unit": "python -m pytest -q --junitxml={junit}"}),
+    ({"package.json": json.dumps({"scripts": {"test": "vitest run"}}), "bun.lock": "{}"}, {"unit": "bun run test"}),
+    ({"Makefile": "test:\n\tpytest\n", "pyproject.toml": "[tool.pytest.ini_options]\ntestpaths = ['tests']\n"},
+     {"unit": "make test"}),
+    # ruff: where uv run finds it, else uvx with the version the project names
+    ({"pyproject.toml": "[dependency-groups]\nlint = ['ruff>=0.5,<0.6']\ndev = [{include-group = 'lint'}]\n",
+      "uv.lock": ""}, {"lint": "uv run ruff check"}),
+    ({"pyproject.toml": "[project]\nname = 'x'\n[project.optional-dependencies]\nlint = ['ruff == 0.6.9']\n",
+      "uv.lock": ""}, {"lint": "uvx ruff@0.6.9 check"}),
+    ({"pyproject.toml": "[dependency-groups]\nlint = ['ruff>=0.5,<0.6']\n", "uv.lock": ""},
+     {"lint": "uvx --from 'ruff>=0.5,<0.6' ruff check"}),
+    ({"pyproject.toml": "[tool.ruff]\nline-length = 100\n[dependency-groups]\ndev = ['ruff-lsp']\n", "uv.lock": ""},
+     {"lint": "uvx ruff check"}),
+    ({"package.json": json.dumps({"scripts": {"typecheck": "tsc --noEmit"}})}, {"lint": "npm run typecheck"}),
+    ({"package.json": json.dumps({"scripts": {"lint": "eslint .", "typecheck": "tsc"}}),
+      "Makefile": "lint:\n\tnpm run lint\n"}, {"lint": "make lint", "typecheck": "npm run typecheck"}),
 ])
 def test_init_proposes_the_repositorys_own_checks(tmp_path: Path, files: dict[str, str],
                                                   want: dict[str, str]) -> None:
@@ -380,6 +407,88 @@ def test_init_proposes_the_repositorys_own_checks(tmp_path: Path, files: dict[st
         table = tomllib.loads(prop.toml())
         assert set(parse_checks(table["checks"])) == set(want)
         assert ".benchbook/config.toml" in parse_guard(table["guard"])[0]
+
+
+FIELD = {
+    # a uv workspace whose test packages have the same names: the Makefile runs them apart
+    "workspace": ({"pyproject.toml": "[tool.uv.workspace]\nmembers = ['packages/*']\n[dependency-groups]\n"
+                                     "dev = ['pytest', 'ruff']\n", "uv.lock": "",
+                   "Makefile": "# the tests packages collide, so one run cannot collect them\ntest:\n\tuv run pytest "
+                               "packages/a/tests\n\tuv run pytest packages/b/tests\n\tuv run pytest tests\n\n"
+                               "lint:\n\tuv run ruff check .\n\tuv run ruff format --check .\n"},
+                  {"checks": {"unit": {"cmd": "make test"}, "lint": {"cmd": "make lint"}},
+                   "guard": ["Makefile", "**/tests/**", "**/conftest.py", "**/test_*.py", ".benchbook/config.toml"]}),
+    # a release tree without its tests, with ruff pinned outside what uv run installs
+    "release tree": ({"pyproject.toml": "[project]\nname = 'x'\n[tool.pytest.ini_options]\ntestpaths = ['tests']\n"
+                                        "[tool.ruff]\nrequired-version = '==0.6.9'\n", "uv.lock": ""},
+                     {"checks": {"lint": {"cmd": "uvx ruff@0.6.9 check"}}, "guard": [".benchbook/config.toml"]}),
+    "next.js": ({"package.json": json.dumps({"scripts": {"test": "vitest run", "lint": "eslint .",
+                                                         "typecheck": "tsc --noEmit"}}),
+                 "package-lock.json": "{}", "tests/setup.ts": "", "e2e/login.spec.ts": "", "vitest.config.ts": "",
+                 "playwright.config.ts": "", "next-env.d.ts": "", ".gitignore": "next-env.d.ts\n"},
+                {"checks": {"unit": {"cmd": "npm test"}, "lint": {"cmd": "npm run lint && npm run typecheck"}},
+                 "guard": ["**/*.test.*", "**/*.spec.*", "**/__tests__/**", "tests/**", "e2e/**",
+                           "playwright.config.ts", "vitest.config.ts", ".benchbook/config.toml"],
+                 "verify": {"copy": ["next-env.d.ts"], "prepare": "npm ci"}}),
+}
+
+
+@pytest.mark.parametrize("shape", FIELD)
+def test_init_writes_the_config_three_field_repositories_needed(tmp_path: Path, db_url: str, shape: str) -> None:
+    """Each needed its first proposal corrected by hand; these are the configs that worked."""
+    import tomllib
+    import uuid
+
+    files, want = FIELD[shape]
+    for name, text in files.items():  # type: ignore[attr-defined]
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text)
+    git(tmp_path, "init", "-q", "-b", "main")
+    git(tmp_path, "add", "-A")
+    p = subprocess.run([sys.executable, "-m", "benchbook.cli", "init", "--yes", "--project",
+                        f"t-{uuid.uuid4().hex[:10]}"], cwd=tmp_path, capture_output=True, text=True, timeout=120,
+                       env={**os.environ, "BENCHBOOK_DATABASE_URL": db_url, "XDG_STATE_HOME": str(tmp_path / "state")})
+    assert p.returncode == 0, p.stderr
+    cfg = tomllib.loads((tmp_path / ".benchbook" / "config.toml").read_text())
+    assert {"checks": cfg["checks"], "guard": cfg["guard"]["paths"],
+            **({"verify": cfg["verify"]} if "verify" in cfg else {})} == want
+    assert ("no unit check proposed: pytest's testpaths" in p.stdout) is (shape == "release tree")
+
+
+@pytest.mark.parametrize(("files", "prepare"), [
+    ({"package-lock.json": "{}"}, "npm ci"),
+    ({"pnpm-lock.yaml": ""}, "pnpm install --frozen-lockfile"),
+    ({"yarn.lock": "__metadata:\n  version: 8\n"}, "yarn install --immutable"),
+    ({"yarn.lock": "# yarn lockfile v1\n"}, "yarn install --frozen-lockfile"),
+    ({"bun.lock": "{}"}, "bun install --frozen-lockfile"),
+    ({}, None),  # nothing says which versions
+    ({"package-lock.json": "{}", "Makefile": "test:\n\tnpm test\n"}, "npm ci"),
+    ({"package-lock.json": "{}", "pyproject.toml": "[project]\n[dependency-groups]\ndev = ['pytest', 'ruff']\n"}, None),
+    ({"package-lock.json": "{}", "pyproject.toml": "[project]\n[dependency-groups]\ndev = ['pytest', 'ruff']\n",
+      "Makefile": "test: py js\npy:\n\tpytest\njs:\n\tnpm test\nlint:\n\truff check\n"}, "npm ci"),
+    ({"package-lock.json": "{}", ".gitignore": "package-lock.json\n"}, None),  # a clean worktree has no lockfile
+])
+def test_init_proposes_the_install_a_clean_worktree_needs(tmp_path: Path, files: dict[str, str],
+                                                         prepare: str | None) -> None:
+    for name, text in {"package.json": json.dumps({"scripts": {"test": "vitest run"}}), **files}.items():
+        (tmp_path / name).write_text(text)
+    git(tmp_path, "init", "-q", "-b", "main")
+    git(tmp_path, "add", "-A")
+    assert proposals.propose(tmp_path).prepare == prepare
+
+
+def test_a_proposal_leaves_out_tables_the_config_has(tmp_path: Path) -> None:
+    """TOML takes no table twice: init appended a second [guard] and no later command could read config.toml."""
+    import tomllib
+
+    (tmp_path / "package.json").write_text(json.dumps({"scripts": {"test": "vitest run"}}))
+    (tmp_path / "package-lock.json").write_text("{}")
+    git(tmp_path, "init", "-q", "-b", "main")
+    git(tmp_path, "add", "-A")
+    config = '[guard]\npaths = ["x/**"]\n\n[verify]\ncopy = [".env"]\n\n'
+    text = proposals.propose(tmp_path).toml(present=tomllib.loads(config))
+    assert tomllib.loads(config + text) == {"guard": {"paths": ["x/**"]}, "verify": {"copy": [".env"]},
+                                            "checks": {"unit": {"cmd": "npm test"}}}
 
 
 def test_python_guard_covers_tests_folders_below_the_root(tmp_path: Path) -> None:

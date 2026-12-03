@@ -85,9 +85,11 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
 ### Code pack: verified completion
 
 - `benchbook init` without `--metric` and `--pack` makes a code project: it proposes the test and lint commands it finds
-  as `[checks.<name>]` with `[guard]` paths (for Python, `tests/` folders at any depth) and base, pins them, excludes
-  `.benchbook/` from git, writes `[report] agents = ["*"]` and `worker_intents = true`, and ends with the next
-  commands. `--yes` does not ask.
+  as `[checks.<name>]` with `[guard]` paths (for Python, `tests/` folders at any depth; for Node, the test folders and
+  test runner configs that exist) and base, pins them, excludes `.benchbook/` from git, writes `[report] agents = ["*"]`
+  and `worker_intents = true`, and ends with the next commands. `--yes` does not ask. A Makefile's targets come first, a
+  `typecheck` script joins the lint check, ruff runs through `uvx` where `uv run` has none, and a Node repository gets
+  `[verify] prepare` from its lockfile.
 - `benchbook check verify <piece> <commit>` re-runs the checks declared at the merge-base (or pinned with `check pin` or
   `piece start --check`) on the commit in a clean worktree, without the ledger's credentials, and records the completion
   claim and the attempt linked supports or refutes. Options: `--reported-by`, `--claim`, `--base`, `--checks`,

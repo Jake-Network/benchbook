@@ -189,6 +189,8 @@ def init(
 def _init_code(root: Path, project: str, out: dict[str, Any], yes: bool = False) -> str:
     """code pack: keep .benchbook/ out of git (info/exclude) and pin the declared checks in the ledger, so a piece
     can be verified without committing anything (T01)."""
+    import tomllib
+
     from ..checks.declarations import pin_checks
     from ..config import exclude_local_dir, load
     from ..core.ids import short
@@ -204,7 +206,7 @@ def _init_code(root: Path, project: str, out: dict[str, Any], yes: bool = False)
 
         prop = propose(root)
         if prop.checks:
-            text = prop.toml()
+            text = prop.toml(present=tomllib.loads(cfg.path.read_text("utf-8")))
             ok = yes or not sys.stdin.isatty() or typer.confirm(
                 f"benchbook: checks found in {', '.join(prop.found_in)}:\n{text}\nWrite them to {cfg.path}?",
                 default=True)
@@ -214,6 +216,9 @@ def _init_code(root: Path, project: str, out: dict[str, Any], yes: bool = False)
                 out["proposed"] = prop.checks
                 lines.append(f"  checks: {', '.join(prop.checks)} from {', '.join(prop.found_in)} (edit config.toml)")
             cfg = load(root)
+        if prop.notes:
+            out["notes"] = prop.notes
+            lines += [f"  note:   {n}" for n in prop.notes]
     if cfg.path is not None and cfg.out_of_scope_heading is None and "[report]" not in cfg.path.read_text("utf-8"):
         # T05: every subagent's report is read for an out-of-scope section (findings only, no note)
         with cfg.path.open("a", encoding="utf-8") as f:
