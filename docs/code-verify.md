@@ -24,8 +24,8 @@ and a hash of the last error line ([Failure signatures](#failure-signatures)). `
 paths; `guard_touched` counts all. `checks_declared` names every check declared at the merge-base, run or not: a run
 of fewer (`--checks`) is *partial*. It is recorded and its failures count (a failing partial run refutes the claim),
 but a partial pass is never evidence of `verified`: it gets no `supports` link, so it is not a re-run in
-[the numbers](code.md#the-numbers) either, and `check verify` decides nothing on it. `check_definitions` is a hash of each run check's cmd, junit and timeout,
-which tells two commands under one name apart.
+[the numbers](code.md#the-numbers) either, and `check verify` decides nothing on it. `check_definitions` is a
+hash of each run check's cmd, junit and timeout, which tells two commands under one name apart.
 
 The completion claim: statement `<piece> is complete at <sha12>`, tags `piece:<piece>` and `commit:<sha>`,
 payload `{"piece", "commit", "reported_checks"}` and, with `--report-file`, `"report": {"sha256", "bytes"}`.

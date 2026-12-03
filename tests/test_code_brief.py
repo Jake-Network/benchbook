@@ -660,6 +660,35 @@ def test_undecided_completions_older_than_three_days_are_counted(db_url: str, co
     assert not boundary.is_empty(compile_brief(lg, None, 2000, now=now + timedelta(days=30), log=False))
 
 
+def test_the_completion_shown_for_a_piece_is_a_recent_one(db_url: str, code: str) -> None:
+    """PR #52 review: A, reported 9 days ago, was re-run yesterday; the piece counted as recent and the line showed B,
+    reported and re-run 8 days ago."""
+    from benchbook.code.status import counts
+
+    lg = agent(db_url, code, "impl-a")
+    run = attempt(agent(db_url, code, "verifier", "harness"), "p", status="ok")
+    now = datetime.now(UTC)
+    # piece, commit, days since the report and the re-run; both recent: the newest report, not the newest re-run
+    for name, commit, reported, rerun in (("p", "a" * 40, 9, 1), ("p", "b" * 40, 8, 8),
+                                          ("q", "c" * 40, 2, 0), ("q", "d" * 40, 1, 1),
+                                          ("r", "e" * 40, 9, 5), ("r", "f" * 40, 8, 8)):
+        with lg._conn() as conn:
+            [c] = conn.execute(
+                "INSERT INTO benchbook.claims (project_id, kind, statement, statement_hash, payload, author,"
+                " created_at) VALUES (%s, 'completion', %s, %s, jsonb_build_object('piece', %s::text, 'commit',"
+                " %s::text), 'impl-a', %s) RETURNING id",
+                (code, commit, commit, name, commit, now - timedelta(days=reported))).fetchall()
+            conn.execute("INSERT INTO benchbook.links (project_id, src_type, src_id, relation, dst_type, dst_id,"
+                         " author, created_at) VALUES (%s, 'experiment', %s, 'supports', 'claim', %s, 'verifier',"
+                         " %s)", (code, run.experiment_id, c["id"], now - timedelta(days=rerun)))
+    out = compile_brief(lg, None, 2000, now=now, log=False)
+    [section] = [s for s in out.split("\n## ") if s.startswith("Re-run, not decided (2 of 2)")]
+    assert "re-run 1d ago" in _line(section, f"- p at {'a' * 12}") and "b" * 12 not in section
+    assert "re-run 1d ago" in _line(section, f"- q at {'d' * 12}") and "c" * 12 not in section
+    assert "- r at" not in section and "(1 older than 3 days: " in section
+    assert counts(lg)["rerun_undecided"] == 3  # the pieces shown and the older one
+
+
 def test_ten_thousand_records_stay_within_six_thousand_characters(db_url: str, code: str, repo: Path) -> None:
     lg = agent(db_url, code, "impl-a")
     pieces.start(lg, "media-upload", ["src/app/modules/media/*"], repo, tags=["mod:media"])

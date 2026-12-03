@@ -169,9 +169,9 @@ WITH {PIECES}, results AS (
 SELECT *, last_at >= %(since)s AS recent, count(*) FILTER (WHERE last_at >= %(since)s) OVER () AS total,
        count(*) FILTER (WHERE last_at < %(since)s) OVER () AS older
 FROM open ORDER BY last_at DESC, id LIMIT %(n)s"""
-# Completions a re-run looked at that nobody decided, the newest per piece: supporting or refuting evidence, still
-# proposed or inconclusive, and no verified completion of the piece reported since. Recent: one of the
-# piece's was reported or re-run since.
+# Completions a re-run looked at that nobody decided, one per piece: supporting or refuting evidence, still proposed or
+# inconclusive, and no verified completion of the piece reported since. The line shows the newest completion that was
+# itself reported or re-run since; a piece without one is only counted.
 RERUN = f"""
 WITH {PIECES}, open AS (
   SELECT s.id, s.status, c.payload ->> 'piece' AS piece, c.payload ->> 'commit' AS commit, c.created_at,
@@ -185,8 +185,8 @@ WITH {PIECES}, open AS (
       WHERE v.project_id = s.project_id AND v.kind = 'completion' AND v.status = 'verified'
         AND vc.payload ->> 'piece' = c.payload ->> 'piece' AND vc.created_at >= c.created_at)
 ), dated AS (
-  SELECT DISTINCT ON (piece) *, max(greatest(created_at, last_at)) OVER (PARTITION BY piece) >= %(since)s AS recent
-  FROM open ORDER BY piece, created_at DESC, id
+  SELECT DISTINCT ON (piece) *, greatest(created_at, last_at) >= %(since)s AS recent
+  FROM open ORDER BY piece, recent DESC, created_at DESC, id
 )
 SELECT *, count(*) FILTER (WHERE recent) OVER () AS total, count(*) FILTER (WHERE NOT recent) OVER () AS older
 FROM dated ORDER BY recent DESC, last_at DESC NULLS LAST, created_at DESC, id LIMIT %(n)s"""
