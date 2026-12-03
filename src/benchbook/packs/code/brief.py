@@ -10,7 +10,9 @@
 4. The last verified commit of each piece in scope, most recent first.
 5. Completions a re-run looked at and nobody decided (shown only when there is one): the re-run passed but the commit
    weakened tests or changed [checks] (a person decides), it failed (refutes), or runs disagree (inconclusive).
-6. Completions reported and never re-run, or whose re-run ended in an environment error (the line says why).
+   Reported or re-run in the last RECENT_DAYS days; older ones are one line with their number.
+6. Completions reported and never re-run, or whose re-run ended in an environment error (the line says why);
+   older ones are counted the same way.
 
 Scope: a tag matches records carrying it exactly (`mod:media`, `piece:x`); `file:src/app/media/` matches by prefix,
 both the `file:` tags of findings and the paths pieces occupy. A piece is in scope when one of its tasks (benchbook
@@ -27,7 +29,7 @@ import re
 import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
@@ -53,6 +55,9 @@ NOT_IN_HEAD = (NOT_IN_CHECKOUT, NOT_MERGED)  # marks that say nothing about what
 # as "HEAD moved, so the verification no longer applies".
 UNCHANGED = "applies at HEAD"
 _TEST_FILE = re.compile(r"([\w./-]+?)::")
+# Undecided completions older than this are counted on one line. Nothing closes one whose piece was merged: a
+# cherry-pick, a squash or a review fix changes the commit, so HEAD does not contain the reported one.
+RECENT_DAYS = 3
 FETCH = 200  # rows read per section; the section's total counts all of them
 FILE_TAG = "file:"
 
@@ -136,14 +141,15 @@ _COMPLETION_SCOPE = """(%(all)s OR c.payload ->> 'piece' IN (SELECT piece FROM p
 REPORTED = f"""
 WITH {PIECES}
 SELECT s.id, c.payload ->> 'piece' AS piece, c.payload ->> 'commit' AS commit, s.created_at,
-       count(*) OVER () AS total
+       s.created_at >= %(since)s AS recent, count(*) FILTER (WHERE s.created_at >= %(since)s) OVER () AS total,
+       count(*) FILTER (WHERE s.created_at < %(since)s) OVER () AS older
 FROM benchbook.v_claim_status s JOIN benchbook.claims c ON c.project_id = s.project_id AND c.id = s.id
 WHERE s.project_id = %(p)s AND s.kind = 'completion' AND s.status = 'proposed' AND s.n_support = 0
   AND s.n_refute = 0 AND {_COMPLETION_SCOPE}
 ORDER BY s.created_at DESC, s.id
 LIMIT %(n)s"""
 # Completions a re-run looked at that nobody decided, the newest per piece: supporting or refuting evidence, still
-# proposed or inconclusive, and no verified completion of the piece reported since.
+# proposed or inconclusive, and no verified completion of the piece reported since. Recent: reported or re-run since.
 RERUN = f"""
 WITH {PIECES}, open AS (
   SELECT DISTINCT ON (c.payload ->> 'piece') s.id, s.status, c.payload ->> 'piece' AS piece,
@@ -158,8 +164,11 @@ WITH {PIECES}, open AS (
       WHERE v.project_id = s.project_id AND v.kind = 'completion' AND v.status = 'verified'
         AND vc.payload ->> 'piece' = c.payload ->> 'piece' AND vc.created_at >= c.created_at)
   ORDER BY c.payload ->> 'piece', c.created_at DESC, s.id
+), dated AS (
+  SELECT *, greatest(created_at, last_at) >= %(since)s AS recent FROM open
 )
-SELECT *, count(*) OVER () AS total FROM open ORDER BY last_at DESC NULLS LAST, created_at DESC, id LIMIT %(n)s"""
+SELECT *, count(*) FILTER (WHERE recent) OVER () AS total, count(*) FILTER (WHERE NOT recent) OVER () AS older
+FROM dated ORDER BY recent DESC, last_at DESC NULLS LAST, created_at DESC, id LIMIT %(n)s"""
 # The finished attempts of the shown re-run completions (ledger._attempts): what the reason on each line says.
 RERUN_ATTEMPTS = """
 SELECT config ->> 'piece' AS piece, code_ref AS commit, metrics FROM benchbook.experiments_valid
@@ -247,6 +256,11 @@ def clip(s: str, n: int) -> str:
 
 def _total(rows: list[dict[str, Any]]) -> int:
     return int(rows[0]["total"]) if rows else 0
+
+
+def _recent(rows: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
+    """The rows since RECENT_DAYS ago, and how many older ones there are."""
+    return [r for r in rows if r["recent"]], int(rows[0]["older"]) if rows else 0
 
 
 def _git_ok(repo: Path, *args: str) -> int | None:
@@ -367,10 +381,10 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
             merged = [r["piece"] for r in conn.execute(MERGED_PIECES, (p.id, heads))
                       if f"piece:{r['piece']}" not in scope.exact]
             scope = Scope(scope.exact + tuple(f"piece:{m}" for m in merged), scope.prefixes)
-        params = scope.params(p.id, FETCH)
         if now is None:
             now = conn.execute("SELECT now() AS t").fetchone()["t"]
         assert now is not None
+        params = {**scope.params(p.id, FETCH), "since": now - timedelta(days=RECENT_DAYS)}
         task = None
         if task_id is not None:
             task = conn.execute("SELECT id, title, tags FROM benchbook.tasks WHERE id=%s", (task_id,)).fetchone()
@@ -378,8 +392,8 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
         findings = conn.execute(FINDINGS, params).fetchall()
         occupied = conn.execute(OCCUPIED, params).fetchall()
         verified = conn.execute(VERIFIED, params).fetchall()
-        reported = conn.execute(REPORTED, params).fetchall()
-        rerun = conn.execute(RERUN, params).fetchall()
+        reported, reported_older = _recent(conn.execute(REPORTED, params).fetchall())
+        rerun, rerun_older = _recent(conn.execute(RERUN, params).fetchall())
         attempts: dict[tuple[str, str], list[dict[str, Any]]] = {}
         if shown := rerun[: limits["rerun"]]:
             for r in conn.execute(RERUN_ATTEMPTS, (p.id, [x["piece"] for x in shown], [x["commit"] for x in shown])):
@@ -466,9 +480,11 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
         return (f"- {clip(r['piece'] or '?', 60)} at {str(r['commit'] or '?')[:12]} ({short('claim', r['id'])}, "
                 f"reported {age(now, r['created_at'])}, {state})")
 
-    def section(title: str, rows: list[dict[str, Any]], line: Any, key: str, hint: str) -> Section:
+    def section(title: str, rows: list[dict[str, Any]], line: Any, key: str, hint: str, older: int = 0) -> Section:
         s = Section(title, [line(r) for r in rows[: limits[key]]], total=_total(rows), hint=hint)
-        if not rows:
+        if older:
+            s.foot = [f"({older} older than {RECENT_DAYS} days: {hint})"]
+        elif not rows:
             s.tail = ["- none recorded"]
         return s
 
@@ -476,9 +492,10 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
         section("Last verified commit per piece ({shown} of {total})", verified, verified_line, "verified",
                 "benchbook search --kind claim --status verified"),
         *([section("Re-run, not decided ({shown} of {total})", rerun, rerun_line, "rerun",
-                   "benchbook search --kind claim --status proposed")] if rerun else []),
+                   "benchbook search --kind completion --status proposed", rerun_older)]
+          if rerun or rerun_older else []),
         section("Reported done, not re-run ({shown} of {total})", reported, reported_line, "reported",
-                "benchbook search --kind claim --status proposed"),
+                "benchbook search --kind completion --status proposed", reported_older),
         section("Discarded approaches, do not repeat ({shown} of {total})", discarded, discarded_line, "discarded",
                 "benchbook search --tags discarded"),
         section("Open out-of-scope findings ({shown} of {total})", findings, finding_line, "findings",

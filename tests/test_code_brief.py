@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -559,6 +559,40 @@ def test_a_rerun_that_could_not_judge_says_why(tmp_path: Path, db_url: str, code
     assert (f"- media-upload at {sha[:12]} ({short('claim', rec.claim_id)}, reported just now, re-run error just now: "  # type: ignore[arg-type]
             f"[verify] copy: missing.env is not a regular file in") in out
     assert f"- auth-login at {'2' * 12} ({short('claim', other.id)}, reported just now, checked: none)" in out
+
+
+@pytest.mark.parametrize(("linked", "title"), [(False, "Reported done, not re-run"), (True, "Re-run, not decided")])
+def test_undecided_completions_older_than_three_days_are_counted(db_url: str, code: str, linked: bool,
+                                                                 title: str) -> None:
+    """Field: eleven completions merged by cherry-pick stayed in every session's brief, since nobody decides them."""
+    lg = agent(db_url, code, "impl-a")
+    run = attempt(agent(db_url, code, "verifier", "harness"), "p", status="ok")
+    now = datetime.now(UTC)
+    # days since the report and, when linked, since the re-run
+    for name, reported, rerun in (("new", 1, 1), ("old", 4, 4), ("older", 8, 8), ("again", 8, 1)):
+        with lg._conn() as conn:
+            [c] = conn.execute(
+                "INSERT INTO benchbook.claims (project_id, kind, statement, statement_hash, payload, author,"
+                " created_at) VALUES (%s, 'completion', %s, %s, jsonb_build_object('piece', %s::text, 'commit',"
+                " %s::text), 'impl-a', %s) RETURNING id",
+                (code, name, name, name, "1" * 40, now - timedelta(days=reported))).fetchall()
+            if linked:
+                conn.execute("INSERT INTO benchbook.links (project_id, src_type, src_id, relation, dst_type, dst_id,"
+                             " author, created_at) VALUES (%s, 'experiment', %s, 'supports', 'claim', %s, 'verifier',"
+                             " %s)", (code, run.experiment_id, c["id"], now - timedelta(days=rerun)))
+
+    def lines(at: datetime) -> list[str]:
+        out = compile_brief(lg, None, 2000, now=at, log=False)
+        [section] = [s for s in out.split("\n## ") if s.startswith(title)]
+        return [x for x in section.split("\n\n")[0].splitlines() if x]
+
+    shown = ["again", "new"] if linked else ["new"]
+    got = lines(now)
+    assert got[0] == f"{title} ({len(shown)} of {len(shown)})"
+    assert sorted(x.split()[1] for x in got[1:-1]) == shown
+    assert got[-1] == f"({4 - len(shown)} older than 3 days: benchbook search --kind completion --status proposed)"
+    assert lines(now + timedelta(days=30)) == [f"{title} (0 of 0)", "(4 older than 3 days: benchbook search --kind "
+                                                                   "completion --status proposed)"]
 
 
 def test_ten_thousand_records_stay_within_six_thousand_characters(db_url: str, code: str, repo: Path) -> None:

@@ -202,6 +202,11 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   mismatch, supporting re-runs only make "re-run not decided". So a refuted completion nobody decided is in the
   brief's section and counted as a mismatch by `status`. A `supported` completion stays "reported only" until both
   rerun decisions are made.
+- **Undecided completions leave the brief after 3 days** (`RECENT_DAYS`) and are only counted. In a field repository
+  eleven completions, all merged and none decided, took most of every session's brief within four days. Recognising the
+  merge instead does not work: cherry-picks, squashes and review fixes change both the commit and its patch id.
+  Recording the integration at the merge gate would add a record kind that also counts commands that failed. The cost:
+  a completion that still needs a person is after 3 days only a number and a search command.
 - **The footer asks for the approach name:** naming it is what makes a failure a discarded approach.
 - **A checkout's brief covers the pieces merged into it:** `--here` adds every piece with a completion at a commit among
   HEAD's newest 5,000, by commit rather than branch name, since workers' branches are often deleted after the merge.

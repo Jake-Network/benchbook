@@ -39,6 +39,11 @@ It shows, in this order:
    tag or by `file:` prefix; most reported first.
 6. **Occupied paths**: live pieces ([path occupancy](code-pieces.md#path-occupancy)) with their holder, time left, tags and paths.
 
+Sections 2 and 3 list completions reported or re-run in the last 3 days. Older ones are one line at the end of the
+section, `(N older than 3 days: benchbook search --kind completion --status proposed)`: a piece merged by cherry-pick,
+squash or with review fixes has another commit in HEAD than the reported one, so nothing closes its completion unless a
+person decides it.
+
 The footer names `benchbook get <id>` for one record's details (at most 400 tokens).
 
 **Changed since the check.** With `--here` (and from the boundary hooks) the brief compares each line with the
