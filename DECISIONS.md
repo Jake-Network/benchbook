@@ -256,7 +256,8 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   question, what runs here, and the settings decide that: a plugin enabled in a linked worktree runs although its install
   names the main one. A list that cannot be read is not an empty one: uninstall then tries every plugin, and doctor fails.
   The command for an install whose folder is gone recreates the folder as a git repository of its own: Claude Code edits
-  the settings of the checkout around the folder it runs in, which for a deleted worktree is the main one.
+  the settings of the checkout around the folder it runs in, which for a deleted worktree is the main one. An outdated
+  plugin that runs here and is listed only for a deleted folder is installed again in this checkout instead.
 - **uninstall** removes the whole state directory, dropping unrecorded spool entries by decision, and lists what it
   removed. `.benchbook/` goes only when `git ls-files` exits 0 with nothing tracked there: a failing git prints nothing,
   which must not read as "untracked". `--purge` removes a cluster, not any directory: it needs `PG_VERSION` and

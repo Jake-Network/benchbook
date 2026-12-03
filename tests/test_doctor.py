@@ -368,8 +368,32 @@ def test_an_old_local_plugin_fails_only_in_its_own_checkout(env: dict[str, Any],
         assert "other checkouts" not in checks
     else:
         assert code == 0 and "plugin hooks" not in checks and checks["other checkouts"]["ok"]
-        assert (f"mkdir -p {project} && cd {project} && git init -q && claude plugin uninstall benchbook@benchbook "
-                "--scope local" in checks["other checkouts"]["detail"])
+        assert checks["other checkouts"]["detail"].endswith(
+            f"then delete the folder again: mkdir -p {project} && cd {project} && git init -q && "
+            "claude plugin uninstall benchbook@benchbook --scope local")
+
+
+@pytest.mark.parametrize("scope", ["managed", "local"])
+def test_an_outdated_plugin_that_runs_here_without_an_install_of_this_checkout(env: dict[str, Any], tmp_path: Path,
+                                                                               scope: str) -> None:
+    """One an organisation turns on in its managed settings, and one whose only install is of a deleted worktree."""
+    old, repo = tmp_path / "old", env["repo"]
+    (old / "hooks").mkdir(parents=True)
+    (old / "hooks" / "hooks.json").write_text('{"hooks": {}}')
+    (env["claude"] / "settings.json").write_text("{}")
+    entry = {"scope": scope, "installPath": str(old)}
+    if scope == "local":
+        entry["projectPath"] = str(repo / "gone")
+        (repo / ".claude").mkdir()
+        (repo / ".claude" / "settings.local.json").write_text('{"enabledPlugins": {"benchbook@benchbook": true}}')
+    (env["claude"] / "plugins" / "installed_plugins.json").write_text(json.dumps(
+        {"version": 2, "plugins": {"benchbook@benchbook": [entry]}}))
+    line = failing(doctor(env)[1], "plugin hooks")
+    if scope == "managed":
+        assert "claude plugin update benchbook@benchbook --scope managed" in line
+    else:
+        assert (f"cd {repo} && claude plugin marketplace update benchbook && "
+                "claude plugin install benchbook@benchbook --scope local, then" in line and "mkdir" not in line)
 
 
 @pytest.mark.parametrize("where", ["settings.json", "settings.local.json", "the main worktree"])

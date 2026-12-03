@@ -12,7 +12,6 @@ import os
 import re
 import shlex
 import shutil
-import subprocess
 import time
 from dataclasses import dataclass
 from datetime import datetime
@@ -20,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import config
-from .plugins import LEGACY_PLUGIN, PLUGIN, Installed, claude_dir, installed, list_file
+from .plugins import LEGACY_PLUGIN, PLUGIN, Installed, claude_dir, installed, list_file, main_worktree
 
 ENV_KEYS = ("BENCHBOOK_DATABASE_URL", "BENCHBOOK_DATA_DIR", "BENCHBOOK_PROJECT")
 # values doctor compares but never prints: a database URL can carry a password
@@ -112,25 +111,17 @@ def _manual_install(root: Path) -> str | None:
     return next((name for name in (config.NAME, config.LEGACY_NAME) if name in servers), None)
 
 
-def _main_worktree(root: Path) -> Path | None:
-    try:
-        p = subprocess.run(["git", "-C", str(root), "rev-parse", "--path-format=absolute", "--git-common-dir"],
-                           capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=10)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    common = Path(p.stdout.strip())
-    return common.parent if p.returncode == 0 and common.name == ".git" else None
-
-
-def _enabled(root: Path, plugin: str) -> bool:
-    """Whether Claude Code's settings turn the plugin on in the checkout at root. In a linked worktree the main
-    worktree's settings.local.json comes last, above the worktree's own: what it says, on or off, counts (2.1.335)."""
-    value = _effective(root, "enabledPlugins", plugin)[0]
-    if (main := _main_worktree(root)) is not None:
+def _enabled(root: Path, plugin: str) -> str | None:
+    """The scope whose settings turn the plugin on in the checkout at root, None when it is off. In a linked worktree
+    the main worktree's settings.local.json comes last, above the worktree's own: what it says, on or off, counts
+    (2.1.335)."""
+    value, source = _effective(root, "enabledPlugins", plugin)
+    scope = dict(zip(settings_files(root), ("user", "project", "local"), strict=True)).get(source or Path())
+    if (main := main_worktree(root)) is not None:
         local = _read_json(main / ".claude" / "settings.local.json").get("enabledPlugins")
         if isinstance(local, dict) and plugin in local:
-            value = local[plugin]
-    return value is True
+            value, scope = local[plugin], "local"
+    return scope if value is True else None
 
 
 def _loaded(root: Path) -> list[Installed]:
@@ -142,9 +133,9 @@ def _loaded(root: Path) -> list[Installed]:
         entries = [i for i in found if i.plugin == plugin]
         here = [i for i in entries if i.applies_to(root)]
         if not here and _enabled(root, plugin):  # made from another checkout: this repository's main worktree first
-            main = _main_worktree(root)
+            main = main_worktree(root)
             here = ([i for i in entries if main is not None and i.applies_to(main)]
-                    or [i for i in entries if i.project is not None and os.path.isdir(i.project)] or entries)
+                    or [i for i in entries if i.project is not None and not i.gone] or entries)
         out += here
     return out
 
@@ -157,7 +148,7 @@ def check_plugin(root: Path) -> Check:
     here = {i.plugin for i in _loaded(root)}
 
     def state(plugin: str) -> tuple[bool, bool]:
-        return plugin in here, _enabled(root, plugin)
+        return plugin in here, _enabled(root, plugin) is not None
 
     has, enabled = state(PLUGIN)
     if has and enabled:
@@ -453,7 +444,13 @@ def _outdated(path: Path) -> str | None:
     return None
 
 
-def _update_line(i: Installed) -> str:
+def _update_line(i: Installed, root: Path) -> str:
+    if i.gone and (scope := _enabled(root, i.plugin)):  # it runs here: install it here, in the scope that turns it on
+        old = i.plugin == LEGACY_PLUGIN
+        return (f"cd {shlex.quote(str(root))} && claude plugin marketplace "
+                f"{'add Jake-Network/benchbook' if old else 'update benchbook'} && "
+                f"claude plugin install {PLUGIN} --scope {scope}"
+                f"{f' && claude plugin disable {i.plugin} --scope {scope}' if old else ''}")
     if i.plugin == LEGACY_PLUGIN:
         return (f"claude plugin marketplace add Jake-Network/benchbook && claude plugin install {PLUGIN} && "
                 f"{i.line('uninstall')}")
@@ -464,22 +461,23 @@ def check_plugin_hooks(root: Path) -> list[Check]:
     """Claude Code keeps an installed plugin version's files until the plugin is updated, so an older install keeps
     its older hooks: before 0.1.1 the SubagentStop matcher ran the hook only for benchbook-worker, whatever
     BENCHBOOK_HOOK_AGENTS says; before 0.1.3 no hook saw Bash results or task completions; before 0.2.7 the merge gate
-    did not hold a git cherry-pick. A plugin the settings turn off here runs no hooks, so its age is no failure. Another
-    checkout's install does not run here either: an outdated one is only named."""
+    did not hold a git cherry-pick. A plugin the settings turn off here runs no hooks, so its age is no failure (an
+    organisation turns on a managed one in settings that are not read here). Another checkout's install does not run
+    here either: an outdated one is only named."""
     stale: list[tuple[Installed, str]] = []
     for i in installed() or []:
         if i.plugin in (PLUGIN, LEGACY_PLUGIN) and i.path is not None and (why := _outdated(i.path)) is not None:
             stale.append((i, why))
     out = []
     loaded = _loaded(root)
-    if here := [(i, why) for i, why in stale if i in loaded and _enabled(root, i.plugin)]:
+    if here := [(i, why) for i, why in stale if i in loaded and (i.scope == "managed" or _enabled(root, i.plugin))]:
         i, why = here[0]
         out.append(Check("plugin hooks", False, f"the installed plugin ({i.path}) {why}",
-                         f"{_update_line(i)}, then restart Claude Code"))
+                         f"{_update_line(i, root)}, then restart Claude Code"))
     if other := [i for i, _ in stale if i not in loaded]:
         i = other[0]
-        do = (f"that folder is gone; to drop the entry: {i.line('uninstall')}   (then delete the folder again)"
-              if i.gone else _update_line(i))
+        do = (f"That folder is gone; to drop the entry, run this, then delete the folder again: {i.line('uninstall')}"
+              if i.gone else _update_line(i, root))
         more = f" (and {len(other) - 1} more)" if len(other) > 1 else ""
         out.append(Check("other checkouts", True, f"an older {i.plugin} is installed for {i.project}{more}; it does "
                                                   f"not run here. {do}"))
