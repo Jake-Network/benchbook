@@ -67,7 +67,8 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
 - `benchbook init --pack P` on an existing project of another pack exits 1 without writing config.toml: a project's
   pack cannot change, and init names `--project <new name>`. Without `--pack` an existing project is used as it is.
 - The install lines say `uv tool install --python 3.13 ...`: uv may otherwise pick a free-threaded Python, for which
-  the embedded server's `pixeltable-pgserver` has no wheel, and the install fails.
+  the embedded server's `pixeltable-pgserver` has no wheel, and the install fails. The README quotes the error, and the
+  wheel smoke test runs on 3.13 too.
 - `benchbook` with `--json` and exit codes 0/1/2/3: `init`, `doctor`, `migrate`, `status`, `statusline`, `brief`, `get`,
   `search`, `link`, `decide`, `discard`, `sql`, `export`, `exp`, `task`, `claim`, `agent`, `check`, `piece`, `finding`,
   `pr`, `blob`, `db`, `ar`, `install`, `uninstall`, `hook`, `mcp`, `serve`, `ui`, `--version`.
@@ -97,7 +98,8 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
   `piece start --check`) on the commit in a clean worktree, without the ledger's credentials, and records the completion
   claim and the attempt linked supports or refutes. Options: `--reported-by`, `--claim`, `--base`, `--checks`,
   `--trace-ref`, `--no-decide`. Under `BENCHBOOK_TOKEN` the token's agent is the verifier. `[verify] copy` and `prepare`
-  set up the worktree (a failed preparation is an environment failure); `parallel_baseline` runs the merge-base's JUnit
+  set up the worktree (a failed preparation is an environment failure; a `copy` file that a subagent's linked worktree
+  lacks comes from the main worktree); `parallel_baseline` runs the merge-base's JUnit
   checks beside the commit's.
 - With lead authority verify decides `verified` (every check passed, no test weakened, `[checks]` unchanged) or
   `inconclusive` (attempts disagree); otherwise it records and prints the command that decides. Runs from the
@@ -168,9 +170,12 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
 - A deterministic brief within a token budget (`Ledger.brief`, `compile_brief`), footer `benchbook get <id>`; a task's
   brief shows the unjudged findings under its tags, and its spec with `config_space` first.
 - The code brief: verified pieces marked `applies at HEAD`, `changed since (N commits)` or `not merged into this
-  branch`; "Re-run, not decided" with why; "Reported done, not re-run"; discarded approaches; findings; occupied paths
-  (`test changed since`, `commit not in this checkout`; pack.toml `[brief] rerun` and `[brief.labels]`). `brief --here`
-  scopes it to the branch and the pieces merged into it, `--tags` (MCP `benchbook_brief(tags=...)`) to tags.
+  branch`; "Re-run, not decided" with why, per piece its newest completion reported or re-run in the last 3 days;
+  "Reported done, not re-run" for the last 3 days, with the reason when a re-run ended in an environment error, until
+  the checks it left unjudged run again (both count older ones; `search --status a,b` finds them); discarded
+  approaches; findings; occupied paths (`test changed since`, `commit not in this checkout`; pack.toml `[brief] rerun`
+  and `[brief.labels]`). `brief --here` scopes it to the branch and the pieces merged into it, `--tags` (MCP
+  `benchbook_brief(tags=...)`) to tags.
 - `benchbook status` shows piece outcomes, open findings, hook queue health and recording failures (`--json`:
   `pieces.rerun_undecided`); `benchbook statusline` prints a cached one-line summary.
 
@@ -214,3 +219,4 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
 - Python 3.11 to 3.13 on Linux and macOS; CI tests 3.11 and 3.13 on Linux and 3.13 on macOS. `.python-version` makes
   a clone's `uv sync` use 3.13, the version the install commands name. The version comes from git;
   a `v*` tag publishes to PyPI with Trusted Publishing after a wheel smoke test on both systems (docs/releasing.md).
+- README links are absolute GitHub URLs, so they open from the PyPI page too.

@@ -56,6 +56,10 @@ class LocalRun(Verification):
     definition: str | None = None
     run_by: str | None = None
 
+    def definitions(self) -> dict[str, str]:
+        """What ran in the checkout, not what the merge-base declares under the name."""
+        return {r.name: self.definition for r in self.results} if self.definition else {}
+
     def metrics(self) -> dict[str, Any]:
         m = super().metrics()
         if self.integrity_note is not None:
@@ -63,8 +67,6 @@ class LocalRun(Verification):
                 m.pop(k, None)
         m["via"] = self.via
         m["worktree_dirty"] = self.dirty
-        if self.definition:
-            m["check_definitions"] = {r.name: self.definition for r in self.results}
         if self.run_by:
             m["run_by"] = self.run_by
         return m

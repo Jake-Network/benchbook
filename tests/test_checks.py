@@ -25,8 +25,9 @@ from benchbook.errors import BenchbookError
 from benchbook.packs import load_pack
 from tests.conftest import CONFIG, TEST_EXTRA, TEST_IMPL, git, make_project, make_repo, piece
 
-METRIC_KEYS = {"checks_passed", "checks_total", "checks", "checks_declared", "failure_signature", "guard_touched",
-               "guard_files", "checks_changed", "guard_weakened", "guard_base_source", "guard_base_sha"}
+METRIC_KEYS = {"checks_passed", "checks_total", "checks", "checks_declared", "check_definitions", "failure_signature",
+               "guard_touched", "guard_files", "checks_changed", "guard_weakened", "guard_base_source",
+               "guard_base_sha"}
 DOC = Path(__file__).resolve().parent.parent / "docs" / "code.md"
 
 
@@ -86,6 +87,7 @@ def test_passing_commit_supports_the_completion(repo: Path, vtmp: Path, verifier
     assert exp["metrics"] == {
         "checks_passed": 2, "checks_total": 2, "checks": {"unit": "ok", "value": "ok"},
         "checks_declared": ["unit", "value"], "failure_signature": None,
+        "check_definitions": {n: s.definition for n, s in config.load(repo).checks.items()},
         "guard_touched": False, "guard_files": [], "checks_changed": False, "guard_weakened": False,
         "guard_base_source": "config", "guard_base_sha": git(repo, "rev-parse", "main")}
     claim = row(verifier, "claims", rec.claim_id)
@@ -804,6 +806,115 @@ def test_verify_copies_declared_files_into_the_worktree(tmp_path: Path, vtmp: Pa
     assert m["prepared"] == {"copied": [".env"], "prepare": True} and "environment" not in m
     assert "s3cret" not in json.dumps(row(lead_lg, "experiments", rec.experiment_id), default=str)
     assert_clean(repo, vtmp)
+
+
+@pytest.mark.parametrize(("own", "runs"), [
+    (None, True),  # only the main worktree has the ignored file
+    ("another\n", False),  # the linked worktree's own file is the one that is used
+])
+def test_verify_from_a_linked_worktree_copies_the_main_worktrees_files(tmp_path: Path, vtmp: Path, own: str | None,
+                                                                       runs: bool) -> None:
+    """A field case: a subagent in .claude/worktrees/agent-x reported done, and the re-run from there found no .env."""
+    repo = make_env_repo(tmp_path / "repo", "")
+    sha = piece(repo, "good", {"impl.txt": "fixed\n"})
+    linked = tmp_path / "agent-x"
+    git(repo, "worktree", "add", "-q", "--detach", str(linked), sha)
+    if own is not None:
+        (linked / ".env").write_text(own)
+    cfg = config.load(repo)
+    done = rerun.Prepared()
+    results, _ = rerun.run_checks(linked, sha, list(cfg.checks.values()), None, config.VerifyPrep(copy=(".env",)), done)
+    assert done.error is None and done.copied == [".env"]
+    assert [r.status for r in results] == ["ok" if runs else "fail"]
+
+
+@pytest.mark.parametrize("config_is", ["a symlink out of the worktree", "a file", "a dangling symlink"])
+def test_a_commit_cannot_lead_a_copied_file_astray(tmp_path: Path, vtmp: Path, config_is: str) -> None:
+    """The main worktree's config/.env is copied for a commit whose `config` is no folder: nothing is written outside,
+    and the failure is the preparation's, not a crash."""
+    repo = make_env_repo(tmp_path / "repo", "")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    linked = tmp_path / "agent-x"
+    git(repo, "worktree", "add", "-q", "--detach", str(linked), "main")
+    if config_is == "a file":
+        (linked / "config").write_text("x\n")
+    else:
+        (linked / "config").symlink_to(outside if "out of" in config_is else tmp_path / "nowhere")
+    git(linked, "add", "config")
+    git(linked, "commit", "-q", "-m", "config is no folder")
+    (repo / "config").mkdir()
+    (repo / "config" / ".env").write_text("SECRET=1\n")
+    done = rerun.Prepared()
+    rerun.run_checks(linked, git(linked, "rev-parse", "HEAD"), [], None, config.VerifyPrep(copy=("config/.env",)), done)
+    assert done.error is not None and "config/.env" in done.error and done.copied == []
+    assert list(outside.iterdir()) == [] and not (tmp_path / "nowhere").exists()
+
+
+@pytest.mark.parametrize("layout", ["separate git dir, linked inside", "separate git dir, linked elsewhere",
+                                    "bare repository named .git", "core.worktree"])
+def test_only_a_real_main_worktree_is_copied_from(tmp_path: Path, vtmp: Path, layout: str) -> None:
+    """The folder that holds the git directory is not always the main worktree: its .env is another project's."""
+    source = make_env_repo(tmp_path / "source", "")
+    sha = git(source, "rev-parse", "main")
+    work, store = tmp_path / "work", tmp_path / "store"
+    store.mkdir()
+    (store / ".env").write_text("not this repository's\n")
+    linked = tmp_path / "agent-x"
+    if layout == "bare repository named .git":
+        git(tmp_path, "clone", "-q", "--bare", str(source), str(store / ".git"))
+        git(store / ".git", "worktree", "add", "-q", "--detach", str(linked), sha)
+    else:
+        git(tmp_path, "clone", "-q", "--separate-git-dir", str(store / "repo.git"), str(source), str(work))
+        (work / ".env").write_text("the main worktree's\n")
+        if layout == "core.worktree":
+            git(work, "config", "core.worktree", str(work))
+        elif "inside" in layout:
+            linked = work / ".claude" / "worktrees" / "agent-x"
+        git(work, "worktree", "add", "-q", "--detach", str(linked), sha)
+    done = rerun.Prepared()
+    show = config.CheckSpec("show", "cat .env; exit 1")
+    results, _ = rerun.run_checks(linked, sha, [show], None, config.VerifyPrep(copy=(".env",)), done)
+    if layout in ("separate git dir, linked inside", "core.worktree"):
+        assert done.error is None and "the main worktree's" in results[0].tail
+    else:  # nothing leads from the linked worktree to the main one, or there is none
+        assert done.error is not None and ".env" in done.error and done.copied == []
+        assert results[0].status == "not_run"
+
+
+def test_the_main_worktree_is_found_from_a_git_hook(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """git exports GIT_DIR to a hook, and it overrides the folder git is asked in."""
+    from benchbook.checks.gitrepo import main_checkout
+
+    repo = make_env_repo(tmp_path / "repo", "")
+    linked = tmp_path / "agent-x"
+    git(repo, "worktree", "add", "-q", "--detach", str(linked), "main")
+    monkeypatch.setenv("GIT_DIR", str(repo / ".git" / "worktrees" / "agent-x"))
+    assert main_checkout(linked) == repo.resolve()
+    assert main_checkout(repo) is None
+
+
+@pytest.mark.parametrize("rel", [".env", "loop/.env"])
+def test_a_symlink_loop_as_the_copy_source_is_a_failed_preparation(tmp_path: Path, vtmp: Path, lead_lg: Ledger,
+                                                                   rel: str) -> None:
+    repo = make_env_repo(tmp_path / "repo", f"\n[verify]\ncopy = [{json.dumps(rel)}]\n")
+    sha = piece(repo, "good", {"impl.txt": "fixed\n"})
+    link = repo / rel.split("/")[0]
+    link.unlink(missing_ok=True)
+    link.symlink_to(link)
+    linked = tmp_path / "agent-x"
+    git(repo, "worktree", "add", "-q", "--detach", str(linked), sha)
+    v, rec = checks.verify(lead_lg, "media", sha, repo=linked, reported_by="impl")
+    assert v.run_status == "error" and v.environment is not None and rel in v.environment and rec.relation is None
+
+
+def test_a_copy_file_in_neither_worktree_names_both(tmp_path: Path, vtmp: Path) -> None:
+    repo = make_env_repo(tmp_path / "repo", "")
+    linked = tmp_path / "agent-x"
+    git(repo, "worktree", "add", "-q", "--detach", str(linked), "main")
+    done = rerun.Prepared()
+    rerun.run_checks(linked, git(repo, "rev-parse", "main"), [], None, config.VerifyPrep(copy=("missing.env",)), done)
+    assert done.error is not None and str(linked) in done.error and str(repo) in done.error
 
 
 def test_without_copy_the_check_fails(tmp_path: Path, vtmp: Path, lead_lg: Ledger) -> None:
