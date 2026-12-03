@@ -10,7 +10,9 @@
 4. The last verified commit of each piece in scope, most recent first.
 5. Completions a re-run looked at and nobody decided (shown only when there is one): the re-run passed but the commit
    weakened tests or changed [checks] (a person decides), it failed (refutes), or runs disagree (inconclusive).
-6. Completions reported and never re-run.
+   Reported or re-run in the last RECENT_DAYS days; older ones are one line with their number.
+6. Completions reported and never re-run, or whose re-run ended in an environment error (the line says why);
+   older ones are counted the same way.
 
 Scope: a tag matches records carrying it exactly (`mod:media`, `piece:x`); `file:src/app/media/` matches by prefix,
 both the `file:` tags of findings and the paths pieces occupy. A piece is in scope when one of its tasks (benchbook
@@ -27,7 +29,7 @@ import re
 import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
@@ -53,6 +55,9 @@ NOT_IN_HEAD = (NOT_IN_CHECKOUT, NOT_MERGED)  # marks that say nothing about what
 # as "HEAD moved, so the verification no longer applies".
 UNCHANGED = "applies at HEAD"
 _TEST_FILE = re.compile(r"([\w./-]+?)::")
+# Undecided completions older than this are counted on one line. Nothing closes one whose piece was merged: a
+# cherry-pick, a squash or a review fix changes the commit, so HEAD does not contain the reported one.
+RECENT_DAYS = 3
 FETCH = 200  # rows read per section; the section's total counts all of them
 FILE_TAG = "file:"
 
@@ -132,24 +137,60 @@ ORDER BY f.created_at, f.id
 LIMIT %(n)s"""
 _COMPLETION_SCOPE = """(%(all)s OR c.payload ->> 'piece' IN (SELECT piece FROM pieces) OR c.tags && %(t)s::text[]
          OR EXISTS (SELECT 1 FROM unnest(c.tags) AS x(tag) WHERE x.tag LIKE ANY(%(flikes)s::text[])))"""
-# Completions reported and never re-run (T10): no supporting and no refuting evidence, not decided.
+# Completions reported and never judged (T10): no supporting and no refuting evidence, not decided. A re-run that could
+# not judge the commit (an environment error) leaves no link (checks/verify.py), so without error_at the line would read
+# as if nothing had run. An error stands until each check it left unjudged (none ran, or it failed as at the merge-base)
+# has a result in a later check verify run of the commit under the same definition: a pass of another check, or another
+# experiment with the piece's name, says nothing about it. A later run that finished every check it declares clears the
+# error whatever the definitions (judged_at): the fix may have been a longer timeout, another command or another name.
+# Only check verify records checks_declared without via. A run from before check_definitions matches no partial run.
+# The runs are read once, not per completion: the brief runs in every session.
 REPORTED = f"""
-WITH {PIECES}
-SELECT s.id, c.payload ->> 'piece' AS piece, c.payload ->> 'commit' AS commit, s.created_at,
-       count(*) OVER () AS total
-FROM benchbook.v_claim_status s JOIN benchbook.claims c ON c.project_id = s.project_id AND c.id = s.id
-WHERE s.project_id = %(p)s AND s.kind = 'completion' AND s.status = 'proposed' AND s.n_support = 0
-  AND s.n_refute = 0 AND {_COMPLETION_SCOPE}
-ORDER BY s.created_at DESC, s.id
-LIMIT %(n)s"""
-# Completions a re-run looked at that nobody decided, the newest per piece: supporting or refuting evidence, still
-# proposed or inconclusive, and no verified completion of the piece reported since.
+WITH {PIECES}, verifies AS MATERIALIZED (
+  SELECT id, config ->> 'piece' AS piece, code_ref, created_at, notes, run_status, metrics
+  FROM benchbook.experiments_valid
+  WHERE project_id = %(p)s AND metrics ->> 'via' IS NULL AND config ? 'piece'
+    AND jsonb_typeof(metrics -> 'checks_declared') = 'array' AND jsonb_typeof(metrics -> 'checks') = 'object'
+    AND (run_status = 'ok' OR run_status = 'error' AND metrics -> 'environment' = 'true'::jsonb)
+), runs AS (
+  SELECT *, max(created_at) FILTER (
+              WHERE run_status = 'ok' AND metrics -> 'checks_declared' <> '[]'::jsonb
+                AND metrics -> 'checks' ?& ARRAY(SELECT jsonb_array_elements_text(metrics -> 'checks_declared'))
+            ) OVER (PARTITION BY piece, code_ref) AS judged_at
+  FROM verifies
+), results AS (
+  SELECT DISTINCT ON (piece, code_ref, name, definition) piece, code_ref, r.name, created_at, notes, id, judged_at,
+         coalesce(metrics -> 'check_definitions' ->> r.name, id::text) AS definition,
+         run_status = 'error' AND r.status <> 'ok' AS error
+  FROM runs CROSS JOIN LATERAL jsonb_each_text(metrics -> 'checks') AS r(name, status)
+  ORDER BY piece, code_ref, name, definition, created_at DESC, id
+), errors AS MATERIALIZED (
+  SELECT DISTINCT ON (piece, code_ref) piece, code_ref, created_at, notes FROM results
+  WHERE error AND (judged_at IS NULL OR created_at > judged_at)
+  ORDER BY piece, code_ref, created_at DESC, id
+), open AS (
+  SELECT s.id, c.payload ->> 'piece' AS piece, c.payload ->> 'commit' AS commit, s.created_at,
+         r.created_at AS error_at, r.notes AS error_notes, greatest(s.created_at, r.created_at) AS last_at
+  FROM benchbook.v_claim_status s JOIN benchbook.claims c ON c.project_id = s.project_id AND c.id = s.id
+  LEFT JOIN errors r ON r.piece = c.payload ->> 'piece' AND r.code_ref = c.payload ->> 'commit'
+  WHERE s.project_id = %(p)s AND s.kind = 'completion' AND s.status = 'proposed' AND s.n_support = 0
+    AND s.n_refute = 0 AND {_COMPLETION_SCOPE}
+)
+SELECT *, last_at >= %(since)s AS recent, count(*) FILTER (WHERE last_at >= %(since)s) OVER () AS total,
+       count(*) FILTER (WHERE last_at < %(since)s) OVER () AS older
+FROM open ORDER BY last_at DESC, id LIMIT %(n)s"""
+# Completions a re-run looked at that nobody decided, one per piece: supporting or refuting evidence, still proposed or
+# inconclusive, and no verified completion of the piece reported since. The line shows the newest completion that was
+# itself reported or re-run since; a piece without one is only counted. An invalidated run is no re-run here either, as
+# in v_claim_status's n_support and n_refute.
 RERUN = f"""
 WITH {PIECES}, open AS (
-  SELECT DISTINCT ON (c.payload ->> 'piece') s.id, s.status, c.payload ->> 'piece' AS piece,
-         c.payload ->> 'commit' AS commit, c.created_at,
+  SELECT s.id, s.status, c.payload ->> 'piece' AS piece, c.payload ->> 'commit' AS commit, c.created_at,
          (SELECT max(l.created_at) FROM benchbook.links l WHERE l.project_id = s.project_id AND l.dst_id = s.id
-            AND l.relation IN ('supports', 'refutes')) AS last_at
+            AND l.relation IN ('supports', 'refutes')
+            AND NOT (l.src_type = 'experiment' AND EXISTS (
+              SELECT 1 FROM benchbook.decisions i WHERE i.project_id = l.project_id AND i.target_id = l.src_id
+                AND i.new_status = 'invalidated'))) AS last_at
   FROM benchbook.v_claim_status s JOIN benchbook.claims c ON c.project_id = s.project_id AND c.id = s.id
   WHERE s.project_id = %(p)s AND s.kind = 'completion' AND s.status IN ('proposed', 'inconclusive')
     AND (s.n_support > 0 OR s.n_refute > 0) AND c.payload ? 'piece' AND {_COMPLETION_SCOPE}
@@ -157,15 +198,19 @@ WITH {PIECES}, open AS (
       SELECT 1 FROM benchbook.v_claim_status v JOIN benchbook.claims vc ON vc.project_id = v.project_id AND vc.id = v.id
       WHERE v.project_id = s.project_id AND v.kind = 'completion' AND v.status = 'verified'
         AND vc.payload ->> 'piece' = c.payload ->> 'piece' AND vc.created_at >= c.created_at)
-  ORDER BY c.payload ->> 'piece', c.created_at DESC, s.id
+), dated AS (
+  SELECT DISTINCT ON (piece) *, greatest(created_at, last_at) >= %(since)s AS recent
+  FROM open ORDER BY piece, recent DESC, created_at DESC, id
 )
-SELECT *, count(*) OVER () AS total FROM open ORDER BY last_at DESC NULLS LAST, created_at DESC, id LIMIT %(n)s"""
+SELECT *, count(*) FILTER (WHERE recent) OVER () AS total, count(*) FILTER (WHERE NOT recent) OVER () AS older
+FROM dated ORDER BY recent DESC, last_at DESC NULLS LAST, created_at DESC, id LIMIT %(n)s"""
 # The finished attempts of the shown re-run completions (ledger._attempts): what the reason on each line says.
 RERUN_ATTEMPTS = """
 SELECT config ->> 'piece' AS piece, code_ref AS commit, metrics FROM benchbook.experiments_valid
 WHERE project_id = %s AND run_status = 'ok' AND config ->> 'piece' = ANY(%s) AND code_ref = ANY(%s)
   AND metrics -> 'worktree_dirty' IS DISTINCT FROM 'true'::jsonb
 ORDER BY created_at, id"""
+_ENVIRONMENT_NOTE = re.compile(r"; environment: (.*); not counted against the piece", re.S)  # Verification.notes
 # The pieces with a completion reported at a commit HEAD contains (merged_commits), for a checkout's brief.
 MERGED_PIECES = """
 SELECT DISTINCT c.payload ->> 'piece' AS piece FROM benchbook.claims c
@@ -236,8 +281,19 @@ def clip(s: str, n: int) -> str:
     return s if len(s) <= n else s[:n - 1] + "…"
 
 
+def clip_middle(s: str, n: int) -> str:
+    """s within n characters with its end kept: `[verify] prepare (<command>) timed out` says the outcome last."""
+    s = " ".join(str(s).split())
+    return s if len(s) <= n else s[:n - n // 3 - 1] + "…" + s[-(n // 3):]
+
+
 def _total(rows: list[dict[str, Any]]) -> int:
     return int(rows[0]["total"]) if rows else 0
+
+
+def _recent(rows: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
+    """The rows since RECENT_DAYS ago, and how many older ones there are."""
+    return [r for r in rows if r["recent"]], int(rows[0]["older"]) if rows else 0
 
 
 def _git_ok(repo: Path, *args: str) -> int | None:
@@ -358,10 +414,10 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
             merged = [r["piece"] for r in conn.execute(MERGED_PIECES, (p.id, heads))
                       if f"piece:{r['piece']}" not in scope.exact]
             scope = Scope(scope.exact + tuple(f"piece:{m}" for m in merged), scope.prefixes)
-        params = scope.params(p.id, FETCH)
         if now is None:
             now = conn.execute("SELECT now() AS t").fetchone()["t"]
         assert now is not None
+        params = {**scope.params(p.id, FETCH), "since": now - timedelta(days=RECENT_DAYS)}
         task = None
         if task_id is not None:
             task = conn.execute("SELECT id, title, tags FROM benchbook.tasks WHERE id=%s", (task_id,)).fetchone()
@@ -369,8 +425,8 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
         findings = conn.execute(FINDINGS, params).fetchall()
         occupied = conn.execute(OCCUPIED, params).fetchall()
         verified = conn.execute(VERIFIED, params).fetchall()
-        reported = conn.execute(REPORTED, params).fetchall()
-        rerun = conn.execute(RERUN, params).fetchall()
+        reported, reported_older = _recent(conn.execute(REPORTED, params).fetchall())
+        rerun, rerun_older = _recent(conn.execute(RERUN, params).fetchall())
         attempts: dict[tuple[str, str], list[dict[str, Any]]] = {}
         if shown := rerun[: limits["rerun"]]:
             for r in conn.execute(RERUN_ATTEMPTS, (p.id, [x["piece"] for x in shown], [x["commit"] for x in shown])):
@@ -445,12 +501,18 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
                 f"{when}: {rerun_reason(r['status'], attempts.get((r['piece'], r['commit']), []))})")
 
     def reported_line(r: dict[str, Any]) -> str:
+        state = f"checked: {checked(None, labels)}"
+        if r["error_at"] is not None:
+            why = _ENVIRONMENT_NOTE.search(r["error_notes"] or "")
+            state = f"re-run error {age(now, r['error_at'])}" + (f": {clip_middle(why[1], 120)}" if why else "")
         return (f"- {clip(r['piece'] or '?', 60)} at {str(r['commit'] or '?')[:12]} ({short('claim', r['id'])}, "
-                f"reported {age(now, r['created_at'])}, checked: {checked(None, labels)})")
+                f"reported {age(now, r['created_at'])}, {state})")
 
-    def section(title: str, rows: list[dict[str, Any]], line: Any, key: str, hint: str) -> Section:
+    def section(title: str, rows: list[dict[str, Any]], line: Any, key: str, hint: str, older: int = 0) -> Section:
         s = Section(title, [line(r) for r in rows[: limits[key]]], total=_total(rows), hint=hint)
-        if not rows:
+        if older:
+            s.foot = [f"({older} older than {RECENT_DAYS} days: {hint})"]
+        elif not rows:
             s.tail = ["- none recorded"]
         return s
 
@@ -458,9 +520,10 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
         section("Last verified commit per piece ({shown} of {total})", verified, verified_line, "verified",
                 "benchbook search --kind claim --status verified"),
         *([section("Re-run, not decided ({shown} of {total})", rerun, rerun_line, "rerun",
-                   "benchbook search --kind claim --status proposed")] if rerun else []),
+                   "benchbook search --kind completion --status proposed,inconclusive --limit 200", rerun_older)]
+          if rerun or rerun_older else []),
         section("Reported done, not re-run ({shown} of {total})", reported, reported_line, "reported",
-                "benchbook search --kind claim --status proposed"),
+                "benchbook search --kind completion --status proposed --limit 200", reported_older),
         section("Discarded approaches, do not repeat ({shown} of {total})", discarded, discarded_line, "discarded",
                 "benchbook search --tags discarded"),
         section("Open out-of-scope findings ({shown} of {total})", findings, finding_line, "findings",

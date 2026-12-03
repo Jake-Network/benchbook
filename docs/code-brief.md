@@ -24,18 +24,30 @@ It shows, in this order:
 1. **Last verified commit per piece**: the newest `verified` completion of each piece in scope, with how it was
    checked (`checked: re-run`, `checked: person`, ...; the oracle of its last decision named by pack.toml
    `[brief.labels]`).
-2. **Re-run, not decided** (only when there is one): the newest completion of each piece that a re-run supported or
-   refuted and nobody decided, unless a later completion of the piece is verified; most recently re-run first. Each
-   line says why: `passed, needs review (tests weakened: <files>)`, `(fewer tests in <check>)` or `([checks]
+2. **Re-run, not decided** (only when there is one): for each piece the newest completion reported or re-run in the
+   last 3 days that a re-run supported or refuted and nobody decided, unless a later completion of the piece is verified;
+   most recently re-run first. An older commit re-run yesterday is shown when the piece's newer one was last touched 8
+   days ago. Each line says why: `passed, needs review (tests weakened: <files>)`, `(fewer tests in <check>)` or `([checks]
    changed)` (a person decides, see [the guard](code-verify.md#added-tests-and-weakened-tests)), `failed (<checks>)`, `runs disagree
    (inconclusive)`, or `passed, not decided` (the run did not count, such as a worker's own run).
 3. **Reported done, not re-run**: completions still `proposed` with no supporting and no refuting evidence, newest
-   first, each `checked: none`. A report is not a check; this section keeps the two apart.
+   first, each `checked: none`. A report is not a check; this section keeps the two apart. When a re-run ended in an
+   [environment failure](code-verify.md#environment-failures), which links nothing to the completion, the line says
+   `re-run error 20h ago: <why>` instead: what to fix is usually `[verify]`. The error stays until each check it left
+   unjudged (every requested check when the preparation failed, else the failing ones) has a result in a later
+   `check verify` of the commit, in one run or several, under the same definition (`metrics.check_definitions`), or
+   until one later run finishes every check it declares, whatever their definitions. A pass of another check (`--checks
+   lint`), the implementer's own runs and other experiments of the piece leave it.
 4. **Discarded approaches, do not repeat**: the claims above for the pieces in scope, each with its approach, piece,
    signature, first attempt and number of failed attempts; most recently failed first.
 5. **Open out-of-scope findings**: [findings](code-findings.md#out-of-scope-findings) still `proposed` or `inconclusive`, matched by
    tag or by `file:` prefix; most reported first.
 6. **Occupied paths**: live pieces ([path occupancy](code-pieces.md#path-occupancy)) with their holder, time left, tags and paths.
+
+Sections 2 and 3 list completions reported or re-run in the last 3 days. Older ones are one line at the end of the
+section, `(N older than 3 days: benchbook search --kind completion --status proposed,inconclusive --limit 200)`
+(`--status proposed` in section 3): a piece merged by cherry-pick, squash or with review fixes has another commit in
+HEAD than the reported one, so nothing closes its completion unless a person decides it.
 
 The footer names `benchbook get <id>` for one record's details (at most 400 tokens).
 

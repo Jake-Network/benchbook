@@ -134,6 +134,11 @@ class Verification:
         """Whether the checks ran to the end. A failing check is a result, not a failed run."""
         return "ok" if self.interrupted is None and self.environment is None else "error"
 
+    def definitions(self) -> dict[str, str]:
+        """The definition each check of this run has (CheckSpec.definition): the same name can stand for another
+        command after a config change or a pin."""
+        return {r.name: self.base.checks[r.name].definition for r in self.results if r.name in self.base.checks}
+
     def config(self) -> dict[str, Any]:
         c: dict[str, Any] = {"piece": self.piece, "checks": [r.name for r in self.results]}
         if self.approach:
@@ -160,6 +165,7 @@ class Verification:
             "checks_total": self.total,
             "checks": {r.name: r.status for r in self.results},
             "checks_declared": list(self.declared),
+            **({"check_definitions": defs} if (defs := self.definitions()) else {}),
             "failure_signature": self.signature(),
             "guard_touched": self.integrity.guard_touched,
             "guard_files": self.integrity.guard_files[:MAX_GUARD_FILES],
