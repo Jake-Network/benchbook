@@ -181,12 +181,16 @@ SELECT *, last_at >= %(since)s AS recent, count(*) FILTER (WHERE last_at >= %(si
 FROM open ORDER BY last_at DESC, id LIMIT %(n)s"""
 # Completions a re-run looked at that nobody decided, one per piece: supporting or refuting evidence, still proposed or
 # inconclusive, and no verified completion of the piece reported since. The line shows the newest completion that was
-# itself reported or re-run since; a piece without one is only counted.
+# itself reported or re-run since; a piece without one is only counted. An invalidated run is no re-run here either, as
+# in v_claim_status's n_support and n_refute.
 RERUN = f"""
 WITH {PIECES}, open AS (
   SELECT s.id, s.status, c.payload ->> 'piece' AS piece, c.payload ->> 'commit' AS commit, c.created_at,
          (SELECT max(l.created_at) FROM benchbook.links l WHERE l.project_id = s.project_id AND l.dst_id = s.id
-            AND l.relation IN ('supports', 'refutes')) AS last_at
+            AND l.relation IN ('supports', 'refutes')
+            AND NOT (l.src_type = 'experiment' AND EXISTS (
+              SELECT 1 FROM benchbook.decisions i WHERE i.project_id = l.project_id AND i.target_id = l.src_id
+                AND i.new_status = 'invalidated'))) AS last_at
   FROM benchbook.v_claim_status s JOIN benchbook.claims c ON c.project_id = s.project_id AND c.id = s.id
   WHERE s.project_id = %(p)s AND s.kind = 'completion' AND s.status IN ('proposed', 'inconclusive')
     AND (s.n_support > 0 OR s.n_refute > 0) AND c.payload ? 'piece' AND {_COMPLETION_SCOPE}

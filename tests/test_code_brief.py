@@ -736,6 +736,32 @@ def test_the_completion_shown_for_a_piece_is_a_recent_one(db_url: str, code: str
     assert counts(lg)["rerun_undecided"] == 3  # the pieces shown and the older one
 
 
+def test_an_invalidated_rerun_does_not_make_a_completion_recent(db_url: str, code: str) -> None:
+    """Review of the PR #52 fix: yesterday's re-run of A was invalidated, so it counts as no evidence, and its link
+    still put A on the line and the piece among the recent ones."""
+    lg = agent(db_url, code, "impl-a")
+    lead = agent(db_url, code, "lead", "orchestrator")
+    verifier = agent(db_url, code, "verifier", "harness")
+    good, bad = (attempt(verifier, "p", status="ok", sha=c * 40).experiment_id for c in "12")
+    now = datetime.now(UTC)
+    # commit, days since the report, the runs linked and the days since
+    for commit, reported, runs in (("a" * 40, 9, [(good, 9), (bad, 1)]), ("b" * 40, 8, [(good, 8)])):
+        with lg._conn() as conn:
+            [c] = conn.execute(
+                "INSERT INTO benchbook.claims (project_id, kind, statement, statement_hash, payload, author,"
+                " created_at) VALUES (%s, 'completion', %s, %s, jsonb_build_object('piece', 'p', 'commit', %s::text),"
+                " 'impl-a', %s) RETURNING id",
+                (code, commit, commit, commit, now - timedelta(days=reported))).fetchall()
+            for run, days in runs:
+                conn.execute("INSERT INTO benchbook.links (project_id, src_type, src_id, relation, dst_type, dst_id,"
+                             " author, created_at) VALUES (%s, 'experiment', %s, 'supports', 'claim', %s, 'verifier',"
+                             " %s)", (code, run, c["id"], now - timedelta(days=days)))
+    assert f"- p at {'a' * 12}" in compile_brief(lg, None, 2000, now=now, log=False)
+    lead.decide(bad, "invalidated", "environment", "the machine slept")
+    out = compile_brief(lg, None, 2000, now=now, log=False)
+    assert "- p at" not in out and "Re-run, not decided (0 of 0)\n(1 older than 3 days: " in out
+
+
 def test_ten_thousand_records_stay_within_six_thousand_characters(db_url: str, code: str, repo: Path) -> None:
     lg = agent(db_url, code, "impl-a")
     pieces.start(lg, "media-upload", ["src/app/modules/media/*"], repo, tags=["mod:media"])
