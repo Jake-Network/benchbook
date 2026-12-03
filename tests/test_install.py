@@ -448,7 +448,7 @@ FIELD = {
                 {"checks": {"unit": {"cmd": "npm test"}, "lint": {"cmd": "npm run lint && npm run typecheck"}},
                  "guard": ["**/*.test.*", "**/*.spec.*", "**/__tests__/**", "tests/**", "e2e/**",
                            "playwright.config.ts", "vitest.config.ts", ".benchbook/config.toml"],
-                 "verify": {"prepare": "npm ci && npx next typegen"}}),
+                 "verify": {"prepare": "npm ci"}}),
 }
 
 
@@ -472,6 +472,7 @@ def test_init_writes_the_config_three_field_repositories_needed(tmp_path: Path, 
     assert {"checks": cfg["checks"], "guard": cfg["guard"]["paths"],
             **({"verify": cfg["verify"]} if "verify" in cfg else {})} == want
     assert ("no unit check proposed: pytest's testpaths" in p.stdout) is (shape == "release tree")
+    assert ("the type check needs next-env.d.ts" in p.stdout) is (shape == "next.js")
 
 
 @pytest.mark.parametrize(("files", "prepare"), [
@@ -536,57 +537,43 @@ def test_a_lockfile_without_a_package_json_installs_nothing(tmp_path: Path) -> N
     assert (prop.checks, prop.prepare) == ({"unit": "make test", "lint": "go vet ./..."}, None)
 
 
-@pytest.mark.parametrize(("lock", "prepare"), [
-    ("package-lock.json", "npm ci && npx next typegen"),
-    ("pnpm-lock.yaml", "pnpm install --frozen-lockfile && pnpm exec next typegen"),
-    ("yarn.lock", "yarn install --immutable && yarn next typegen"),
-    ("bun.lock", "bun install --frozen-lockfile && bunx next typegen"),
-])
-def test_next_env_is_generated_in_the_worktree_not_copied(tmp_path: Path, lock: str, prepare: str) -> None:
-    """A [verify] copy of next-env.d.ts, proposed where Next.js had run, failed in a new clone before any check ran."""
-    (tmp_path / "package.json").write_text(json.dumps({"scripts": {"typecheck": "tsc"},
-                                                       "dependencies": {"next": "^15.5.0"}}))
-    (tmp_path / lock).write_text("")
-    (tmp_path / ".gitignore").write_text("next-env.d.ts\n")
-    git(tmp_path, "init", "-q", "-b", "main")
-    git(tmp_path, "add", "-A")
-    clone = proposals.propose(tmp_path)
+def next_repo(root: Path, scripts: dict[str, str], files: dict[str, str]) -> proposals.Proposal:
+    package = {"scripts": scripts, "dependencies": {"next": "16.0.0"}, "devDependencies": {"tsc-alias": "1.8.0"}}
+    for name, text in {"package.json": json.dumps(package), "package-lock.json": "{}",
+                       ".gitignore": "next-env.d.ts\n", **files}.items():
+        (root / name).write_text(text)
+    git(root, "init", "-q", "-b", "main")
+    git(root, "add", "-A")
+    return proposals.propose(root)
+
+
+def test_next_env_is_neither_copied_nor_generated_by_the_proposal(tmp_path: Path) -> None:
+    """A [verify] copy of it, proposed where Next.js had run, failed in a new clone before any check ran. next typegen
+    in prepare rewrote tsconfig.json and installed missing packages, so a commit broken there passed."""
+    clone = next_repo(tmp_path, {"typecheck": "tsc"}, {})
     (tmp_path / "next-env.d.ts").write_text("")
     assert proposals.propose(tmp_path) == clone
-    assert (clone.prepare, clone.notes) == (prepare, [])
+    assert clone.prepare == "npm ci"
     assert "copy" not in clone.toml()
+    note, = clone.notes
+    assert 'prepare = "npm ci && CI=1 npx next typegen && git checkout -q -- tsconfig.json"' in note
+    assert "next.config" in note
 
 
-@pytest.mark.parametrize(("version", "typegen"), [
-    ("15.5.0", True), ("~15.10.1", True), (">=16", True), ("16.x", True), ("v16.5.0", True),
-    ("15.4.6", False), ("^15.1.0", False), ("15", False), ("14.2.0", False), ("latest", False), ("catalog:", False),
-    ("<16", False), ("16 || 14", False), ("15.5.0-canary.1", False), ("*", False),
+@pytest.mark.parametrize(("scripts", "files", "noted"), [
+    ({"typecheck": "tsgo --noEmit"}, {}, True),
+    ({"lint": "eslint . && tsc --noEmit"}, {}, True),
+    ({"lint": "eslint ."}, {"Makefile": "test:\n\tnpx tsc --noEmit\n"}, True),
+    ({"test": "vitest run", "build:lib": "tsc -p lib"}, {}, False),  # no check runs that script
+    ({"test": "vitest run"}, {"Makefile": "types:\n\tnpx tsc\n"}, False),  # nor that Makefile
+    ({"typecheck": "next typegen && tsc"}, {}, False),
+    ({"typecheck": "tsc"}, {".gitignore": "", "next-env.d.ts": ""}, False),  # tracked: the worktree has it
 ])
-def test_next_typegen_is_proposed_only_for_a_next_that_has_it(tmp_path: Path, version: str, typegen: bool) -> None:
-    """Before 15.5, `next typegen` starts next dev on a folder of that name and fails: every check would be blocked."""
-    (tmp_path / "package.json").write_text(json.dumps({"scripts": {"typecheck": "tsc"},
-                                                       "dependencies": {"next": version}}))
-    (tmp_path / "package-lock.json").write_text("{}")
-    git(tmp_path, "init", "-q", "-b", "main")
-    git(tmp_path, "add", "-A")
-    prop = proposals.propose(tmp_path)
-    assert prop.prepare == ("npm ci && npx next typegen" if typegen else "npm ci")
-    assert [("next-env.d.ts" in n and version in n) for n in prop.notes] == ([] if typegen else [True])
-
-
-@pytest.mark.parametrize(("scripts", "files"), [
-    ({"test": "vitest run"}, {}),  # no type check
-    ({"typecheck": "tsc"}, {"next-env.d.ts": ""}),  # git tracks it, so the worktree has it
-])
-def test_next_typegen_is_left_out_where_nothing_needs_it(tmp_path: Path, scripts: dict[str, str],
-                                                         files: dict[str, str]) -> None:
-    for name, text in {"package.json": json.dumps({"scripts": scripts, "dependencies": {"next": "16.0.0"}}),
-                       "package-lock.json": "{}", "tsconfig.json": "{}", **files}.items():
-        (tmp_path / name).write_text(text)
-    git(tmp_path, "init", "-q", "-b", "main")
-    git(tmp_path, "add", "-A")
-    prop = proposals.propose(tmp_path)
-    assert (prop.prepare, prop.notes) == ("npm ci", [])
+def test_the_next_env_note_follows_what_the_proposed_checks_run(tmp_path: Path, scripts: dict[str, str],
+                                                                files: dict[str, str], noted: bool) -> None:
+    prop = next_repo(tmp_path, scripts, files)
+    assert [("next-env.d.ts" in n) for n in prop.notes] == ([True] if noted else [])
+    assert prop.prepare == "npm ci"
 
 
 def test_a_proposal_leaves_out_tables_the_config_has(tmp_path: Path) -> None:

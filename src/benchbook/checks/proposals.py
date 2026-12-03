@@ -210,26 +210,30 @@ def _node(root: Path, prop: Proposal) -> None:
         prop.add("typecheck", f"{pm} run typecheck", "package.json")
     if prop.checks != before or prop.make_runs_node or (prop.checks and not (root / "pyproject.toml").is_file()):
         prop.prepare = install
-        if install and re.search(r"\btsc\b", text + _read(root / "Makefile")):
-            _next_env(root, package, pm, prop)
+        if install:
+            words = {w for name, cmd in prop.checks.items() if name not in before for w in cmd.split()}
+            runs: dict[str, str] = {name: scripts[name] for name in ("test", "lint", "typecheck") if name in words}
+            if "Makefile" in prop.found_in:
+                runs["Makefile"] = _read(root / "Makefile")
+            _next_env(root, package, runs, pm, install, prop)
 
 
-def _next_env(root: Path, package: dict[str, Any], pm: str, prop: Proposal) -> None:
+def _next_env(root: Path, package: dict[str, Any], runs: dict[str, str], pm: str, install: str, prop: Proposal) -> None:
     """Next.js writes next-env.d.ts (the types of image imports) and its template ignores it: without it the type check
-    of a clean worktree fails on every commit. prepare generates it there, since a copy needs a checkout where Next.js
-    has run. `next typegen` does it from 15.5; before that the command is an error, so the version must be certain."""
-    wanted = next((str(deps["next"]) for kind in ("dependencies", "devDependencies")
-                   if isinstance(deps := package.get(kind), dict) and "next" in deps), None)
-    if wanted is None or _tracked(root, "next-env.d.ts"):
+    of a clean worktree fails on every commit. runs: the scripts (and Makefile) the proposed checks run. Only a note: a
+    copy needs a checkout where Next.js has run, and Next.js's own commands also rewrite tsconfig.json and, outside CI,
+    install missing packages, so a commit broken there would pass."""
+    text = "\n".join(runs.values())
+    if (not any("next" in (package.get(kind) or {}) for kind in ("dependencies", "devDependencies"))
+            or not ("typecheck" in runs or re.search(r"\btsc\b", text))
+            or re.search(r"\bnext (?:typegen|build)\b", text) or _tracked(root, "next-env.d.ts")):
         return
-    m = re.fullmatch(r"[\^~>=v ]*(\d+)(?:\.(\d+))?(?:\.[\dx*]+)*", wanted)  # one version or its lower bound
-    if m and (int(m[1]), int(m[2] or 0)) >= (15, 5):
-        run = {"npm": "npx", "pnpm": "pnpm exec", "yarn": "yarn", "bun": "bunx"}[pm]
-        prop.prepare = f"{prop.prepare} && {run} next typegen"
-    else:
-        prop.notes.append("the type check needs next-env.d.ts, which git does not track, and package.json's next "
-                          f"({wanted}) may be older than 15.5, the first with `next typegen`: add a command that "
-                          "writes the file to [verify] prepare (`next build` does)")
+    run = {"npm": "npx", "pnpm": "pnpm exec", "yarn": "yarn", "bun": "bunx"}[pm]
+    prepare = f"{install} && CI=1 {run} next typegen && git checkout -q -- tsconfig.json"
+    prop.notes.append("the type check needs next-env.d.ts, which git does not track. Unless the install writes it, "
+                      f"set [verify] prepare = {json.dumps(prepare)} (next build before Next.js 15.5). It loads "
+                      "next.config: set the variables that file requires, or list their env file in [verify] copy, "
+                      "else no check runs")
 
 
 def _tracked(root: Path, name: str) -> bool:

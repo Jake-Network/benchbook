@@ -43,10 +43,11 @@ else a local `main` or `master`:
 - In a Node repository the tracked lockfile names the package manager of the checks and of `[verify] prepare`, its install
   command ([the worktree](code-verify.md#the-verification-worktree)). An untracked lockfile counts only when there is no
   other, and gives no `prepare`.
-- When a Next.js repository type-checks with `tsc` and git does not track `next-env.d.ts`, `prepare` also runs
-  `next typegen`, which writes it. The command loads `next.config`, so the environment variables that file requires must be
-  set for `check verify`. It exists from Next.js 15.5: when package.json's version may be older, init says to add a command
-  that writes the file.
+- When a proposed check of a Next.js repository type-checks and git does not track `next-env.d.ts`, init prints a
+  `prepare` that writes the file, for you to add: `npm ci && CI=1 npx next typegen && git checkout -q -- tsconfig.json`
+  (`next build` before Next.js 15.5). Keep `CI=1` and the `git checkout`: Next.js otherwise installs missing type packages
+  and leaves its own changes in `tsconfig.json`, and a commit broken there passes. The command loads `next.config`, so set
+  the variables that file requires or list their env file in `copy`.
 
 It adds `.benchbook/` to `.git/info/exclude` and pins
 the checks in the ledger ([Checks pinned in the ledger](code-verify.md#checks-pinned-in-the-ledger)), so nothing needs committing.

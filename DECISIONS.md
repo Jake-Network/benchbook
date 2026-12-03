@@ -256,10 +256,12 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   proposed half a suite, or a suite without its environment. init names the JUnit command instead.
   Test runner configs are guarded by file name and test folders whole; the configs are code, and reading `setupFiles`
   out of them with a pattern would be right only for the simple ones. `[verify]` is proposed from what a clean worktree
-  has, never from what this checkout happens to hold: the tracked lockfile decides the package manager, and a generated
-  file (`next-env.d.ts`) is made by `prepare`. Copying it was the first proposal, and in a new clone, which has no such
-  file, the copy failed before any check ran. Where the Next.js version may lack `next typegen`, init says what is missing
-  instead of proposing a command that could block every check.
+  has, never from what this checkout happens to hold: the tracked lockfile decides the package manager. For a
+  generated file (`next-env.d.ts`) init only prints the command. Copying it was the first proposal, and in a new clone,
+  which has no such file, the copy failed before any check ran. `next typegen` in `prepare` was the second: it rewrites
+  `tsconfig.json` and, outside CI, installs missing type packages, so a commit broken there passed. Restoring the file and
+  setting `CI=1` stops that, but then a commit without its type packages fails in `prepare`, which counts as the
+  environment and not against the commit; the command also needs what `next.config` needs. That is the owner's choice.
 - **Worktrees.** With no `.benchbook/config.toml` upward, the main worktree's copy is used
   (`git rev-parse --git-common-dir`).
 - **uninstall** removes the whole state directory, dropping unrecorded spool entries by decision, and lists what it
