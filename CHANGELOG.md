@@ -92,7 +92,8 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
   `piece start --check`) on the commit in a clean worktree, without the ledger's credentials, and records the completion
   claim and the attempt linked supports or refutes. Options: `--reported-by`, `--claim`, `--base`, `--checks`,
   `--trace-ref`, `--no-decide`. Under `BENCHBOOK_TOKEN` the token's agent is the verifier. `[verify] copy` and `prepare`
-  set up the worktree (a failed preparation is an environment failure); `parallel_baseline` runs the merge-base's JUnit
+  set up the worktree (a failed preparation is an environment failure; a `copy` file that a subagent's linked worktree
+  lacks comes from the main worktree); `parallel_baseline` runs the merge-base's JUnit
   checks beside the commit's.
 - With lead authority verify decides `verified` (every check passed, no test weakened, `[checks]` unchanged) or
   `inconclusive` (attempts disagree); otherwise it records and prints the command that decides. Runs from the

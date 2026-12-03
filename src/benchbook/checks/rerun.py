@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ..config import CheckSpec, VerifyPrep
+from ..config import CheckSpec, VerifyPrep, main_worktree
 from ..core.runner import Interrupted, _trap_signals, run_command
 from . import signature
 from .gitrepo import _git
@@ -91,13 +91,16 @@ def run_checks(repo: Path, commit: str, specs: Sequence[CheckSpec], env: dict[st
 
 def _prepare(repo: Path, commit: str, wt: Path, out: Path, prep: VerifyPrep, env: dict[str, str] | None,
              done: Prepared) -> None:
-    """T02: copy prep.copy from the repository root into the worktree (regular files inside the repository that the
-    commit does not track), then run prep.prepare there. A failure is written to done.error, and no check runs."""
-    root = repo.resolve()
+    """T02: copy prep.copy from the working tree at repo into the worktree (regular files inside it that the commit
+    does not track), then run prep.prepare there. A file that a linked worktree does not have (a subagent's: git checks
+    out no ignored file there) comes from the main worktree. A failure is written to done.error, and no check runs."""
+    main = main_worktree(repo.resolve())
+    roots = [repo] if main is None else [repo, main]
     for rel in prep.copy:
-        src = repo / rel
+        root = next((r for r in roots if os.path.lexists(r / rel)), repo)
+        src = root / rel
         try:
-            inside = src.resolve().is_relative_to(root)
+            inside = src.resolve().is_relative_to(root.resolve())
         except OSError:
             inside = False
         if not inside:
@@ -107,11 +110,19 @@ def _prepare(repo: Path, commit: str, wt: Path, out: Path, prep: VerifyPrep, env
             done.error = f"[verify] copy: {rel} is tracked at {commit[:12]}; only untracked files are copied"
             return
         if src.is_symlink() or not src.is_file():
-            done.error = f"[verify] copy: {rel} is not a regular file in {repo}"
+            done.error = f"[verify] copy: {rel} is not a regular file in " + (
+                str(root) if os.path.lexists(src) else " or ".join(str(r) for r in roots))
             return
-        dst = wt / rel
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(src, dst)
+        dst = wt.resolve() / rel
+        try:
+            if dst.parent.resolve() != dst.parent:  # the commit's own symlink: the copy would land outside
+                done.error = f"[verify] copy: {rel}: {commit[:12]} has a symlink in its path"
+                return
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, dst)
+        except (OSError, RuntimeError) as e:  # RuntimeError: a symlink loop, before Python 3.13
+            done.error = f"[verify] copy: {rel}: {getattr(e, 'strerror', None) or e}"
+            return
         done.copied.append(rel)
     if prep.prepare is not None:
         done.prepare = True

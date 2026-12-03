@@ -104,17 +104,19 @@ its user; the team mode (a committed config, CI as the verifier) is the stronger
 
 ```toml
 [verify]
-copy = [".env"]                 # copied from the repository root to the same place in the worktree
+copy = [".env"]                 # copied from the working tree's root to the same place in the worktree
 prepare = "uv sync --frozen"    # run in the worktree before the first check
 prepare_timeout = 600           # seconds (default 600)
 parallel_baseline = false       # true: the merge-base's JUnit run for test counts goes beside the commit's (below)
 ```
 
-`copy` takes regular files inside the repository that the commit does not track; a path outside it, a symlink, a
-missing file or a tracked path fails the preparation. The attempt records the names of the copied files and whether
-`prepare` ran (`metrics.prepared`), never their content. When the preparation fails, no check runs: the attempt is
-an environment failure (`run_status = "error"`, `metrics.environment = true`), with no link to the completion and
-no discarded approach. `[verify]` comes from where the checks come from: the merge-base's config.toml, or the pin.
+`copy` takes regular files inside the working tree that the commit does not track. A re-run that starts from a linked
+worktree (a subagent's `.claude/worktrees/agent-<id>`, where git checks out no ignored file) uses that worktree's own
+file when it has one, else the main worktree's. A path outside the working tree, a symlink (the file, or a folder of
+its path in the commit), a file missing from both or a tracked path fails the preparation. The attempt records the
+names of the copied files and whether `prepare` ran (`metrics.prepared`), never their content. When the preparation
+fails, no check runs: the attempt is an environment failure (`run_status = "error"`, `metrics.environment = true`),
+with no link to the completion and no discarded approach. `[verify]` comes from where the checks come from: the merge-base's config.toml, or the pin.
 
 `parallel_baseline = true` starts the merge-base run that counts JUnit testcases ([Added tests and weakened
 tests](#added-tests-and-weakened-tests)) in its own worktree at the same time as the commit's checks, instead of

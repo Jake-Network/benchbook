@@ -806,6 +806,58 @@ def test_verify_copies_declared_files_into_the_worktree(tmp_path: Path, vtmp: Pa
     assert_clean(repo, vtmp)
 
 
+@pytest.mark.parametrize(("own", "runs"), [
+    (None, True),  # only the main worktree has the ignored file
+    ("another\n", False),  # the linked worktree's own file is the one that is used
+])
+def test_verify_from_a_linked_worktree_copies_the_main_worktrees_files(tmp_path: Path, vtmp: Path, own: str | None,
+                                                                       runs: bool) -> None:
+    """A field case: a subagent in .claude/worktrees/agent-x reported done, and the re-run from there found no .env."""
+    repo = make_env_repo(tmp_path / "repo", "")
+    sha = piece(repo, "good", {"impl.txt": "fixed\n"})
+    linked = tmp_path / "agent-x"
+    git(repo, "worktree", "add", "-q", "--detach", str(linked), sha)
+    if own is not None:
+        (linked / ".env").write_text(own)
+    cfg = config.load(repo)
+    done = rerun.Prepared()
+    results, _ = rerun.run_checks(linked, sha, list(cfg.checks.values()), None, config.VerifyPrep(copy=(".env",)), done)
+    assert done.error is None and done.copied == [".env"]
+    assert [r.status for r in results] == ["ok" if runs else "fail"]
+
+
+@pytest.mark.parametrize("config_is", ["a symlink out of the worktree", "a file", "a dangling symlink"])
+def test_a_commit_cannot_lead_a_copied_file_astray(tmp_path: Path, vtmp: Path, config_is: str) -> None:
+    """The main worktree's config/.env is copied for a commit whose `config` is no folder: nothing is written outside,
+    and the failure is the preparation's, not a crash."""
+    repo = make_env_repo(tmp_path / "repo", "")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    linked = tmp_path / "agent-x"
+    git(repo, "worktree", "add", "-q", "--detach", str(linked), "main")
+    if config_is == "a file":
+        (linked / "config").write_text("x\n")
+    else:
+        (linked / "config").symlink_to(outside if "out of" in config_is else tmp_path / "nowhere")
+    git(linked, "add", "config")
+    git(linked, "commit", "-q", "-m", "config is no folder")
+    (repo / "config").mkdir()
+    (repo / "config" / ".env").write_text("SECRET=1\n")
+    done = rerun.Prepared()
+    rerun.run_checks(linked, git(linked, "rev-parse", "HEAD"), [], None, config.VerifyPrep(copy=("config/.env",)), done)
+    assert done.error is not None and "config/.env" in done.error and done.copied == []
+    assert list(outside.iterdir()) == [] and not (tmp_path / "nowhere").exists()
+
+
+def test_a_copy_file_in_neither_worktree_names_both(tmp_path: Path, vtmp: Path) -> None:
+    repo = make_env_repo(tmp_path / "repo", "")
+    linked = tmp_path / "agent-x"
+    git(repo, "worktree", "add", "-q", "--detach", str(linked), "main")
+    done = rerun.Prepared()
+    rerun.run_checks(linked, git(repo, "rev-parse", "main"), [], None, config.VerifyPrep(copy=("missing.env",)), done)
+    assert done.error is not None and str(linked) in done.error and str(repo) in done.error
+
+
 def test_without_copy_the_check_fails(tmp_path: Path, vtmp: Path, lead_lg: Ledger) -> None:
     repo = make_env_repo(tmp_path / "repo", "")
     sha = piece(repo, "good", {"impl.txt": "fixed\n"})
