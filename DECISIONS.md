@@ -250,6 +250,11 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   the false-completion query within `v_leaderboard`'s 50-per-partition cap.
 - **Worktrees.** With no `.benchbook/config.toml` upward, the main worktree's copy is used
   (`git rev-parse --git-common-dir`).
+- **uninstall and doctor read `installed_plugins.json` by scope.** `claude plugin uninstall` without `--scope` means the
+  user scope, and a local install is found only from the folder it was made in. Uninstall removes user and local installs
+  of this checkout. A project-scope install is the repository's committed setting, so it is only named. doctor asks another
+  question, what runs here, and the settings decide that: a plugin enabled in a linked worktree runs although its install
+  names the main one. A list that cannot be read is not an empty one: uninstall then tries every plugin, and doctor fails.
 - **uninstall** removes the whole state directory, dropping unrecorded spool entries by decision, and lists what it
   removed. `.benchbook/` goes only when `git ls-files` exits 0 with nothing tracked there: a failing git prints nothing,
   which must not read as "untracked". `--purge` removes a cluster, not any directory: it needs `PG_VERSION` and

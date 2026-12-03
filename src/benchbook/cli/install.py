@@ -26,10 +26,9 @@ from typing import Any
 
 from .. import config
 from ..errors import BenchbookError
+from .plugins import LEGACY_PLUGIN, PLUGINS, installed, list_file
 
 MARKETPLACE = "Jake-Network/benchbook"
-PLUGINS = ("benchbook@benchbook", "benchbook-mcp@benchbook")
-LEGACY_PLUGIN = "assay@assay"
 HARNESSES = ("claude-code", "codex", "cursor", "gemini")
 
 
@@ -39,16 +38,18 @@ class Plan:
     dry_run: bool = False
     done: list[str] = field(default_factory=list)
 
-    def run(self, argv: list[str], *, optional: bool = False) -> bool:
+    def run(self, argv: list[str], *, optional: bool = False, cwd: Path | None = None) -> bool:
         """Run argv (or, dry or without the program, print it). optional: a failure is reported, not raised."""
         shown = shlex.join(argv)  # pasted into a shell: a path with a space stays one argument
+        if cwd is not None:
+            shown = f"cd {shlex.quote(str(cwd))} && {shown}"
         if self.dry_run:
             self.done.append(f"would run: {shown}")
             return True
         if shutil.which(argv[0]) is None:
             self.done.append(f"run yourself ({argv[0]} not found): {shown}")
             return False
-        p = subprocess.run(argv, capture_output=True, text=True)
+        p = subprocess.run(argv, capture_output=True, text=True, cwd=cwd)
         if p.returncode != 0:
             msg = f"failed (exit {p.returncode}): {shown}: {(p.stderr or p.stdout).strip()[-300:]}"
             if not optional:
@@ -228,11 +229,7 @@ def install(harness: str = "claude-code", *, dry_run: bool = False, mcp: bool = 
 
 def uninstall(root: Path | None, *, dry_run: bool = False, purge: bool = False) -> Plan:
     plan = Plan(dry_run)
-    if shutil.which("claude") is not None or dry_run:
-        for plugin in (*PLUGINS, LEGACY_PLUGIN):
-            plan.run(["claude", "plugin", "uninstall", plugin], optional=True)
-    else:
-        plan.done.append(f"run yourself: claude plugin uninstall {PLUGINS[0]} (and {PLUGINS[1]} if installed)")
+    _uninstall_plugins(plan, root)
     for harness in HARNESSES[1:]:
         target = manifest_target(harness)
         if target.is_file():
@@ -258,6 +255,29 @@ def uninstall(root: Path | None, *, dry_run: bool = False, purge: bool = False) 
         plan.done.append("kept the embedded database (benchbook uninstall --purge removes it)")
     plan.done.append("last: uv tool uninstall benchbook")
     return plan
+
+
+def _uninstall_plugins(plan: Plan, root: Path | None) -> None:
+    """The Claude Code plugins that are installed, each in its scope. Another checkout's install and one a repository
+    shares through its committed settings are named, not removed."""
+    found = installed()
+    if found is None:  # the list cannot be read: try every plugin
+        for plugin in (*PLUGINS, LEGACY_PLUGIN):
+            plan.run(["claude", "plugin", "uninstall", plugin], optional=True)
+        plan.done.append(f"{list_file()} cannot be read, so a plugin installed with --scope local may be left: in its "
+                         "checkout, claude plugin uninstall <plugin> --scope local")
+        return
+    for i in found:
+        if i.applies_to(root) and i.scope not in ("project", "managed"):
+            plan.run(i.command("uninstall"), optional=True, cwd=i.project if i.scope == "local" else None)
+        elif i.scope == "managed":
+            plan.done.append(f"kept {i.plugin}: installed by your organisation's managed settings")
+        else:
+            of = f" of {i.project}" if i.project is not None else ""
+            plan.done.append(f"kept {i.plugin}, installed in the {i.scope} scope{of}; to remove it: "
+                             f"{i.line('uninstall')}")
+    if not found:
+        plan.done.append("no benchbook plugin is installed in Claude Code")
 
 
 def _untracked(root: Path, name: str) -> tuple[bool, str]:

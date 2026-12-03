@@ -43,8 +43,9 @@ commit it was installed from, and left as it is when that source is unknown, suc
 plugin steps for you to run. For `codex`, `cursor` and `gemini` it merges that harness's packaged manifest into the
 user-level file instead ([harnesses](harnesses.md)).
 
-`benchbook uninstall` removes the plugins (also the pre-rename `assay@assay`; without a `claude` command it prints the
-step), benchbook's entries in the Codex, Cursor and Gemini CLI manifests, the state directory (spool, logs, notes),
+`benchbook uninstall` removes the installed plugins (also the pre-rename `assay@assay`; without a `claude` command it
+prints the step), each in the scope it is installed in. It only names a plugin installed for another checkout or in the
+project scope, which the repository's committed settings share. It also removes benchbook's entries in the Codex, Cursor and Gemini CLI manifests, the state directory (spool, logs, notes),
 this checkout's `.benchbook/` when `git ls-files` answers that it tracks nothing there (a failing git or a corrupt
 index keeps the folder) and its `.git/info/exclude` line. `--purge` also removes the embedded database when its
 directory contains the PostgreSQL version, data and control files and `pg_ctl status` confirms that its server has
@@ -112,8 +113,8 @@ config` and, in a code project whose config.toml is not committed at the merge-b
 |---|---|
 | `checks pin` | `.benchbook/config.toml` no longer matches the project's newest pin taken from it, so `check verify` runs the old declarations; the fix is `benchbook --agent lead check pin` ([pins](code-verify.md#checks-pinned-in-the-ledger)) |
 | `benchbook on PATH` | `benchbook` is not on the PATH Claude Code inherits (or the `PATH` in its settings `env`) |
-| `claude code plugin` | `benchbook@benchbook` is not installed or not enabled (a manual install with `.mcp.json` passes) |
-| `plugin hooks` | the installed plugin is older than the hooks this build needs; the line names the command that updates it |
+| `claude code plugin` | `benchbook@benchbook` is not installed or not enabled (a manual install with `.mcp.json` passes), or Claude Code's list of installed plugins cannot be read |
+| `plugin hooks` | a plugin that runs in this checkout is older than the hooks this build needs; the line names the command that updates it, in its scope. An older one installed for another checkout is the `other checkouts` line, which never fails |
 | `hook cli` | the plugin's script found no `benchbook` on PATH and skipped hooks (it notes each in `missing-cli`) |
 | `BENCHBOOK_DATABASE_URL`, `BENCHBOOK_DATA_DIR`, `BENCHBOOK_PROJECT` | the shell value selects a different database or project than the `env` in `~/.claude/settings.json`, `.claude/settings.json` or `.claude/settings.local.json` (the URL itself is never printed) |
 | `hook failures` | for this shell's database: `hook.log` has failure lines from the last 24 hours (after the last clean `benchbook hook replay` of its spool), or its spool holds reports in `dead/` or queued for over 5 minutes |

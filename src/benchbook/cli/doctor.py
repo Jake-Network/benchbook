@@ -12,6 +12,7 @@ import os
 import re
 import shlex
 import shutil
+import subprocess
 import time
 from dataclasses import dataclass
 from datetime import datetime
@@ -19,11 +20,8 @@ from pathlib import Path
 from typing import Any
 
 from .. import config
+from .plugins import LEGACY_PLUGIN, PLUGIN, Installed, claude_dir, installed, list_file
 
-PLUGIN = "benchbook@benchbook"
-# The plugin's id before the rename. An install from then runs `assay mcp` and `assay hook`, which keep working
-# during 0.1.x, so it passes; the detail says how to switch.
-LEGACY_PLUGIN = "assay@assay"
 ENV_KEYS = ("BENCHBOOK_DATABASE_URL", "BENCHBOOK_DATA_DIR", "BENCHBOOK_PROJECT")
 # values doctor compares but never prints: a database URL can carry a password
 SECRET_KEYS = {"BENCHBOOK_DATABASE_URL"}
@@ -63,10 +61,6 @@ class HookHealth:
     stuck: int
     failures: int
     last_failure: str | None
-
-
-def claude_dir() -> Path:
-    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
 
 
 def _read_json(p: Path) -> dict[str, Any]:
@@ -118,12 +112,54 @@ def _manual_install(root: Path) -> str | None:
     return next((name for name in (config.NAME, config.LEGACY_NAME) if name in servers), None)
 
 
+def _main_worktree(root: Path) -> Path | None:
+    try:
+        p = subprocess.run(["git", "-C", str(root), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                           capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    common = Path(p.stdout.strip())
+    return common.parent if p.returncode == 0 and common.name == ".git" else None
+
+
+def _enabled(root: Path, plugin: str) -> bool:
+    """Whether Claude Code's settings turn the plugin on in the checkout at root. A linked worktree also gets what the
+    main worktree's settings.local.json turns on (2.1.335)."""
+    value, source = _effective(root, "enabledPlugins", plugin)
+    if source == root / ".claude" / "settings.local.json":
+        return value is True
+    if (main := _main_worktree(root)) is not None:
+        local = _read_json(main / ".claude" / "settings.local.json").get("enabledPlugins")
+        if isinstance(local, dict) and local.get(plugin) is True:
+            value = True
+    return value is True
+
+
+def _loaded(root: Path) -> list[Installed]:
+    """The installs Claude Code can load in the checkout at root. The settings decide, not where the install was made: a
+    plugin enabled here runs also when every install of it was made from another checkout (a linked worktree's)."""
+    found = installed() or []
+    out = []
+    for plugin in dict.fromkeys(i.plugin for i in found):
+        entries = [i for i in found if i.plugin == plugin]
+        here = [i for i in entries if i.applies_to(root)]
+        if not here and _enabled(root, plugin):  # made from another checkout: this repository's main worktree first
+            main = _main_worktree(root)
+            here = ([i for i in entries if main is not None and i.applies_to(main)]
+                    or [i for i in entries if i.project is not None and os.path.isdir(i.project)] or entries)
+        out += here
+    return out
+
+
 def check_plugin(root: Path) -> Check:
-    installed = _read_json(claude_dir() / "plugins" / "installed_plugins.json")
-    plugins = installed.get("plugins", installed)
+    if installed() is None:
+        return Check("claude code plugin", False, f"{list_file()} cannot be read, so which plugins are installed is "
+                                                  "unknown", "repair that file or restore a copy of it: it lists every "
+                                                             "plugin, not only benchbook's")
+    here = {i.plugin for i in _loaded(root)}
 
     def state(plugin: str) -> tuple[bool, bool]:
-        return isinstance(plugins, dict) and plugin in plugins, _effective(root, "enabledPlugins", plugin)[0] is True
+        return plugin in here, _enabled(root, plugin)
 
     has, enabled = state(PLUGIN)
     if has and enabled:
@@ -367,21 +403,6 @@ def check_harness_input() -> Check | None:
                  "release reads this version: uv tool upgrade benchbook")
 
 
-def _installed_plugin_paths() -> list[tuple[str, Path]]:
-    """(plugin id, install path) of every installed copy of the plugin, under its current id or the pre-rename one."""
-    installed = _read_json(claude_dir() / "plugins" / "installed_plugins.json")
-    plugins = installed.get("plugins", installed)
-    out: list[tuple[str, Path]] = []
-    for plugin in (PLUGIN, LEGACY_PLUGIN):
-        entries = plugins.get(plugin) if isinstance(plugins, dict) else None
-        if isinstance(entries, dict):
-            entries = [entries]
-        if isinstance(entries, list):
-            out += [(plugin, Path(e["installPath"])) for e in entries
-                    if isinstance(e, dict) and isinstance(e.get("installPath"), str)]
-    return out
-
-
 def _hook_commands(hooks: dict[str, Any]) -> set[str]:
     """Every command an installed hooks.json runs, spelled with the current name (`assay hook ...` included)."""
     out: set[str] = set()
@@ -415,38 +436,55 @@ def check_hook_cli() -> Check | None:
                  f"(then remove {found[0]})")
 
 
-def check_plugin_hooks() -> Check | None:
+def _outdated(path: Path) -> str | None:
+    """Why the hooks of an installed copy of the plugin are too old, None when they are not or cannot be read."""
+    hooks = _read_json(path / "hooks" / "hooks.json").get("hooks")
+    if not isinstance(hooks, dict):
+        return None
+    entries = hooks.get("SubagentStop")
+    if isinstance(entries, list) and any(isinstance(e, dict) and e.get("matcher") not in (None, "", "*")
+                                         for e in entries):
+        return "runs the hook only for its own worker, so BENCHBOOK_HOOK_AGENTS cannot add other subagents"
+    if missing := sorted(set(CHECK_HOOKS) - _hook_commands(hooks)):
+        return (f"predates 0.1.3 and does not run {' or '.join(f'`{m}`' for m in missing)}, so declared check runs are "
+                "not recorded and task completions are not gated")
+    if not any(isinstance(h, dict) and h.get("if") == CHERRY_PICK_GATE
+               for e in hooks.get("PreToolUse") or [] if isinstance(e, dict) for h in e.get("hooks") or []):
+        return ("predates 0.2.7, so a lead's git cherry-pick of a reported commit does not wait for its re-run's "
+                "verdict")
+    return None
+
+
+def _update_line(i: Installed) -> str:
+    if i.plugin == LEGACY_PLUGIN:
+        return (f"claude plugin marketplace add Jake-Network/benchbook && claude plugin install {PLUGIN} && "
+                f"{i.line('uninstall')}")
+    return f"claude plugin marketplace update {i.plugin.split('@')[1]} && {i.line('update')}"
+
+
+def check_plugin_hooks(root: Path) -> list[Check]:
     """Claude Code keeps an installed plugin version's files until the plugin is updated, so an older install keeps
     its older hooks: before 0.1.1 the SubagentStop matcher ran the hook only for benchbook-worker, whatever
     BENCHBOOK_HOOK_AGENTS says; before 0.1.3 no hook saw Bash results or task completions; before 0.2.7 the merge gate
-    did not hold a git cherry-pick."""
-    stale: list[tuple[str, Path, str]] = []
-    for plugin, path in _installed_plugin_paths():
-        hooks = _read_json(path / "hooks" / "hooks.json").get("hooks")
-        if not isinstance(hooks, dict):
-            continue
-        entries = hooks.get("SubagentStop")
-        if isinstance(entries, list) and any(isinstance(e, dict) and e.get("matcher") not in (None, "", "*")
-                                             for e in entries):
-            stale.append((plugin, path, "runs the hook only for its own worker, so BENCHBOOK_HOOK_AGENTS cannot add "
-                                        "other subagents"))
-        elif missing := sorted(set(CHECK_HOOKS) - _hook_commands(hooks)):
-            stale.append((plugin, path, f"predates 0.1.3 and does not run {' or '.join(f'`{m}`' for m in missing)}, "
-                                        "so declared check runs are not recorded and task completions are not gated"))
-        elif not any(isinstance(h, dict) and h.get("if") == CHERRY_PICK_GATE
-                     for e in hooks.get("PreToolUse") or [] if isinstance(e, dict)
-                     for h in e.get("hooks") or []):
-            stale.append((plugin, path, "predates 0.2.7, so a lead's git cherry-pick of a reported commit does not "
-                                        "wait for its re-run's verdict"))
-    if not stale:
-        return None
-    plugin, path, why = stale[0]
-    fix = (f"claude plugin marketplace update {plugin.split('@')[1]} && claude plugin update {plugin},"
-           " then restart Claude Code")
-    if plugin == LEGACY_PLUGIN:
-        fix = (f"claude plugin marketplace add Jake-Network/benchbook && claude plugin install {PLUGIN}, then remove "
-               f"{LEGACY_PLUGIN} and restart Claude Code")
-    return Check("plugin hooks", False, f"the installed plugin ({path}) {why}", fix)
+    did not hold a git cherry-pick. Another checkout's install does not run here: an outdated one is only named."""
+    stale: list[tuple[Installed, str]] = []
+    for i in installed() or []:
+        if i.plugin in (PLUGIN, LEGACY_PLUGIN) and i.path is not None and (why := _outdated(i.path)) is not None:
+            stale.append((i, why))
+    out = []
+    loaded = _loaded(root)
+    if here := [(i, why) for i, why in stale if i in loaded]:
+        i, why = here[0]
+        out.append(Check("plugin hooks", False, f"the installed plugin ({i.path}) {why}",
+                         f"{_update_line(i)}, then restart Claude Code"))
+    if other := [i for i, _ in stale if i not in loaded]:
+        i = other[0]
+        do = (_update_line(i) if i.project is not None and os.path.isdir(i.project) else
+              f"that folder is gone; to drop the entry: {i.line('uninstall')}")
+        more = f" (and {len(other) - 1} more)" if len(other) > 1 else ""
+        out.append(Check("other checkouts", True, f"an older {i.plugin} is installed for {i.project}{more}; it does "
+                                                  f"not run here. {do}"))
+    return out
 
 
 def check_pin(url: str, root: Path) -> Check | None:
@@ -509,7 +547,7 @@ def claude_code_checks(root: Path) -> list[Check]:
     if claude_dir().is_dir():
         checks += _guarded("benchbook on PATH", check_path, root)
         checks += _guarded("claude code plugin", check_plugin, root)
-        checks += _guarded("plugin hooks", check_plugin_hooks)
+        checks += _guarded("plugin hooks", check_plugin_hooks, root)
         checks += _guarded("hook cli", check_hook_cli)
         checks += _guarded("claude code env", check_env, root)
     else:

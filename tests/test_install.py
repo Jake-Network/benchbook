@@ -78,7 +78,14 @@ def path_with_fakes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
     return log
+
+
+def plugin_list(tmp_path: Path, text: str) -> None:
+    p = tmp_path / "claude" / "plugins" / "installed_plugins.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text)
 
 
 def test_install_runs_uv_and_the_claude_plugin_commands(path_with_fakes: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -267,6 +274,7 @@ def test_uninstall_removes_plugins_state_and_the_local_folder(path_with_fakes: P
     (repo / ".benchbook").mkdir()
     (repo / ".benchbook" / "config.toml").write_text('project = "x"\n')
     (repo / ".git" / "info" / "exclude").write_text("*.log\n/.benchbook/\n")
+    plugin_list(tmp_path, json.dumps({"plugins": {"benchbook@benchbook": [{"scope": "user", "installPath": "/x"}]}}))
     state = tmp_path / "state" / "benchbook"
     (state / "spool").mkdir(parents=True)
     plan = install.uninstall(repo, dry_run=True)
@@ -275,8 +283,67 @@ def test_uninstall_removes_plugins_state_and_the_local_folder(path_with_fakes: P
     assert not state.exists() and not (repo / ".benchbook").exists()
     assert (repo / ".git" / "info" / "exclude").read_text() == "*.log\n"
     calls = path_with_fakes.read_text().splitlines()
-    assert "claude plugin uninstall benchbook@benchbook" in calls
+    assert "claude plugin uninstall benchbook@benchbook --scope user" in calls
     assert any("kept the embedded database" in s for s in plan.done)
+
+
+HERE, GONE = "HERE", "/gone/checkout"  # HERE: replaced by the checkout uninstall runs in
+SUB = "HERE/sub"  # Claude Code records the folder the install was made in
+USER = {"scope": "user", "installPath": "/x"}
+
+
+@pytest.mark.parametrize(("plugins", "ran", "said"), [
+    (None, [], "no benchbook plugin is installed"),  # no list: Claude Code never installed a plugin
+    ({"other@market": [USER]}, [], "no benchbook plugin is installed"),
+    ({"benchbook@benchbook": [USER]}, ["benchbook@benchbook --scope user"], None),
+    ({"benchbook@benchbook": {"installPath": "/x"}, "assay@assay": [USER]},  # an entry from before scopes
+     ["benchbook@benchbook", "assay@assay --scope user"], None),
+    ({"benchbook-mcp@benchbook": [{"scope": "local", "projectPath": HERE}]},
+     ["benchbook-mcp@benchbook --scope local"], None),
+    ({"benchbook@benchbook": [{"scope": "local", "projectPath": SUB}]}, ["benchbook@benchbook --scope local"], None),
+    # a deleted worktree inside this checkout is another checkout
+    ({"benchbook@benchbook": [{"scope": "local", "projectPath": "HERE/gone"}]}, [], "kept benchbook@benchbook"),
+    ({"benchbook@benchbook": [{"scope": "local", "projectPath": GONE}]}, [],
+     f"mkdir -p {GONE} && cd {GONE} && claude plugin uninstall benchbook@benchbook --scope local"),
+    # .claude/settings.json is the repository's, shared with everyone who clones it
+    ({"benchbook@benchbook": [{"scope": "project", "projectPath": HERE}]}, [], "--scope project"),
+    ({"benchbook@benchbook": [{"scope": "project"}]}, [], "in the project scope; to remove it: claude"),
+    ("not JSON", ["benchbook@benchbook", "benchbook-mcp@benchbook", "assay@assay"],  # unknown: try them all
+     "cannot be read"),
+])
+def test_uninstall_removes_the_installed_plugins_only(path_with_fakes: Path, tmp_path: Path, plugins: object,
+                                                      ran: list[str], said: str | None) -> None:
+    repo = tmp_path / "repo"
+    (repo / "sub").mkdir(parents=True)
+    git(repo, "init", "-q")
+    if plugins is not None:
+        plugin_list(tmp_path, plugins if isinstance(plugins, str) else
+                    json.dumps({"version": 2, "plugins": plugins}).replace(HERE, str(repo)))
+    commands = [f"claude plugin uninstall {x}" for x in ran]
+    shown = [f"cd {repo}{'/sub' if SUB in json.dumps(plugins) else ''} && {c}" if "local" in c else c for c in commands]
+    plan = install.uninstall(repo, dry_run=True)
+    assert [s.removeprefix("would run: ") for s in plan.done if "would run: " in s and "claude" in s] == shown
+    plan = install.uninstall(repo)
+    calls = path_with_fakes.read_text().splitlines() if path_with_fakes.exists() else []
+    assert [c for c in calls if c.startswith("claude")] == commands
+    assert not any("failed" in s for s in plan.done)
+    assert said is None or any(said in s for s in plan.done)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads every folder")
+def test_an_install_made_in_an_unreadable_folder_is_another_checkouts(path_with_fakes: Path, tmp_path: Path) -> None:
+    repo, private = tmp_path / "repo", tmp_path / "private"
+    private.mkdir()
+    repo.mkdir()
+    git(repo, "init", "-q")
+    plugin_list(tmp_path, json.dumps({"plugins": {"benchbook@benchbook": [
+        {"scope": "local", "projectPath": str(private / "x")}]}}))
+    private.chmod(0)
+    try:
+        plan = install.uninstall(repo, dry_run=True)
+    finally:
+        private.chmod(0o700)
+    assert any(s.startswith("kept benchbook@benchbook") for s in plan.done)
 
 
 def test_uninstall_keeps_the_folder_when_git_does_not_answer(path_with_fakes: Path, tmp_path: Path) -> None:
