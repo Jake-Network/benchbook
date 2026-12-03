@@ -32,7 +32,7 @@ Code에서 `/benchbook-mcp:benchbook-lead Minimise val_loss of train.py; 3 round
   signature와 함께 brief에 남는다.
 - **세션과 compaction 너머**(실험 단계): 새 세션이나 compaction 뒤의 세션은 누군가의 기억이 아니라 brief에서 시작한다.
 - **결과는 쌓아 올리기 전에 확인한다.** 실험 결과는 다른 에이전트가 재현한 뒤에야 기준이 되고, worker의 `DONE <sha>`는
-  그 commit의 깨끗한 worktree에서 다시 돌린다([코딩 작업](docs/code.md)).
+  그 commit의 깨끗한 worktree에서 다시 돌린다([코딩 작업](https://github.com/Jake-Network/benchbook/blob/main/docs/code.md)).
 
 hook은 stderr에 쓰지 않고 0으로 끝난다. 예외는 task를 열어 두려고 2로 끝나는 완료 게이트, 그리고 자기가 쓴
 record를 인용하면서 id를 빼고도 600자가 넘는 worker 보고를 한 번 돌려보내 짧게 다시 쓰게 하는 SubagentStop hook이다.
@@ -47,8 +47,8 @@ benchbook sql "SELECT ..."        # 그 밖의 모든 것, 읽기 전용
 benchbook get c:7f3a91c2          # 레코드 하나를 최대 400 token으로
 ```
 
-[GitHub Action](integrations/github-action/README.md)은 pull request가 완료한 조각마다 다시 돌린다. Codex, Cursor,
-Gemini CLI, OpenCode, Pi도 brief와 검사 기록을 받는다([하네스](docs/harnesses.md)). Python SDK와 CLI는 하네스 없이도
+[GitHub Action](https://github.com/Jake-Network/benchbook/blob/main/integrations/github-action/README.md)은 pull request가 완료한 조각마다 다시 돌린다. Codex, Cursor,
+Gemini CLI, OpenCode, Pi도 brief와 검사 기록을 받는다([하네스](https://github.com/Jake-Network/benchbook/blob/main/docs/harnesses.md)). Python SDK와 CLI는 하네스 없이도
 쓸 수 있다.
 
 ## 지금까지 잰 것
@@ -64,7 +64,7 @@ Gemini CLI, OpenCode, Pi도 brief와 검사 기록을 받는다([하네스](docs
 - **worker의 "완료"는 확인이 필요하다.** SWE-bench Verified에서 Claude Code가 완료라고 보고한 39개 중 7개가 재실행에서
   벤치마크 테스트를 통과하지 못했다(17.9%, 95% CI 9.0%~32.7%).
 
-방법, 모든 파일럿, 원 보고서: [docs/results.md](docs/results.md) (영어).
+방법, 모든 파일럿, 원 보고서: [docs/results.md](https://github.com/Jake-Network/benchbook/blob/main/docs/results.md) (영어).
 
 ## 맞는 일
 
@@ -72,7 +72,7 @@ Gemini CLI, OpenCode, Pi도 brief와 검사 기록을 받는다([하네스](docs
   끝나는 일.
 - **실험**, 세 가지를 모두 갖출 때: **시도마다 숫자 지표**(모든 시도가 metric을 낸다), **재실행 가능**(seed만 바꿔
   같은 config를 다시 돌릴 수 있다), **같은 공간의 동시 탐색**(여러 worker가 같은 공간을 함께 찾는다). GPU 여러 대에서는
-  [autoresearch](docs/autoresearch.md).
+  [autoresearch](https://github.com/Jake-Network/benchbook/blob/main/docs/autoresearch.md).
 
 ## 무엇이 아닌가
 
@@ -80,13 +80,13 @@ Gemini CLI, OpenCode, Pi도 brief와 검사 기록을 받는다([하네스](docs
 - 코드 리뷰어나 테스트 작성기가 아니다. 재실행은 선언된 검사가 다루는 것만 확인한다.
 - 코드 구현의 중복 차단기가 아니다. 코드에서는 정확한 반복이 아니라 어떤 접근이 왜 실패했는지를 기억한다.
 - 단일 에이전트 메모리(mem0, Letta)도, observability 도구도 아니다(레코드에 `trace_ref`를 남길 수 있다).
-- owner URL을 공유할 때 악의적인 에이전트를 막는 장치가 아니다. 보장은 실수를 잡는다([정직한 한계](docs/concepts.md#honest-limits)).
+- owner URL을 공유할 때 악의적인 에이전트를 막는 장치가 아니다. 보장은 실수를 잡는다([정직한 한계](https://github.com/Jake-Network/benchbook/blob/main/docs/concepts.md#honest-limits)).
 
 ## 문서
 
-[개념](docs/concepts.md) · [코딩 작업](docs/code.md) · [Claude Code](docs/claude-code.md) · [다른 하네스](docs/harnesses.md) ·
-[결과](docs/results.md) · [스키마와 SQL](docs/schema.md) · [여러 머신](docs/multi-machine.md) ·
-[Python SDK](docs/sdk.md) · [autoresearch](docs/autoresearch.md) · [circle packing 데모](examples/circle-packing/README.md) ·
-[릴리스](docs/releasing.md) (모두 영어)
+[개념](https://github.com/Jake-Network/benchbook/blob/main/docs/concepts.md) · [코딩 작업](https://github.com/Jake-Network/benchbook/blob/main/docs/code.md) · [Claude Code](https://github.com/Jake-Network/benchbook/blob/main/docs/claude-code.md) · [다른 하네스](https://github.com/Jake-Network/benchbook/blob/main/docs/harnesses.md) ·
+[결과](https://github.com/Jake-Network/benchbook/blob/main/docs/results.md) · [스키마와 SQL](https://github.com/Jake-Network/benchbook/blob/main/docs/schema.md) · [여러 머신](https://github.com/Jake-Network/benchbook/blob/main/docs/multi-machine.md) ·
+[Python SDK](https://github.com/Jake-Network/benchbook/blob/main/docs/sdk.md) · [autoresearch](https://github.com/Jake-Network/benchbook/blob/main/docs/autoresearch.md) · [circle packing 데모](https://github.com/Jake-Network/benchbook/blob/main/examples/circle-packing/README.md) ·
+[릴리스](https://github.com/Jake-Network/benchbook/blob/main/docs/releasing.md) (모두 영어)
 
 License: Apache-2.0.

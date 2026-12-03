@@ -105,7 +105,7 @@ steps 4 and 5 depend on the rename in step 3.
   ```
 
 - [ ] Watch the `release` run; approve the `pypi` environment when `publish` asks.
-- [ ] https://pypi.org/project/benchbook/ shows the version and renders the README.
+- [ ] https://pypi.org/project/benchbook/ shows the version and renders the README, and its links open on GitHub.
 - [ ] The check under "Phase 0 exit condition" passes on a machine that installs from PyPI.
 
 A release candidate (`v0.1.0rc1`) goes through the same three jobs and is a way to rehearse the pipeline. It is a

@@ -37,7 +37,7 @@ to watch at http://127.0.0.1:7466.
   what someone remembered.
 - **Results are checked before they are built on.** An experiment result becomes the baseline only after other
   agents replicate it, and a worker's `DONE <sha>` is re-run on that commit in a clean worktree
-  ([coding work](docs/code.md)).
+  ([coding work](https://github.com/Jake-Network/benchbook/blob/main/docs/code.md)).
 
 Hooks never write to stderr and exit 0, except the completion gate, which exits 2 to keep a task open, and a worker's
 report with over 600 characters besides the ids of records it wrote, which the SubagentStop hook sends back once for a
@@ -52,8 +52,8 @@ benchbook sql "SELECT ..."        # anything else, read-only
 benchbook get c:7f3a91c2          # one record in at most 400 tokens
 ```
 
-The [GitHub Action](integrations/github-action/README.md) re-runs each piece a pull request completes. Codex,
-Cursor, Gemini CLI, OpenCode and Pi get the brief and the check recording ([harnesses](docs/harnesses.md)); a
+The [GitHub Action](https://github.com/Jake-Network/benchbook/blob/main/integrations/github-action/README.md) re-runs each piece a pull request completes. Codex,
+Cursor, Gemini CLI, OpenCode and Pi get the brief and the check recording ([harnesses](https://github.com/Jake-Network/benchbook/blob/main/docs/harnesses.md)); a
 Python SDK and the CLI work without any harness.
 
 ## Measured so far
@@ -69,7 +69,7 @@ Python SDK and the CLI work without any harness.
 - **Workers' "done" needs checking.** On SWE-bench Verified, 7 of 39 completions Claude Code reported done failed the
   benchmark's tests on re-run (17.9%, 95% CI 9.0% to 32.7%).
 
-Methods, every pilot and the raw reports: [docs/results.md](docs/results.md).
+Methods, every pilot and the raw reports: [docs/results.md](https://github.com/Jake-Network/benchbook/blob/main/docs/results.md).
 
 ## What it fits
 
@@ -77,7 +77,7 @@ Methods, every pilot and the raw reports: [docs/results.md](docs/results.md).
   can judge.
 - **Experiments** that are all three: **A number per attempt** (every attempt yields a metric), **Re-runnable** (the
   same config runs again with only the seed changed) and **One space, explored together** (several workers search
-  it at once). On many GPUs: [autoresearch](docs/autoresearch.md).
+  it at once). On many GPUs: [autoresearch](https://github.com/Jake-Network/benchbook/blob/main/docs/autoresearch.md).
 
 ## What it is not
 
@@ -86,13 +86,13 @@ Methods, every pilot and the raw reports: [docs/results.md](docs/results.md).
 - Not a duplicate blocker for code implementation: for code it remembers which approaches failed, not exact repeats.
 - Not a single-agent memory (mem0, Letta) or an observability tool (records can carry a `trace_ref`).
 - Not a defence against a hostile agent on a shared owner URL: the guarantees catch mistakes
-  ([honest limits](docs/concepts.md#honest-limits)).
+  ([honest limits](https://github.com/Jake-Network/benchbook/blob/main/docs/concepts.md#honest-limits)).
 
 ## Docs
 
-[Concepts](docs/concepts.md) · [Coding work](docs/code.md) · [Claude Code](docs/claude-code.md) ·
-[Other harnesses](docs/harnesses.md) · [Results](docs/results.md) · [Schema and SQL](docs/schema.md) ·
-[Several machines](docs/multi-machine.md) · [Python SDK](docs/sdk.md) · [autoresearch](docs/autoresearch.md) ·
-[Circle-packing demo](examples/circle-packing/README.md) · [Releasing](docs/releasing.md)
+[Concepts](https://github.com/Jake-Network/benchbook/blob/main/docs/concepts.md) · [Coding work](https://github.com/Jake-Network/benchbook/blob/main/docs/code.md) · [Claude Code](https://github.com/Jake-Network/benchbook/blob/main/docs/claude-code.md) ·
+[Other harnesses](https://github.com/Jake-Network/benchbook/blob/main/docs/harnesses.md) · [Results](https://github.com/Jake-Network/benchbook/blob/main/docs/results.md) · [Schema and SQL](https://github.com/Jake-Network/benchbook/blob/main/docs/schema.md) ·
+[Several machines](https://github.com/Jake-Network/benchbook/blob/main/docs/multi-machine.md) · [Python SDK](https://github.com/Jake-Network/benchbook/blob/main/docs/sdk.md) · [autoresearch](https://github.com/Jake-Network/benchbook/blob/main/docs/autoresearch.md) ·
+[Circle-packing demo](https://github.com/Jake-Network/benchbook/blob/main/examples/circle-packing/README.md) · [Releasing](https://github.com/Jake-Network/benchbook/blob/main/docs/releasing.md)
 
 License: Apache-2.0.
