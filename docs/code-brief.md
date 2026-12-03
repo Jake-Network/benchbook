@@ -32,8 +32,10 @@ It shows, in this order:
 3. **Reported done, not re-run**: completions still `proposed` with no supporting and no refuting evidence, newest
    first, each `checked: none`. A report is not a check; this section keeps the two apart. When a re-run ended in an
    [environment failure](code-verify.md#environment-failures), which links nothing to the completion, the line says
-   `re-run error 20h ago: <why>` instead, until a later re-run of the commit gets past it: what to fix is usually
-   `[verify]`.
+   `re-run error 20h ago: <why>` instead: what to fix is usually `[verify]`. The error stays until each check it left
+   unjudged (every requested check when the preparation failed, else the failing ones) has a result in a later
+   `check verify` of the commit, in one run or several, under the same definition (`metrics.check_definitions`). A pass
+   of another check (`--checks lint`), the implementer's own runs and other experiments of the piece leave it.
 4. **Discarded approaches, do not repeat**: the claims above for the pieces in scope, each with its approach, piece,
    signature, first attempt and number of failed attempts; most recently failed first.
 5. **Open out-of-scope findings**: [findings](code-findings.md#out-of-scope-findings) still `proposed` or `inconclusive`, matched by

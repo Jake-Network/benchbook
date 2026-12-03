@@ -139,21 +139,30 @@ _COMPLETION_SCOPE = """(%(all)s OR c.payload ->> 'piece' IN (SELECT piece FROM p
          OR EXISTS (SELECT 1 FROM unnest(c.tags) AS x(tag) WHERE x.tag LIKE ANY(%(flikes)s::text[])))"""
 # Completions reported and never judged (T10): no supporting and no refuting evidence, not decided. A re-run that could
 # not judge the commit (an environment error) leaves no link (checks/verify.py), so without error_at the line would read
-# as if nothing had run. It is the newest check verify run of the commit that counts: a later one got past the error.
+# as if nothing had run. An error stands until each check it left unjudged (none ran, or it failed as at the merge-base)
+# has a result in a later check verify run of the commit under the same definition: a pass of another check, or another
+# experiment with the piece's name, says nothing about it. Only check verify records checks_declared without via. A run
+# from before check_definitions matches no other run, so its error stands until the completion gets a link.
 # The runs are read once, not per completion: the brief runs in every session.
 REPORTED = f"""
-WITH {PIECES}, runs AS MATERIALIZED (
-  SELECT DISTINCT ON (config ->> 'piece', code_ref) config ->> 'piece' AS piece, code_ref, created_at, notes,
-         run_status = 'error' AS error
-  FROM benchbook.experiments_valid
-  WHERE project_id = %(p)s AND metrics ->> 'via' IS NULL AND config ? 'piece'
-    AND (run_status = 'ok' OR run_status = 'error' AND metrics -> 'environment' = 'true'::jsonb)
-  ORDER BY config ->> 'piece', code_ref, created_at DESC, id
+WITH {PIECES}, results AS (
+  SELECT DISTINCT ON (piece, e.code_ref, r.name, definition) e.config ->> 'piece' AS piece, e.code_ref, r.name,
+         coalesce(e.metrics -> 'check_definitions' ->> r.name, e.id::text) AS definition, e.created_at, e.notes, e.id,
+         e.run_status = 'error' AND r.status <> 'ok' AS error
+  FROM benchbook.experiments_valid e
+  CROSS JOIN LATERAL jsonb_each_text(CASE WHEN jsonb_typeof(e.metrics -> 'checks') = 'object' THEN e.metrics -> 'checks'
+                                     ELSE '{{}}'::jsonb END) AS r(name, status)
+  WHERE e.project_id = %(p)s AND e.metrics ->> 'via' IS NULL AND e.metrics ? 'checks_declared' AND e.config ? 'piece'
+    AND (e.run_status = 'ok' OR e.run_status = 'error' AND e.metrics -> 'environment' = 'true'::jsonb)
+  ORDER BY piece, e.code_ref, r.name, definition, e.created_at DESC, e.id
+), errors AS MATERIALIZED (
+  SELECT DISTINCT ON (piece, code_ref) piece, code_ref, created_at, notes FROM results WHERE error
+  ORDER BY piece, code_ref, created_at DESC, id
 ), open AS (
   SELECT s.id, c.payload ->> 'piece' AS piece, c.payload ->> 'commit' AS commit, s.created_at,
          r.created_at AS error_at, r.notes AS error_notes, greatest(s.created_at, r.created_at) AS last_at
   FROM benchbook.v_claim_status s JOIN benchbook.claims c ON c.project_id = s.project_id AND c.id = s.id
-  LEFT JOIN runs r ON r.error AND r.piece = c.payload ->> 'piece' AND r.code_ref = c.payload ->> 'commit'
+  LEFT JOIN errors r ON r.piece = c.payload ->> 'piece' AND r.code_ref = c.payload ->> 'commit'
   WHERE s.project_id = %(p)s AND s.kind = 'completion' AND s.status = 'proposed' AND s.n_support = 0
     AND s.n_refute = 0 AND {_COMPLETION_SCOPE}
 )

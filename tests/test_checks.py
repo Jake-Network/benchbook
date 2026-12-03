@@ -25,8 +25,9 @@ from benchbook.errors import BenchbookError
 from benchbook.packs import load_pack
 from tests.conftest import CONFIG, TEST_EXTRA, TEST_IMPL, git, make_project, make_repo, piece
 
-METRIC_KEYS = {"checks_passed", "checks_total", "checks", "checks_declared", "failure_signature", "guard_touched",
-               "guard_files", "checks_changed", "guard_weakened", "guard_base_source", "guard_base_sha"}
+METRIC_KEYS = {"checks_passed", "checks_total", "checks", "checks_declared", "check_definitions", "failure_signature",
+               "guard_touched", "guard_files", "checks_changed", "guard_weakened", "guard_base_source",
+               "guard_base_sha"}
 DOC = Path(__file__).resolve().parent.parent / "docs" / "code.md"
 
 
@@ -86,6 +87,7 @@ def test_passing_commit_supports_the_completion(repo: Path, vtmp: Path, verifier
     assert exp["metrics"] == {
         "checks_passed": 2, "checks_total": 2, "checks": {"unit": "ok", "value": "ok"},
         "checks_declared": ["unit", "value"], "failure_signature": None,
+        "check_definitions": {n: s.definition for n, s in config.load(repo).checks.items()},
         "guard_touched": False, "guard_files": [], "checks_changed": False, "guard_weakened": False,
         "guard_base_source": "config", "guard_base_sha": git(repo, "rev-parse", "main")}
     claim = row(verifier, "claims", rec.claim_id)

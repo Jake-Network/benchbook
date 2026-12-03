@@ -571,17 +571,55 @@ def test_an_old_report_shows_todays_rerun_error_until_a_run_gets_past_it(db_url:
                          " created_at) VALUES (%s, 'completion', %s, %s, jsonb_build_object('piece', %s::text,"
                          " 'commit', %s::text), 'lead', now() - make_interval(days => %s))",
                          (code, name + commit, name + commit, name, commit, days))
-    lead.record_experiment({"piece": "p", "checks": ["unit"]}, {"checks": {"unit": "not_run"}, "environment": True},
-                           run_status="error", code_ref="1" * 40,
+    ran = {"checks_declared": ["unit", "lint"], "check_definitions": {"unit": "d", "lint": "e"}}
+    lead.record_experiment({"piece": "p", "checks": ["unit", "lint"]},  # lint passed, so only unit is to run again
+                           {**ran, "checks": {"unit": "fail", "lint": "ok"}, "environment": True}, run_status="error",
+                           code_ref="1" * 40,
                            notes=f"x; environment: {why}; not counted against the piece")
     out = compile_brief(lead, None, 2000, log=False)
     [line] = [x for x in out.splitlines() if x.startswith("- p at")]
     assert "re-run error just now: [verify] prepare (uv sync" in line and "timed out)" in line
-    lead.record_experiment({"piece": "p", "checks": ["unit"]}, {"checks": {"unit": "ok"}, "checks_passed": 1,
-                           "checks_total": 2}, run_status="ok", code_ref="1" * 40)  # partial, so it links nothing
+    lead.record_experiment({"piece": "p", "checks": ["unit"]}, {**ran, "checks": {"unit": "ok"}, "checks_passed": 1,
+                           "checks_total": 1}, run_status="ok", code_ref="1" * 40)  # partial, so it links nothing
     out = compile_brief(lead, None, 2000, log=False)
     assert "re-run error" not in out and "- q at 333333333333" in out
     assert "(2 older than 3 days: benchbook search --kind completion --status proposed --limit 200)" in out
+
+
+def test_a_rerun_error_stays_until_its_checks_run_again(tmp_path: Path, db_url: str, code: str) -> None:
+    """PR #52 review: after unit ended in an environment error, a pass of lint alone or any experiment recorded for the
+    piece at that commit took the error out of the brief."""
+    from tests.conftest import make_repo, piece
+
+    repo = make_repo(tmp_path / "pieces", 'project = "x"\n\n[checks.unit]\ncmd = "true"\n\n[checks.lint]\ncmd = "true"'
+                                          '\n\n[checks.types]\ncmd = "true"\n\n[guard]\nbase = "main"\n\n'
+                                          '[verify]\ncopy = ["service.env"]\n')
+    sha = piece(repo, "p", {"impl.txt": "fixed\n"})
+    lead = agent(db_url, code, "lead", "orchestrator")
+
+    def run(*only: str) -> checks.Verification:
+        v, rec = checks.verify(lead, "p", sha, repo=repo, reported_by="impl-a", only=only)
+        assert rec.relation is None  # an error or a partial pass: the completion stays reported, not re-run
+        return v
+
+    def state() -> str:
+        return _line(compile_brief(lead, None, 2000, log=False), f"- p at {sha[:12]}").split("reported just now, ")[1]
+
+    failed = run("unit", "lint")  # the preparation failed, so neither ran: both are to run again
+    assert failed.metrics()["checks"] == {"unit": "not_run", "lint": "not_run"}
+    assert state().startswith("re-run error just now: [verify] copy: service.env")
+    (repo / "service.env").write_text("X=1\n")
+    lead.record_experiment({"piece": "p", "checks": ["latency"]},
+                           {"checks_passed": 1, "checks_total": 1, "p95_ms": 12.5}, code_ref=sha)
+    assert state().startswith("re-run error")
+    assert run("types").all_passed and state().startswith("re-run error")
+    assert run("lint").all_passed and state().startswith("re-run error")
+    passed = {**failed.metrics(), "checks": {"unit": "ok", "lint": "ok"}, "checks_passed": 2,
+              "check_definitions": {"unit": "another command", "lint": "another command"}}
+    del passed["environment"]
+    lead.record_experiment(failed.config(), passed, code_ref=sha)  # other commands under the same names
+    assert state().startswith("re-run error")
+    assert run("unit").all_passed and state() == "checked: none)"
 
 
 @pytest.mark.parametrize(("linked", "title"), [(False, "Reported done, not re-run"), (True, "Re-run, not decided")])

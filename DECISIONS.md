@@ -202,6 +202,12 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   mismatch, supporting re-runs only make "re-run not decided". So a refuted completion nobody decided is in the
   brief's section and counted as a mismatch by `status`. A `supported` completion stays "reported only" until both
   rerun decisions are made.
+- **An environment error is cleared per check, not per run.** It stays in the brief until every check it left unjudged
+  has a result in a later `check verify` of the commit under the same definition. Taking the newest run of the commit
+  instead let `--checks lint`, or a latency experiment recorded with the piece's name, hide that `unit` never ran. So
+  `check verify` records `check_definitions` too. An attempt without them matches no other: its error stays until the
+  completion gets a link or turns 3 days old, since an error shown too long costs a line and one hidden reads as "nobody
+  tried".
 - **Undecided completions leave the brief after 3 days** (`RECENT_DAYS`) and are only counted. In a field repository
   eleven completions, all merged and none decided, took most of every session's brief within four days. Recognising the
   merge instead does not work: cherry-picks, squashes and review fixes change both the commit and its patch id.

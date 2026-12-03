@@ -11,6 +11,7 @@ config     {"piece": "media-upload-dedupe", "checks": ["pytest-media", "lint"]}
 code_ref   "a1b2c3d4..."                       # the full commit sha
 metrics    {"checks_passed": 1, "checks_total": 2,
             "checks": {"pytest-media": "fail", "lint": "ok"}, "checks_declared": ["pytest-media", "lint"],
+            "check_definitions": {"pytest-media": "5f0c...", "lint": "91ab..."},
             "failure_signature": "pytest-media:tests.media.test_upload::test_reupload_same_file:AssertionError",
             "guard_touched": false, "guard_files": [], "checks_changed": false}
 run_status "ok"                                # the checks ran to the end; a failing check is a result
@@ -23,7 +24,8 @@ and a hash of the last error line ([Failure signatures](#failure-signatures)). `
 paths; `guard_touched` counts all. `checks_declared` names every check declared at the merge-base, run or not: a run
 of fewer (`--checks`) is *partial*. It is recorded and its failures count (a failing partial run refutes the claim),
 but a partial pass is never evidence of `verified`: it gets no `supports` link, so it is not a re-run in
-[the numbers](code.md#the-numbers) either, and `check verify` decides nothing on it.
+[the numbers](code.md#the-numbers) either, and `check verify` decides nothing on it. `check_definitions` is a hash of each run check's cmd, junit and timeout,
+which tells two commands under one name apart.
 
 The completion claim: statement `<piece> is complete at <sha12>`, tags `piece:<piece>` and `commit:<sha>`,
 payload `{"piece", "commit", "reported_checks"}` and, with `--report-file`, `"report": {"sha256", "bytes"}`.
