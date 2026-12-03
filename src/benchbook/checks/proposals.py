@@ -67,27 +67,35 @@ def _read(p: Path) -> str:
 
 
 def _dependencies(data: dict[str, Any]) -> tuple[list[str], list[str]]:
-    """(the requirements `uv run` installs, every requirement pyproject.toml names)."""
+    """(the requirements `uv run` installs, every requirement pyproject.toml names). uv run installs the project's
+    dependencies and the default groups; the older tool.uv.dev-dependencies go with the dev group, though a group that
+    includes dev does not get them."""
+    def norm(name: object) -> str:
+        return re.sub(r"[-_.]+", "-", str(name)).lower()
+
     project = data.get("project") if isinstance(data.get("project"), dict) else {}
     uv = data.get("tool", {}).get("uv", {}) if isinstance(data.get("tool"), dict) else {}
     groups = data.get("dependency-groups") if isinstance(data.get("dependency-groups"), dict) else {}
     assert isinstance(project, dict) and isinstance(groups, dict)
+    groups = {norm(name): items for name, items in groups.items()}
+    legacy = uv.get("dev-dependencies") or [] if isinstance(uv, dict) else []
 
     def group(name: str, seen: tuple[str, ...] = ()) -> list[str]:
         out = []
         for item in groups.get(name) or []:
             if isinstance(item, str):
                 out.append(item)
-            elif isinstance(item, dict) and (sub := item.get("include-group")) and sub not in seen:
-                out += group(str(sub), (*seen, name))
+            elif isinstance(item, dict) and (sub := norm(item.get("include-group") or "")) and sub not in seen:
+                out += group(sub, (*seen, name))
         return out
 
     default = uv.get("default-groups", ["dev"]) if isinstance(uv, dict) else ["dev"]
-    used = [*(project.get("dependencies") or []), *(uv.get("dev-dependencies") or [] if isinstance(uv, dict) else [])]
-    for name in list(groups) if default == "all" else default:
-        used += group(str(name))
+    defaults = {*groups, "dev"} if default == "all" else {norm(name) for name in default}
+    used = [*(project.get("dependencies") or []), *(legacy if "dev" in defaults else [])]
+    for name in sorted(defaults):
+        used += group(name)
     extras = project.get("optional-dependencies") or {}
-    every = [*used, *(d for name in groups for d in group(name)), *(d for ds in extras.values() for d in ds)]
+    every = [*used, *legacy, *(d for name in groups for d in group(name)), *(d for ds in extras.values() for d in ds)]
     return [d for d in used if isinstance(d, str)], [d for d in every if isinstance(d, str)]
 
 

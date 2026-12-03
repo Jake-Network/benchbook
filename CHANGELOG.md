@@ -88,7 +88,7 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
   as `[checks.<name>]` with `[guard]` paths (for Python, `tests/` folders at any depth; for Node, the test folders and
   test runner configs that exist) and base, pins them, excludes `.benchbook/` from git, writes `[report] agents = ["*"]`
   and `worker_intents = true`, and ends with the next commands. `--yes` does not ask. A Makefile's targets come first, a
-  `typecheck` script joins the lint check, ruff runs through `uvx` where `uv run` has none, and a Node repository gets
+  `typecheck` script joins the lint check, ruff runs through `uvx` where uv's default groups have none, and a Node repository gets
   `[verify] prepare` from its tracked lockfile, whose package manager runs the checks too.
 - `benchbook check verify <piece> <commit>` re-runs the checks declared at the merge-base (or pinned with `check pin` or
   `piece start --check`) on the commit in a clean worktree, without the ledger's credentials, and records the completion

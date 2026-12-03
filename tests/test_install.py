@@ -387,6 +387,19 @@ def test_purge_removes_a_cluster_only_after_its_server_is_confirmed_stopped(
      {"lint": "uvx --from 'ruff>=0.5,<0.6' ruff check"}),
     ({"pyproject.toml": "[tool.ruff]\nline-length = 100\n[dependency-groups]\ndev = ['ruff-lsp']\n", "uv.lock": ""},
      {"lint": "uvx ruff check"}),
+    # uv installs tool.uv.dev-dependencies with the dev group: only when dev is a default group, not by include-group
+    ({"pyproject.toml": "[tool.uv]\ndev-dependencies = ['ruff==0.6.9']\n", "uv.lock": ""},
+     {"lint": "uv run ruff check"}),
+    ({"pyproject.toml": "[tool.uv]\ndefault-groups = 'all'\ndev-dependencies = ['ruff==0.6.9']\n", "uv.lock": ""},
+     {"lint": "uv run ruff check"}),
+    ({"pyproject.toml": "[tool.uv]\ndefault-groups = []\ndev-dependencies = ['ruff==0.6.9']\n", "uv.lock": ""},
+     {"lint": "uvx ruff@0.6.9 check"}),
+    ({"pyproject.toml": "[dependency-groups]\ndev = ['iniconfig']\nlint = [{include-group = 'dev'}]\n[tool.uv]\n"
+                        "default-groups = ['lint']\ndev-dependencies = ['ruff==0.6.9']\n", "uv.lock": ""},
+     {"lint": "uvx ruff@0.6.9 check"}),
+    # and it compares group names normalized
+    ({"pyproject.toml": "[dependency-groups]\nLint_Tools = ['ruff==0.6.9']\ndev = [{include-group = 'lint.tools'}]\n",
+      "uv.lock": ""}, {"lint": "uv run ruff check"}),
     ({"package.json": json.dumps({"scripts": {"typecheck": "tsc --noEmit"}})}, {"lint": "npm run typecheck"}),
     ({"package.json": json.dumps({"scripts": {"lint": "eslint .", "typecheck": "tsc"}}),
       "Makefile": "lint:\n\tnpm run lint\n"}, {"lint": "make lint", "typecheck": "npm run typecheck"}),

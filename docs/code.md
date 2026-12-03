@@ -35,7 +35,8 @@ else a local `main` or `master`:
   them. `make test` writes no JUnit report: for the failing tests' names and the test count, write the unit check as a
   pytest command yourself (init says so when the Makefile runs pytest).
 - A package.json `typecheck` script is joined to the `lint` script, or is its own check when lint comes from elsewhere.
-- ruff runs through `uv run` when the project installs it there, else through `uvx` at the version pyproject.toml names.
+- ruff runs through `uv run` when the project's dependencies or uv's default groups have it, else through `uvx` at the
+  version pyproject.toml names.
 - When none of pytest's `testpaths` exists, nor any other test file, no unit check is proposed and init says so.
 - In a Node repository the tracked lockfile names the package manager of the checks and of `[verify] prepare`, its install
   command (an untracked lockfile counts only when there is no other, and gives no `prepare`), and `copy` has `next-env.d.ts` when it
