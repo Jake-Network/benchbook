@@ -880,6 +880,18 @@ def test_only_a_real_main_worktree_is_copied_from(tmp_path: Path, vtmp: Path, la
         assert results[0].status == "not_run"
 
 
+def test_the_main_worktree_is_found_from_a_git_hook(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """git exports GIT_DIR to a hook, and it overrides the folder git is asked in."""
+    from benchbook.checks.gitrepo import main_checkout
+
+    repo = make_env_repo(tmp_path / "repo", "")
+    linked = tmp_path / "agent-x"
+    git(repo, "worktree", "add", "-q", "--detach", str(linked), "main")
+    monkeypatch.setenv("GIT_DIR", str(repo / ".git" / "worktrees" / "agent-x"))
+    assert main_checkout(linked) == repo.resolve()
+    assert main_checkout(repo) is None
+
+
 @pytest.mark.parametrize("rel", [".env", "loop/.env"])
 def test_a_symlink_loop_as_the_copy_source_is_a_failed_preparation(tmp_path: Path, vtmp: Path, lead_lg: Ledger,
                                                                    rel: str) -> None:

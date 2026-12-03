@@ -112,12 +112,12 @@ parallel_baseline = false       # true: the merge-base's JUnit run for test coun
 
 `copy` takes regular files inside the working tree that the commit does not track. A re-run that starts from a linked
 worktree (a subagent's `.claude/worktrees/agent-<id>`, where git checks out no ignored file) uses that worktree's own
-file when it has one, else the main worktree's. With a git directory outside the main worktree
-(`git init --separate-git-dir`), the main worktree is found only from a linked worktree inside it. A path outside the working tree, a symlink (the file, or a folder of
-its path in the commit), a file missing from both or a tracked path fails the preparation. The attempt records the
-names of the copied files and whether `prepare` ran (`metrics.prepared`), never their content. When the preparation
-fails, no check runs: the attempt is an environment failure (`run_status = "error"`, `metrics.environment = true`),
-with no link to the completion and no discarded approach. `[verify]` comes from where the checks come from: the merge-base's config.toml, or the pin.
+file when it has one, else the main worktree's. After `git init --separate-git-dir`, git keeps no path to the main
+worktree: it is found from a linked worktree inside it, or when `core.worktree` names it. A path outside the working
+tree, a symlink (the file, or a folder of its path in the commit), a file missing from both or a tracked path fails the
+preparation. The attempt records the names of the copied files and whether `prepare` ran (`metrics.prepared`), never
+their content. When the preparation fails, no check runs: the attempt is an environment failure
+(`run_status = "error"`, `metrics.environment = true`), with no link to the completion and no discarded approach. `[verify]` comes from where the checks come from: the merge-base's config.toml, or the pin.
 
 `parallel_baseline = true` starts the merge-base run that counts JUnit testcases ([Added tests and weakened
 tests](#added-tests-and-weakened-tests)) in its own worktree at the same time as the commit's checks, instead of

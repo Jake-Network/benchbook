@@ -2,6 +2,7 @@
 commits changed and the prefixes that cover them."""
 from __future__ import annotations
 
+import os
 import subprocess
 import tomllib
 from collections.abc import Sequence
@@ -16,9 +17,10 @@ CONFIG_PATHS = (".benchbook/config.toml", ".assay/config.toml")
 
 # ---------------------------------------------------------------------------------------------------- git
 
-def _git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+def _git(repo: Path, *args: str, check: bool = True,
+         env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
     p = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8",
-                       errors="replace", stdin=subprocess.DEVNULL)
+                       errors="replace", stdin=subprocess.DEVNULL, env=env)
     if check and p.returncode != 0:
         raise BenchbookError(f"git {' '.join(args)}: {p.stderr.strip() or f'exit {p.returncode}'}")
     return p
@@ -36,8 +38,11 @@ def main_checkout(repo: Path) -> Path | None:
     is none (a bare repository), or when it cannot be found: git keeps no path to it, and `git worktree list` names the
     git directory instead after `git init --separate-git-dir`. So a folder counts only when git, asked there, calls it
     the top of a working tree and uses the shared git directory itself, as no linked worktree does."""
+    # git sets these for a hook or a shell alias, and then answers for that repository in every folder
+    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_PREFIX")}
+
     def ask(at: Path, what: str) -> Path | None:
-        p = _git(at, "rev-parse", what, check=False)
+        p = _git(at, "rev-parse", what, check=False, env=env)
         return (at / p.stdout.rstrip("\n")).resolve() if p.returncode == 0 and p.stdout.strip() else None
 
     common = ask(repo, "--git-common-dir")
