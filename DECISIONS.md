@@ -249,7 +249,11 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   names the code commands next. Packs can declare `[project]` defaults; the code pack partitions by piece, which keeps
   the false-completion query within `v_leaderboard`'s 50-per-partition cap.
 - **Worktrees.** With no `.benchbook/config.toml` upward, the main worktree's copy is used
-  (`git rev-parse --git-common-dir`).
+  (`git rev-parse --git-common-dir`). A `[verify] copy` file that a linked worktree lacks is taken from the main worktree
+  too: an ignored `.env` exists only there, and a subagent's report is re-run from the subagent's worktree. The linked
+  worktree's own file comes first, since a different `.env` there was put there on purpose. The folder that holds the git
+  directory is not proof of a main worktree (`git init --separate-git-dir`, a bare repository named `.git`), so git is
+  asked in each candidate whether it is the top of a working tree on that git directory; with none, nothing is copied.
 - **uninstall** removes the whole state directory, dropping unrecorded spool entries by decision, and lists what it
   removed. `.benchbook/` goes only when `git ls-files` exits 0 with nothing tracked there: a failing git prints nothing,
   which must not read as "untracked". `--purge` removes a cluster, not any directory: it needs `PG_VERSION` and
