@@ -7,6 +7,8 @@
 #
 # HOME is a temp directory for the run, so the default data and state directories are the ones exercised (on macOS
 # the data directory has a space) and your real ledger is never read or written.
+# It runs on Python 3.13, as the documented install lines do: left to choose, uv may pick a free-threaded Python, for
+# which the embedded server's pixeltable-pgserver has no wheel. UV_PYTHON=3.15 (uv's own variable) runs it on another.
 # Usage: uv build && bash scripts/smoke_wheel.sh [wheel, default: the only one in dist/]
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -51,7 +53,7 @@ unset XDG_DATA_HOME XDG_STATE_HOME XDG_CONFIG_HOME CLAUDE_CONFIG_DIR
 export GIT_CEILING_DIRECTORIES="$WORK"
 
 bb() {
-    uvx --from "$WHEEL" benchbook "$@"
+    uvx --python "${UV_PYTHON:-3.13}" --from "$WHEEL" benchbook "$@"
 }
 cleanup() {
     # the embedded server outlives the command that started it (`benchbook db stop` is how a user stops it)

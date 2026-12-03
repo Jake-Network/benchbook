@@ -15,6 +15,9 @@ uv tool install --python 3.13 --from git+https://github.com/Jake-Network/benchbo
 benchbook install --no-cli --mcp   # Claude Code plugin: hook, MCP 서버, worker 에이전트
 ```
 
+`--python 3.13`은 빼지 않는다. 빼면 uv가 free-threaded Python을 고를 수 있고, 그러면 설치가 `pixeltable-pgserver`에서
+"no wheels with a free-threading compatible ABI tag" 오류로 멈춘다.
+
 **코딩 swarm.** `cd your-repo && benchbook init`은 저장소의 테스트와 lint 명령을 검사로 제안한다. 그다음은 하던 대로
 일하면 되고, 약속은 하나다. 구현자는 보고 끝에 `DONE <sha>`를 쓴다.
 

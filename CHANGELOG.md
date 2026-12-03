@@ -63,7 +63,8 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
 - `benchbook init --pack P` on an existing project of another pack exits 1 without writing config.toml: a project's
   pack cannot change, and init names `--project <new name>`. Without `--pack` an existing project is used as it is.
 - The install lines say `uv tool install --python 3.13 ...`: uv may otherwise pick a free-threaded Python, for which
-  the embedded server's `pixeltable-pgserver` has no wheel, and the install fails.
+  the embedded server's `pixeltable-pgserver` has no wheel, and the install fails. The README quotes the error, and the
+  wheel smoke test runs on 3.13 too.
 - `benchbook` with `--json` and exit codes 0/1/2/3: `init`, `doctor`, `migrate`, `status`, `statusline`, `brief`, `get`,
   `search`, `link`, `decide`, `discard`, `sql`, `export`, `exp`, `task`, `claim`, `agent`, `check`, `piece`, `finding`,
   `pr`, `blob`, `db`, `ar`, `install`, `uninstall`, `hook`, `mcp`, `serve`, `ui`, `--version`.
