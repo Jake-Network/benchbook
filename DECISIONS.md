@@ -273,6 +273,20 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   there; check proposals are appended only when it declares none, without asking off a terminal. A code project's `init`
   names the code commands next. Packs can declare `[project]` defaults; the code pack partitions by piece, which keeps
   the false-completion query within `v_leaderboard`'s 50-per-partition cap.
+- **init proposes what the repository already declares.** In three field repositories the first proposal had to be
+  corrected by hand: pytest at the root where the Makefile ran the suite in parts, a `uv run ruff` that synced for four
+  minutes and found no ruff, and no install step for a clean worktree. A Makefile target is proposed as it is, and the
+  Makefile guarded. Lifting a lone pytest command out of it, to keep the JUnit report, was tried and dropped: prerequisites,
+  other rules, conditionals, variables and includes all change what the recipe does, and each way of reading them halfway
+  proposed half a suite, or a suite without its environment. init names the JUnit command instead.
+  Test runner configs are guarded by file name and test folders whole; the configs are code, and reading `setupFiles`
+  out of them with a pattern would be right only for the simple ones. `[verify]` is proposed from what a clean worktree
+  has, never from what this checkout happens to hold: the tracked lockfile decides the package manager. For a
+  generated file (`next-env.d.ts`) init only prints the command. Copying it was the first proposal, and in a new clone,
+  which has no such file, the copy failed before any check ran. `next typegen` in `prepare` was the second: it rewrites
+  `tsconfig.json` and, outside CI, installs missing type packages, so a commit broken there passed. Restoring the file and
+  setting `CI=1` stops that, but then a commit without its type packages fails in `prepare`, which counts as the
+  environment and not against the commit; the command also needs what `next.config` needs. That is the owner's choice.
 - **Worktrees.** With no `.benchbook/config.toml` upward, the main worktree's copy is used
   (`git rev-parse --git-common-dir`). A `[verify] copy` file that a linked worktree lacks is taken from the main worktree
   too: an ignored `.env` exists only there, and a subagent's report is re-run from the subagent's worktree. The linked

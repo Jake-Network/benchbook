@@ -24,11 +24,32 @@ benchbook init --pack code        # same as --pack code --metric checks_passed -
 The pack's defaults also set `partition_key = "piece"`, so best results and outcomes are computed per piece, and
 `worker_intents = true`, so implementers can start their own pieces ([Path occupancy](code-pieces.md#path-occupancy)).
 
-`benchbook init` proposes the checks it finds (`pyproject.toml`, `package.json`, a `Makefile`, `go.mod`,
+`benchbook init` proposes the checks it finds (a `Makefile`, `pyproject.toml`, `package.json`, `go.mod`,
 `Cargo.toml`) and writes them to `.benchbook/config.toml` when you confirm (`--yes` writes them without asking),
 with guard paths for the language (Python `**/tests/**`, `**/conftest.py`, `**/test_*.py`; Node `**/*.test.*`,
-`**/*.spec.*`, `**/__tests__/**`; Go `**/*_test.go`; Rust `tests/**`; always `.benchbook/config.toml`) and
-`base` from `origin/HEAD`, else a local `main` or `master`. It adds `.benchbook/` to `.git/info/exclude` and pins
+`**/*.spec.*`, `**/__tests__/**`, the `tests`, `test` and `e2e` folders and the Vitest, Jest and Playwright config
+files that exist; Go `**/*_test.go`; Rust `tests/**`; always `.benchbook/config.toml`) and `base` from `origin/HEAD`,
+else a local `main` or `master`:
+
+- A Makefile's `test` and `lint` targets come first, as `make test` and `make lint`, and the Makefile is guarded with
+  them. `make test` writes no JUnit report: for the failing tests' names and the test count, write the unit check as a
+  pytest command yourself (init says so when the Makefile runs pytest).
+- A package.json `typecheck` script is joined to the `lint` script, or is its own check when lint comes from elsewhere.
+- ruff runs through `uv run` when the project's dependencies or uv's default groups have it, else through `uvx` at the
+  version pyproject.toml names.
+- When none of the `testpaths` in pyproject.toml exists, nor any other test file, no unit check is proposed and init says
+  so. A `pytest.toml`, `.pytest.toml`, `pytest.ini` or `.pytest.ini`, which pytest reads instead, or options that collect
+  files of other names (`python_files`, `--doctest-modules`) keep the proposal.
+- In a Node repository the tracked lockfile names the package manager of the checks and of `[verify] prepare`, its install
+  command ([the worktree](code-verify.md#the-verification-worktree)). An untracked lockfile counts only when there is no
+  other, and gives no `prepare`.
+- When a proposed check of a Next.js repository type-checks and git does not track `next-env.d.ts`, init prints a
+  `prepare` that writes the file, for you to add: `npm ci && CI=1 npx next typegen && git checkout -q -- tsconfig.json`
+  (`next build` before Next.js 15.5). Keep `CI=1` and the `git checkout`: Next.js otherwise installs missing type packages
+  and leaves its own changes in `tsconfig.json`, and a commit broken there passes. The command loads `next.config`, so set
+  the variables that file requires or list their env file in `copy`.
+
+It adds `.benchbook/` to `.git/info/exclude` and pins
 the checks in the ledger ([Checks pinned in the ledger](code-verify.md#checks-pinned-in-the-ledger)), so nothing needs committing.
 For the team mode (CI as the verifier) commit the config to the branch the pieces start from with
 `git add -f .benchbook/config.toml`. The declarations look like this:
