@@ -72,11 +72,12 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
   a duplicate is not run (exit 2), `--retry-failed` re-runs a config that only failed, and the exit code passes through.
 - `benchbook doctor` prints the build and schema revision and checks the Claude Code connection (CLI on its PATH,
   plugins current, environment equal to the shell's, hook failures, stuck or dead reports, each harness's hook input);
-  each failure prints the command that fixes it.
+  each failure prints the command that fixes it. An outdated plugin of another checkout is named, not a failure; one the
+  settings turn off here is neither.
 - `benchbook get <id>` prints at most 400 tokens (status, `checked:` label, links, last decisions); lookups go to
   `lookups.jsonl`. `benchbook task claim <id>` claims one task.
 - `benchbook install [--harness claude-code|codex|cursor|gemini] [--mcp] [--no-cli] [--dry-run]` (the CLI from PyPI for
-  a release, from the git commit and subdirectory a development build was installed from, or left as it is when that is unknown, always with `--python` set to the running interpreter's path, since a version alone can resolve to a free-threaded build; `X.Y+gil` when that path is gone) and `benchbook uninstall [--purge] [--dry-run]`; uninstall keeps `.benchbook/` when git cannot say whether it is tracked, and `--purge` removes only a
+  a release, from the git commit and subdirectory a development build was installed from, or left as it is when that is unknown, always with `--python` set to the running interpreter's path, since a version alone can resolve to a free-threaded build; `X.Y+gil` when that path is gone) and `benchbook uninstall [--purge] [--dry-run]`; uninstall removes the plugins that are installed, each in its scope, names other checkouts' with a command that leaves the main checkout's settings alone when the folder is gone, keeps `.benchbook/` when git cannot say whether it is tracked, and `--purge` removes only a
   cluster `benchbook db stop` confirmed stopped.
 - `benchbook mcp` (stdio) and `benchbook serve` (HTTP at `/mcp`, a token for non-loopback binds) with worker and
   orchestrator tool sets and `benchbook://schema`; it starts before the project is initialized, and a worktree finds the

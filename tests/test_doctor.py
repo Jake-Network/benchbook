@@ -348,6 +348,113 @@ def test_installed_plugin_without_the_cherry_pick_gate(env: dict[str, Any], tmp_
     assert code != 0 and "git cherry-pick" in line and "claude plugin update benchbook@benchbook" in line
 
 
+@pytest.mark.parametrize("here", [True, False], ids=["this checkout", "a deleted checkout"])
+def test_an_old_local_plugin_fails_only_in_its_own_checkout(env: dict[str, Any], tmp_path: Path, here: bool) -> None:
+    """A field case: a local install of a deleted checkout failed doctor in every repository, and the printed fix
+    updated another install."""
+    current = Path(__file__).parents[1] / "integrations" / "claude-code"
+    hooks = json.loads((current / "hooks" / "hooks.json").read_text())
+    hooks["hooks"].pop("PreToolUse")
+    old = tmp_path / "cache" / "benchbook" / "0.2.5"
+    (old / "hooks").mkdir(parents=True)
+    (old / "hooks" / "hooks.json").write_text(json.dumps(hooks))
+    project = env["repo"] if here else tmp_path / "deleted"
+    (env["claude"] / "plugins" / "installed_plugins.json").write_text(json.dumps({"version": 2, "plugins": {
+        "benchbook@benchbook": [{"scope": "user", "installPath": str(current)},
+                                {"scope": "local", "projectPath": str(project), "installPath": str(old)}]}}))
+    code, out, checks = doctor(env)
+    if here:
+        assert code != 0 and "claude plugin update benchbook@benchbook --scope local" in failing(out, "plugin hooks")
+        assert "other checkouts" not in checks
+    else:
+        assert code == 0 and "plugin hooks" not in checks and checks["other checkouts"]["ok"]
+        assert checks["other checkouts"]["detail"].endswith(
+            f"then delete the folder again: mkdir -p {project} && cd {project} && git init -q && "
+            "claude plugin uninstall benchbook@benchbook --scope local")
+
+
+@pytest.mark.parametrize("scope", ["managed", "local"])
+def test_an_outdated_plugin_that_runs_here_without_an_install_of_this_checkout(env: dict[str, Any], tmp_path: Path,
+                                                                               scope: str) -> None:
+    """One an organisation turns on in its managed settings, and one whose only install is of a deleted worktree."""
+    old, repo = tmp_path / "old", env["repo"]
+    (old / "hooks").mkdir(parents=True)
+    (old / "hooks" / "hooks.json").write_text('{"hooks": {}}')
+    (env["claude"] / "settings.json").write_text("{}")
+    entry = {"scope": scope, "installPath": str(old)}
+    if scope == "local":
+        entry["projectPath"] = str(repo / "gone")
+        (repo / ".claude").mkdir()
+        (repo / ".claude" / "settings.local.json").write_text('{"enabledPlugins": {"benchbook@benchbook": true}}')
+    (env["claude"] / "plugins" / "installed_plugins.json").write_text(json.dumps(
+        {"version": 2, "plugins": {"benchbook@benchbook": [entry]}}))
+    line = failing(doctor(env)[1], "plugin hooks")
+    if scope == "managed":
+        assert "claude plugin update benchbook@benchbook --scope managed" in line
+    else:
+        assert (f"cd {repo} && claude plugin marketplace update benchbook && "
+                "claude plugin install benchbook@benchbook --scope local, then" in line and "mkdir" not in line)
+
+
+@pytest.mark.parametrize("where", ["settings.json", "settings.local.json", "the main worktree"])
+def test_an_outdated_plugin_turned_off_here_is_no_failure(env: dict[str, Any], tmp_path: Path, where: str) -> None:
+    """The user's plugin is old, and this project turns it off and has the manual MCP server instead."""
+    main = repo = env["repo"]
+    if where == "the main worktree":  # its settings.local.json counts in a linked worktree, above the worktree's own
+        repo = tmp_path / "linked"
+        for args in (["init", "-q"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty",
+                                      "-m", "x"], ["worktree", "add", "-q", str(repo)]):
+            subprocess.run(["git", "-C", str(main), *args], check=True)
+    old = tmp_path / "old"
+    (old / "hooks").mkdir(parents=True)
+    (old / "hooks" / "hooks.json").write_text('{"hooks": {}}')
+    (env["claude"] / "plugins" / "installed_plugins.json").write_text(json.dumps(
+        {"version": 2, "plugins": {"benchbook@benchbook": [{"scope": "user", "installPath": str(old)}]}}))
+    server = {"command": "benchbook", "args": ["mcp"]}
+    (repo / ".mcp.json").write_text(json.dumps({"mcpServers": {"benchbook": server}}))
+    code, out, _ = doctor({**env, "repo": repo})
+    assert code != 0 and "claude plugin update benchbook@benchbook --scope user" in failing(out, "plugin hooks")
+    off = main / ".claude" / ("settings.json" if where == "settings.json" else "settings.local.json")
+    off.parent.mkdir()
+    off.write_text(json.dumps({"enabledPlugins": {"benchbook@benchbook": False}}))
+    code, out, checks = doctor({**env, "repo": repo})
+    assert code == 0 and not {"plugin hooks", "other checkouts"} & set(checks), out
+    assert "manual install" in checks["claude code plugin"]["detail"]
+
+
+@pytest.mark.parametrize("shared", [True, False], ids=["committed settings", "the main worktree's local settings"])
+def test_a_plugin_enabled_in_a_linked_worktree_counts_as_installed(env: dict[str, Any], tmp_path: Path,
+                                                                  shared: bool) -> None:
+    """Claude Code 2.1.335 loads a plugin the settings enable here, whichever checkout it was installed from."""
+    current = Path(__file__).parents[1] / "integrations" / "claude-code"
+    main, linked = env["repo"], tmp_path / "linked"
+    (env["claude"] / "settings.json").write_text("{}")
+    settings = main / ".claude" / ("settings.json" if shared else "settings.local.json")
+    settings.parent.mkdir(exist_ok=True)
+    settings.write_text(json.dumps({"enabledPlugins": {"benchbook@benchbook": True}}))
+    for args in (["init", "-q"], ["add", *([".claude/settings.json"] if shared else ["-u"])],
+                 ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"],
+                 ["worktree", "add", "-q", str(linked)]):
+        subprocess.run(["git", "-C", str(main), *args], check=True)
+    plugins = env["claude"] / "plugins" / "installed_plugins.json"
+    plugins.write_text(json.dumps({"version": 2, "plugins": {"benchbook@benchbook": [
+        {"scope": "project" if shared else "local", "projectPath": str(main), "installPath": str(current)}]}}))
+    _, _, checks = doctor({**env, "repo": linked})
+    assert checks["claude code plugin"]["ok"], checks["claude code plugin"]
+    old = tmp_path / "old"
+    (old / "hooks").mkdir(parents=True)
+    (old / "hooks" / "hooks.json").write_text('{"hooks": {}}')
+    listed = json.loads(plugins.read_text())
+    gone = {"scope": "local", "projectPath": "/gone", "installPath": str(old)}
+    listed["plugins"]["benchbook@benchbook"].insert(0, gone)
+    plugins.write_text(json.dumps(listed))
+    _, _, checks = doctor({**env, "repo": linked})  # the main worktree's install is the one that runs here
+    assert "plugin hooks" not in checks and "/gone" in checks["other checkouts"]["detail"]
+    plugins.write_text("not JSON")
+    _, out, _ = doctor({**env, "repo": linked})
+    assert "installed_plugins.json cannot be read" in failing(out, "claude code plugin")
+
+
 def test_installed_plugin_without_the_check_hooks(env: dict[str, Any], tmp_path: Path) -> None:
     """0.1.2's hooks (capture only): doctor says Bash results and task completions are not seen."""
     install = tmp_path / "cache" / "benchbook" / "0.1.2"

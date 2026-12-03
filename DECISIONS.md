@@ -268,6 +268,14 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   worktree's own file comes first, since a different `.env` there was put there on purpose. The folder that holds the git
   directory is not proof of a main worktree (`git init --separate-git-dir`, a bare repository named `.git`), so git is
   asked in each candidate whether it is the top of a working tree on that git directory; with none, nothing is copied.
+- **uninstall and doctor read `installed_plugins.json` by scope.** `claude plugin uninstall` without `--scope` means the
+  user scope, and a local install is found only from the folder it was made in. Uninstall removes user and local installs
+  of this checkout. A project-scope install is the repository's committed setting, so it is only named. doctor asks another
+  question, what runs here, and the settings decide that: a plugin enabled in a linked worktree runs although its install
+  names the main one. A list that cannot be read is not an empty one: uninstall then tries every plugin, and doctor fails.
+  The command for an install whose folder is gone recreates the folder as a git repository of its own: Claude Code edits
+  the settings of the checkout around the folder it runs in, which for a deleted worktree is the main one. An outdated
+  plugin that runs here and is listed only for a deleted folder is installed again in this checkout instead.
 - **uninstall** removes the whole state directory, dropping unrecorded spool entries by decision, and lists what it
   removed. `.benchbook/` goes only when `git ls-files` exits 0 with nothing tracked there: a failing git prints nothing,
   which must not read as "untracked". `--purge` removes a cluster, not any directory: it needs `PG_VERSION` and
