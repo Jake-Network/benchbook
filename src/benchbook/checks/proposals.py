@@ -157,22 +157,27 @@ NODE_TEST_CONFIGS = ("vitest.config.*", "vitest.workspace.*", "vitest.setup.*", 
 
 
 def _node_install(root: Path) -> tuple[str, str | None]:
-    """(the package manager, the command that installs what its lockfile says in a clean worktree, which has the
-    lockfile only when git tracks it)."""
+    """(the package manager, the command that installs what its lockfile says in a clean worktree). Such a worktree has
+    only the lockfiles git tracks, so an untracked one names the package manager only when there is no other."""
     classic = "# yarn lockfile v1" in _read(root / "yarn.lock")  # Yarn 1 does not know --immutable
-    for lock, pm, install in (
+    locks = [(lock, pm, install) for lock, pm, install in (
             ("pnpm-lock.yaml", "pnpm", "pnpm install --frozen-lockfile"),
             ("yarn.lock", "yarn", f"yarn install {'--frozen-lockfile' if classic else '--immutable'}"),
             ("bun.lock", "bun", "bun install --frozen-lockfile"), ("bun.lockb", "bun", "bun install --frozen-lockfile"),
-            ("package-lock.json", "npm", "npm ci"), ("npm-shrinkwrap.json", "npm", "npm ci")):
-        if (root / lock).is_file():
-            return pm, install if _tracked(root, lock) else None
-    return "npm", None
+            ("package-lock.json", "npm", "npm ci"), ("npm-shrinkwrap.json", "npm", "npm ci"))
+        if (root / lock).is_file()]
+    for lock, pm, install in locks:
+        if _tracked(root, lock):
+            return pm, install
+    return locks[0][1] if locks else "npm", None
 
 
 def _node(root: Path, prop: Proposal) -> None:
+    text = _read(root / "package.json")
+    if not text:  # a lockfile alone is a leftover: its install command fails
+        return
     try:
-        scripts = json.loads(_read(root / "package.json") or "{}").get("scripts") or {}
+        scripts = json.loads(text).get("scripts") or {}
     except (ValueError, AttributeError):
         return
     if not isinstance(scripts, dict):

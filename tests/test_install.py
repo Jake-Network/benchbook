@@ -477,6 +477,28 @@ def test_init_proposes_the_install_a_clean_worktree_needs(tmp_path: Path, files:
     assert proposals.propose(tmp_path).prepare == prepare
 
 
+def test_a_tracked_lockfile_comes_before_an_untracked_one(tmp_path: Path) -> None:
+    """A local pnpm-lock.yaml beside the tracked package-lock.json: init proposed pnpm test, and no install."""
+    (tmp_path / "package.json").write_text(json.dumps({"scripts": {"test": "vitest run", "lint": "eslint ."}}))
+    (tmp_path / "package-lock.json").write_text("{}")
+    git(tmp_path, "init", "-q", "-b", "main")
+    git(tmp_path, "add", "-A")
+    (tmp_path / "pnpm-lock.yaml").write_text("")
+    prop = proposals.propose(tmp_path)
+    assert (prop.checks, prop.prepare) == ({"unit": "npm test", "lint": "npm run lint"}, "npm ci")
+
+
+def test_a_lockfile_without_a_package_json_installs_nothing(tmp_path: Path) -> None:
+    """npm ci fails without a package.json, and then no check runs."""
+    (tmp_path / "Makefile").write_text("test:\n\tgo test ./...\n")
+    (tmp_path / "go.mod").write_text("module x\n")
+    (tmp_path / "package-lock.json").write_text("{}")
+    git(tmp_path, "init", "-q", "-b", "main")
+    git(tmp_path, "add", "-A")
+    prop = proposals.propose(tmp_path)
+    assert (prop.checks, prop.prepare) == ({"unit": "make test", "lint": "go vet ./..."}, None)
+
+
 def test_a_proposal_leaves_out_tables_the_config_has(tmp_path: Path) -> None:
     """TOML takes no table twice: init appended a second [guard] and no later command could read config.toml."""
     import tomllib
