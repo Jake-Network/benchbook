@@ -33,14 +33,17 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   cookie, bench keys. The auto-capture hash domain keeps `assay:auto-captured` forever so stored hashes still match.
 - **No `assay` command from the first PyPI release on.** Three packages on PyPI install one, and `uv tool install` stops
   with "Executable already exists" when another tool has it, so benchbook could not be installed beside them. Nobody who
-  installs from PyPI ever ran `assay`; the git installs from before the rename run `benchbook install --mcp` and
-  remove the old plugin and the old `assay` uv tool, and doctor names what still calls it in the plugins, the Claude Code
-  settings and `.mcp.json`. Its fix installs the replacement in the old entry's scope and checkout before it removes the
-  entry: `benchbook install` alone installs for the user and would take a shared project install away from everyone else.
-  A server is called old only on evidence, `--toolset` or the old build's script on PATH: a separate Assay product
-  documents `python -m assay --root "$PWD" mcp`, and a wrong removal costs more than a line that only names the server.
-  The old plugin started its MCP server that way, so the `assay_*` tool
+  installs from PyPI ever ran `assay`; for the git installs from before the rename, doctor names what still calls it in the
+  plugins, the Claude Code settings and `.mcp.json`, and prints numbered steps. The old plugin started its MCP server that way, so the `assay_*` tool
   names went with it, and the hook script runs only `benchbook`: an `assay` on PATH can be someone else's.
+- **doctor's steps off `assay` act on this checkout only, and a server is edited, not replaced by a command.** The old
+  plugin is replaced in the scope whose settings turn it on here, not where its install entry points: `benchbook install`
+  installs for the user and would take a shared project install away from everyone else, and the entry can be another
+  checkout's or a deleted folder's. Generated `claude mcp add` and `remove` commands were tried and dropped: two servers of
+  one scope got the same name and the second was lost, an environment could be neither printed nor carried over, and
+  each fix left another combination. Few installs predate the rename, and one edit of the entry is right for all of them.
+  A server fails doctor only on evidence that it is ours (`--toolset`, an `ASSAY_*` variable, the old build's script on
+  PATH), since another product's `assay mcp` looks the same.
 - **Old-name notices never reach stderr on the hook path.** They wait in memory and go to `hook.log`, and only for a
   worker's event.
 - **Renaming existing databases is a bootstrap, not a revision.** Legacy databases (0007 at most) are renamed in place

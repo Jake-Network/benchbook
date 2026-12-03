@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -601,7 +602,8 @@ def test_doctor_fails_for_what_still_calls_assay_and_reads_the_old_settings(tmp_
     code, c = checks()
     assert code != 0 and not c["claude code plugin"]["ok"]
     assert "the plugin assay@assay" in c["assay command"]["detail"]
-    assert "benchbook install --mcp && claude plugin uninstall assay@assay" in c["assay command"]["fix"]
+    assert "installed but not enabled" not in c["claude code plugin"]["detail"]
+    assert "claude plugin uninstall assay@assay --scope user\n" in c["assay command"]["fix"]
     assert "uv tool uninstall assay" in c["assay command"]["fix"]  # beside benchbook, the old build would keep running
     (claude / "settings.json").write_text(json.dumps({**settings, "enabledPlugins": {"assay@assay": False}}))
     assert "assay command" not in checks()[1]  # a disabled plugin runs nothing
@@ -632,11 +634,12 @@ def test_doctor_fails_for_what_still_calls_assay_and_reads_the_old_settings(tmp_
     (old_bin / "assay").chmod(0o755)
     for old in ((str(old_bin / "assay"), "mcp"), (str(old_bin / "assay"), "--project", "p", "mcp"),
                 ("/opt/bin/assay", "mcp", "--toolset", "worker"), ("uv", "run", "assay", "mcp", "--toolset=all"),
-                ("bash", "-lc", f"{old_bin / 'assay'} mcp"), ("assay", "--json", "mcp", "--toolset", "orchestrator")):
+                ("bash", "-lc", f"{old_bin / 'assay'} mcp"), ("env", "ASSAY_PROJECT=p", "assay", "mcp"),
+                ("assay", "--json", "mcp", "--toolset", "orchestrator")):
         server(*old)
         code, c = checks()
         assert code != 0 and "the MCP server assay in" in c["assay command"]["detail"], (old, c)
-        assert "assay server" not in c
+        assert "assay server" not in c and "name it `benchbook`" in c["assay command"]["fix"]
     server("benchbook", "mcp")
     code, c = checks()
     assert code == 0 and "manual install" in c["claude code plugin"]["detail"] and "assay command" not in c, c
@@ -650,12 +653,13 @@ def test_doctor_fails_for_what_still_calls_assay_and_reads_the_old_settings(tmp_
     assert "assay command" not in checks()[1]
     worker.unlink()
     # another product's server, and no install of ours; the second is what a separate Assay project documents
-    for other in (("assay", "mcp", "wrap", "--policy", "x"), ("python", "-m", "assay", "--root", "$PWD", "mcp"),
+    for other in (("assay", "mcp", "wrap", "--policy", "x"), ("assay", "--project", "benchbook", "mcp", "x"),
+                  ("python", "-m", "assay", "--root", "$PWD", "mcp"),
                   ("python", "-m", "assay", "--root", "/work/benchbook", "mcp"), ("assay", "mcp", "--toolset", "x")):
         server(*other)
         _, c = checks()
         assert not {"assay command", "assay server"} & set(c), (other, c)
-        assert "manual install" not in c["claude code plugin"]["detail"]
+        assert "manual install" not in c["claude code plugin"]["detail"], other
     # nothing shows whose these are: named, with no command to run
     (tmp_path / "theirs").mkdir()
     (tmp_path / "theirs" / "assay").write_text("#!/usr/bin/python3\nfrom assay.cli import main\nmain()\n")
@@ -666,25 +670,24 @@ def test_doctor_fails_for_what_still_calls_assay_and_reads_the_old_settings(tmp_
         _, c = checks()
         assert "assay command" not in c and c["assay server"]["ok"] and c["assay server"]["fix"] is None, (either, c)
         assert "the MCP server assay in" in c["assay server"]["detail"] and "remove" not in c["assay server"]["detail"]
+    server("uv", "--directory", "/home/u/assay", "run", "benchbook", "mcp")  # ours, in a folder of the old name
+    code, c = checks()
+    assert code == 0 and "manual install" in c["claude code plugin"]["detail"], c
     server("benchbook", "mcp")
-    server_table: dict[str, Any] = {"mcpServers": {"assay": {"type": "stdio", "command": "assay", "args": ["mcp"],
-                                                            "env": {}}}}  # claude mcp add
-    for table in (server_table, {"projects": {str(repo.resolve()): server_table}}):
-        (claude / ".claude.json").write_text(json.dumps(table))
-        _, c = checks()
-        assert "assay command" not in c and "claude mcp" not in c["assay server"]["detail"]
-    env["PATH"] = str(old_bin) + os.pathsep + env["PATH"]  # the old build is still installed: that shows it is ours
-    for scope, table in (("user", server_table), ("local", {"projects": {str(repo.resolve()): server_table}})):
-        (claude / ".claude.json").write_text(json.dumps(table))
-        code, c = checks()
-        added = f"claude mcp add --scope {scope} benchbook -- benchbook mcp && claude mcp remove --scope {scope} assay"
-        here = f"cd {repo} && " if scope == "local" else ""
-        assert code != 0 and c["assay command"]["fix"].startswith(here + added + "; "), c["assay command"]
-        assert "benchbook install" not in c["assay command"]["fix"]  # that installs for the user
-    server_table["mcpServers"]["assay"]["env"] = {"ASSAY_DATABASE_URL": db_url}
-    (claude / ".claude.json").write_text(json.dumps(server_table))
-    fix = checks()[1]["assay command"]["fix"]  # checks() asserts that the URL is not printed
-    assert "claude mcp" not in fix and "user-scope server assay" in fix
+    env_of_ours = {"ASSAY_DATABASE_URL": db_url}  # checks() asserts that it is not printed
+    entry = {"type": "stdio", "command": "assay", "args": ["mcp"]}  # claude mcp add
+    for scope in ("user", "local"):
+        for server_env in ({}, env_of_ours):
+            table: dict[str, Any] = {"mcpServers": {name: {**entry, "env": server_env} for name in "ab"}}
+            (claude / ".claude.json").write_text(
+                json.dumps(table if scope == "user" else {"projects": {str(repo.resolve()): table}}))
+            _, c = checks()
+            line = c["assay command" if server_env else "assay server"]
+            assert line["ok"] is (not server_env) and "claude mcp" not in json.dumps(c)
+            said = line["fix"] if server_env else line["detail"]
+            for name in "ab":  # each its own step: two servers of one scope cannot both be named benchbook
+                assert f"the MCP server {name} in {claude / '.claude.json'} ({scope} scope)" in said
+            assert "another free name if that is taken" in said
     (claude / ".claude.json").unlink()
     hooks_file = repo / ".claude" / "settings.json"
     for cmd, ours in (("assay hook subagent-stop", True), ("assay --project=p hook subagent-stop", True),
@@ -698,34 +701,51 @@ def test_doctor_fails_for_what_still_calls_assay_and_reads_the_old_settings(tmp_
         assert not ours or str(hooks_file) in c["assay command"]["detail"]
 
 
-@pytest.mark.parametrize("where", ["project", "local", "a deleted worktree"])
-def test_doctor_replaces_the_old_plugin_in_its_scope_and_checkout(tmp_path: Path, db_url: str, project: str,
-                                                                  where: str) -> None:
+@pytest.mark.parametrize(("scope", "made_in"), [
+    ("project", "here"), ("local", "here"), ("user", None),
+    ("project", "other"),  # committed settings turn it on here, and the install is another checkout's
+    ("local", "gone"),  # agents' worktrees, deleted since: Claude Code wrote this checkout's local settings
+])
+def test_doctor_replaces_the_old_plugin_where_it_is_turned_on(tmp_path: Path, db_url: str, project: str, scope: str,
+                                                              made_in: str | None) -> None:
     """`benchbook install` installs for the user: after it, a project's shared install was gone for everyone else."""
-    claude, repo = tmp_path / "claude", tmp_path / "my repo"
-    scope = "project" if where == "project" else "local"
+    claude, repo, other = tmp_path / "claude", tmp_path / "my repo", tmp_path / "other"
     (repo / ".claude").mkdir(parents=True)
-    (repo / ".claude" / ("settings.json" if scope == "project" else "settings.local.json")).write_text(
-        json.dumps({"enabledPlugins": {"assay@assay": True}}))
-    made_in = repo / "gone" if where == "a deleted worktree" else repo
+    other.mkdir()
     (claude / "plugins").mkdir(parents=True)
-    (claude / "plugins" / "installed_plugins.json").write_text(json.dumps(
-        {"version": 2, "plugins": {"assay@assay": [{"scope": scope, "projectPath": str(made_in)}]}}))
+    settings = {"user": claude / "settings.json", "project": repo / ".claude" / "settings.json",
+                "local": repo / ".claude" / "settings.local.json"}[scope]
+    settings.write_text(json.dumps({"enabledPlugins": {"assay@assay": True}}))
+    gone = [repo / "w1", repo / "w2"]
+    folders = {"here": [repo], "other": [other], "gone": gone, None: [None]}[made_in]
+    (claude / "plugins" / "installed_plugins.json").write_text(json.dumps({"version": 2, "plugins": {"assay@assay": [
+        {"scope": scope, **({"projectPath": str(f)} if f else {})} for f in folders]}}))
     env = {**os.environ, "HOME": str(tmp_path), "CLAUDE_CONFIG_DIR": str(claude), "BENCHBOOK_DATABASE_URL": db_url,
            "BENCHBOOK_PROJECT": project, "XDG_STATE_HOME": str(tmp_path / "state")}
     r = run([sys.executable, "-m", "benchbook.cli", "--json", "doctor"], cwd=repo, env=env)
     fixes = {c["check"]: c["fix"] for c in json.loads(r.stdout)["checks"] if not c["ok"]}
+    assert "`assay command`" in fixes["claude code plugin"]
+    steps = fixes["assay command"].split("\n      ")
+    commands = [re.sub(r"^\d\. (?:[^/]*: )?", "", s) for s in steps[:-2]]  # as printed, to the end of the line
     log = tmp_path / "calls"
     (tmp_path / "bin").mkdir()
     (tmp_path / "bin" / "claude").write_text(f'#!/bin/sh\necho "$PWD: $*" >> "{log}"\n')
     (tmp_path / "bin" / "claude").chmod(0o755)
-    command = fixes["claude code plugin"]
-    assert fixes["assay command"].startswith(command + "; then restart")  # one way to fix both
-    subprocess.run(["sh", "-c", command], check=True, cwd=tmp_path,
-                   env={**env, "PATH": f"{tmp_path / 'bin'}:/usr/bin:/bin"})
+    for command in commands:
+        subprocess.run(["sh", "-c", command], check=True, cwd=tmp_path,
+                       env={**env, "PATH": f"{tmp_path / 'bin'}:/usr/bin:/bin"})
+    removed = {"here": [f"{repo}: plugin uninstall assay@assay --scope {scope}"],
+               None: [f"{tmp_path}: plugin uninstall assay@assay --scope user"],
+               "other": [f"{repo}: plugin disable assay@assay --scope project"],  # the other checkout keeps its install
+               "gone": [f"{repo}: plugin disable assay@assay --scope local",
+                        *(f"{w}: plugin uninstall assay@assay --scope local" for w in gone)]}[made_in]
     assert log.read_text().splitlines() == [
         f"{repo}: plugin marketplace add Jake-Network/benchbook --scope {scope}",
         f"{repo}: plugin install benchbook@benchbook --scope {scope}",
-        f"{repo}: plugin install benchbook-mcp@benchbook --scope {scope}",
-        *([f"{repo}: plugin disable assay@assay --scope local"] if made_in != repo else []),
-        f"{made_in}: plugin uninstall assay@assay --scope {scope}"]
+        f"{repo}: plugin install benchbook-mcp@benchbook --scope {scope}", *removed]
+    new = {"benchbook@benchbook": [{"scope": "user", "installPath": "/x"}]}
+    listed = claude / "plugins" / "installed_plugins.json"
+    listed.write_text(json.dumps({"plugins": {**json.loads(listed.read_text())["plugins"], **new}}))
+    r = run([sys.executable, "-m", "benchbook.cli", "--json", "doctor"], cwd=repo, env=env)
+    detail = {c["check"]: c["detail"] for c in json.loads(r.stdout)["checks"]}["claude code plugin"]
+    assert "benchbook@benchbook is installed but not enabled" in detail

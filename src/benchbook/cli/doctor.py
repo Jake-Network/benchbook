@@ -118,8 +118,8 @@ def _manual_install(root: Path) -> str | None:
         return None
     if config.NAME in servers:
         return config.NAME
-    words = _server_words(servers.get(config.LEGACY_NAME))  # another product's `assay` can have a path of ours in it
-    return config.LEGACY_NAME if config.NAME in " ".join(words) and not any(_assay_calls(words)) else None
+    words = _server_words(servers.get(config.LEGACY_NAME))
+    return config.LEGACY_NAME if any(args[:1] == ["mcp"] for _, args in _calls(words, config.NAME)) else None
 
 
 def _enabled(root: Path, plugin: str) -> str | None:
@@ -167,10 +167,9 @@ def check_plugin(root: Path) -> Check:
     if server := _manual_install(root):
         return Check("claude code plugin", True, f"manual install (.mcp.json has a server named {server})")
     if all(state(LEGACY_PLUGIN)):
-        old = next(i for i in _loaded(root) if i.plugin == LEGACY_PLUGIN)
         return Check("claude code plugin", False,
-                     f"{PLUGIN} is not installed; {LEGACY_PLUGIN}, from before the rename, is",
-                     _replace_line(old, root))
+                     f"{PLUGIN} is {'installed but not enabled' if has else 'not installed'}; {LEGACY_PLUGIN}, from "
+                     "before the rename, is enabled in its place", "the steps of `assay command` below")
     if has:
         return Check("claude code plugin", False, f"{PLUGIN} is installed but not enabled",
                      f"claude plugin enable {PLUGIN}")
@@ -454,25 +453,9 @@ def _outdated(path: Path) -> str | None:
     return None
 
 
-def _replace_line(i: Installed, root: Path) -> str:
-    """The commands that install today's two plugins where the pre-rename one is, in its scope and its checkout, and
-    only then remove it. An install of a deleted folder that still runs here is replaced in this checkout."""
-    if i.scope not in ("local", "project"):
-        return f"benchbook install --mcp && {i.line('uninstall')}"
-    scope = f"--scope {i.scope}"
-    steps = [f"cd {shlex.quote(str(root if i.gone or i.project is None else i.project))}",
-             f"claude plugin marketplace add Jake-Network/benchbook {scope}",
-             *(f"claude plugin install {p} {scope}" for p in PLUGINS)]
-    if i.gone:  # its uninstall, in a folder of its own, leaves the settings here as they are
-        steps += [f"claude plugin disable {i.plugin} {scope}", i.line("uninstall")]
-    else:
-        steps.append(shlex.join(i.command("uninstall")))
-    return " && ".join(steps)
-
-
 def _update_line(i: Installed, root: Path) -> str:
     if i.plugin == LEGACY_PLUGIN:
-        return _replace_line(i, root)
+        return "Run benchbook doctor in that checkout to replace it"
     if i.gone and (scope := _enabled(root, i.plugin)):  # it runs here: install it here, in the scope that turns it on
         return (f"cd {shlex.quote(str(root))} && claude plugin marketplace update benchbook && "
                 f"claude plugin install {PLUGIN} --scope {scope}")
@@ -552,15 +535,16 @@ def check_pin(url: str, root: Path) -> Check | None:
                                       "runs the pin", "benchbook --agent lead check pin")
 
 
-def _assay_calls(words: list[str]) -> Iterator[tuple[str | None, list[str]]]:
-    """Each call of a command named `assay` in a command line, also in a script given to a shell's -c: the program (None
-    behind another one, `python -m assay` or `uv run assay`, where PATH does not say which `assay` runs) and its
-    arguments without the pre-rename CLI's global options, which it took anywhere: --project, --agent and --json."""
+def _calls(words: list[str], name: str) -> Iterator[tuple[str | None, list[str]]]:
+    """Each call of the command `name` in a command line, also in a script given to a shell's -c: the program (None
+    behind another one, `python -m assay` or `uv run assay`, where PATH does not say which runs) and its arguments
+    without the CLI's global options, which it takes anywhere: --project, --agent and --json."""
     for n, word in enumerate(words):
-        if n and re.fullmatch(r"-\w*c", words[n - 1]):
-            yield from _assay_calls(_words(word))
-        if Path(word).name != config.LEGACY_NAME:
-            continue
+        before = words[n - 1] if n else ""
+        if re.fullmatch(r"-\w*c", before):
+            yield from _calls(_words(word), name)
+        if Path(word).name != name or before in ("--project", "--agent") or before.startswith("-") and "/" in word:
+            continue  # not it, or an option's value: a folder of that name
         rest = list(itertools.takewhile(lambda w: not w or w.strip("();<>|&"), words[n + 1:]))  # up to an operator
         args: list[str] = []
         while rest:
@@ -576,22 +560,23 @@ def _assay_calls(words: list[str]) -> Iterator[tuple[str | None, list[str]]]:
 def _old_hook(command: str) -> bool:
     """Whether a hook runs the pre-rename CLI's `assay hook EVENT`; the events' names are benchbook's own."""
     return any(args[:1] == ["hook"] and args[1:2] and args[1] in HOOK_EVENTS
-               for _, args in _assay_calls(_words(command)))
+               for _, args in _calls(_words(command), config.LEGACY_NAME))
 
 
 def _old_server(server: Any, path: str) -> bool | None:
     """Whether one mcpServers entry is the pre-rename CLI's `assay mcp [--toolset SET]`. Other products install an
-    `assay` with an `mcp` of its own, so the plain command is ours only when PATH leads to the old build's script. None
-    when nothing shows whose it is."""
-    result: bool | None = False
-    for program, args in _assay_calls(_server_words(server)):
-        if re.fullmatch(r"mcp --toolset[ =](?:worker|orchestrator|all)", " ".join(args)):
-            return True
-        if args == ["mcp"]:
-            if program is not None and _old_build(shutil.which(program, path=path)):
-                return True
-            result = None
-    return result
+    `assay` with an `mcp` of its own, so it is ours when it names a tool set or an ASSAY_* variable, or when PATH leads
+    to the old build's script. None when nothing shows whose it is."""
+    words = _server_words(server)
+    calls = [(program, args) for program, args in _calls(words, config.LEGACY_NAME)
+             if re.fullmatch(r"mcp(?: --toolset[ =](?:worker|orchestrator|all))?", " ".join(args))]
+    if not calls:
+        return False
+    env = server.get("env")
+    named = [*(env if isinstance(env, dict) else ()), *re.findall(r"\w+(?==)", " ".join(words))]
+    return (any(len(args) > 1 or program is not None and _old_build(shutil.which(program, path=path))
+                for program, args in calls)
+            or any(v.startswith(config.LEGACY_ENV_PREFIX) for v in named) or None)
 
 
 def _old_build(script: str | None) -> bool:
@@ -621,24 +606,6 @@ def _server_words(server: Any) -> list[str]:
     return [server["command"], *(map(str, args) if isinstance(args, list) else ())]
 
 
-def _servers(table: Any) -> dict[str, Any]:
-    servers = table.get("mcpServers") if isinstance(table, dict) else None
-    return servers if isinstance(servers, dict) else {}
-
-
-def _replace_server(name: str, servers: dict[str, Any], scope: str, root: Path) -> str:
-    """The commands that add the server as `benchbook` in the scope of the old one, and only then remove that. A server
-    with an environment (it can hold a password) or behind another program is edited in place, which keeps both."""
-    words, new = _server_words(servers[name]), _server_words(servers.get(config.NAME))
-    taken = config.NAME in servers and Path(new[0] if new else "").name != config.NAME
-    if Path(words[0]).name != config.LEGACY_NAME or servers[name].get("env") or taken:
-        return (f"with no Claude Code session running, write `{config.NAME}` for `{config.LEGACY_NAME}` in the command "
-                f"of the {scope}-scope server {name} in {_claude_json()}")
-    add = f"claude mcp add --scope {scope} {config.NAME} -- {shlex.join([config.NAME, *words[1:]])} && "
-    return (f"{f'cd {shlex.quote(str(root))} && ' if scope == 'local' else ''}{'' if new else add}"
-            f"claude mcp remove --scope {scope} {shlex.quote(name)}")
-
-
 def _claude_json() -> Path:
     """Where `claude mcp add` keeps the servers of the user scope and of each project's local scope."""
     own = os.environ.get("CLAUDE_CONFIG_DIR")
@@ -650,30 +617,50 @@ OLD_TOOLS = re.compile(r"\bmcp__\w*assay__assay_(?:brief|cancel_task|check_tried
                        r"heartbeat|link|next_task|propose_claim|record_experiment|search|sql|status)\b")
 
 
+def _plugin_steps(root: Path, scope: str) -> list[str]:
+    """What replaces the pre-rename plugin in the checkout at root, in the scope whose settings turn it on there. An
+    install made from another checkout stays as it is: the plugin is turned off here only. Then the installs of deleted
+    folders, which no checkout's doctor would name."""
+    old = [i for i in installed() or [] if i.plugin == LEGACY_PLUGIN]
+    here = shlex.quote(str(root))
+    mine = next((i for i in old if (i.scope or "user") == scope and i.applies_to(root)), None)
+    return [" && ".join([f"cd {here}", f"claude plugin marketplace add Jake-Network/benchbook --scope {scope}",
+                         *(f"claude plugin install {p} --scope {scope}" for p in PLUGINS)]),
+            "when that succeeded: " + (mine.line("uninstall") if mine else
+                                       f"cd {here} && claude plugin disable {LEGACY_PLUGIN} --scope {scope}"),
+            *(f"its entry for a deleted folder; run this, then delete the folder again: {i.line('uninstall')}"
+              for i in old if i.gone)]
+
+
+EDIT_SERVER = ("name it `benchbook` (another free name if that is taken; the shipped worker's tools are named after "
+               "`benchbook`) and write `benchbook` for `assay` in its command; its other arguments and its environment "
+               "stay")
+
+
 def check_assay_command(root: Path) -> list[Check]:
     """What still calls `assay`, the command's name before the rename, in the plugins, the Claude Code settings and MCP
     servers, and this repository's .mcp.json. benchbook no longer installs it: the hook or the MCP server does not
     start, or another package's `assay` runs in its place. A worker definition that allows only the old tool names is
-    named as well. A server that can as well be another product's is named with no command to run, and fails nothing."""
-    found: list[tuple[str, str]] = []
+    named as well. A server that can as well be another product's is only named, and fails nothing."""
+    found: list[str] = []
+    steps: list[str] = []
     unsure: list[str] = []
     path = _claude_path(root)[0]
-    for i in _loaded(root):
-        if i.plugin == LEGACY_PLUGIN and _enabled(root, i.plugin):
-            found.append((f"the plugin {i.plugin}", _replace_line(i, root)))
-    manual = ("take the manual install's files again in this checkout (docs/claude-code.md, \"Install by hand\"), then "
-              "delete the old server entry, worker and skill files")
+    if any(i.plugin == LEGACY_PLUGIN for i in _loaded(root)) and (on := _enabled(root, LEGACY_PLUGIN)):
+        found.append(f"the plugin {LEGACY_PLUGIN}")
+        steps += _plugin_steps(root, on)
     own = _read_json(_claude_json())
     projects = own.get("projects")
     # a linked worktree's local scope is the main worktree's (2.1.335)
     local = projects.get(str((main_worktree(root) or root).resolve())) if isinstance(projects, dict) else None
     for scope, source, table in (("project", root / ".mcp.json", _read_json(root / ".mcp.json")),
                                  ("user", _claude_json(), own), ("local", _claude_json(), local)):
-        servers = _servers(table)
-        for name, server in servers.items():
+        servers = table.get("mcpServers") if isinstance(table, dict) else None
+        for name, server in servers.items() if isinstance(servers, dict) else ():
             what = f"the MCP server {name} in {source} ({scope} scope)"
             if old := _old_server(server, path):
-                found.append((what, manual if scope == "project" else _replace_server(name, servers, scope, root)))
+                found.append(what)
+                steps.append(f"{what}: {EDIT_SERVER}")
             elif old is None:
                 unsure.append(what)
     for f in sorted((root / ".claude" / "agents").glob("*.md")):
@@ -682,22 +669,24 @@ def check_assay_command(root: Path) -> list[Check]:
         except OSError:  # a dangling link, a folder named x.md
             continue
         if OLD_TOOLS.search(text):
-            found.append((f"{f} (its tools are the old server's)", manual))
+            found.append(f"{f} (its tools are the old server's)")
+            steps.append("take the manual install's worker and skill files again (docs/claude-code.md, \"Install by "
+                         "hand\") and delete the old ones")
     for f in settings_files(root):
         if any(_old_hook(c) for c in _commands(_read_json(f).get("hooks"))):
-            found.append((f"a hook in {f}", "write `benchbook hook` for `assay hook` there"))
+            found.append(f"a hook in {f}")
+            steps.append(f"in {f}, write `benchbook hook` for `assay hook`")
     out = []
     if found:
+        steps += ["restart Claude Code",
+                  "if `uv tool list` still has the assay build from before the rename: uv tool uninstall assay"]
         out.append(Check("assay command", False,
-                         f"{', '.join(what for what, _ in found)}: still on `assay`, the name before the rename, a "
-                         "command benchbook does not install",
-                         "; ".join(dict.fromkeys(fix for _, fix in found)) + "; then restart Claude Code. If `uv tool "
-                         "list` still has the assay build from before the rename: uv tool uninstall assay"))
+                         f"{', '.join(found)}: still on `assay`, the name before the rename, a command benchbook does "
+                         "not install", "\n      ".join(f"{n}. {s}" for n, s in enumerate(dict.fromkeys(steps), 1))))
     if unsure:
         out.append(Check("assay server", True,
                          f"{', '.join(unsure)}: `assay mcp` is benchbook's command from before the rename or another "
-                         "product's. If you set it up for benchbook, write `benchbook` for `assay` in its command; "
-                         "otherwise leave it"))
+                         f"product's. If you set it up for benchbook, {EDIT_SERVER}; otherwise leave it"))
     return out
 
 

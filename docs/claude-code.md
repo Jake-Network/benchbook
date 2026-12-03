@@ -410,19 +410,10 @@ documented example.
 benchbook installs no `assay` command, so the `assay@assay` plugin, `assay hook` entries and an `assay mcp` server from
 before the rename do not start. `benchbook doctor` fails as `assay command` for each it finds in the plugins, the Claude
 Code settings, the servers of `claude mcp add` and the repository's `.mcp.json` and `.claude/agents/`, and prints the fix. An `assay mcp` server in another
-client's configuration (Codex's `config.toml`, say) is yours to change. Other products install an `assay` too, some with
-an `mcp` of its own: an `assay mcp` server counts as benchbook's when it passes `--toolset` or when `assay` on Claude
-Code's PATH is the script of the old build. Any other plain `assay mcp` is only named (`assay server`): if you set it up
-for benchbook, write `benchbook` for `assay` in its command. For the plugin:
+client's configuration (Codex's `config.toml`, say) is yours to change.
 
-```bash
-benchbook install --mcp && claude plugin uninstall assay@assay   # then restart Claude Code
-uv tool uninstall assay   # only if `uv tool list` has the build from before the rename
-```
-
-`benchbook install` installs for the user. A plugin installed with `--scope project` or `--scope local` is replaced in
-that scope and in its checkout, so the repository's other users keep one; `benchbook doctor` prints these commands with
-the folder filled in, and for a server of `claude mcp add` the same kind of replacement in its scope:
+**The plugin.** `benchbook doctor` prints these steps with the folder and the scope filled in: the checkout it runs in, and
+the scope (`user`, `project` or `local`) whose settings turn `assay@assay` on there. For the project scope:
 
 ```bash
 cd /path/to/checkout
@@ -430,6 +421,17 @@ claude plugin marketplace add Jake-Network/benchbook --scope project
 claude plugin install benchbook@benchbook --scope project && claude plugin install benchbook-mcp@benchbook --scope project
 claude plugin uninstall assay@assay --scope project   # only after both installs succeeded
 ```
+
+When the old plugin was installed from another checkout, the last step is `claude plugin disable` instead: it turns the
+plugin off here and leaves the other checkout to its own `benchbook doctor`. Entries of deleted folders follow, one step
+each. Then restart Claude Code, and run `uv tool uninstall assay` if `uv tool list` has the build from before the rename.
+
+**An MCP server.** Edit its entry in the file doctor names (`.mcp.json`, or `~/.claude.json` with no Claude Code session
+running): name it `benchbook` and write `benchbook` for `assay` in its command. Its other arguments and its environment
+stay. If that name is taken, any free one works, but the shipped worker's tools are named after `benchbook`. Other
+products install an `assay` too, some with an `mcp` of its own. An `assay mcp` server counts as benchbook's when it passes
+`--toolset`, sets an `ASSAY_*` variable, or starts the old build's script from Claude Code's PATH. Any other one is only
+named (`assay server`): change it if you set it up for benchbook, and leave it otherwise.
 
 That old build must go: installed beside benchbook, it would go on answering old hooks, and it makes a second, empty
 `assay` schema in the renamed database, which benchbook then refuses to open.

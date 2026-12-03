@@ -12,11 +12,11 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
 - Everything is named `benchbook`: package, command, `BENCHBOOK_*` variables, `.benchbook/`, schema `benchbook`, role
   `benchbook_reader`, MCP tools `benchbook_*`, plugin `benchbook@benchbook`, agent `benchbook-worker`,
   `program.benchbook.md`. Why: DECISIONS.md, "Name".
-- There is no `assay` command: other packages on PyPI install one. Run `benchbook install --mcp` once after upgrading and
-  remove the old plugin and the old tool (`uv tool uninstall assay`); `benchbook doctor` fails as `assay command` for each
-  plugin, hook or MCP server of Claude Code that still calls it and prints the fix, a replacement in the same scope and
-  checkout; an `assay mcp` server that can be another product's is only named. `ASSAY_*` variables are read when the
-  `BENCHBOOK_*` one is unset.
+- There is no `assay` command: other packages on PyPI install one. Run `benchbook doctor` in each checkout after upgrading:
+  it fails as `assay command` for each plugin, hook or MCP server of Claude Code that still calls it and prints the steps,
+  for the plugin the install commands in the scope that turns it on, for a server the edit of its entry. An `assay mcp`
+  server that can be another product's is only named. Remove the old tool with `uv tool uninstall assay`. `ASSAY_*`
+  variables are read when the `BENCHBOOK_*` one is unset.
 - `.assay/config.toml`, the old embedded cluster and `~/.local/state/assay` stay in use while no new one exists;
   `benchbook doctor` shows how to move each. `assay://blob/` artifacts, reports queued by an `assay` build and
   the worker type `assay-worker` keep working.
