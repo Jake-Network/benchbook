@@ -37,7 +37,9 @@ else a local `main` or `master`:
 - A package.json `typecheck` script is joined to the `lint` script, or is its own check when lint comes from elsewhere.
 - ruff runs through `uv run` when the project's dependencies or uv's default groups have it, else through `uvx` at the
   version pyproject.toml names.
-- When none of pytest's `testpaths` exists, nor any other test file, no unit check is proposed and init says so.
+- When none of the `testpaths` in pyproject.toml exists, nor any other test file, no unit check is proposed and init says
+  so. A `pytest.toml`, `.pytest.toml`, `pytest.ini` or `.pytest.ini`, which pytest reads instead, or options that collect
+  files of other names (`python_files`, doctests) keep the proposal.
 - In a Node repository the tracked lockfile names the package manager of the checks and of `[verify] prepare`, its install
   command (an untracked lockfile counts only when there is no other, and gives no `prepare`), and `copy` has `next-env.d.ts` when it
   exists and git does not track it ([the worktree](code-verify.md#the-verification-worktree)). A checkout that never ran

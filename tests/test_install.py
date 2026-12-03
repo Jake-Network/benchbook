@@ -370,7 +370,10 @@ def test_purge_removes_a_cluster_only_after_its_server_is_confirmed_stopped(
     ({"Makefile": "test ::= 1\n"}, {}),
     ({"pyproject.toml": "[tool.pytest.ini_options]\ntestpaths = ['tests']\npython_files = ['check_*.py']\n"},
      {"unit": "python -m pytest -q --junitxml={junit}"}),
+    ({"pyproject.toml": "[tool.pytest.ini_options]\ntestpaths = ['tests']\naddopts = '--doctest-modules'\n"},
+     {"unit": "python -m pytest -q --junitxml={junit}"}),
     ({"pyproject.toml": "[tool.pytest.ini_options]\ntestpaths = ['tests']\n"}, {}),
+    ({"pyproject.toml": "[tool.pytest.ini_options]\ntestpaths = ['tests']\n", "tox.ini": "[pytest]\n"}, {}),
     ({"pyproject.toml": "[tool.pytest.ini_options]\ntestpaths = ['tests']\n", "pkg/test_a.py": ""},  # pytest finds it
      {"unit": "python -m pytest -q --junitxml={junit}"}),
     ({"pyproject.toml": "[tool.pytest.ini_options]\ntestpaths = ['.']\n"},
@@ -488,6 +491,24 @@ def test_init_proposes_the_install_a_clean_worktree_needs(tmp_path: Path, files:
     git(tmp_path, "init", "-q", "-b", "main")
     git(tmp_path, "add", "-A")
     assert proposals.propose(tmp_path).prepare == prepare
+
+
+@pytest.mark.parametrize("pyproject", ["[tool.pytest.ini_options]\ntestpaths = ['old']\n", "[project]\nname = 'x'\n"])
+@pytest.mark.parametrize(("name", "text"), [
+    ("pytest.toml", "[pytest]\npython_files = ['check_*.py']\n"),
+    (".pytest.toml", "[pytest]\npython_files = ['check_*.py']\n"),
+    ("pytest.ini", "[pytest]\npython_files = check_*.py\n"), (".pytest.ini", "[pytest]\npython_files = check_*.py\n"),
+])
+def test_a_pytest_config_of_its_own_comes_before_pyproject(tmp_path: Path, name: str, text: str,
+                                                           pyproject: str) -> None:
+    """pytest collects check_a.py here: it reads none of pyproject.toml's options, so its old testpaths say nothing."""
+    (tmp_path / "pyproject.toml").write_text(pyproject)
+    (tmp_path / name).write_text(text)
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "check_a.py").write_text("def test_a(): pass\n")
+    git(tmp_path, "init", "-q", "-b", "main")
+    prop = proposals.propose(tmp_path)
+    assert (prop.checks, prop.notes) == ({"unit": "python -m pytest -q --junitxml={junit}"}, [])
 
 
 def test_a_tracked_lockfile_comes_before_an_untracked_one(tmp_path: Path) -> None:

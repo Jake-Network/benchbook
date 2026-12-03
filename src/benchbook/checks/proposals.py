@@ -116,6 +116,11 @@ def _ruff(data: dict[str, Any]) -> str:
     return f"uvx --from {shlex.quote('ruff' + wanted)} ruff check" if wanted else "uvx ruff check"
 
 
+# The files pytest reads instead of pyproject.toml's options (the .toml ones from pytest 9); tox.ini and setup.cfg come
+# after it. They are not read here: with one of them the unit check is proposed.
+PYTEST_CONFIGS = ("pytest.toml", ".pytest.toml", "pytest.ini", ".pytest.ini")
+
+
 def _missing_testpaths(root: Path, data: dict[str, Any]) -> list[str]:
     """pytest's testpaths in pyproject.toml when none of them exists (a release tree without its tests)."""
     table = data.get("tool", {}).get("pytest", {})
@@ -130,10 +135,9 @@ def _missing_testpaths(root: Path, data: dict[str, Any]) -> list[str]:
 
 
 def _has_python_tests(root: Path) -> bool:
-    """A test file anywhere in the repository, as pytest names them by default, or a pytest.ini, which it reads instead
-    of pyproject.toml."""
+    """A test file anywhere in the repository, as pytest names them by default."""
     p = subprocess.run(["git", "-C", str(root), "ls-files", "--cached", "--others", "--exclude-standard", "--",
-                        "*test_*.py", "*_test.py", "pytest.ini"], capture_output=True, text=True)
+                        "*test_*.py", "*_test.py"], capture_output=True, text=True)
     return bool(p.stdout.strip())
 
 
@@ -147,8 +151,11 @@ def _python(root: Path, prop: Proposal) -> None:
         return
     uv = (root / "uv.lock").is_file()
     run = "uv run " if uv else "poetry run " if (root / "poetry.lock").is_file() else ""
-    has_tests = (root / "tests").is_dir() or any(root.glob("test_*.py"))
-    if (missing := _missing_testpaths(root, data)) and "python_files" not in text and not _has_python_tests(root):
+    own_config = any((root / name).is_file() for name in PYTEST_CONFIGS)
+    has_tests = own_config or (root / "tests").is_dir() or any(root.glob("test_*.py"))
+    # python_files and the doctest options make pytest collect files of other names
+    if (not own_config and not re.search("python_files|doctest", text)
+            and (missing := _missing_testpaths(root, data)) and not _has_python_tests(root)):
         prop.no_tests = (f"no unit check proposed: pytest's testpaths in pyproject.toml ({', '.join(missing)}) does "
                          "not exist here, and there is no other test file")
     elif "pytest" in text or ("pytest" in data.get("tool", {})) or has_tests:
