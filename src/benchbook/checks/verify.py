@@ -425,7 +425,7 @@ def verify(lg: Ledger, piece: str, commit: str, *, repo: Path, base: str | None 
         environment, base_sig = prepared.error, None
         if interrupted is None and environment is None and sha != b.merge_base:  # the base can't tell a commit apart
             environment, base_sig, interrupted = classify_environment(repo, b, results, env,
-                                                                      passed_elsewhere(lg, piece, sha, b, impl))
+                                                                      passed_elsewhere(lg, piece, sha, b, impl), own)
         if interrupted is None and environment is None and integ.guard_files and sha != b.merge_base:
             interrupted = count_tests(repo, b, results, integ, env, early)
     finally:

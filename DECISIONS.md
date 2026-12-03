@@ -369,10 +369,21 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
 
 ### Environment failures (T03)
 
-- **An environment failure needs a pass elsewhere.** A goal check fails at the merge-base by design, so "fails the same
-  way at the merge-base" alone would never refute a commit that leaves it failing. The implementer's own clean run of
-  the commit must have passed it: passing there and failing in the clean worktree as at the merge-base is the
-  environment's signature. The merge-base run happens only then, and a commit equal to its merge-base is not compared.
+- **An environment failure needs a pass elsewhere, or only missing type declarations.** A goal check fails at the
+  merge-base by design, so "fails the same way at the merge-base" alone would never refute a commit that leaves it
+  failing. Either the implementer's own clean run of the commit passed it (passing there and failing in the clean
+  worktree as at the merge-base is the environment's signature), or the next rule holds. The merge-base run happens only
+  then, and a commit equal to its merge-base is not compared.
+- **Missing type declarations are proved, not guessed.** Hooks cannot record a check run inside a pipeline, so four
+  pieces of a Next.js repository had no pass on record, and an ignored `next-env.d.ts` refuted all four and left four
+  discarded approaches. The rule needs two proofs. tsc is the step that failed: a chain of `&&` stops at its first
+  failure, while after `;` a step that fails without a word goes unseen. And each error is an import of an image or CSS
+  module that the merge-base has, so there is no file left for the piece to write (`./button.css` could be
+  `button.css.ts`, so other stylesheets do not count). A wider rule, "type errors outside the piece's files", was tried
+  three times with more exceptions each time, and each version still excused the piece's own unfinished work: an error in
+  a form the pattern did not read, another tool in the same check, a module the piece should have written. What the proof
+  does not cover stays the piece's failure, the side a person can overturn. Tests are left out for the same reason: a
+  piece usually makes an existing test pass without touching it.
 - **That pass must be the implementer's, of the same definition:** its author is a reporter of the piece (or the Bash
   hook's `run_by` names one), and `check_definitions` matches the merge-base's. A pass without a definition, or a
   `check run` without `--agent`, does not count, so the failure refutes, the side a person can overturn.

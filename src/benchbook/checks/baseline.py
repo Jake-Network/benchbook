@@ -3,6 +3,8 @@ count the tests on both sides, and find passing runs of the piece elsewhere."""
 from __future__ import annotations
 
 import json
+import posixpath
+import re
 import threading
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
@@ -13,6 +15,7 @@ from ..config import CheckSpec
 from ..core.runner import Interrupted, forget_stopped, stop_commands
 from . import rerun, signature
 from .declarations import Base
+from .gitrepo import _git
 from .guard import Integrity
 from .rerun import MAX_FAILED_SHOWN, CheckResult, Prepared, _signals_held
 
@@ -28,6 +31,7 @@ class BaseRun:
     signature: str | None
     failed: list[str]
     tests: int | None
+    tsc_output: tuple[str, ...] = ()
 
 
 def baseline(repo: Path, b: Base, specs: Sequence[CheckSpec],
@@ -37,7 +41,7 @@ def baseline(repo: Path, b: Base, specs: Sequence[CheckSpec],
     results, interrupted = rerun.run_checks(repo, b.merge_base, specs, env, b.prep, prepared)
     if interrupted is not None or prepared.error is not None:
         return {}, interrupted
-    return {r.name: BaseRun(r.status, r.signature, [t for t, _ in r.failed_tests], r.tests)
+    return {r.name: BaseRun(r.status, r.signature, [t for t, _ in r.failed_tests], r.tests, r.tsc_output)
             for r in results}, None
 
 
@@ -154,22 +158,96 @@ def passed_elsewhere(lg: Ledger, piece: str, commit: str, b: Base, implementers:
                                                                        defs))}
 
 
+# tsc on an import of an image or a CSS module that nothing declares. Their types come from a .d.ts, which a framework
+# may generate and git ignore (Next.js: next-env.d.ts): a clean worktree lacks them although the file itself is there.
+# Not any stylesheet: ./button.css can be the module button.css.ts, which the piece may have to write.
+_UNDECLARED = re.compile(r"(?P<file>\S.*?)\(\d+,\d+\): error TS2307: Cannot find module '(?P<asset>[^']+\."
+                         r"(?:png|jpe?g|gif|svg|webp|avif|ico|bmp|module\.(?:css|scss|sass)))'"
+                         r"(?: or its corresponding type declarations)?\.")
+_BANNER = re.compile(r"[>$] (.*)")  # npm, pnpm, yarn and bun print the script's command
+# The other lines such an output may have: script runners, and linters that found no error.
+_HARMLESS = re.compile(r"yarn run v[\d.]+|info Visit https://yarnpkg\.com/\S* for documentation about this command\."
+                       r"|error Command failed with exit code \d+\.|error: script \"[^\"]*\" exited with code \d+"
+                       r"|ELIFECYCLE\s+Command failed with exit code \d+\.|Done in <time>\.?"
+                       r"|[^\s:]+\.[cm]?[jt]sx?|\d+:\d+\s+[Ww]arning:?\s.*"  # eslint: a file, then its warnings
+                       r"|✖ \d+ problems? \(0 errors, \d+ warnings?\)|✔ No ESLint warnings or errors"
+                       r"|Checking formatting\.\.\.|All matched files use Prettier code style!")
+_TSC_STEP = re.compile(r"(?:(?:npx|bunx|yarn|pnpm(?: exec)?) )?tsc(?: .*)?")
+# What runs the rest after a step failed: other shell operators than &&, and runners of several packages or scripts.
+_GOES_ON = re.compile(r"[;|&\n]|\s(?:-ws|-r|-w|--(?:workspaces?|recursive|filter|parallel|continue|no-bail))\b|"
+                      r"\b(?:run-[ps]|npm-run-all|concurrently|turbo|nx|lerna|workspaces)\b")
+# Files that decide what an import finds, whatever file the error is in (typescript-config/base.json is one).
+_RESOLUTION = re.compile(r"config|\.d\.(?:[^/]+\.)?[cm]?ts$|(?:^|/)(?:package(?:-lock)?\.json|npm-shrinkwrap\.json|"
+                         r"pnpm-(?:lock|workspace)\.yaml|yarn\.lock|bun\.lockb?|\.npmrc|\.yarnrc\.yml)$", re.IGNORECASE)
+
+
+def _stopped_at_tsc(cmd: str, output: Collection[str]) -> bool:
+    """Whether tsc, which printed errors, is the step that failed the check: it is a step of its own, and the command
+    and every script it ran join their steps with && alone, so a step that failed without a word stopped it before."""
+    commands = [cmd, *(m[1] for line in output if (m := _BANNER.fullmatch(line)))]
+    if any(_GOES_ON.search(c.replace("&&", " ")) for c in commands):
+        return False
+    return sum(_TSC_STEP.fullmatch(step.strip()) is not None for c in commands for step in c.split("&&")) == 1
+
+
+def lacks_only_declarations(r: CheckResult, cmd: str, own: Collection[str], tracked: Collection[str]) -> bool:
+    """Whether a check failed at tsc, and only on imports of images and CSS modules that the merge-base has (tracked):
+    their type declarations are missing, so there is no file left for the piece to write. Every line of the output is
+    accounted for, and the piece (own, the files it changed) touched neither the importing file, nor the imported one,
+    nor one that decides what an import finds."""
+    errors = []
+    for line in r.tsc_output:
+        if m := _UNDECLARED.fullmatch(line):
+            errors.append((m["file"].replace("\\", "/"), m["asset"]))
+        elif not _BANNER.fullmatch(line) and not _HARMLESS.fullmatch(line):
+            return False
+    if not errors or not own or any(_RESOLUTION.search(p) for p in own) or not _stopped_at_tsc(cmd, r.tsc_output):
+        return False
+    for seen, asset in errors:
+        seen = re.sub(r"^(?:\.\.?/)+", "", seen)  # tsc prints paths from its own folder
+        importers = [p for p in tracked if p == seen or p.endswith("/" + seen)]
+        if not importers:
+            return False
+        for importer in importers:  # several when packages have the same file: it has to hold for each
+            if asset.startswith("."):
+                found = {posixpath.normpath(posixpath.join(posixpath.dirname(importer), asset))}
+            else:  # @/x: from the package's folder, or its src
+                folder = importer.removesuffix(seen)
+                found = {folder + src + asset.partition("/")[2] for src in ("", "src/")}
+            if found.isdisjoint(tracked) or importer in own or not found.isdisjoint(own):
+                return False
+    return True
+
+
 def classify_environment(repo: Path, b: Base, results: list[CheckResult], env: dict[str, str] | None,
-                         elsewhere: set[str]) -> tuple[str | None, str | None, BaseException | None]:
-    """T03: a failing check is an environment failure when the implementer's own clean run of this commit passed it
-    (elsewhere) and it fails the same way at the merge-base, which is then re-run. A check that fails at the
-    merge-base by design (the piece's goal) and was never seen passing stays the piece's failure. Returns (the
-    reason when every failing check is an environment failure, the merge-base's signature of those checks, an
-    interruption of the baseline run)."""
+                         elsewhere: set[str], own: Collection[str] = ()
+                         ) -> tuple[str | None, str | None, BaseException | None]:
+    """T03: a failing check is an environment failure when it fails the same way at the merge-base, which is then
+    re-run, and something says the piece did not cause or have to fix it: the implementer's own clean run of this
+    commit passed it (elsewhere), or only type declarations are missing (lacks_only_declarations) and the whole output
+    is the merge-base's, line numbers included. Any other check that fails at the merge-base can do so by design (the
+    piece's goal), whichever file its failure is in, and stays the piece's failure. Returns (the reason when every
+    failing check is an environment failure, the merge-base's signature of those checks, an interruption of the
+    baseline run)."""
     failing = [r for r in results if r.status in ("fail", "timeout")]
-    if not failing or not all(r.name in elsewhere for r in failing):
+    undeclared = [r for r in failing if r.name not in elsewhere]
+    if not failing or not all(r.tsc_output for r in undeclared):
         return None, None, None
+    if undeclared:
+        tree = _git(repo, "ls-tree", "-r", "-z", "--name-only", "--full-tree", b.merge_base).stdout
+        if not all(lacks_only_declarations(r, b.checks[r.name].cmd, own, set(tree.split("\0"))) for r in undeclared):
+            return None, None, None
     runs, interrupted = baseline(repo, b, [b.checks[r.name] for r in failing], env)
     for r in failing:
-        r.environment = r.name in runs and same_failure(r, runs[r.name])
+        r.environment = r.name in runs and same_failure(r, runs[r.name]) and (
+            r.name in elsewhere or r.tsc_output == runs[r.name].tsc_output)
     if interrupted is not None or not all(r.environment for r in failing):
         return None, None, interrupted
     names = ", ".join(r.name for r in failing)
     sig = signature.combine((r.name, runs[r.name].signature) for r in failing)
+    why = (f" ({', '.join(r.name for r in undeclared)}: image or CSS module imports without type declarations, in "
+           "files the piece did not change; have [verify] copy or prepare provide the .d.ts, such as Next.js's "
+           "next-env.d.ts)"
+           if undeclared else "")
     return (f"{names} {'fails' if len(failing) == 1 else 'fail'} the same way at the merge-base "
-            f"{b.merge_base[:12]}", sig, None)
+            f"{b.merge_base[:12]}{why}", sig, None)
