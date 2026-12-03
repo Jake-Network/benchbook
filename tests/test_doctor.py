@@ -368,8 +368,8 @@ def test_an_old_local_plugin_fails_only_in_its_own_checkout(env: dict[str, Any],
         assert "other checkouts" not in checks
     else:
         assert code == 0 and "plugin hooks" not in checks and checks["other checkouts"]["ok"]
-        assert (f"cd {project} && claude plugin uninstall benchbook@benchbook --scope local"
-                in checks["other checkouts"]["detail"])
+        assert (f"mkdir -p {project} && cd {project} && git init -q && claude plugin uninstall benchbook@benchbook "
+                "--scope local" in checks["other checkouts"]["detail"])
 
 
 @pytest.mark.parametrize("shared", [True, False], ids=["committed settings", "the main worktree's local settings"])

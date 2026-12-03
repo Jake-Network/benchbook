@@ -479,8 +479,8 @@ def check_plugin_hooks(root: Path) -> list[Check]:
                          f"{_update_line(i)}, then restart Claude Code"))
     if other := [i for i, _ in stale if i not in loaded]:
         i = other[0]
-        do = (_update_line(i) if i.project is not None and os.path.isdir(i.project) else
-              f"that folder is gone; to drop the entry: {i.line('uninstall')}")
+        do = (f"that folder is gone; to drop the entry: {i.line('uninstall')}   (then delete the folder again)"
+              if i.gone else _update_line(i))
         more = f" (and {len(other) - 1} more)" if len(other) > 1 else ""
         out.append(Check("other checkouts", True, f"an older {i.plugin} is installed for {i.project}{more}; it does "
                                                   f"not run here. {do}"))

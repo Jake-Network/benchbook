@@ -304,7 +304,7 @@ USER = {"scope": "user", "installPath": "/x"}
     # a deleted worktree inside this checkout is another checkout
     ({"benchbook@benchbook": [{"scope": "local", "projectPath": "HERE/gone"}]}, [], "kept benchbook@benchbook"),
     ({"benchbook@benchbook": [{"scope": "local", "projectPath": GONE}]}, [],
-     f"mkdir -p {GONE} && cd {GONE} && claude plugin uninstall benchbook@benchbook --scope local"),
+     f"mkdir -p {GONE} && cd {GONE} && git init -q && claude plugin uninstall benchbook@benchbook --scope local"),
     # .claude/settings.json is the repository's, shared with everyone who clones it
     ({"benchbook@benchbook": [{"scope": "project", "projectPath": HERE}]}, [], "--scope project"),
     ({"benchbook@benchbook": [{"scope": "project"}]}, [], "in the project scope; to remove it: claude"),
@@ -328,6 +328,25 @@ def test_uninstall_removes_the_installed_plugins_only(path_with_fakes: Path, tmp
     assert [c for c in calls if c.startswith("claude")] == commands
     assert not any("failed" in s for s in plan.done)
     assert said is None or any(said in s for s in plan.done)
+
+
+@pytest.mark.parametrize("scope", ["local", "project"])
+def test_removing_a_deleted_worktrees_install_leaves_the_checkout_around_it(
+        path_with_fakes: Path, tmp_path: Path, scope: str) -> None:
+    """Claude Code 2.1.335 edits the settings of the git checkout it finds from the folder it runs in: the printed
+    command, run in a recreated .claude/worktrees folder, turned the plugin off in the main checkout."""
+    repo = tmp_path / "my repo"
+    repo.mkdir()
+    git(repo, "init", "-q")
+    gone = repo / ".claude" / "worktrees" / "w"
+    plugin_list(tmp_path, json.dumps({"plugins": {"benchbook@benchbook": [{"scope": scope, "projectPath": str(gone)}]}}))
+    kept = next(s for s in install.uninstall(repo).done if s.startswith("kept benchbook@benchbook"))
+    command = kept.split("to remove it: ")[1].removesuffix("   (then delete the folder again)")
+    (tmp_path / "bin" / "claude").write_text(
+        f'#!/bin/sh\necho "$*" > "{tmp_path}/args"\ngit rev-parse --show-toplevel > "{tmp_path}/edited"\n')
+    subprocess.run(["sh", "-c", command], check=True, cwd=tmp_path)
+    assert (tmp_path / "args").read_text().strip() == f"plugin uninstall benchbook@benchbook --scope {scope}"
+    assert (tmp_path / "edited").read_text().strip() == str(gone)
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads every folder")
