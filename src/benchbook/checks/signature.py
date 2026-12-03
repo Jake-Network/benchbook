@@ -85,6 +85,23 @@ def normalise(line: str, root: str | Path | None = None) -> str:
     return _NUMBER.sub("0", s)
 
 
+# Clock times and durations that stand alone: a path or a file:line:column is never touched.
+_RUN_TIME = re.compile(r"(?<![\w./\\:-])(?:\d{1,2}:\d{2}:\d{2}(?:[.,]\d+)?|\d+(?:\.\d+)?\s?"
+                       r"(?:ms|s|secs?|seconds?|m|mins?|minutes?))(?![\w./\\:-])")
+
+
+def whole_output(log: Path, root: str | Path) -> tuple[str, ...]:
+    """Every line of a check's log as printed, sorted (a runner may print its packages in any order), without colours,
+    the worktree's own path and how long things took; () for a log too long to be read whole."""
+    try:
+        if log.stat().st_size > MAX_LOG_BYTES:
+            return ()
+    except OSError:
+        return ()
+    text = strip_ansi(read_log(log)).replace("\r", "\n").replace(f"{root}/", "").replace(str(root), ".")
+    return tuple(sorted(_RUN_TIME.sub("<time>", x.strip()) for x in text.splitlines() if x.strip()))
+
+
 # ------------------------------------------------------------------------------------------- the last error line
 
 # A line that names a failure: an error word, an exception class, a lint or compiler rule code, a test runner's

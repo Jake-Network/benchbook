@@ -136,20 +136,35 @@ down. It can also fail at the merge-base by design, because making it pass is th
 it failing is a false completion. The two look the same from the clean worktree, so `check verify` asks for evidence
 of an environment difference: a failing check is an environment failure only when
 
-1. the implementer's own run of this commit passed it: an attempt of the piece at the commit with `via` set and a
-   clean checkout, from `benchbook check run` or the Bash hook, whose author is one of the piece's reporters (or,
-   for the Bash hook, whose `metrics.run_by` names one: the agent type it saw), and which ran the same definition
-   of the check (`metrics.check_definitions`, a hash of cmd, junit and timeout, equal to the merge-base's). A raw
-   Bash pass of a JUnit check does not count, nor does a pass recorded by another agent, of another command under the
-   same name, or by a version that recorded no definition. Run `benchbook --agent NAME check run ...` (or set
-   `BENCHBOOK_AGENT`) with the name the report goes under, and
+1. one of these holds:
+   - only type declarations are missing: the check failed at `tsc`, and only on "cannot find module" (TS2307) for images
+     or CSS modules that the merge-base has, as when an ignored `next-env.d.ts` is not in the clean worktree. An import
+     that is not relative counts only when `compilerOptions.paths` in the `tsconfig.json` that `tsc` finds leads to the
+     file (not when `tsc` gets another config, a file or an option that can change the paths, nor with `extends` and no
+     `baseUrl` of its own): it may name a missing package. That `tsc`
+     is what failed has to show: it is a step of its own in the check's command or in a script banner of the output
+     (`> tsc --noEmit`), and all of them join their steps with `&&` alone. Every other line of the output is a script
+     runner's or a linter's that found no error. The piece changed neither the importing file nor the imported one, nor
+     a file that decides what an import finds (`package.json`, a lockfile, a `.d.ts`, any path with `config` in it).
+     Step 2 must give the same whole output, line numbers included, or
+   - the implementer's own run of this commit passed it: an attempt of the piece at the commit with `via` set and a
+     clean checkout, from `benchbook check run` or the Bash hook, whose author is one of the piece's reporters (or,
+     for the Bash hook, whose `metrics.run_by` names one: the agent type it saw), and which ran the same definition
+     of the check (`metrics.check_definitions`, a hash of cmd, junit and timeout, equal to the merge-base's). A raw
+     Bash pass of a JUnit check does not count, nor does a pass recorded by another agent, of another command under the
+     same name, or by a version that recorded no definition. Run `benchbook --agent NAME check run ...` (or set
+     `BENCHBOOK_AGENT`) with the name the report goes under, and
 2. run again at the merge-base, now, in a clean worktree with the same `[verify]` preparation, it fails the same
    way (the same signature element, or every failing JUnit test fails there too).
 
 When every failing check is an environment failure, the attempt is `run_status = "error"` with
 `metrics.environment = true` and `baseline_signature`, and no refutes link or discarded approach is written; the
 command says "environment: unit fails the same way at the merge-base a1b2c3d4e5f6; not counted against the piece".
-Otherwise the failure refutes the claim. The merge-base run happens only when condition 1 holds, and a commit that
+For missing declarations it adds what to fix: have `[verify] copy` or `prepare` provide the `.d.ts`. Otherwise the
+failure refutes the claim. Any other failure needs the implementer's pass, whichever file it is in: a piece usually makes an
+existing test pass, or an existing module build, without touching the file that fails. A piece whose whole job was to
+declare those types, and that did not, is read wrongly: it stays undecided, not verified.
+The merge-base run happens only when condition 1 holds, and a commit that
 is its own merge-base is not compared. Declaring `[verify] copy` (above) avoids the question for known files.
 
 ### Added tests and weakened tests

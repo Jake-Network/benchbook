@@ -39,6 +39,9 @@ class CheckResult:
     signature: str | None = None  # this check's part of the signature, made where the output was (signature.py)
     tests: int | None = None  # JUnit testcases that ran (junit = true, readable report); T04 compares the counts
     environment: bool = False  # it fails the same way at the merge-base (T03)
+    # the whole output of a check that failed with TypeScript errors (signature.whole_output), to compare with the
+    # merge-base's (baseline.lacks_only_declarations); never recorded
+    tsc_output: tuple[str, ...] = ()
 
 
 @dataclass
@@ -172,11 +175,14 @@ def _run_one(spec: CheckSpec, wt: Path, out: Path, env: dict[str, str] | None = 
     if spec.junit and status == "ok":  # exit 0 passes only with a report in which a test ran and none failed
         part, failed = signature.junit_exit0(junit)
         status = "ok" if part is None else "fail"
-    detail = signature.detail(signature.read_log(log), wt) if status != "ok" else None
+    text = signature.read_log(log) if status != "ok" else ""
+    detail = signature.detail(text, wt) if status != "ok" else None
     found = signature.junit_read(junit) if spec.junit and junit.is_file() else None
     return CheckResult(spec.name, status, r.exit_code, r.duration_ms, failed[:MAX_FAILED_SHOWN], detail, r.log_tail,
                        part or signature.check_part(status, r.exit_code, failed, detail),
-                       found[0] if found else None)
+                       found[0] if found else None,
+                       tsc_output=signature.whole_output(log, wt) if status == "fail" and not spec.junit
+                       and "error TS" in text else ())
 
 
 def check_env() -> dict[str, str]:

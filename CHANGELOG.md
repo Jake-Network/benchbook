@@ -113,8 +113,9 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
   files at the merge-base (unless it carries a skip marker, or a `pytest_` name or a `*` import in it could bring a
   hook), and elsewhere a new conftest.py that only imports plain functions from inert repository modules (no autouse
   fixture, hook, `pytest_plugins`, code run on import, or fixture name the repository already uses), are tests added.
-- A check that fails the same way at the merge-base, after an implementer passed it, is an environment failure: no
-  refutation and no discarded approach.
+- A check that fails the same way at the merge-base is an environment failure (no refutation, no discarded approach)
+  when an implementer passed it, or when all it lacks is type declarations for images and CSS modules (an ignored
+  `next-env.d.ts`) in files the piece did not change, imported by a relative path or a `paths` alias of `tsconfig.json`.
 - Failure signatures (first failing test, TypeScript codes, or exit code and last-line hash; never the output). A failed
   attempt leaves a discarded approach, and a later run that fails the same way names it. `check run --approach NAME` or
   `BENCHBOOK_APPROACH` names the approach; a lead records its own with `benchbook discard <piece> --approach NAME --why

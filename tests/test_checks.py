@@ -13,6 +13,7 @@ import sys
 import tempfile
 import time
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -1006,6 +1007,161 @@ def test_a_test_left_failing_while_others_pass_is_the_pieces(repo: Path, vtmp: P
     sha = piece(repo, "bad", {"impl.txt": "no\n"})
     v, rec = checks.verify(lead_lg, "media", sha, repo=repo, reported_by="impl")
     assert v.environment is None and not v.results[0].environment and rec.relation == "refutes"
+
+
+LOGO = "src/logo.tsx(1,20): error TS2307: Cannot find module './logo.png' or its corresponding type declarations."
+
+
+@pytest.fixture
+def tools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
+    """Put an npx and an npm on PATH that print output, and more when broken.txt is there, and fail if they printed."""
+    def fake(output: list[str], broken: str = "") -> None:
+        (tmp_path / "bin").mkdir()
+        for name in ("npx", "npm"):
+            f = tmp_path / "bin" / name
+            f.write_text('#!/bin/sh\n[ "$*" != "run lint" ] || exit 0\nr=0\n'
+                         + (f"printf '%s\\n' {shlex.join(output)}; r=2\n" if output else "")
+                         + f"[ ! -f broken.txt ] || {{ echo {shlex.quote(broken)}; r=2; }}\nexit $r\n")
+            f.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    return fake
+
+
+def tsc_check(cmd: str) -> str:
+    return f'project = "x"\n\n[checks.lint]\ncmd = {json.dumps(cmd)}\n\n[guard]\nbase = "main"\n'
+
+
+def asset_repo(root: Path, cmd: str) -> Path:
+    repo = make_repo(root, tsc_check(cmd))
+    for name in ("src/logo.png", "src/logo.tsx", "app/(auth)/logo.tsx", "a.module.css", "button.css",
+                 "public/hero.png"):
+        (repo / name).parent.mkdir(exist_ok=True, parents=True)
+        (repo / name).write_text("x")
+        git(repo, "add", name)
+    (repo / "tsconfig.json").write_text('{"compilerOptions": {"paths": {"@/*": ["./src/*"]}}}')
+    git(repo, "add", "tsconfig.json")
+    git(repo, "commit", "-q", "-m", "assets")
+    return repo
+
+
+@pytest.mark.parametrize(("output", "changed", "environment"), [
+    ([LOGO], "src/upload.ts", True),  # the field case: next-env.d.ts is ignored, so the clean worktree lacks it
+    (["> web@1.0.0 lint", "> eslint .", "src/upload.ts", "  1:1  warning  Unexpected any  no-any",
+      "✖ 1 problem (0 errors, 1 warning)", "> web@1.0.0 typecheck", "> tsc --noEmit", LOGO], "src/upload.ts", True),
+    ([LOGO.replace("src/", "app/(auth)/").replace("./", "@/")], "src/upload.ts", True),  # a route group, an alias
+    ([LOGO.replace("logo.png", "../a.module.css")], "src/upload.ts", True),
+    ([LOGO.replace("./logo.png", "../button.css")], "src/upload.ts", False),  # perhaps button.css.ts, for the piece
+    ([LOGO.replace("./", "@/").replace("logo.png", "hero.png")], "src/upload.ts", False),  # public/hero.png is another
+    ([LOGO.replace("./", "missing-package/")], "src/upload.ts", False),  # a package, not src/logo.png
+    (["[typecheck] " + LOGO], "src/logo.tsx", False),  # a runner's label
+    ([LOGO, "> prettier -l src; tsc --noEmit"], "src/upload.ts", False),  # prettier may have failed as well
+    ([LOGO], "src/logo.tsx", False),  # the piece's own file: what it may have had to fix
+    ([LOGO.replace("src/", "")], "src/logo.tsx", False),  # the same, with tsc running in src/
+    ([LOGO], "src/logo.png", False),
+    ([LOGO], "packages/typescript-config/base.json", False),  # decides what an import finds
+    ([LOGO], "src/images.d.ts", False),
+    ([LOGO.replace("logo.png", "new.png")], "src/upload.ts", False),  # the file itself is missing: perhaps the goal
+    ([LOGO.replace("logo.png", "api")], "src/upload.ts", False),  # a module is work to do, whoever imports it
+    (["src/a.ts(1,1): error TS2307: Cannot find module 'lodash' or its corresponding type declarations."],
+     "src/upload.ts", False),
+    # whatever else failed in the same check is the piece's, in a form tsc's signature reads or not
+    ([LOGO, "src/z.ts(1,1): error TS2339: Property 'f' does not exist on type 'S'."], "src/s.ts", False),
+    ([LOGO, "app/(auth)/page.tsx(3,1): error TS2339: Property 'f' does not exist on type 'S'."], "src/s.ts", False),
+    ([LOGO, "web:typecheck: src/a.ts:3:1 - error TS2339: Property 'f' does not exist."], "src/s.ts", False),
+    ([LOGO, "error: missing translation key 'upload.title' (en)"], "locales/en.json", False),
+    (["src/upload.ts", "  1:1  error  Unexpected any", LOGO], "src/s.ts", False),
+    (["[warn] src/upload.ts", LOGO], "src/s.ts", False),
+    (["error TS5023: Unknown compiler option 'x'."], "src/upload.ts", False),
+])
+def test_missing_type_declarations_are_the_environments(tmp_path: Path, vtmp: Path, lead_lg: Ledger,
+                                                       tools: Callable[..., None], output: list[str], changed: str,
+                                                       environment: bool) -> None:
+    """No implementer run on record: the check fails the same way at the merge-base in every case."""
+    tools(output)
+    repo = asset_repo(tmp_path / "repo", "npm run lint && npm run typecheck" if "> tsc --noEmit" in output else
+                      "npx tsc")
+    sha = piece(repo, "p", {changed: "export {}\n"})
+    v, rec = checks.verify(lead_lg, "media", sha, repo=repo, reported_by="impl")
+    if environment:
+        assert v.environment is not None and "in files the piece did not change" in v.environment
+        assert v.run_status == "error" and rec.relation is None and rec.discarded_id is None
+    else:
+        assert v.environment is None and rec.relation == "refutes" and rec.discarded_id is not None
+
+
+@pytest.mark.parametrize("cmd", [
+    "cmp -s schema.txt generated.txt; npx tsc",  # a step that fails without a word, before or beside tsc
+    "r=0; cmp -s schema.txt generated.txt || r=1; npx tsc || r=1; exit $r",
+    "npx tsc | cat; false",
+    "npm run typecheck",  # its script is not in the output, so nothing says what it ran
+    "npm run typecheck --workspaces && npx tsc",
+])
+def test_another_step_may_have_failed_as_well(tmp_path: Path, vtmp: Path, lead_lg: Ledger,
+                                              tools: Callable[..., None], cmd: str) -> None:
+    tools([LOGO])
+    repo = asset_repo(tmp_path / "repo", cmd)
+    v, rec = checks.verify(lead_lg, "media", piece(repo, "p", {"src/s.ts": "x\n"}), repo=repo, reported_by="impl")
+    assert v.environment is None and rec.relation == "refutes"
+
+
+@pytest.mark.parametrize(("always", "broken"), [
+    ([], LOGO),
+    ([LOGO], LOGO.replace("(1,20)", "(2,20)")),  # the signature, code and file, is the same
+    ([LOGO], LOGO.replace("src/", "app/(auth)/").replace("./", "@/")),
+])
+def test_type_errors_the_merge_base_does_not_have_are_the_pieces(tmp_path: Path, vtmp: Path, lead_lg: Ledger,
+                                                                tools: Callable[..., None], always: list[str],
+                                                                broken: str) -> None:
+    tools(always, broken)
+    repo = asset_repo(tmp_path / "repo", "npx tsc")
+    v, rec = checks.verify(lead_lg, "media", piece(repo, "p", {"broken.txt": "x\n"}), repo=repo, reported_by="impl")
+    assert v.environment is None and rec.relation == "refutes"
+
+
+def test_a_log_too_long_to_read_whole_excuses_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from benchbook.checks import baseline, signature
+
+    log = tmp_path / "log"
+    log.write_text(f"> web@1.0.0 typecheck {tmp_path}\n{LOGO}\nDone in 1.2s\n")
+    assert signature.whole_output(log, tmp_path) == tuple(sorted(("> web@1.0.0 typecheck .", LOGO, "Done in <time>")))
+    monkeypatch.setattr(signature, "MAX_LOG_BYTES", 70)
+    r = rerun.CheckResult("lint", "fail", tsc_output=signature.whole_output(log, tmp_path))
+    assert r.tsc_output == () and not baseline.lacks_only_declarations(r, "npx tsc", ["src/s.ts"], ["src/logo.png"],
+                                                                            lambda path: None)
+
+
+NEXT = '{"compilerOptions": {"paths": {"@/*": ["./src/*"]}}}'
+
+
+@pytest.mark.parametrize(("cmd", "asset", "configs", "environment"), [
+    ("npx tsc --noEmit", "@/logo.png", {"web/tsconfig.json": NEXT}, True),
+    ("npx tsc", "@/logo.png", {"tsconfig.json": NEXT.replace("./src", "./web/src")}, True),  # tsc looks upwards
+    ("npx tsc", "@/logo.png", {"web/tsconfig.json": '{// "x"\n"compilerOptions": {"baseUrl": "src", /* , */ "paths":'
+                               ' {"@/*": ["./*",],},}}'}, True),
+    ("npx tsc", "logo.png", {"web/tsconfig.json": NEXT.replace("@/*", "logo.png").replace("*", "logo.png")}, True),
+    ("npx tsc", "missing-package/logo.png", {"web/tsconfig.json": NEXT}, False),
+    ("npx tsc", "@/logo.png", {}, False),
+    ("npx tsc", "@/logo.png", {"web/tsconfig.json": "{}", "tsconfig.json": NEXT.replace("./src", "./web/src")}, False),
+    ("npx tsc", "@/logo.png", {"web/tsconfig.json": NEXT.replace("./src", "./app")}, False),
+    ("npx tsc", "@/logo.png", {"web/tsconfig.json": NEXT.replace('"@/*"', '"@/*": ["./src/*"], "@/logo*"')
+                               .replace('["./src/*"]}', '["./app/*"]}')}, False),  # the longest pattern only
+    ("npx tsc", "@/logo.png", {"web/tsconfig.json": NEXT.replace("{", '{"extends": "x", ', 1)}, False),  # its baseUrl?
+    ("npx tsc", "@/logo.png", {"web/tsconfig.json": chr(0xFEFF) + NEXT}, True),
+    ("pnpm exec tsc --noEmit --pretty false -p .", "@/logo.png", {"web/tsconfig.json": NEXT}, True),
+    ("npx tsc -p tsconfig.build.json", "@/logo.png", {"web/tsconfig.json": NEXT}, False),
+    ('npx tsc "-p" other', "@/logo.png", {"web/tsconfig.json": NEXT}, False),
+    ("npx tsc $TSC_ARGS", "@/logo.png", {"web/tsconfig.json": NEXT}, False),
+    ("npx tsc src/logo", "@/logo.png", {"web/tsconfig.json": NEXT}, False),
+    ("npx tsc", "@/logo.png", {"web/tsconfig.json": "[not json"}, False),
+])
+def test_an_import_that_is_not_relative_needs_its_alias(cmd: str, asset: str, configs: dict[str, str],
+                                                        environment: bool) -> None:
+    """missing-package/logo.png was read as the src/logo.png that the repository happens to have."""
+    from benchbook.checks import baseline
+
+    r = rerun.CheckResult("lint", "fail", tsc_output=(LOGO.replace("./logo.png", asset),))
+    tracked = {"web/src/logo.tsx", "web/src/logo.png", *configs}
+    assert baseline.lacks_only_declarations(r, cmd, ["web/src/s.ts"], tracked, configs.get) is environment
 
 
 def test_the_merge_base_runs_fresh_for_each_environment_failure(tmp_path: Path, vtmp: Path, lead_lg: Ledger,
