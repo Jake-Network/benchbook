@@ -41,6 +41,7 @@ STATE_FILE = "STATE.md"
 MAX_INPUT = 2_000_000
 GIT_TIMEOUT = 2.0
 NONE_LINE = "- none recorded"
+OLDER_LINE = re.compile(r"\(\d+ older than ")  # the code brief's count of old undecided completions
 PRECOMPACT_HEAD = "Keep these ids and statuses verbatim in the summary: "
 _COUNT = re.compile(r"\s*\([^()]*\)\s*$")
 T = TypeVar("T")
@@ -194,9 +195,9 @@ def clip(text: str, limit: int) -> str:
 
 
 def is_empty(brief: str) -> bool:
-    """True when no section lists anything: every item line is "- none recorded"."""
+    """True when no section lists or counts anything: every item line is "- none recorded"."""
     return not brief.startswith("benchbook: recording stopped: ") and not any(
-        line.startswith("- ") and line != NONE_LINE for line in brief.splitlines())
+        line.startswith("- ") and line != NONE_LINE or OLDER_LINE.match(line) for line in brief.splitlines())
 
 
 def _git(repo: Path | None, *args: str) -> str:

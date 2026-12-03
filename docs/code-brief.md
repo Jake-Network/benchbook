@@ -32,7 +32,8 @@ It shows, in this order:
 3. **Reported done, not re-run**: completions still `proposed` with no supporting and no refuting evidence, newest
    first, each `checked: none`. A report is not a check; this section keeps the two apart. When a re-run ended in an
    [environment failure](code-verify.md#environment-failures), which links nothing to the completion, the line says
-   `re-run error 20h ago: <why>` instead: what to fix is usually `[verify]`.
+   `re-run error 20h ago: <why>` instead, until a later re-run of the commit gets past it: what to fix is usually
+   `[verify]`.
 4. **Discarded approaches, do not repeat**: the claims above for the pieces in scope, each with its approach, piece,
    signature, first attempt and number of failed attempts; most recently failed first.
 5. **Open out-of-scope findings**: [findings](code-findings.md#out-of-scope-findings) still `proposed` or `inconclusive`, matched by
@@ -40,9 +41,9 @@ It shows, in this order:
 6. **Occupied paths**: live pieces ([path occupancy](code-pieces.md#path-occupancy)) with their holder, time left, tags and paths.
 
 Sections 2 and 3 list completions reported or re-run in the last 3 days. Older ones are one line at the end of the
-section, `(N older than 3 days: benchbook search --kind completion --status proposed)`: a piece merged by cherry-pick,
-squash or with review fixes has another commit in HEAD than the reported one, so nothing closes its completion unless a
-person decides it.
+section, `(N older than 3 days: benchbook search --kind completion --status proposed,inconclusive --limit 200)`
+(`--status proposed` in section 3): a piece merged by cherry-pick, squash or with review fixes has another commit in
+HEAD than the reported one, so nothing closes its completion unless a person decides it.
 
 The footer names `benchbook get <id>` for one record's details (at most 400 tokens).
 

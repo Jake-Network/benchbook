@@ -137,23 +137,35 @@ ORDER BY f.created_at, f.id
 LIMIT %(n)s"""
 _COMPLETION_SCOPE = """(%(all)s OR c.payload ->> 'piece' IN (SELECT piece FROM pieces) OR c.tags && %(t)s::text[]
          OR EXISTS (SELECT 1 FROM unnest(c.tags) AS x(tag) WHERE x.tag LIKE ANY(%(flikes)s::text[])))"""
-# Completions reported and never re-run (T10): no supporting and no refuting evidence, not decided.
+# Completions reported and never judged (T10): no supporting and no refuting evidence, not decided. A re-run that could
+# not judge the commit (an environment error) leaves no link (checks/verify.py), so without error_at the line would read
+# as if nothing had run. It is the newest check verify run of the commit that counts: a later one got past the error.
+# The runs are read once, not per completion: the brief runs in every session.
 REPORTED = f"""
-WITH {PIECES}
-SELECT s.id, c.payload ->> 'piece' AS piece, c.payload ->> 'commit' AS commit, s.created_at,
-       s.created_at >= %(since)s AS recent, count(*) FILTER (WHERE s.created_at >= %(since)s) OVER () AS total,
-       count(*) FILTER (WHERE s.created_at < %(since)s) OVER () AS older
-FROM benchbook.v_claim_status s JOIN benchbook.claims c ON c.project_id = s.project_id AND c.id = s.id
-WHERE s.project_id = %(p)s AND s.kind = 'completion' AND s.status = 'proposed' AND s.n_support = 0
-  AND s.n_refute = 0 AND {_COMPLETION_SCOPE}
-ORDER BY s.created_at DESC, s.id
-LIMIT %(n)s"""
+WITH {PIECES}, runs AS MATERIALIZED (
+  SELECT DISTINCT ON (config ->> 'piece', code_ref) config ->> 'piece' AS piece, code_ref, created_at, notes,
+         run_status = 'error' AS error
+  FROM benchbook.experiments_valid
+  WHERE project_id = %(p)s AND metrics ->> 'via' IS NULL AND config ? 'piece'
+    AND (run_status = 'ok' OR run_status = 'error' AND metrics -> 'environment' = 'true'::jsonb)
+  ORDER BY config ->> 'piece', code_ref, created_at DESC, id
+), open AS (
+  SELECT s.id, c.payload ->> 'piece' AS piece, c.payload ->> 'commit' AS commit, s.created_at,
+         r.created_at AS error_at, r.notes AS error_notes, greatest(s.created_at, r.created_at) AS last_at
+  FROM benchbook.v_claim_status s JOIN benchbook.claims c ON c.project_id = s.project_id AND c.id = s.id
+  LEFT JOIN runs r ON r.error AND r.piece = c.payload ->> 'piece' AND r.code_ref = c.payload ->> 'commit'
+  WHERE s.project_id = %(p)s AND s.kind = 'completion' AND s.status = 'proposed' AND s.n_support = 0
+    AND s.n_refute = 0 AND {_COMPLETION_SCOPE}
+)
+SELECT *, last_at >= %(since)s AS recent, count(*) FILTER (WHERE last_at >= %(since)s) OVER () AS total,
+       count(*) FILTER (WHERE last_at < %(since)s) OVER () AS older
+FROM open ORDER BY last_at DESC, id LIMIT %(n)s"""
 # Completions a re-run looked at that nobody decided, the newest per piece: supporting or refuting evidence, still
-# proposed or inconclusive, and no verified completion of the piece reported since. Recent: reported or re-run since.
+# proposed or inconclusive, and no verified completion of the piece reported since. Recent: one of the
+# piece's was reported or re-run since.
 RERUN = f"""
 WITH {PIECES}, open AS (
-  SELECT DISTINCT ON (c.payload ->> 'piece') s.id, s.status, c.payload ->> 'piece' AS piece,
-         c.payload ->> 'commit' AS commit, c.created_at,
+  SELECT s.id, s.status, c.payload ->> 'piece' AS piece, c.payload ->> 'commit' AS commit, c.created_at,
          (SELECT max(l.created_at) FROM benchbook.links l WHERE l.project_id = s.project_id AND l.dst_id = s.id
             AND l.relation IN ('supports', 'refutes')) AS last_at
   FROM benchbook.v_claim_status s JOIN benchbook.claims c ON c.project_id = s.project_id AND c.id = s.id
@@ -163,9 +175,9 @@ WITH {PIECES}, open AS (
       SELECT 1 FROM benchbook.v_claim_status v JOIN benchbook.claims vc ON vc.project_id = v.project_id AND vc.id = v.id
       WHERE v.project_id = s.project_id AND v.kind = 'completion' AND v.status = 'verified'
         AND vc.payload ->> 'piece' = c.payload ->> 'piece' AND vc.created_at >= c.created_at)
-  ORDER BY c.payload ->> 'piece', c.created_at DESC, s.id
 ), dated AS (
-  SELECT *, greatest(created_at, last_at) >= %(since)s AS recent FROM open
+  SELECT DISTINCT ON (piece) *, max(greatest(created_at, last_at)) OVER (PARTITION BY piece) >= %(since)s AS recent
+  FROM open ORDER BY piece, created_at DESC, id
 )
 SELECT *, count(*) FILTER (WHERE recent) OVER () AS total, count(*) FILTER (WHERE NOT recent) OVER () AS older
 FROM dated ORDER BY recent DESC, last_at DESC NULLS LAST, created_at DESC, id LIMIT %(n)s"""
@@ -175,14 +187,6 @@ SELECT config ->> 'piece' AS piece, code_ref AS commit, metrics FROM benchbook.e
 WHERE project_id = %s AND run_status = 'ok' AND config ->> 'piece' = ANY(%s) AND code_ref = ANY(%s)
   AND metrics -> 'worktree_dirty' IS DISTINCT FROM 'true'::jsonb
 ORDER BY created_at, id"""
-# The newest environment error of each shown unchecked completion: a re-run that could not judge the commit leaves no
-# link (checks/verify.py), so without it the line reads as if nothing had run.
-ENVIRONMENT_ERRORS = """
-SELECT DISTINCT ON (config ->> 'piece', code_ref) config ->> 'piece' AS piece, code_ref AS commit, created_at, notes
-FROM benchbook.experiments_valid
-WHERE project_id = %s AND run_status = 'error' AND metrics -> 'environment' = 'true'::jsonb
-  AND config ->> 'piece' = ANY(%s) AND code_ref = ANY(%s)
-ORDER BY config ->> 'piece', code_ref, created_at DESC, id"""
 _ENVIRONMENT_NOTE = re.compile(r"; environment: (.*); not counted against the piece", re.S)  # Verification.notes
 # The pieces with a completion reported at a commit HEAD contains (merged_commits), for a checkout's brief.
 MERGED_PIECES = """
@@ -252,6 +256,12 @@ def changed_scope(repo: Path, base: str | None = None, lg: Ledger | None = None)
 def clip(s: str, n: int) -> str:
     s = " ".join(str(s).split())
     return s if len(s) <= n else s[:n - 1] + "…"
+
+
+def clip_middle(s: str, n: int) -> str:
+    """s within n characters with its end kept: `[verify] prepare (<command>) timed out` says the outcome last."""
+    s = " ".join(str(s).split())
+    return s if len(s) <= n else s[:n - n // 3 - 1] + "…" + s[-(n // 3):]
 
 
 def _total(rows: list[dict[str, Any]]) -> int:
@@ -398,11 +408,6 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
         if shown := rerun[: limits["rerun"]]:
             for r in conn.execute(RERUN_ATTEMPTS, (p.id, [x["piece"] for x in shown], [x["commit"] for x in shown])):
                 attempts.setdefault((r["piece"], r["commit"]), []).append(r["metrics"] or {})
-        errors: dict[tuple[str, str], dict[str, Any]] = {}
-        if unchecked := reported[: limits["reported"]]:
-            for r in conn.execute(ENVIRONMENT_ERRORS, (p.id, [x["piece"] for x in unchecked],
-                                                       [x["commit"] for x in unchecked])):
-                errors[r["piece"], r["commit"]] = r
         piece_paths: dict[str, list[str]] = {}
         if repo is not None and verified:
             for r in conn.execute(PIECE_PATHS, (p.id, [v["piece"] for v in verified[: limits["verified"]]])):
@@ -474,9 +479,9 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
 
     def reported_line(r: dict[str, Any]) -> str:
         state = f"checked: {checked(None, labels)}"
-        if (e := errors.get((r["piece"], r["commit"]))) is not None:
-            why = _ENVIRONMENT_NOTE.search(e["notes"] or "")
-            state = f"re-run error {age(now, e['created_at'])}" + (f": {clip(why[1], 120)}" if why else "")
+        if r["error_at"] is not None:
+            why = _ENVIRONMENT_NOTE.search(r["error_notes"] or "")
+            state = f"re-run error {age(now, r['error_at'])}" + (f": {clip_middle(why[1], 120)}" if why else "")
         return (f"- {clip(r['piece'] or '?', 60)} at {str(r['commit'] or '?')[:12]} ({short('claim', r['id'])}, "
                 f"reported {age(now, r['created_at'])}, {state})")
 
@@ -492,10 +497,10 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
         section("Last verified commit per piece ({shown} of {total})", verified, verified_line, "verified",
                 "benchbook search --kind claim --status verified"),
         *([section("Re-run, not decided ({shown} of {total})", rerun, rerun_line, "rerun",
-                   "benchbook search --kind completion --status proposed", rerun_older)]
+                   "benchbook search --kind completion --status proposed,inconclusive --limit 200", rerun_older)]
           if rerun or rerun_older else []),
         section("Reported done, not re-run ({shown} of {total})", reported, reported_line, "reported",
-                "benchbook search --kind completion --status proposed", reported_older),
+                "benchbook search --kind completion --status proposed --limit 200", reported_older),
         section("Discarded approaches, do not repeat ({shown} of {total})", discarded, discarded_line, "discarded",
                 "benchbook search --tags discarded"),
         section("Open out-of-scope findings ({shown} of {total})", findings, finding_line, "findings",

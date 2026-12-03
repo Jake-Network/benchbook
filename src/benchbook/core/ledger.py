@@ -1467,9 +1467,11 @@ class Ledger:
                all_tags: Sequence[str] | None = None) -> list[dict[str, Any]]:
         """One-line summaries ending with the record's tags (an experiment carries its task's tags).
         kind: claim|experiment|task or a claim kind (hypothesis, ...). status: claim status, task status or
-        experiment outcome. tags: records with any of these tags; all_tags: records with every one of them."""
+        experiment outcome, or several separated by commas. tags: records with any of these tags; all_tags: records
+        with every one of them."""
         limit = max(1, min(int(limit), 200))
         like = f"%{text}%" if text else None
+        statuses = [x.strip() for x in status.split(",")] if status is not None else None
         tg = list(tags or [])
         at = list(all_tags or [])
         claim_kind = kind if kind in self.pack.claim_kinds else None
@@ -1481,11 +1483,11 @@ class Ledger:
                     "SELECT id, kind, status, statement, n_support, n_refute, tags, created_at"
                     " FROM benchbook.v_claim_status"
                     " WHERE project_id=%(p)s AND (%(l)s::text IS NULL OR statement ILIKE %(l)s)"
-                    " AND (%(k)s::text IS NULL OR kind=%(k)s) AND (%(s)s::text IS NULL OR status=%(s)s)"
+                    " AND (%(k)s::text IS NULL OR kind=%(k)s) AND (%(s)s::text[] IS NULL OR status=ANY(%(s)s))"
                     " AND (cardinality(%(t)s::text[])=0 OR tags && %(t)s::text[])"
                     " AND (cardinality(%(a)s::text[])=0 OR tags @> %(a)s::text[])"
                     " ORDER BY created_at DESC LIMIT %(n)s",
-                    {"p": self.project_id, "l": like, "k": claim_kind, "s": status, "t": tg, "a": at, "n": limit}):
+                    {"p": self.project_id, "l": like, "k": claim_kind, "s": statuses, "t": tg, "a": at, "n": limit}):
                     out.append({"id": short("claim", r["id"]), "kind": "claim", "at": r["created_at"],
                                 "tags": list(r["tags"] or []),
                                 "line": f"[{r['status']}] {r['kind']}: {r['statement']} "
@@ -1495,11 +1497,11 @@ class Ledger:
                     "SELECT e.id, e.author, e.outcome, e.primary_value, e.config, e.notes, t.tags, e.created_at"
                     " FROM benchbook.experiments_valid e LEFT JOIN benchbook.tasks t ON t.id = e.task_id"
                     " WHERE e.project_id=%(p)s AND (%(l)s::text IS NULL OR e.notes ILIKE %(l)s"
-                    "   OR e.config::text ILIKE %(l)s) AND (%(s)s::text IS NULL OR e.outcome=%(s)s)"
+                    "   OR e.config::text ILIKE %(l)s) AND (%(s)s::text[] IS NULL OR e.outcome=ANY(%(s)s))"
                     " AND (cardinality(%(t)s::text[])=0 OR t.tags && %(t)s::text[])"
                     " AND (cardinality(%(a)s::text[])=0 OR t.tags @> %(a)s::text[])"
                     " ORDER BY e.created_at DESC LIMIT %(n)s",
-                    {"p": self.project_id, "l": like, "s": status, "t": tg, "a": at, "n": limit}):
+                    {"p": self.project_id, "l": like, "s": statuses, "t": tg, "a": at, "n": limit}):
                     val = "" if r["primary_value"] is None else f" {r['primary_value']:.6g}"
                     out.append({"id": short("experiment", r["id"]), "kind": "experiment", "at": r["created_at"],
                                 "tags": list(r["tags"] or []),
@@ -1509,11 +1511,11 @@ class Ledger:
                 for r in conn.execute(
                     "SELECT id, title, status, lease_owner, tags, created_at FROM benchbook.tasks"
                     " WHERE project_id=%(p)s"
-                    " AND (%(l)s::text IS NULL OR title ILIKE %(l)s) AND (%(s)s::text IS NULL OR status=%(s)s)"
+                    " AND (%(l)s::text IS NULL OR title ILIKE %(l)s) AND (%(s)s::text[] IS NULL OR status=ANY(%(s)s))"
                     " AND (cardinality(%(t)s::text[])=0 OR tags && %(t)s::text[])"
                     " AND (cardinality(%(a)s::text[])=0 OR tags @> %(a)s::text[])"
                     " ORDER BY created_at DESC LIMIT %(n)s",
-                    {"p": self.project_id, "l": like, "s": status, "t": tg, "a": at, "n": limit}):
+                    {"p": self.project_id, "l": like, "s": statuses, "t": tg, "a": at, "n": limit}):
                     out.append({"id": short("task", r["id"]), "kind": "task", "at": r["created_at"],
                                 "tags": list(r["tags"] or []),
                                 "line": f"[{r['status']}] {r['title']}"

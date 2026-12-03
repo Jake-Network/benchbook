@@ -21,6 +21,7 @@ from benchbook.core.brief import compile_brief
 from benchbook.core.ids import short
 from benchbook.core.tokens import estimate_tokens
 from benchbook.errors import ValidationFailed
+from benchbook.hooks import boundary
 from benchbook.packs import load_pack
 from benchbook.packs.code.brief import FOOTER, UNCHANGED, rerun_reason, validity
 from tests.conftest import make_project
@@ -561,6 +562,28 @@ def test_a_rerun_that_could_not_judge_says_why(tmp_path: Path, db_url: str, code
     assert f"- auth-login at {'2' * 12} ({short('claim', other.id)}, reported just now, checked: none)" in out
 
 
+def test_an_old_report_shows_todays_rerun_error_until_a_run_gets_past_it(db_url: str, code: str) -> None:
+    lead = agent(db_url, code, "lead", "orchestrator")
+    why = f"[verify] prepare (uv sync {'--extra something-long ' * 8}) timed out"
+    with lead._conn() as conn:
+        for name, commit, days in (("p", "1" * 40, 8), ("q", "2" * 40, 8), ("q", "3" * 40, 1)):
+            conn.execute("INSERT INTO benchbook.claims (project_id, kind, statement, statement_hash, payload, author,"
+                         " created_at) VALUES (%s, 'completion', %s, %s, jsonb_build_object('piece', %s::text,"
+                         " 'commit', %s::text), 'lead', now() - make_interval(days => %s))",
+                         (code, name + commit, name + commit, name, commit, days))
+    lead.record_experiment({"piece": "p", "checks": ["unit"]}, {"checks": {"unit": "not_run"}, "environment": True},
+                           run_status="error", code_ref="1" * 40,
+                           notes=f"x; environment: {why}; not counted against the piece")
+    out = compile_brief(lead, None, 2000, log=False)
+    [line] = [x for x in out.splitlines() if x.startswith("- p at")]
+    assert "re-run error just now: [verify] prepare (uv sync" in line and "timed out)" in line
+    lead.record_experiment({"piece": "p", "checks": ["unit"]}, {"checks": {"unit": "ok"}, "checks_passed": 1,
+                           "checks_total": 2}, run_status="ok", code_ref="1" * 40)  # partial, so it links nothing
+    out = compile_brief(lead, None, 2000, log=False)
+    assert "re-run error" not in out and "- q at 333333333333" in out
+    assert "(2 older than 3 days: benchbook search --kind completion --status proposed --limit 200)" in out
+
+
 @pytest.mark.parametrize(("linked", "title"), [(False, "Reported done, not re-run"), (True, "Re-run, not decided")])
 def test_undecided_completions_older_than_three_days_are_counted(db_url: str, code: str, linked: bool,
                                                                  title: str) -> None:
@@ -586,13 +609,17 @@ def test_undecided_completions_older_than_three_days_are_counted(db_url: str, co
         [section] = [s for s in out.split("\n## ") if s.startswith(title)]
         return [x for x in section.split("\n\n")[0].splitlines() if x]
 
+    assert {r["line"].split()[2] for r in lg.search(kind="completion", status="proposed,inconclusive")} == {
+        "new", "old", "older", "again"}
     shown = ["again", "new"] if linked else ["new"]
+    hint = f"benchbook search --kind completion --status proposed{',inconclusive' if linked else ''} --limit 200"
     got = lines(now)
     assert got[0] == f"{title} ({len(shown)} of {len(shown)})"
     assert sorted(x.split()[1] for x in got[1:-1]) == shown
-    assert got[-1] == f"({4 - len(shown)} older than 3 days: benchbook search --kind completion --status proposed)"
-    assert lines(now + timedelta(days=30)) == [f"{title} (0 of 0)", "(4 older than 3 days: benchbook search --kind "
-                                                                   "completion --status proposed)"]
+    assert got[-1] == f"({4 - len(shown)} older than 3 days: {hint})"
+    assert lines(now + timedelta(days=30)) == [f"{title} (0 of 0)", f"(4 older than 3 days: {hint})"]
+    # a session start shows a brief that only counts
+    assert not boundary.is_empty(compile_brief(lg, None, 2000, now=now + timedelta(days=30), log=False))
 
 
 def test_ten_thousand_records_stay_within_six_thousand_characters(db_url: str, code: str, repo: Path) -> None:
