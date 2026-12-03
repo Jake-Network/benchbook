@@ -927,6 +927,8 @@ def asset_repo(root: Path, cmd: str) -> Path:
         (repo / name).parent.mkdir(exist_ok=True, parents=True)
         (repo / name).write_text("x")
         git(repo, "add", name)
+    (repo / "tsconfig.json").write_text('{"compilerOptions": {"paths": {"@/*": ["./src/*"]}}}')
+    git(repo, "add", "tsconfig.json")
     git(repo, "commit", "-q", "-m", "assets")
     return repo
 
@@ -939,6 +941,7 @@ def asset_repo(root: Path, cmd: str) -> Path:
     ([LOGO.replace("logo.png", "../a.module.css")], "src/upload.ts", True),
     ([LOGO.replace("./logo.png", "../button.css")], "src/upload.ts", False),  # perhaps button.css.ts, for the piece
     ([LOGO.replace("./", "@/").replace("logo.png", "hero.png")], "src/upload.ts", False),  # public/hero.png is another
+    ([LOGO.replace("./", "missing-package/")], "src/upload.ts", False),  # a package, not src/logo.png
     (["[typecheck] " + LOGO], "src/logo.tsx", False),  # a runner's label
     ([LOGO, "> prettier -l src; tsc --noEmit"], "src/upload.ts", False),  # prettier may have failed as well
     ([LOGO], "src/logo.tsx", False),  # the piece's own file: what it may have had to fix
@@ -1012,7 +1015,37 @@ def test_a_log_too_long_to_read_whole_excuses_nothing(tmp_path: Path, monkeypatc
     assert signature.whole_output(log, tmp_path) == tuple(sorted(("> web@1.0.0 typecheck .", LOGO, "Done in <time>")))
     monkeypatch.setattr(signature, "MAX_LOG_BYTES", 70)
     r = rerun.CheckResult("lint", "fail", tsc_output=signature.whole_output(log, tmp_path))
-    assert r.tsc_output == () and not baseline.lacks_only_declarations(r, "npx tsc", ["src/s.ts"], ["src/logo.png"])
+    assert r.tsc_output == () and not baseline.lacks_only_declarations(r, "npx tsc", ["src/s.ts"], ["src/logo.png"],
+                                                                            lambda path: None)
+
+
+NEXT = '{"compilerOptions": {"paths": {"@/*": ["./src/*"]}}}'
+
+
+@pytest.mark.parametrize(("cmd", "asset", "configs", "environment"), [
+    ("npx tsc --noEmit", "@/logo.png", {"web/tsconfig.json": NEXT}, True),
+    ("npx tsc", "@/logo.png", {"tsconfig.json": NEXT.replace("./src", "./web/src")}, True),  # tsc looks upwards
+    ("npx tsc", "@/logo.png", {"web/tsconfig.json": '{// "x"\n"compilerOptions": {"baseUrl": "src", /* , */ "paths":'
+                               ' {"@/*": ["./*",],},}}'}, True),
+    ("npx tsc", "logo.png", {"web/tsconfig.json": NEXT.replace("@/*", "logo.png").replace("*", "logo.png")}, True),
+    ("npx tsc", "missing-package/logo.png", {"web/tsconfig.json": NEXT}, False),
+    ("npx tsc", "@/logo.png", {}, False),
+    ("npx tsc", "@/logo.png", {"web/tsconfig.json": "{}", "tsconfig.json": NEXT.replace("./src", "./web/src")}, False),
+    ("npx tsc", "@/logo.png", {"web/tsconfig.json": NEXT.replace("./src", "./app")}, False),
+    ("npx tsc", "@/logo.png", {"web/tsconfig.json": NEXT.replace('"@/*"', '"@/*": ["./src/*"], "@/logo*"')
+                               .replace('["./src/*"]}', '["./app/*"]}')}, False),  # the longest pattern only
+    ("npx tsc", "@/logo.png", {"web/tsconfig.json": NEXT.replace("{", '{"extends": "x", ', 1)}, False),  # its baseUrl?
+    ("npx tsc -p tsconfig.build.json", "@/logo.png", {"web/tsconfig.json": NEXT}, False),
+    ("npx tsc", "@/logo.png", {"web/tsconfig.json": "[not json"}, False),
+])
+def test_an_import_that_is_not_relative_needs_its_alias(cmd: str, asset: str, configs: dict[str, str],
+                                                        environment: bool) -> None:
+    """missing-package/logo.png was read as the src/logo.png that the repository happens to have."""
+    from benchbook.checks import baseline
+
+    r = rerun.CheckResult("lint", "fail", tsc_output=(LOGO.replace("./logo.png", asset),))
+    tracked = {"web/src/logo.tsx", "web/src/logo.png", *configs}
+    assert baseline.lacks_only_declarations(r, cmd, ["web/src/s.ts"], tracked, configs.get) is environment
 
 
 def test_the_merge_base_runs_fresh_for_each_environment_failure(tmp_path: Path, vtmp: Path, lead_lg: Ledger,

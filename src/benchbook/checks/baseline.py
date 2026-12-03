@@ -6,7 +6,7 @@ import json
 import posixpath
 import re
 import threading
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -181,18 +181,55 @@ _RESOLUTION = re.compile(r"config|\.d\.(?:[^/]+\.)?[cm]?ts$|(?:^|/)(?:package(?:
                          r"pnpm-(?:lock|workspace)\.yaml|yarn\.lock|bun\.lockb?|\.npmrc|\.yarnrc\.yml)$", re.IGNORECASE)
 
 
-def _stopped_at_tsc(cmd: str, output: Collection[str]) -> bool:
-    """Whether tsc, which printed errors, is the step that failed the check: it is a step of its own, and the command
-    and every script it ran join their steps with && alone, so a step that failed without a word stopped it before."""
+# tsc options and arguments that give it other paths than the tsconfig.json of its folder.
+_OTHER_PATHS = re.compile(r"\s--?(?:p|project|b|build|baseurl|paths)\b|\s@|\.[cm]?[jt]sx?\b", re.IGNORECASE)
+
+
+def _aliased(asset: str, folder: str, read: Callable[[str], str | None]) -> set[str]:
+    """The files that compilerOptions.paths gives for a non-relative import, in the tsconfig.json that tsc finds from
+    folder ("" or "web/"). Empty when that file does not settle it: the import may then be a package's, and a package
+    that is not installed is work for the piece. read: a file's text at the merge-base, None when it has none."""
+    while (text := read(folder + "tsconfig.json")) is None:
+        if not folder:
+            return set()
+        folder = folder[:folder.rstrip("/").rfind("/") + 1]
+    strings = r'("(?:\\.|[^"\\])*")'  # kept as they are: "@/*" opens no comment
+    text = re.sub(strings + r"|//[^\n]*|/\*.*?\*/", lambda m: m[1] or "", text, flags=re.DOTALL)
+    try:
+        config = json.loads(re.sub(strings + r"|,(?=\s*[}\]])", lambda m: m[1] or "", text))
+        options = config["compilerOptions"]
+        if "extends" in config and "baseUrl" not in options:  # an inherited baseUrl moves the paths
+            return set()
+        base = posixpath.join(folder, options.get("baseUrl", "."))
+        fits: dict[tuple[bool, int], list[str]] = {}
+        for pattern, targets in options["paths"].items():
+            before, star, after = pattern.partition("*")
+            if asset == pattern or (star and len(asset) >= len(before + after) and asset.startswith(before)
+                                    and asset.endswith(after)):
+                middle = asset[len(before):len(asset) - len(after)] if star else ""
+                fits.setdefault((not star, len(before)), [t.replace("*", middle, 1) if star else t for t in targets])
+        # tsc takes one pattern: the exact one, else the first with the longest text before its *
+        return {posixpath.normpath(posixpath.join(base, t)) for t in fits[max(fits)]} if fits else set()
+    except (ValueError, KeyError, TypeError, AttributeError):  # not the shape of a tsconfig.json
+        return set()
+
+
+def _stopped_at_tsc(cmd: str, output: Collection[str]) -> str | None:
+    """The tsc command, when tsc, which printed errors, is the step that failed the check: it is a step of its own, and
+    the command and every script it ran join their steps with && alone, so a step that failed without a word stopped it
+    before."""
     commands = [cmd, *(m[1] for line in output if (m := _BANNER.fullmatch(line)))]
     if any(_GOES_ON.search(c.replace("&&", " ")) for c in commands):
-        return False
-    return sum(_TSC_STEP.fullmatch(step.strip()) is not None for c in commands for step in c.split("&&")) == 1
+        return None
+    steps = [step.strip() for c in commands for step in c.split("&&") if _TSC_STEP.fullmatch(step.strip())]
+    return steps[0] if len(steps) == 1 else None
 
 
-def lacks_only_declarations(r: CheckResult, cmd: str, own: Collection[str], tracked: Collection[str]) -> bool:
-    """Whether a check failed at tsc, and only on imports of images and CSS modules that the merge-base has (tracked):
-    their type declarations are missing, so there is no file left for the piece to write. Every line of the output is
+def lacks_only_declarations(r: CheckResult, cmd: str, own: Collection[str], tracked: Collection[str],
+                            read: Callable[[str], str | None]) -> bool:
+    """Whether a check failed at tsc, and only on imports of images and CSS modules that the merge-base has (tracked;
+    read gives a file's text there), by a relative path or an alias of tsconfig.json: their type declarations are
+    missing, so there is no file left for the piece to write. Every line of the output is
     accounted for, and the piece (own, the files it changed) touched neither the importing file, nor the imported one,
     nor one that decides what an import finds."""
     errors = []
@@ -201,19 +238,21 @@ def lacks_only_declarations(r: CheckResult, cmd: str, own: Collection[str], trac
             errors.append((m["file"].replace("\\", "/"), m["asset"]))
         elif not _BANNER.fullmatch(line) and not _HARMLESS.fullmatch(line):
             return False
-    if not errors or not own or any(_RESOLUTION.search(p) for p in own) or not _stopped_at_tsc(cmd, r.tsc_output):
+    tsc = _stopped_at_tsc(cmd, r.tsc_output)
+    if not errors or not own or any(_RESOLUTION.search(p) for p in own) or tsc is None:
         return False
-    for seen, asset in errors:
-        seen = re.sub(r"^(?:\.\.?/)+", "", seen)  # tsc prints paths from its own folder
+    for printed, asset in errors:
+        seen = re.sub(r"^(?:\.\.?/)+", "", printed)  # tsc prints paths from its own folder
         importers = [p for p in tracked if p == seen or p.endswith("/" + seen)]
         if not importers:
             return False
         for importer in importers:  # several when packages have the same file: it has to hold for each
-            if asset.startswith("."):
+            if asset.startswith(("./", "../")):
                 found = {posixpath.normpath(posixpath.join(posixpath.dirname(importer), asset))}
-            else:  # @/x: from the package's folder, or its src
-                folder = importer.removesuffix(seen)
-                found = {folder + src + asset.partition("/")[2] for src in ("", "src/")}
+            elif _OTHER_PATHS.search(tsc) or seen != printed:
+                return False
+            else:  # the rest of the importer's path is the folder tsc ran in
+                found = _aliased(asset, importer.removesuffix(seen), read)
             if found.isdisjoint(tracked) or importer in own or not found.isdisjoint(own):
                 return False
     return True
@@ -234,8 +273,12 @@ def classify_environment(repo: Path, b: Base, results: list[CheckResult], env: d
     if not failing or not all(r.tsc_output for r in undeclared):
         return None, None, None
     if undeclared:
-        tree = _git(repo, "ls-tree", "-r", "-z", "--name-only", "--full-tree", b.merge_base).stdout
-        if not all(lacks_only_declarations(r, b.checks[r.name].cmd, own, set(tree.split("\0"))) for r in undeclared):
+        tree = set(_git(repo, "ls-tree", "-r", "-z", "--name-only", "--full-tree", b.merge_base).stdout.split("\0"))
+
+        def read(path: str) -> str | None:
+            return _git(repo, "show", f"{b.merge_base}:{path}").stdout if path in tree else None
+
+        if not all(lacks_only_declarations(r, b.checks[r.name].cmd, own, tree, read) for r in undeclared):
             return None, None, None
     runs, interrupted = baseline(repo, b, [b.checks[r.name] for r in failing], env)
     for r in failing:

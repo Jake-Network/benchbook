@@ -379,7 +379,8 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   discarded approaches. The rule needs two proofs. tsc is the step that failed: a chain of `&&` stops at its first
   failure, while after `;` a step that fails without a word goes unseen. And each error is an import of an image or CSS
   module that the merge-base has, so there is no file left for the piece to write (`./button.css` could be
-  `button.css.ts`, so other stylesheets do not count). A wider rule, "type errors outside the piece's files", was tried
+  `button.css.ts`, so other stylesheets do not count). The import has to lead to that file, by a relative path or by
+  `paths` in `tsconfig.json`: `missing-package/logo.png` is a package to install, whatever `src/logo.png` is. A wider rule, "type errors outside the piece's files", was tried
   three times with more exceptions each time, and each version still excused the piece's own unfinished work: an error in
   a form the pattern did not read, another tool in the same check, a module the piece should have written. What the proof
   does not cover stays the piece's failure, the side a person can overturn. Tests are left out for the same reason: a
