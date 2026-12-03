@@ -115,7 +115,7 @@ config` and, in a code project whose config.toml is not committed at the merge-b
 | `benchbook on PATH` | `benchbook` is not on the PATH Claude Code inherits (or the `PATH` in its settings `env`) |
 | `claude code plugin` | `benchbook@benchbook` is not installed or not enabled (a manual install with `.mcp.json` passes), or Claude Code's list of installed plugins cannot be read |
 | `plugin hooks` | a plugin enabled in this checkout is older than the hooks this build needs; the line names the command that updates it, in its scope. An older one installed for another checkout is the `other checkouts` line, which never fails |
-| `assay command` | a plugin, hook or MCP server still calls `assay`, the command's name before the rename ([below](#installs-from-before-the-rename-assay)) |
+| `assay command` | a plugin, hook or MCP server still calls `assay`, the command's name before the rename ([below](#installs-from-before-the-rename-assay)). A server that can as well be another product's is the `assay server` line, which never fails |
 | `hook cli` | the plugin's script found no `benchbook` on PATH and skipped hooks (it notes each in `missing-cli`) |
 | `BENCHBOOK_DATABASE_URL`, `BENCHBOOK_DATA_DIR`, `BENCHBOOK_PROJECT` | the shell value selects a different database or project than the `env` in `~/.claude/settings.json`, `.claude/settings.json` or `.claude/settings.local.json` (the URL itself is never printed) |
 | `hook failures` | for this shell's database: `hook.log` has failure lines from the last 24 hours (after the last clean `benchbook hook replay` of its spool), or its spool holds reports in `dead/` or queued for over 5 minutes |
@@ -408,7 +408,10 @@ documented example.
 benchbook installs no `assay` command, so the `assay@assay` plugin, `assay hook` entries and an `assay mcp` server from
 before the rename do not start. `benchbook doctor` fails as `assay command` for each it finds in the plugins, the Claude
 Code settings, the servers of `claude mcp add` and the repository's `.mcp.json` and `.claude/agents/`, and prints the fix. An `assay mcp` server in another
-client's configuration (Codex's `config.toml`, say) is yours to change. For the plugin:
+client's configuration (Codex's `config.toml`, say) is yours to change. Other products install an `assay` too, some with
+an `mcp` of its own: an `assay mcp` server counts as benchbook's when it passes `--toolset` or when `assay` on Claude
+Code's PATH is the script of the old build. Any other plain `assay mcp` is only named (`assay server`): if you set it up
+for benchbook, write `benchbook` for `assay` in its command. For the plugin:
 
 ```bash
 benchbook install --mcp && claude plugin uninstall assay@assay   # then restart Claude Code

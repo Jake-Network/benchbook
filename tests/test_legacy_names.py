@@ -626,10 +626,17 @@ def test_doctor_fails_for_what_still_calls_assay_and_reads_the_old_settings(tmp_
     def server(command: str, *args: str) -> None:
         (repo / ".mcp.json").write_text(json.dumps({"mcpServers": {"assay": {"command": command, "args": args}}}))
 
-    for old in (("assay", "mcp"), ("/opt/bin/assay", "mcp", "--toolset", "worker"), ("uv", "run", "assay", "mcp")):
+    old_bin = tmp_path / "old"
+    old_bin.mkdir()
+    (old_bin / "assay").write_text("#!/usr/bin/python3\nimport sys\nfrom assay.entry import main\nsys.exit(main())\n")
+    (old_bin / "assay").chmod(0o755)
+    for old in ((str(old_bin / "assay"), "mcp"), (str(old_bin / "assay"), "--project", "p", "mcp"),
+                ("/opt/bin/assay", "mcp", "--toolset", "worker"), ("uv", "run", "assay", "mcp", "--toolset=all"),
+                ("bash", "-lc", f"{old_bin / 'assay'} mcp"), ("assay", "--json", "mcp", "--toolset", "orchestrator")):
         server(*old)
         code, c = checks()
         assert code != 0 and "the MCP server assay in" in c["assay command"]["detail"], (old, c)
+        assert "assay server" not in c
     server("benchbook", "mcp")
     code, c = checks()
     assert code == 0 and "manual install" in c["claude code plugin"]["detail"] and "assay command" not in c, c
@@ -642,14 +649,31 @@ def test_doctor_fails_for_what_still_calls_assay_and_reads_the_old_settings(tmp_
     (worker.parent / "gone.md").symlink_to(repo / "nowhere.md")
     assert "assay command" not in checks()[1]
     worker.unlink()
-    server("assay", "mcp", "wrap", "--policy", "x")  # another package's server, and no install of ours
-    _, c = checks()
-    assert "assay command" not in c and "manual install" not in c["claude code plugin"]["detail"]
-    server("bash", "-lc", "assay mcp")
-    assert "assay command" in checks()[1]
+    # another product's server, and no install of ours; the second is what a separate Assay project documents
+    for other in (("assay", "mcp", "wrap", "--policy", "x"), ("python", "-m", "assay", "--root", "$PWD", "mcp"),
+                  ("python", "-m", "assay", "--root", "/work/benchbook", "mcp"), ("assay", "mcp", "--toolset", "x")):
+        server(*other)
+        _, c = checks()
+        assert not {"assay command", "assay server"} & set(c), (other, c)
+        assert "manual install" not in c["claude code plugin"]["detail"]
+    # nothing shows whose these are: named, with no command to run
+    (tmp_path / "theirs").mkdir()
+    (tmp_path / "theirs" / "assay").write_text("#!/usr/bin/python3\nfrom assay.cli import main\nmain()\n")
+    (tmp_path / "theirs" / "assay").chmod(0o755)
+    for either in (("assay", "mcp"), ("python", "-m", "assay", "mcp"), ("uv", "run", "assay", "mcp"),
+                   ("bash", "-lc", "assay mcp"), (str(tmp_path / "theirs" / "assay"), "mcp")):
+        server(*either)
+        _, c = checks()
+        assert "assay command" not in c and c["assay server"]["ok"] and c["assay server"]["fix"] is None, (either, c)
+        assert "the MCP server assay in" in c["assay server"]["detail"] and "remove" not in c["assay server"]["detail"]
     server("benchbook", "mcp")
     server_table: dict[str, Any] = {"mcpServers": {"assay": {"type": "stdio", "command": "assay", "args": ["mcp"],
                                                             "env": {}}}}  # claude mcp add
+    for table in (server_table, {"projects": {str(repo.resolve()): server_table}}):
+        (claude / ".claude.json").write_text(json.dumps(table))
+        _, c = checks()
+        assert "assay command" not in c and "claude mcp" not in c["assay server"]["detail"]
+    env["PATH"] = str(old_bin) + os.pathsep + env["PATH"]  # the old build is still installed: that shows it is ours
     for scope, table in (("user", server_table), ("local", {"projects": {str(repo.resolve()): server_table}})):
         (claude / ".claude.json").write_text(json.dumps(table))
         code, c = checks()

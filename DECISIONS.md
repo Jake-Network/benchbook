@@ -37,6 +37,8 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   remove the old plugin and the old `assay` uv tool, and doctor names what still calls it in the plugins, the Claude Code
   settings and `.mcp.json`. Its fix installs the replacement in the old entry's scope and checkout before it removes the
   entry: `benchbook install` alone installs for the user and would take a shared project install away from everyone else.
+  A server is called old only on evidence, `--toolset` or the old build's script on PATH: a separate Assay product
+  documents `python -m assay --root "$PWD" mcp`, and a wrong removal costs more than a line that only names the server.
   The old plugin started its MCP server that way, so the `assay_*` tool
   names went with it, and the hook script runs only `benchbook`: an `assay` on PATH can be someone else's.
 - **Old-name notices never reach stderr on the hook path.** They wait in memory and go to `hook.log`, and only for a
