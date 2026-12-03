@@ -26,7 +26,7 @@ from typing import Any
 
 from .. import config
 from ..errors import BenchbookError
-from .plugins import LEGACY_PLUGIN, PLUGINS, installed, list_file
+from .plugins import LEGACY_PLUGIN, PLUGINS, installed, list_file, main_worktree
 
 MARKETPLACE = "Jake-Network/benchbook"
 HARNESSES = ("claude-code", "codex", "cursor", "gemini")
@@ -267,17 +267,25 @@ def _uninstall_plugins(plan: Plan, root: Path | None) -> None:
         plan.done.append(f"{list_file()} cannot be read, so a plugin installed with --scope local may be left: in its "
                          "checkout, claude plugin uninstall <plugin> --scope local")
         return
-    for i in found:
-        if i.applies_to(root) and i.scope not in ("project", "managed"):
-            plan.run(i.command("uninstall"), optional=True, cwd=i.project if i.scope == "local" else None)
-        elif i.scope == "managed":
+    ours = [i for i in found if i.applies_to(root) and i.scope not in ("project", "managed")]
+    off = {i.plugin for i in ours if plan.run(i.command("uninstall"), optional=True,
+                                              cwd=i.project if i.scope == "local" else None) and i.scope == "local"}
+    for i in (i for i in found if i not in ours):
+        if i.scope == "managed":
             plan.done.append(f"kept {i.plugin}: installed by your organisation's managed settings")
-        else:
-            of = f" of {i.project}" if i.project is not None else ""
-            plan.done.append(f"kept {i.plugin}, installed in the {i.scope} scope{of}; to remove it: "
-                             f"{i.line('uninstall')}{'   (then delete the folder again)' if i.gone else ''}")
+            continue
+        of = f" of {i.project}" if i.project is not None else ""
+        if i.scope == "local" and i.plugin in off and _same_repository(i.project, root):
+            of += (" and now turned off there too (Claude Code keeps one local settings file for a main worktree and "
+                   "its linked ones)")
+        how = "that folder is gone: run this, then delete the folder again" if i.gone else "to remove it"
+        plan.done.append(f"kept {i.plugin}, installed in the {i.scope} scope{of}; {how}: {i.line('uninstall')}")
     if not found:
         plan.done.append("no benchbook plugin is installed in Claude Code")
+
+
+def _same_repository(a: Path | None, b: Path | None) -> bool:
+    return a is not None and b is not None and (main := main_worktree(a)) is not None and main == main_worktree(b)
 
 
 def _untracked(root: Path, name: str) -> tuple[bool, str]:

@@ -45,7 +45,9 @@ user-level file instead ([harnesses](harnesses.md)).
 
 `benchbook uninstall` removes the installed plugins (also the pre-rename `assay@assay`; without a `claude` command it
 prints the step), each in the scope it is installed in. It only names a plugin installed for another checkout or in the
-project scope, which the repository's committed settings share. It also removes benchbook's entries in the Codex, Cursor and Gemini CLI manifests, the state directory (spool, logs, notes),
+project scope, which the repository's committed settings share. Claude Code keeps one local settings file for a main
+worktree and its linked ones, so removing a local install in one turns the plugin off in all of them; the output says
+where. It also removes benchbook's entries in the Codex, Cursor and Gemini CLI manifests, the state directory (spool, logs, notes),
 this checkout's `.benchbook/` when `git ls-files` answers that it tracks nothing there (a failing git or a corrupt
 index keeps the folder) and its `.git/info/exclude` line. `--purge` also removes the embedded database when its
 directory contains the PostgreSQL version, data and control files and `pg_ctl status` confirms that its server has
