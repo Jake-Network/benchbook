@@ -368,8 +368,34 @@ def test_an_old_local_plugin_fails_only_in_its_own_checkout(env: dict[str, Any],
         assert "other checkouts" not in checks
     else:
         assert code == 0 and "plugin hooks" not in checks and checks["other checkouts"]["ok"]
-        assert (f"cd {project} && claude plugin uninstall benchbook@benchbook --scope local"
-                in checks["other checkouts"]["detail"])
+        assert (f"mkdir -p {project} && cd {project} && git init -q && claude plugin uninstall benchbook@benchbook "
+                "--scope local" in checks["other checkouts"]["detail"])
+
+
+@pytest.mark.parametrize("where", ["settings.json", "settings.local.json", "the main worktree"])
+def test_an_outdated_plugin_turned_off_here_is_no_failure(env: dict[str, Any], tmp_path: Path, where: str) -> None:
+    """The user's plugin is old, and this project turns it off and has the manual MCP server instead."""
+    main = repo = env["repo"]
+    if where == "the main worktree":  # its settings.local.json counts in a linked worktree, above the worktree's own
+        repo = tmp_path / "linked"
+        for args in (["init", "-q"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty",
+                                      "-m", "x"], ["worktree", "add", "-q", str(repo)]):
+            subprocess.run(["git", "-C", str(main), *args], check=True)
+    old = tmp_path / "old"
+    (old / "hooks").mkdir(parents=True)
+    (old / "hooks" / "hooks.json").write_text('{"hooks": {}}')
+    (env["claude"] / "plugins" / "installed_plugins.json").write_text(json.dumps(
+        {"version": 2, "plugins": {"benchbook@benchbook": [{"scope": "user", "installPath": str(old)}]}}))
+    server = {"command": "benchbook", "args": ["mcp"]}
+    (repo / ".mcp.json").write_text(json.dumps({"mcpServers": {"benchbook": server}}))
+    code, out, _ = doctor({**env, "repo": repo})
+    assert code != 0 and "claude plugin update benchbook@benchbook --scope user" in failing(out, "plugin hooks")
+    off = main / ".claude" / ("settings.json" if where == "settings.json" else "settings.local.json")
+    off.parent.mkdir()
+    off.write_text(json.dumps({"enabledPlugins": {"benchbook@benchbook": False}}))
+    code, out, checks = doctor({**env, "repo": repo})
+    assert code == 0 and not {"plugin hooks", "other checkouts"} & set(checks), out
+    assert "manual install" in checks["claude code plugin"]["detail"]
 
 
 @pytest.mark.parametrize("shared", [True, False], ids=["committed settings", "the main worktree's local settings"])

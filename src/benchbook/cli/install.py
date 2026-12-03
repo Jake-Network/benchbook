@@ -275,7 +275,7 @@ def _uninstall_plugins(plan: Plan, root: Path | None) -> None:
         else:
             of = f" of {i.project}" if i.project is not None else ""
             plan.done.append(f"kept {i.plugin}, installed in the {i.scope} scope{of}; to remove it: "
-                             f"{i.line('uninstall')}")
+                             f"{i.line('uninstall')}{'   (then delete the folder again)' if i.gone else ''}")
     if not found:
         plan.done.append("no benchbook plugin is installed in Claude Code")
 

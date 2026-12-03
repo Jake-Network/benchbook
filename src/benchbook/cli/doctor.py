@@ -127,15 +127,13 @@ def _main_worktree(root: Path) -> Path | None:
 
 
 def _enabled(root: Path, plugin: str) -> bool:
-    """Whether Claude Code's settings turn the plugin on in the checkout at root. A linked worktree also gets what the
-    main worktree's settings.local.json turns on (2.1.335)."""
-    value, source = _effective(root, "enabledPlugins", plugin)
-    if source == root / ".claude" / "settings.local.json":
-        return value is True
+    """Whether Claude Code's settings turn the plugin on in the checkout at root. In a linked worktree the main
+    worktree's settings.local.json comes last, above the worktree's own: what it says, on or off, counts (2.1.335)."""
+    value = _effective(root, "enabledPlugins", plugin)[0]
     if (main := _main_worktree(root)) is not None:
         local = _read_json(main / ".claude" / "settings.local.json").get("enabledPlugins")
-        if isinstance(local, dict) and local.get(plugin) is True:
-            value = True
+        if isinstance(local, dict) and plugin in local:
+            value = local[plugin]
     return value is True
 
 
@@ -464,7 +462,8 @@ def check_plugin_hooks(root: Path) -> list[Check]:
     """Claude Code keeps an installed plugin version's files until the plugin is updated, so an older install keeps
     its older hooks: before 0.1.1 the SubagentStop matcher ran the hook only for benchbook-worker, whatever
     BENCHBOOK_HOOK_AGENTS says; before 0.1.3 no hook saw Bash results or task completions; before 0.2.7 the merge gate
-    did not hold a git cherry-pick. Another checkout's install does not run here: an outdated one is only named."""
+    did not hold a git cherry-pick. A plugin the settings turn off here runs no hooks, so its age is no failure. Another
+    checkout's install does not run here either: an outdated one is only named."""
     stale: list[tuple[Installed, str]] = []
     loaded = _loaded(root)
     for i in installed() or []:
@@ -473,14 +472,14 @@ def check_plugin_hooks(root: Path) -> list[Check]:
         if i.plugin in (PLUGIN, LEGACY_PLUGIN) and i.path is not None and (why := _outdated(i.path)) is not None:
             stale.append((i, why))
     out = []
-    if here := [(i, why) for i, why in stale if i in loaded]:
+    if here := [(i, why) for i, why in stale if i in loaded and _enabled(root, i.plugin)]:
         i, why = here[0]
         out.append(Check("plugin hooks", False, f"the installed plugin ({i.path}) {why}",
                          f"{_update_line(i)}, then restart Claude Code"))
     if other := [i for i, _ in stale if i not in loaded]:
         i = other[0]
-        do = (_update_line(i) if i.project is not None and os.path.isdir(i.project) else
-              f"that folder is gone; to drop the entry: {i.line('uninstall')}")
+        do = (f"that folder is gone; to drop the entry: {i.line('uninstall')}   (then delete the folder again)"
+              if i.gone else _update_line(i))
         more = f" (and {len(other) - 1} more)" if len(other) > 1 else ""
         out.append(Check("other checkouts", True, f"an older {i.plugin} is installed for {i.project}{more}; it does "
                                                   f"not run here. {do}"))

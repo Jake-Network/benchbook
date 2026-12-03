@@ -38,6 +38,11 @@ class Installed:
         return project == here or os.path.isdir(project) and here == next(
             (d for d in (project, *project.parents) if os.path.exists(d / ".git")), None)
 
+    @property
+    def gone(self) -> bool:
+        """Whether the folder the install was made from is no longer there."""
+        return self.project is not None and not os.path.isdir(self.project)
+
     def command(self, verb: str) -> list[str]:
         """`claude plugin <verb>` for this install. Without --scope, uninstall means the user scope and update the
         narrowest one; a local or project install is also found only from the folder it was made from."""
@@ -50,7 +55,11 @@ class Installed:
         if self.scope not in ("local", "project") or self.project is None:
             return command
         folder = shlex.quote(str(self.project))
-        return f"{'' if os.path.isdir(self.project) else f'mkdir -p {folder} && '}cd {folder} && {command}"
+        if not self.gone:
+            return f"cd {folder} && {command}"
+        # Claude Code edits the settings of the git checkout around the folder: without a repository of its own, the
+        # recreated folder of a worktree in .claude/worktrees turns the plugin off in the main checkout (2.1.335).
+        return f"mkdir -p {folder} && cd {folder} && git init -q && {command}"
 
 
 def list_file() -> Path:
