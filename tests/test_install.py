@@ -339,7 +339,8 @@ def test_removing_a_deleted_worktrees_install_leaves_the_checkout_around_it(
     repo.mkdir()
     git(repo, "init", "-q")
     gone = repo / ".claude" / "worktrees" / "w"
-    plugin_list(tmp_path, json.dumps({"plugins": {"benchbook@benchbook": [{"scope": scope, "projectPath": str(gone)}]}}))
+    plugin_list(tmp_path, json.dumps({"plugins": {"benchbook@benchbook": [
+        {"scope": scope, "projectPath": str(gone)}]}}))
     kept = next(s for s in install.uninstall(repo).done if s.startswith("kept benchbook@benchbook"))
     command = kept.split("to remove it: ")[1].removesuffix("   (then delete the folder again)")
     (tmp_path / "bin" / "claude").write_text(

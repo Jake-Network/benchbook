@@ -71,7 +71,8 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
   a duplicate is not run (exit 2), `--retry-failed` re-runs a config that only failed, and the exit code passes through.
 - `benchbook doctor` prints the build and schema revision and checks the Claude Code connection (CLI on its PATH,
   plugins current, environment equal to the shell's, hook failures, stuck or dead reports, each harness's hook input);
-  each failure prints the command that fixes it. An outdated plugin of another checkout is named, not a failure.
+  each failure prints the command that fixes it. An outdated plugin of another checkout is named, not a failure; one the
+  settings turn off here is neither.
 - `benchbook get <id>` prints at most 400 tokens (status, `checked:` label, links, last decisions); lookups go to
   `lookups.jsonl`. `benchbook task claim <id>` claims one task.
 - `benchbook install [--harness claude-code|codex|cursor|gemini] [--mcp] [--no-cli] [--dry-run]` (the CLI from PyPI for

@@ -114,7 +114,7 @@ config` and, in a code project whose config.toml is not committed at the merge-b
 | `checks pin` | `.benchbook/config.toml` no longer matches the project's newest pin taken from it, so `check verify` runs the old declarations; the fix is `benchbook --agent lead check pin` ([pins](code-verify.md#checks-pinned-in-the-ledger)) |
 | `benchbook on PATH` | `benchbook` is not on the PATH Claude Code inherits (or the `PATH` in its settings `env`) |
 | `claude code plugin` | `benchbook@benchbook` is not installed or not enabled (a manual install with `.mcp.json` passes), or Claude Code's list of installed plugins cannot be read |
-| `plugin hooks` | a plugin that runs in this checkout is older than the hooks this build needs; the line names the command that updates it, in its scope. An older one installed for another checkout is the `other checkouts` line, which never fails |
+| `plugin hooks` | a plugin enabled in this checkout is older than the hooks this build needs; the line names the command that updates it, in its scope. An older one installed for another checkout is the `other checkouts` line, which never fails |
 | `hook cli` | the plugin's script found no `benchbook` on PATH and skipped hooks (it notes each in `missing-cli`) |
 | `BENCHBOOK_DATABASE_URL`, `BENCHBOOK_DATA_DIR`, `BENCHBOOK_PROJECT` | the shell value selects a different database or project than the `env` in `~/.claude/settings.json`, `.claude/settings.json` or `.claude/settings.local.json` (the URL itself is never printed) |
 | `hook failures` | for this shell's database: `hook.log` has failure lines from the last 24 hours (after the last clean `benchbook hook replay` of its spool), or its spool holds reports in `dead/` or queued for over 5 minutes |
