@@ -415,6 +415,17 @@ benchbook install --mcp && claude plugin uninstall assay@assay   # then restart 
 uv tool uninstall assay   # only if `uv tool list` has the build from before the rename
 ```
 
+`benchbook install` installs for the user. A plugin installed with `--scope project` or `--scope local` is replaced in
+that scope and in its checkout, so the repository's other users keep one; `benchbook doctor` prints these commands with
+the folder filled in, and for a server of `claude mcp add` the same kind of replacement in its scope:
+
+```bash
+cd /path/to/checkout
+claude plugin marketplace add Jake-Network/benchbook --scope project
+claude plugin install benchbook@benchbook --scope project && claude plugin install benchbook-mcp@benchbook --scope project
+claude plugin uninstall assay@assay --scope project   # only after both installs succeeded
+```
+
 That old build must go: installed beside benchbook, it would go on answering old hooks, and it makes a second, empty
 `assay` schema in the renamed database, which benchbook then refuses to open.
 

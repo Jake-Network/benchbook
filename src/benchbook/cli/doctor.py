@@ -22,7 +22,7 @@ from typing import Any
 
 from .. import config
 from ..entry import HOOK_EVENTS
-from .plugins import LEGACY_PLUGIN, PLUGIN, Installed, claude_dir, installed, list_file
+from .plugins import LEGACY_PLUGIN, PLUGIN, PLUGINS, Installed, claude_dir, installed, list_file
 
 ENV_KEYS = ("BENCHBOOK_DATABASE_URL", "BENCHBOOK_DATA_DIR", "BENCHBOOK_PROJECT")
 # values doctor compares but never prints: a database URL can carry a password
@@ -168,6 +168,11 @@ def check_plugin(root: Path) -> Check:
         return Check("claude code plugin", True, f"{PLUGIN} installed and enabled")
     if server := _manual_install(root):
         return Check("claude code plugin", True, f"manual install (.mcp.json has a server named {server})")
+    if all(state(LEGACY_PLUGIN)):
+        old = next(i for i in _loaded(root) if i.plugin == LEGACY_PLUGIN)
+        return Check("claude code plugin", False,
+                     f"{PLUGIN} is not installed; {LEGACY_PLUGIN}, from before the rename, is",
+                     _replace_line(old, root))
     if has:
         return Check("claude code plugin", False, f"{PLUGIN} is installed but not enabled",
                      f"claude plugin enable {PLUGIN}")
@@ -451,10 +456,25 @@ def _outdated(path: Path) -> str | None:
     return None
 
 
-def _update_line(i: Installed) -> str:
+def _replace_line(i: Installed, root: Path) -> str:
+    """The commands that install today's two plugins where the pre-rename one is, in its scope and its checkout, and
+    only then remove it. An install of a deleted folder that still runs here is replaced in this checkout."""
+    if i.scope not in ("local", "project"):
+        return f"benchbook install --mcp && {i.line('uninstall')}"
+    scope = f"--scope {i.scope}"
+    steps = [f"cd {shlex.quote(str(root if i.gone or i.project is None else i.project))}",
+             f"claude plugin marketplace add Jake-Network/benchbook {scope}",
+             *(f"claude plugin install {p} {scope}" for p in PLUGINS)]
+    if i.gone:  # its uninstall, in a folder of its own, leaves the settings here as they are
+        steps += [f"claude plugin disable {i.plugin} {scope}", i.line("uninstall")]
+    else:
+        steps.append(shlex.join(i.command("uninstall")))
+    return " && ".join(steps)
+
+
+def _update_line(i: Installed, root: Path) -> str:
     if i.plugin == LEGACY_PLUGIN:
-        return (f"claude plugin marketplace add Jake-Network/benchbook && claude plugin install {PLUGIN} && "
-                f"{i.line('uninstall')}")
+        return _replace_line(i, root)
     return f"claude plugin marketplace update {i.plugin.split('@')[1]} && {i.line('update')}"
 
 
@@ -475,11 +495,11 @@ def check_plugin_hooks(root: Path) -> list[Check]:
     if here := [(i, why) for i, why in stale if i in loaded and _enabled(root, i.plugin)]:
         i, why = here[0]
         out.append(Check("plugin hooks", False, f"the installed plugin ({i.path}) {why}",
-                         f"{_update_line(i)}, then restart Claude Code"))
+                         f"{_update_line(i, root)}, then restart Claude Code"))
     if other := [i for i, _ in stale if i not in loaded]:
         i = other[0]
         do = (f"that folder is gone; to drop the entry: {i.line('uninstall')}   (then delete the folder again)"
-              if i.gone else _update_line(i))
+              if i.gone else _update_line(i, root))
         more = f" (and {len(other) - 1} more)" if len(other) > 1 else ""
         out.append(Check("other checkouts", True, f"an older {i.plugin} is installed for {i.project}{more}; it does "
                                                   f"not run here. {do}"))
@@ -572,6 +592,19 @@ def _old_servers(table: Any) -> list[str]:
     return [n for n, s in servers.items() if _pre_rename(_server_words(s))] if isinstance(servers, dict) else []
 
 
+def _replace_server(name: str, servers: dict[str, Any], scope: str, root: Path) -> str:
+    """The commands that add the server as `benchbook` in the scope of the old one, and only then remove that. A server
+    with an environment (it can hold a password) or behind another program is edited in place, which keeps both."""
+    words, new = _server_words(servers[name]), _server_words(servers.get(config.NAME))
+    taken = config.NAME in servers and Path(new[0] if new else "").name != config.NAME
+    if Path(words[0]).name != config.LEGACY_NAME or servers[name].get("env") or taken:
+        return (f"with no Claude Code session running, write `{config.NAME}` for `{config.LEGACY_NAME}` in the command "
+                f"of the {scope}-scope server {name} in {_claude_json()}")
+    add = f"claude mcp add --scope {scope} {config.NAME} -- {shlex.join([config.NAME, *words[1:]])} && "
+    return (f"{f'cd {shlex.quote(str(root))} && ' if scope == 'local' else ''}{'' if new else add}"
+            f"claude mcp remove --scope {scope} {shlex.quote(name)}")
+
+
 def _claude_json() -> Path:
     """Where `claude mcp add` keeps the servers of the user scope and of each project's local scope."""
     own = os.environ.get("CLAUDE_CONFIG_DIR")
@@ -591,18 +624,19 @@ def check_assay_command(root: Path) -> Check | None:
     found: list[tuple[str, str]] = []
     for i in _loaded(root):
         if i.plugin == LEGACY_PLUGIN and _enabled(root, i.plugin):
-            found.append((f"the plugin {i.plugin}", f"benchbook install --mcp && {i.line('uninstall')}"))
-    manual = ("take the manual install's files again (docs/claude-code.md), or remove that server and its worker and "
-              "skill files and run benchbook install --mcp")
+            found.append((f"the plugin {i.plugin}", _replace_line(i, root)))
+    manual = ("take the manual install's files again in this checkout (docs/claude-code.md, \"Install by hand\"), then "
+              "delete the old server entry, worker and skill files")
     for name in _old_servers(_read_json(root / ".mcp.json")):
         found.append((f"the MCP server {name} in {root / '.mcp.json'}", manual))
     own = _read_json(_claude_json())
     projects = own.get("projects")
-    local = projects.get(str(root.resolve())) if isinstance(projects, dict) else None
-    for scope, table in (("user", own), ("local", local)):
+    # a linked worktree's local scope is the main worktree's (2.1.335)
+    local = projects.get(str((_main_worktree(root) or root).resolve())) if isinstance(projects, dict) else None
+    for scope, table in (("user", own), ("local", local or {})):
         for name in _old_servers(table):
             found.append((f"the MCP server {name} in {_claude_json()} ({scope} scope)",
-                          f"claude mcp remove {shlex.quote(name)} --scope {scope} && benchbook install --mcp"))
+                          _replace_server(name, table["mcpServers"], scope, root)))
     for f in sorted((root / ".claude" / "agents").glob("*.md")):
         try:
             text = f.read_text(encoding="utf-8", errors="replace")

@@ -648,11 +648,19 @@ def test_doctor_fails_for_what_still_calls_assay_and_reads_the_old_settings(tmp_
     server("bash", "-lc", "assay mcp")
     assert "assay command" in checks()[1]
     server("benchbook", "mcp")
-    added = {"mcpServers": {"assay": {"type": "stdio", "command": "assay", "args": ["mcp"]}}}  # claude mcp add
-    for scope, table in (("user", added), ("local", {"projects": {str(repo.resolve()): added}})):
+    server_table: dict[str, Any] = {"mcpServers": {"assay": {"type": "stdio", "command": "assay", "args": ["mcp"],
+                                                            "env": {}}}}  # claude mcp add
+    for scope, table in (("user", server_table), ("local", {"projects": {str(repo.resolve()): server_table}})):
         (claude / ".claude.json").write_text(json.dumps(table))
         code, c = checks()
-        assert code != 0 and f"claude mcp remove assay --scope {scope}" in c["assay command"]["fix"]
+        added = f"claude mcp add --scope {scope} benchbook -- benchbook mcp && claude mcp remove --scope {scope} assay"
+        here = f"cd {repo} && " if scope == "local" else ""
+        assert code != 0 and c["assay command"]["fix"].startswith(here + added + "; "), c["assay command"]
+        assert "benchbook install" not in c["assay command"]["fix"]  # that installs for the user
+    server_table["mcpServers"]["assay"]["env"] = {"ASSAY_DATABASE_URL": db_url}
+    (claude / ".claude.json").write_text(json.dumps(server_table))
+    fix = checks()[1]["assay command"]["fix"]  # checks() asserts that the URL is not printed
+    assert "claude mcp" not in fix and "user-scope server assay" in fix
     (claude / ".claude.json").unlink()
     hooks_file = repo / ".claude" / "settings.json"
     for cmd, ours in (("assay hook subagent-stop", True), ("assay --project=p hook subagent-stop", True),
@@ -664,3 +672,36 @@ def test_doctor_fails_for_what_still_calls_assay_and_reads_the_old_settings(tmp_
         code, c = checks()
         assert (code != 0) is ours and ("assay command" in c) is ours, cmd
         assert not ours or str(hooks_file) in c["assay command"]["detail"]
+
+
+@pytest.mark.parametrize("where", ["project", "local", "a deleted worktree"])
+def test_doctor_replaces_the_old_plugin_in_its_scope_and_checkout(tmp_path: Path, db_url: str, project: str,
+                                                                  where: str) -> None:
+    """`benchbook install` installs for the user: after it, a project's shared install was gone for everyone else."""
+    claude, repo = tmp_path / "claude", tmp_path / "my repo"
+    scope = "project" if where == "project" else "local"
+    (repo / ".claude").mkdir(parents=True)
+    (repo / ".claude" / ("settings.json" if scope == "project" else "settings.local.json")).write_text(
+        json.dumps({"enabledPlugins": {"assay@assay": True}}))
+    made_in = repo / "gone" if where == "a deleted worktree" else repo
+    (claude / "plugins").mkdir(parents=True)
+    (claude / "plugins" / "installed_plugins.json").write_text(json.dumps(
+        {"version": 2, "plugins": {"assay@assay": [{"scope": scope, "projectPath": str(made_in)}]}}))
+    env = {**os.environ, "HOME": str(tmp_path), "CLAUDE_CONFIG_DIR": str(claude), "BENCHBOOK_DATABASE_URL": db_url,
+           "BENCHBOOK_PROJECT": project, "XDG_STATE_HOME": str(tmp_path / "state")}
+    r = run([sys.executable, "-m", "benchbook.cli", "--json", "doctor"], cwd=repo, env=env)
+    fixes = {c["check"]: c["fix"] for c in json.loads(r.stdout)["checks"] if not c["ok"]}
+    log = tmp_path / "calls"
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "claude").write_text(f'#!/bin/sh\necho "$PWD: $*" >> "{log}"\n')
+    (tmp_path / "bin" / "claude").chmod(0o755)
+    command = fixes["claude code plugin"]
+    assert fixes["assay command"].startswith(command + "; then restart")  # one way to fix both
+    subprocess.run(["sh", "-c", command], check=True, cwd=tmp_path,
+                   env={**env, "PATH": f"{tmp_path / 'bin'}:/usr/bin:/bin"})
+    assert log.read_text().splitlines() == [
+        f"{repo}: plugin marketplace add Jake-Network/benchbook --scope {scope}",
+        f"{repo}: plugin install benchbook@benchbook --scope {scope}",
+        f"{repo}: plugin install benchbook-mcp@benchbook --scope {scope}",
+        *([f"{repo}: plugin disable assay@assay --scope local"] if made_in != repo else []),
+        f"{made_in}: plugin uninstall assay@assay --scope {scope}"]
