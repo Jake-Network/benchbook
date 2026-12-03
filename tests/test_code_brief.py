@@ -541,6 +541,26 @@ def test_a_reported_completion_comes_second_checked_none(db_url: str, code: str,
     assert short("claim", ledger["c_media"]) not in sections[2]  # verified, so not merely reported
 
 
+def test_a_rerun_that_could_not_judge_says_why(tmp_path: Path, db_url: str, code: str) -> None:
+    """A field case: [verify] copy named a file the checkout lacks, and the brief read as if no re-run had happened."""
+    from tests.conftest import make_repo, piece
+
+    repo = make_repo(tmp_path / "pieces", 'project = "x"\n\n[checks.unit]\ncmd = "true"\n\n[guard]\nbase = "main"\n\n'
+                                          '[verify]\ncopy = ["missing.env"]\n')
+    sha = piece(repo, "p", {"impl.txt": "fixed\n"})
+    lead = agent(db_url, code, "lead", "orchestrator")
+    v, rec = checks.verify(lead, "media-upload", sha, repo=repo, reported_by="impl-a")
+    assert v.run_status == "error" and rec.relation is None
+    other = agent(db_url, code, "impl-a").propose_claim(
+        "completion", "auth-login is complete", payload={"piece": "auth-login", "commit": "2" * 40})
+    lead.record_experiment({"piece": "auth-login", "checks": ["unit"]}, {"checks": {"unit": "not_run"}},
+                           run_status="error", code_ref="2" * 40, notes="interrupted (SIGTERM) after 0 of 1 checks")
+    out = compile_brief(lead, None, 2000, log=False)
+    assert (f"- media-upload at {sha[:12]} ({short('claim', rec.claim_id)}, reported just now, re-run error just now: "  # type: ignore[arg-type]
+            f"[verify] copy: missing.env is not a regular file in") in out
+    assert f"- auth-login at {'2' * 12} ({short('claim', other.id)}, reported just now, checked: none)" in out
+
+
 def test_ten_thousand_records_stay_within_six_thousand_characters(db_url: str, code: str, repo: Path) -> None:
     lg = agent(db_url, code, "impl-a")
     pieces.start(lg, "media-upload", ["src/app/modules/media/*"], repo, tags=["mod:media"])

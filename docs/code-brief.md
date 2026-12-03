@@ -30,7 +30,9 @@ It shows, in this order:
    changed)` (a person decides, see [the guard](code-verify.md#added-tests-and-weakened-tests)), `failed (<checks>)`, `runs disagree
    (inconclusive)`, or `passed, not decided` (the run did not count, such as a worker's own run).
 3. **Reported done, not re-run**: completions still `proposed` with no supporting and no refuting evidence, newest
-   first, each `checked: none`. A report is not a check; this section keeps the two apart.
+   first, each `checked: none`. A report is not a check; this section keeps the two apart. When a re-run ended in an
+   [environment failure](code-verify.md#environment-failures), which links nothing to the completion, the line says
+   `re-run error 20h ago: <why>` instead: what to fix is usually `[verify]`.
 4. **Discarded approaches, do not repeat**: the claims above for the pieces in scope, each with its approach, piece,
    signature, first attempt and number of failed attempts; most recently failed first.
 5. **Open out-of-scope findings**: [findings](code-findings.md#out-of-scope-findings) still `proposed` or `inconclusive`, matched by

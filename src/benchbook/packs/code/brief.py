@@ -10,7 +10,7 @@
 4. The last verified commit of each piece in scope, most recent first.
 5. Completions a re-run looked at and nobody decided (shown only when there is one): the re-run passed but the commit
    weakened tests or changed [checks] (a person decides), it failed (refutes), or runs disagree (inconclusive).
-6. Completions reported and never re-run.
+6. Completions reported and never re-run, or whose re-run ended in an environment error (the line says why).
 
 Scope: a tag matches records carrying it exactly (`mod:media`, `piece:x`); `file:src/app/media/` matches by prefix,
 both the `file:` tags of findings and the paths pieces occupy. A piece is in scope when one of its tasks (benchbook
@@ -166,6 +166,15 @@ SELECT config ->> 'piece' AS piece, code_ref AS commit, metrics FROM benchbook.e
 WHERE project_id = %s AND run_status = 'ok' AND config ->> 'piece' = ANY(%s) AND code_ref = ANY(%s)
   AND metrics -> 'worktree_dirty' IS DISTINCT FROM 'true'::jsonb
 ORDER BY created_at, id"""
+# The newest environment error of each shown unchecked completion: a re-run that could not judge the commit leaves no
+# link (checks/verify.py), so without it the line reads as if nothing had run.
+ENVIRONMENT_ERRORS = """
+SELECT DISTINCT ON (config ->> 'piece', code_ref) config ->> 'piece' AS piece, code_ref AS commit, created_at, notes
+FROM benchbook.experiments_valid
+WHERE project_id = %s AND run_status = 'error' AND metrics -> 'environment' = 'true'::jsonb
+  AND config ->> 'piece' = ANY(%s) AND code_ref = ANY(%s)
+ORDER BY config ->> 'piece', code_ref, created_at DESC, id"""
+_ENVIRONMENT_NOTE = re.compile(r"; environment: (.*); not counted against the piece", re.S)  # Verification.notes
 # The pieces with a completion reported at a commit HEAD contains (merged_commits), for a checkout's brief.
 MERGED_PIECES = """
 SELECT DISTINCT c.payload ->> 'piece' AS piece FROM benchbook.claims c
@@ -375,6 +384,11 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
         if shown := rerun[: limits["rerun"]]:
             for r in conn.execute(RERUN_ATTEMPTS, (p.id, [x["piece"] for x in shown], [x["commit"] for x in shown])):
                 attempts.setdefault((r["piece"], r["commit"]), []).append(r["metrics"] or {})
+        errors: dict[tuple[str, str], dict[str, Any]] = {}
+        if unchecked := reported[: limits["reported"]]:
+            for r in conn.execute(ENVIRONMENT_ERRORS, (p.id, [x["piece"] for x in unchecked],
+                                                       [x["commit"] for x in unchecked])):
+                errors[r["piece"], r["commit"]] = r
         piece_paths: dict[str, list[str]] = {}
         if repo is not None and verified:
             for r in conn.execute(PIECE_PATHS, (p.id, [v["piece"] for v in verified[: limits["verified"]]])):
@@ -445,8 +459,12 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
                 f"{when}: {rerun_reason(r['status'], attempts.get((r['piece'], r['commit']), []))})")
 
     def reported_line(r: dict[str, Any]) -> str:
+        state = f"checked: {checked(None, labels)}"
+        if (e := errors.get((r["piece"], r["commit"]))) is not None:
+            why = _ENVIRONMENT_NOTE.search(e["notes"] or "")
+            state = f"re-run error {age(now, e['created_at'])}" + (f": {clip(why[1], 120)}" if why else "")
         return (f"- {clip(r['piece'] or '?', 60)} at {str(r['commit'] or '?')[:12]} ({short('claim', r['id'])}, "
-                f"reported {age(now, r['created_at'])}, checked: {checked(None, labels)})")
+                f"reported {age(now, r['created_at'])}, {state})")
 
     def section(title: str, rows: list[dict[str, Any]], line: Any, key: str, hint: str) -> Section:
         s = Section(title, [line(r) for r in rows[: limits[key]]], total=_total(rows), hint=hint)

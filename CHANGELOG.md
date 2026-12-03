@@ -163,7 +163,8 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
 - A deterministic brief within a token budget (`Ledger.brief`, `compile_brief`), footer `benchbook get <id>`; a task's
   brief shows the unjudged findings under its tags, and its spec with `config_space` first.
 - The code brief: verified pieces marked `applies at HEAD`, `changed since (N commits)` or `not merged into this
-  branch`; "Re-run, not decided" with why; "Reported done, not re-run"; discarded approaches; findings; occupied paths
+  branch`; "Re-run, not decided" with why; "Reported done, not re-run", with the reason when a re-run
+  ended in an environment error; discarded approaches; findings; occupied paths
   (`test changed since`, `commit not in this checkout`; pack.toml `[brief] rerun` and `[brief.labels]`). `brief --here`
   scopes it to the branch and the pieces merged into it, `--tags` (MCP `benchbook_brief(tags=...)`) to tags.
 - `benchbook status` shows piece outcomes, open findings, hook queue health and recording failures (`--json`:
