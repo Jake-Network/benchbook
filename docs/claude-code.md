@@ -117,6 +117,7 @@ config` and, in a code project whose config.toml is not committed at the merge-b
 | `benchbook on PATH` | `benchbook` is not on the PATH Claude Code inherits (or the `PATH` in its settings `env`) |
 | `claude code plugin` | `benchbook@benchbook` is not installed or not enabled (a manual install with `.mcp.json` passes), or Claude Code's list of installed plugins cannot be read |
 | `plugin hooks` | a plugin enabled in this checkout is older than the hooks this build needs; the line names the command that updates it, in its scope. An older one installed for another checkout is the `other checkouts` line, which never fails |
+| `assay command` | a plugin, hook or MCP server still calls `assay`, the command's name before the rename ([below](#installs-from-before-the-rename-assay)). A server that can as well be another product's is the `assay server` line, which never fails |
 | `hook cli` | the plugin's script found no `benchbook` on PATH and skipped hooks (it notes each in `missing-cli`) |
 | `BENCHBOOK_DATABASE_URL`, `BENCHBOOK_DATA_DIR`, `BENCHBOOK_PROJECT` | the shell value selects a different database or project than the `env` in `~/.claude/settings.json`, `.claude/settings.json` or `.claude/settings.local.json` (the URL itself is never printed) |
 | `hook failures` | for this shell's database: `hook.log` has failure lines from the last 24 hours (after the last clean `benchbook hook replay` of its spool), or its spool holds reports in `dead/` or queued for over 5 minutes |
@@ -129,7 +130,7 @@ each ([below](#installs-from-before-the-rename-assay)).
 ## The plugins
 
 The hook plugin (`integrations/claude-code/`, `benchbook@benchbook`) runs every hook through `bin/benchbook-hook`: it
-runs `benchbook hook EVENT` from PATH (`assay hook` when only that is there); without either it notes one line in
+runs `benchbook hook EVENT` from PATH; without benchbook it notes one line in
 `${CLAUDE_PLUGIN_DATA}/missing-cli` and exits 0. Every command in `hooks/hooks.json` is
 `"${CLAUDE_PLUGIN_ROOT}/bin/benchbook-hook" EVENT`, so the plugin calls only a file of its own (the directory's
 submission checklist asks for that).
@@ -406,16 +407,43 @@ documented example.
 
 ## Installs from before the rename (assay)
 
-An install from before the rename to benchbook keeps working in benchbook 0.1.x (`benchbook --version`) with nothing
-changed: `ASSAY_*` variables, `.assay/`, the old data and state directories, the `assay` command and the `assay@assay`
-plugin are still read, and nothing is moved for you. `benchbook doctor` lists what it found under the old name. To
-move to the new names, in any order and whenever you like:
+benchbook installs no `assay` command, so the `assay@assay` plugin, `assay hook` entries and an `assay mcp` server from
+before the rename do not start. `benchbook doctor` fails as `assay command` for each it finds in the plugins, the Claude
+Code settings, the servers of `claude mcp add` and the repository's `.mcp.json` and `.claude/agents/`, and prints the fix. An `assay mcp` server in another
+client's configuration (Codex's `config.toml`, say) is yours to change.
+
+**The plugin.** `benchbook doctor` prints these steps with the folder and the scope filled in: the checkout it runs in, and
+the scope (`user`, `project` or `local`) whose settings turn `assay@assay` on there. For the project scope:
+
+```bash
+cd /path/to/checkout
+claude plugin marketplace add Jake-Network/benchbook --scope project
+claude plugin install benchbook@benchbook --scope project && claude plugin install benchbook-mcp@benchbook --scope project
+claude plugin uninstall assay@assay --scope project   # only after both installs succeeded
+```
+
+When the old plugin was installed from another checkout, the last step is `claude plugin disable` instead: it turns the
+plugin off here and leaves the other checkout to its own `benchbook doctor`. Entries of deleted folders follow, one step
+each. Then restart Claude Code, and run `uv tool uninstall assay` if `uv tool list` has the build from before the rename.
+
+**An MCP server.** Edit its entry in the file doctor names (`.mcp.json`, or `~/.claude.json` with no Claude Code session
+running): name it `benchbook` and write `benchbook` for `assay` in its command. Its other arguments and its environment
+stay. If that name is taken, any free one works, but the shipped worker's tools are named after `benchbook`. Other
+products install an `assay` too, some with an `mcp` of its own. An `assay mcp` server counts as benchbook's when it passes
+`--toolset`, sets an `ASSAY_*` variable, or starts the old build's script from Claude Code's PATH. Any other one is only
+named (`assay server`): change it if you set it up for benchbook, and leave it otherwise.
+
+That old build must go: installed beside benchbook, it would go on answering old hooks, and it makes a second, empty
+`assay` schema in the renamed database, which benchbook then refuses to open.
+
+The rest keeps working in benchbook 0.1.x (`benchbook --version`) with nothing changed: `ASSAY_*` variables, `.assay/`
+and the old data and state directories are still read, and nothing is moved for you. `benchbook doctor` lists what it
+found under the old name. To move to the new names, in any order and whenever you like:
 
 ```bash
 git mv .assay .benchbook                         # in each repository (plain mv when the folder is not committed)
 benchbook db stop && mkdir -p ~/.local/share/benchbook && mv ~/.local/share/assay/pg ~/.local/share/benchbook/pg
 mv ~/.local/state/assay ~/.local/state/benchbook   # with no Claude Code session running
-claude plugin marketplace add Jake-Network/benchbook && claude plugin install benchbook@benchbook   # then remove assay@assay
 ```
 
 On macOS the data directory is `~/Library/Application Support/assay/pg`; `benchbook doctor` prints the exact command.

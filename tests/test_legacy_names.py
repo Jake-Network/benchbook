@@ -1,13 +1,13 @@
-"""An install from before the rename (assay) keeps working: ASSAY_* environment variables, the .assay config folder,
-the default data and state directories, the `assay` command, the worker's agent type, and identifiers that existing
-ledgers, transcripts and files carry. Everything under the home directory is redirected to tmp_path."""
+"""What an install from before the rename (assay) left is still read: ASSAY_* environment variables, the .assay config
+folder, the default data and state directories, the worker's agent type, and identifiers that existing ledgers,
+transcripts and files carry. Everything under the home directory is redirected to tmp_path."""
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import io
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -22,7 +22,6 @@ from typing import Any
 import psycopg
 import pytest
 
-import benchbook
 from benchbook import Ledger, config
 from benchbook.cli import doctor
 from benchbook.core import ledger as ledger_mod
@@ -41,10 +40,9 @@ OURS = ("DATABASE_URL", "DATA_DIR", "PROJECT", "AGENT", "HOOK_AGENTS", "AR_HW", 
 
 @pytest.fixture(autouse=True)
 def like_a_new_process(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Nothing said yet, notices on stderr, not started as `assay`: other tests in this process may have changed it."""
+    """Nothing said yet, notices on stderr: other tests in this process may have changed it."""
     monkeypatch.setattr(config, "_told", set())
     monkeypatch.setattr(config, "_held", None)
-    monkeypatch.setattr(config, "LEGACY_COMMAND", False)
 
 
 def only_legacy(monkeypatch: pytest.MonkeyPatch, **values: str) -> None:
@@ -313,22 +311,13 @@ def test_embedded_database_keeps_its_pre_rename_name(db_url: str, monkeypatch: p
         c.execute(f'DROP DATABASE IF EXISTS "{new}" WITH (FORCE)')
 
 
-# ---------------------------------------------------------------------- 4. the `assay` command
+# ---------------------------------------------------------------------- 4. the `assay` command is not installed
 
 
-def test_pyproject_declares_the_legacy_command() -> None:
+def test_the_assay_command_is_left_to_the_packages_that_have_it() -> None:
+    """`uv tool install` refuses a package whose command another tool already installed, and three on PyPI have this."""
     scripts = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["scripts"]
-    assert scripts == {"benchbook": "benchbook.entry:main", "assay": "benchbook.entry:legacy_main"}
-
-
-def test_assay_prints_one_notice_and_then_runs_as_benchbook() -> None:
-    env = legacy_environ()
-    for args in (["--version"], ["db", "--help"]):
-        new, old = run([BIN / "benchbook", *args], env=env), run([BIN / "assay", *args], env=env)
-        assert new.returncode == old.returncode == 0 and old.stdout == new.stdout and new.stderr == ""
-        [line] = old.stderr.splitlines()
-        assert line.startswith("benchbook: the `assay` command is now `benchbook`")
-    assert run([BIN / "assay", "--version"], env=env).stdout.strip() == f"benchbook {benchbook.__version__}"
+    assert scripts == {"benchbook": "benchbook.entry:main"}
 
 
 def worker_stop(repo: Path, text: str, agent_type: str = "assay:assay-worker") -> dict[str, Any]:
@@ -342,32 +331,32 @@ def captured(lg: Ledger) -> list[str]:
         " ORDER BY created_at", (lg.project_id,))]
 
 
-def test_deployed_assay_hook_is_silent_and_captures(tmp_path: Path, db_url: str, project: str, lead: Ledger) -> None:
-    """What an install from before the rename runs at every subagent stop: `assay hook subagent-stop`, ASSAY_*
-    variables from Claude Code's settings, .assay/config.toml, the worker type `assay:assay-worker`. Nothing may
-    reach stderr; the notes about the old names go to hook.log, and only for a worker's event."""
+def test_hook_under_pre_rename_settings_is_silent_and_captures(tmp_path: Path, db_url: str, project: str,
+                                                              lead: Ledger) -> None:
+    """The current plugin in a checkout set up before the rename: ASSAY_* variables from Claude Code's settings,
+    .assay/config.toml, the worker type `assay:assay-worker`. Nothing may reach stderr; the notes about the old names
+    go to hook.log, and only for a worker's event."""
     repo = tmp_path / "repo"
     legacy_config(repo, project)
     state = tmp_path / "state"
     env = legacy_environ(DATABASE_URL=db_url, HOOK_AGENTS="assay-worker")
     env["XDG_STATE_HOME"] = str(state)
-    other = run([BIN / "assay", "hook", "subagent-stop"], env=env, cwd=repo,
+    other = run([BIN / "benchbook", "hook", "subagent-stop"], env=env, cwd=repo,
                 input=json.dumps(worker_stop(repo, "Explore results.", agent_type="Explore")))
     assert (other.returncode, other.stdout, other.stderr) == (0, "", "")
     assert not (state / "benchbook" / "hook.log").exists()  # another subagent's stop leaves no trace
-    for n, cmd in enumerate((["assay", "hook", "subagent-stop"], ["benchbook", "hook", "subagent-stop"],
-                             ["assay", "--project", project, "hook", "subagent-stop"])):  # the last one: via the CLI
-        p = run([BIN / cmd[0], *cmd[1:]], env=env, cwd=repo,
+    for n, args in enumerate((["hook", "subagent-stop"],
+                              ["--project", project, "hook", "subagent-stop"])):  # the last one: via the CLI
+        p = run([BIN / "benchbook", *args], env=env, cwd=repo,
                 input=json.dumps(worker_stop(repo, f"Finding {n} of a pre-rename install.")))
-        assert (p.returncode, p.stdout, p.stderr) == (0, "", ""), cmd
+        assert (p.returncode, p.stdout, p.stderr) == (0, "", ""), args
     for _ in range(300):
-        if len(captured(lead)) == 3:
+        if len(captured(lead)) == 2:
             break
         time.sleep(0.1)
-    assert sorted(captured(lead)) == [f"Finding {n} of a pre-rename install." for n in range(3)]
+    assert sorted(captured(lead)) == [f"Finding {n} of a pre-rename install." for n in range(2)]
     log = (state / "benchbook" / "hook.log").read_text()
-    assert log.count("note: the `assay` command is now `benchbook`") == 2  # not for the run through `benchbook`
-    assert log.count("note: ASSAY_DATABASE_URL, ASSAY_HOOK_AGENTS: these are the names from before the rename") == 3
+    assert log.count("note: ASSAY_DATABASE_URL, ASSAY_HOOK_AGENTS: these are the names from before the rename") == 2
     assert db_url not in log  # the note names the variable, never its value
     assert not any(marker in line for line in log.splitlines() if " note: " in line
                    for marker in doctor.FAILURE_MARKERS)  # doctor must not read the notes as lost reports
@@ -388,23 +377,6 @@ def test_hook_logs_a_note_about_a_variable_read_late(tmp_path: Path, db_url: str
     assert "note: ASSAY_PROJECT: this is the name from before the rename" in log
     [entry] = (tmp_path / "state" / "benchbook" / "spool").glob("*/*.json")
     assert json.loads(entry.read_text())["project"] == "p-from-the-old-variable"
-
-
-def test_assay_hook_starts_without_the_cli_framework(tmp_path: Path) -> None:
-    """Start-up of the hook is paid at every subagent stop: the legacy entry must stay on the fast path too."""
-    code = ("import io, json, sys\n"
-            "sys.argv = ['assay', 'hook', 'subagent-stop']\n"
-            "sys.stdin = io.StringIO(json.dumps({'agent_type': 'Explore'}))\n"
-            "from benchbook.entry import legacy_main\n"
-            "try:\n    legacy_main()\nexcept SystemExit as e:\n    assert e.code == 0, e.code\n"
-            "else:\n    raise AssertionError('the hook entry did not exit')\n"
-            "heavy = [m for m in ('typer', 'click', 'benchbook.cli', 'benchbook.core.ledger', 'psycopg', 'tomllib')"
-            " if m in sys.modules]\n"
-            "assert not heavy, heavy\n")
-    env = legacy_environ(HOOK_AGENTS="assay-worker")
-    env["XDG_STATE_HOME"] = str(tmp_path / "state")
-    p = run([sys.executable, "-c", code], env=env, cwd=tmp_path)
-    assert (p.returncode, p.stdout, p.stderr) == (0, "", "")
 
 
 # ---------------------------------------------------------------------- 5. the worker's agent type
@@ -530,28 +502,6 @@ def test_doctor_reads_hook_log_lines_of_the_old_build(tmp_path: Path) -> None:
     assert doctor._counts(line.format("/somewhere/else"), tmp_path) is False
 
 
-def test_mcp_server_started_as_assay_serves_the_old_tool_names(project: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The plugin installed before the rename starts `assay mcp`; its worker definition allows only
-    mcp__plugin_assay_assay__assay_* tools and its skills call them by those names."""
-    from benchbook.mcp_server import TOOLS, build, tool_names
-    from tests.test_mcp import call
-
-    new = tool_names(build(project, "all"))
-    assert new == sorted("benchbook_" + t for t in TOOLS)  # what the legacy server renames in its texts
-    monkeypatch.setattr(config, "LEGACY_COMMAND", True)  # what entry.legacy_main sets
-    mcp = build(project, "all")
-    assert tool_names(mcp) == sorted("assay_" + n.removeprefix("benchbook_") for n in new)
-    tools = {t.name: t for t in asyncio.run(mcp.list_tools())}
-    assert "assay://schema" in (tools["assay_sql"].description or "")
-    assert "benchbook_" not in json.dumps([t.description for t in tools.values()])
-    doc = asyncio.run(mcp.read_resource("assay://schema"))
-    assert "assay_sql" in str(doc) and "v_claim_status" in str(doc)
-    brief = call(mcp, "assay_brief", agent="w")  # the brief names the tools to call next: the ones this server has
-    assert "assay_check_tried" in brief and "assay_get" in brief and "benchbook_" not in brief
-    assert "benchbook_get" in call(build(project, "all", legacy_names=False), "benchbook_brief", agent="w")
-    assert tool_names(build(project, "all", legacy_names=False)) == new
-
-
 def test_viewer_accepts_the_token_cookie_set_before_the_rename(lead: Ledger) -> None:
     from starlette.testclient import TestClient
 
@@ -612,11 +562,11 @@ def test_legacy_only_environment_inits_records_and_passes_doctor(tmp_path: Path,
     rec = json.loads(r.stdout)
     assert rec["ok"] is True and rec["outcome"] == "improved" and len(notices(r.stderr)) == 1
 
-    r = run([BIN / "assay", "--json", "status"], cwd=repo, env=env)  # the old command, the old variables
+    r = run([BIN / "benchbook", "--json", "status"], cwd=repo, env=env)
     assert r.returncode == 0, r.stderr
     status = json.loads(r.stdout)
     assert status["project"] == pid and status["experiments"]["total"] == 1 and status["best"]["author"] == "w0"
-    assert len(notices(r.stderr)) == 2  # the command and the variables, one line each
+    assert len(notices(r.stderr)) == 1
 
     r = run([BIN / "benchbook", "--json", "doctor"], cwd=repo, env=env)
     checks = {c["check"]: c for c in json.loads(r.stdout)["checks"]}
@@ -629,8 +579,8 @@ def test_legacy_only_environment_inits_records_and_passes_doctor(tmp_path: Path,
     assert "data directory" not in checks  # ASSAY_DATABASE_URL is the target, not the embedded default
 
 
-def test_doctor_accepts_the_plugin_and_settings_from_before_the_rename(tmp_path: Path, db_url: str,
-                                                                       project: str) -> None:
+def test_doctor_fails_for_what_still_calls_assay_and_reads_the_old_settings(tmp_path: Path, db_url: str,
+                                                                             project: str) -> None:
     home, repo = tmp_path / "home", tmp_path / "repo"
     claude = home / ".claude"
     (claude / "plugins").mkdir(parents=True)
@@ -650,9 +600,19 @@ def test_doctor_accepts_the_plugin_and_settings_from_before_the_rename(tmp_path:
         return r.returncode, {c["check"]: c for c in json.loads(r.stdout)["checks"]}
 
     code, c = checks()
-    assert code == 0, c
-    assert c["claude code plugin"]["ok"] and "assay@assay" in c["claude code plugin"]["detail"]
-    assert "claude plugin install benchbook@benchbook" in c["claude code plugin"]["detail"]
+    assert code != 0 and not c["claude code plugin"]["ok"]
+    assert "the plugin assay@assay" in c["assay command"]["detail"]
+    assert "installed but not enabled" not in c["claude code plugin"]["detail"]
+    assert "claude plugin uninstall assay@assay --scope user\n" in c["assay command"]["fix"]
+    assert "uv tool uninstall assay" in c["assay command"]["fix"]  # beside benchbook, the old build would keep running
+    (claude / "settings.json").write_text(json.dumps({**settings, "enabledPlugins": {"assay@assay": False}}))
+    assert "assay command" not in checks()[1]  # a disabled plugin runs nothing
+    (claude / "plugins" / "installed_plugins.json").write_text(json.dumps(
+        {"version": 2, "plugins": {"benchbook@benchbook": [{"scope": "user", "installPath": "/x"}]}}))
+    settings["enabledPlugins"] = {"benchbook@benchbook": True}
+    (claude / "settings.json").write_text(json.dumps(settings))
+    code, c = checks()
+    assert code == 0 and "assay command" not in c, c
     # the same target under different names on the two sides is still the same target
     assert c["BENCHBOOK_DATABASE_URL"]["ok"] and "ASSAY_DATABASE_URL (shell)" in c["BENCHBOOK_DATABASE_URL"]["detail"]
     assert c["BENCHBOOK_PROJECT"]["ok"] and "ASSAY_PROJECT (Claude Code)" in c["BENCHBOOK_PROJECT"]["detail"]
@@ -664,6 +624,128 @@ def test_doctor_accepts_the_plugin_and_settings_from_before_the_rename(tmp_path:
     settings["env"]["ASSAY_PROJECT"] = project
     settings["enabledPlugins"] = {}
     (claude / "settings.json").write_text(json.dumps(settings))
-    (repo / ".mcp.json").write_text(json.dumps({"mcpServers": {"assay": {"command": "assay", "args": ["mcp"]}}}))
+
+    def server(command: str, *args: str) -> None:
+        (repo / ".mcp.json").write_text(json.dumps({"mcpServers": {"assay": {"command": command, "args": args}}}))
+
+    old_bin = tmp_path / "old"
+    old_bin.mkdir()
+    (old_bin / "assay").write_text("#!/usr/bin/python3\nimport sys\nfrom assay.entry import main\nsys.exit(main())\n")
+    (old_bin / "assay").chmod(0o755)
+    for old in ((str(old_bin / "assay"), "mcp"), (str(old_bin / "assay"), "--project", "p", "mcp"),
+                ("/opt/bin/assay", "mcp", "--toolset", "worker"), ("uv", "run", "assay", "mcp", "--toolset=all"),
+                ("bash", "-lc", f"{old_bin / 'assay'} mcp"), ("env", "ASSAY_PROJECT=p", "assay", "mcp"),
+                ("assay", "--json", "mcp", "--toolset", "orchestrator")):
+        server(*old)
+        code, c = checks()
+        assert code != 0 and "the MCP server assay in" in c["assay command"]["detail"], (old, c)
+        assert "assay server" not in c and "name it `benchbook`" in c["assay command"]["fix"]
+    server("benchbook", "mcp")
+    code, c = checks()
+    assert code == 0 and "manual install" in c["claude code plugin"]["detail"] and "assay command" not in c, c
+    (repo / ".claude" / "agents").mkdir(parents=True)
+    worker = repo / ".claude" / "agents" / "assay-worker.md"
+    worker.write_text("---\ntools: Read, mcp__assay__assay_brief\n---\n")  # the server has no tool of that name now
+    code, c = checks()
+    assert code != 0 and str(worker) in c["assay command"]["detail"]
+    worker.write_text("---\ntools: Read, mcp__assay__assay_verify\n---\n")  # another package's tool
+    (worker.parent / "gone.md").symlink_to(repo / "nowhere.md")
+    assert "assay command" not in checks()[1]
+    worker.unlink()
+    # another product's server, and no install of ours; the second is what a separate Assay project documents
+    for other in (("assay", "mcp", "wrap", "--policy", "x"), ("assay", "--project", "benchbook", "mcp", "x"),
+                  ("python", "-m", "assay", "--root", "$PWD", "mcp"),
+                  ("python", "-m", "assay", "--root", "/work/benchbook", "mcp"), ("assay", "mcp", "--toolset", "x")):
+        server(*other)
+        _, c = checks()
+        assert not {"assay command", "assay server"} & set(c), (other, c)
+        assert "manual install" not in c["claude code plugin"]["detail"], other
+    # nothing shows whose these are: named, with no command to run
+    (tmp_path / "theirs").mkdir()
+    (tmp_path / "theirs" / "assay").write_text("#!/usr/bin/python3\nfrom assay.cli import main\nmain()\n")
+    (tmp_path / "theirs" / "assay").chmod(0o755)
+    for either in (("assay", "mcp"), ("python", "-m", "assay", "mcp"), ("uv", "run", "assay", "mcp"),
+                   ("bash", "-lc", "assay mcp"), (str(tmp_path / "theirs" / "assay"), "mcp")):
+        server(*either)
+        _, c = checks()
+        assert "assay command" not in c and c["assay server"]["ok"] and c["assay server"]["fix"] is None, (either, c)
+        assert "the MCP server assay in" in c["assay server"]["detail"] and "remove" not in c["assay server"]["detail"]
+    server("uv", "--directory", "/home/u/assay", "run", "benchbook", "mcp")  # ours, in a folder of the old name
     code, c = checks()
     assert code == 0 and "manual install" in c["claude code plugin"]["detail"], c
+    server("benchbook", "mcp")
+    env_of_ours = {"ASSAY_DATABASE_URL": db_url}  # checks() asserts that it is not printed
+    entry = {"type": "stdio", "command": "assay", "args": ["mcp"]}  # claude mcp add
+    for scope in ("user", "local"):
+        for server_env in ({}, env_of_ours):
+            table: dict[str, Any] = {"mcpServers": {name: {**entry, "env": server_env} for name in "ab"}}
+            (claude / ".claude.json").write_text(
+                json.dumps(table if scope == "user" else {"projects": {str(repo.resolve()): table}}))
+            _, c = checks()
+            line = c["assay command" if server_env else "assay server"]
+            assert line["ok"] is (not server_env) and "claude mcp" not in json.dumps(c)
+            said = line["fix"] if server_env else line["detail"]
+            for name in "ab":  # each its own step: two servers of one scope cannot both be named benchbook
+                assert f"the MCP server {name} in {claude / '.claude.json'} ({scope} scope)" in said
+            assert "another free name if that is taken" in said
+    (claude / ".claude.json").unlink()
+    hooks_file = repo / ".claude" / "settings.json"
+    for cmd, ours in (("assay hook subagent-stop", True), ("assay --project=p hook subagent-stop", True),
+                      ('"/home/u/.local/bin/assay" --json hook notes', True), ("my-assay hook notes", False),
+                      ("sh -c 'assay hook subagent-stop'", True), ("(assay hook subagent-stop||true)", True),
+                      ("echo 'assay hook notes'", False),
+                      ("assay hook verify", False), ("assay hook notes-sync", False)):
+        hooks_file.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": cmd}]}]}}))
+        code, c = checks()
+        assert (code != 0) is ours and ("assay command" in c) is ours, cmd
+        assert not ours or str(hooks_file) in c["assay command"]["detail"]
+
+
+@pytest.mark.parametrize(("scope", "made_in"), [
+    ("project", "here"), ("local", "here"), ("user", None),
+    ("project", "other"),  # committed settings turn it on here, and the install is another checkout's
+    ("local", "gone"),  # agents' worktrees, deleted since: Claude Code wrote this checkout's local settings
+])
+def test_doctor_replaces_the_old_plugin_where_it_is_turned_on(tmp_path: Path, db_url: str, project: str, scope: str,
+                                                              made_in: str | None) -> None:
+    """`benchbook install` installs for the user: after it, a project's shared install was gone for everyone else."""
+    claude, repo, other = tmp_path / "claude", tmp_path / "my repo", tmp_path / "other"
+    (repo / ".claude").mkdir(parents=True)
+    other.mkdir()
+    (claude / "plugins").mkdir(parents=True)
+    settings = {"user": claude / "settings.json", "project": repo / ".claude" / "settings.json",
+                "local": repo / ".claude" / "settings.local.json"}[scope]
+    settings.write_text(json.dumps({"enabledPlugins": {"assay@assay": True}}))
+    gone = [repo / "w1", repo / "w2"]
+    folders = {"here": [repo], "other": [other], "gone": gone, None: [None]}[made_in]
+    (claude / "plugins" / "installed_plugins.json").write_text(json.dumps({"version": 2, "plugins": {"assay@assay": [
+        {"scope": scope, **({"projectPath": str(f)} if f else {})} for f in folders]}}))
+    env = {**os.environ, "HOME": str(tmp_path), "CLAUDE_CONFIG_DIR": str(claude), "BENCHBOOK_DATABASE_URL": db_url,
+           "BENCHBOOK_PROJECT": project, "XDG_STATE_HOME": str(tmp_path / "state")}
+    r = run([sys.executable, "-m", "benchbook.cli", "--json", "doctor"], cwd=repo, env=env)
+    fixes = {c["check"]: c["fix"] for c in json.loads(r.stdout)["checks"] if not c["ok"]}
+    assert "`assay command`" in fixes["claude code plugin"]
+    steps = fixes["assay command"].split("\n      ")
+    commands = [re.sub(r"^\d\. (?:[^/]*: )?", "", s) for s in steps[:-2]]  # as printed, to the end of the line
+    log = tmp_path / "calls"
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "claude").write_text(f'#!/bin/sh\necho "$PWD: $*" >> "{log}"\n')
+    (tmp_path / "bin" / "claude").chmod(0o755)
+    for command in commands:
+        subprocess.run(["sh", "-c", command], check=True, cwd=tmp_path,
+                       env={**env, "PATH": f"{tmp_path / 'bin'}:/usr/bin:/bin"})
+    removed = {"here": [f"{repo}: plugin uninstall assay@assay --scope {scope}"],
+               None: [f"{tmp_path}: plugin uninstall assay@assay --scope user"],
+               "other": [f"{repo}: plugin disable assay@assay --scope project"],  # the other checkout keeps its install
+               "gone": [f"{repo}: plugin disable assay@assay --scope local",
+                        *(f"{w}: plugin uninstall assay@assay --scope local" for w in gone)]}[made_in]
+    assert log.read_text().splitlines() == [
+        f"{repo}: plugin marketplace add Jake-Network/benchbook --scope {scope}",
+        f"{repo}: plugin install benchbook@benchbook --scope {scope}",
+        f"{repo}: plugin install benchbook-mcp@benchbook --scope {scope}", *removed]
+    new = {"benchbook@benchbook": [{"scope": "user", "installPath": "/x"}]}
+    listed = claude / "plugins" / "installed_plugins.json"
+    listed.write_text(json.dumps({"plugins": {**json.loads(listed.read_text())["plugins"], **new}}))
+    r = run([sys.executable, "-m", "benchbook.cli", "--json", "doctor"], cwd=repo, env=env)
+    detail = {c["check"]: c["detail"] for c in json.loads(r.stdout)["checks"]}["claude code plugin"]
+    assert "benchbook@benchbook is installed but not enabled" in detail

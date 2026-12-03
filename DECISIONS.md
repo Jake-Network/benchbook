@@ -31,8 +31,19 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   embedded cluster, state directory) stays in use while the new one has no data, and doctor prints the move.
 - **Accept old names everywhere they are persisted; write only new ones.** Blob URIs, transcript markers, the viewer
   cookie, bench keys. The auto-capture hash domain keeps `assay:auto-captured` forever so stored hashes still match.
-- **A server started as `assay mcp` keeps the `assay_*` tool names,** which the old plugin's agent definition and
-  permission rules name; updating the plugin switches both.
+- **No `assay` command from the first PyPI release on.** Three packages on PyPI install one, and `uv tool install` stops
+  with "Executable already exists" when another tool has it, so benchbook could not be installed beside them. Nobody who
+  installs from PyPI ever ran `assay`; for the git installs from before the rename, doctor names what still calls it in the
+  plugins, the Claude Code settings and `.mcp.json`, and prints numbered steps. The old plugin started its MCP server that way, so the `assay_*` tool
+  names went with it, and the hook script runs only `benchbook`: an `assay` on PATH can be someone else's.
+- **doctor's steps off `assay` act on this checkout only, and a server is edited, not replaced by a command.** The old
+  plugin is replaced in the scope whose settings turn it on here, not where its install entry points: `benchbook install`
+  installs for the user and would take a shared project install away from everyone else, and the entry can be another
+  checkout's or a deleted folder's. Generated `claude mcp add` and `remove` commands were tried and dropped: two servers of
+  one scope got the same name and the second was lost, an environment could be neither printed nor carried over, and
+  each fix left another combination. Few installs predate the rename, and one edit of the entry is right for all of them.
+  A server fails doctor only on evidence that it is ours (`--toolset`, an `ASSAY_*` variable, the old build's script on
+  PATH), since another product's `assay mcp` looks the same.
 - **Old-name notices never reach stderr on the hook path.** They wait in memory and go to `hook.log`, and only for a
   worker's event.
 - **Renaming existing databases is a bootstrap, not a revision.** Legacy databases (0007 at most) are renamed in place

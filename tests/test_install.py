@@ -61,6 +61,10 @@ def test_the_shim_runs_benchbook_or_notes_that_it_is_missing(tmp_path: Path) -> 
     assert p.returncode == 0 and p.stdout == "" and p.stderr == ""
     assert "hook bash-result skipped" in (data / "missing-cli").read_text()
     log = tmp_path / "calls"
+    fake(tmp_path / "bin", "assay", log)  # another package's command: it must not get the hook's input
+    p = subprocess.run(sh, input="{}", env={**env, "PATH": f"{tmp_path / 'bin'}:/usr/bin:/bin"}, capture_output=True,
+                       text=True)
+    assert p.returncode == 0 and not log.exists()
     fake(tmp_path / "bin", "benchbook", log)
     p = subprocess.run(sh, input="{}", env={**env, "PATH": f"{tmp_path / 'bin'}:/usr/bin:/bin"},
                        capture_output=True, text=True)

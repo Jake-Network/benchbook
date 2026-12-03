@@ -110,6 +110,7 @@ CHECKS = parse_checks({"unit": {"cmd": "uv run pytest tests -q --junitxml={junit
     ("uv run ruff check src 2>&1 | tail -5", ("lint", "unrecordable")),
     ("make build && uv run ruff check src", ("lint", "unrecordable")),
     ("benchbook check run lint", ("lint", "wrapped")),
+    ("assay check run lint", None),  # a missing command, or another package's: it records nothing
     ("uv run benchbook --project p check run unit --piece x", ("unit", "wrapped")),
     ("BENCHBOOK_AGENT=w benchbook check run lint | tail -3", ("lint", "wrapped")),
     ("uv run ruff check src tests", None),
@@ -399,7 +400,7 @@ def test_plugin_and_manual_hooks_run_both_events() -> None:
 # The plugin's files as of its version. Claude Code keeps an installed version's cached files, so a change under
 # integrations/claude-code/ reaches users only with a new version in plugin.json: change a file, and this fails until
 # the version is bumped and the pair updated (docs/claude-code.md, "Bump version").
-PLUGIN_RELEASE = ("0.2.9", "f6b31a12e07f4d6449d9a32a8c4aa6a647d8df0a234e1c959c34387b5c546890")
+PLUGIN_RELEASE = ("0.2.10", "e80a5a311d9de19d1fc30e4fba74783d58ef342f76c1a504ed38b4b7b33863c4")
 
 
 def test_the_plugin_version_moves_with_its_files() -> None:

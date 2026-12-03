@@ -12,8 +12,7 @@ from pathlib import Path
 
 PLUGIN = "benchbook@benchbook"
 PLUGINS = (PLUGIN, "benchbook-mcp@benchbook")
-# The plugin's id before the rename. An install from then runs `assay mcp` and `assay hook`, which keep working
-# during 0.1.x, so it passes doctor; the detail says how to switch.
+# The plugin's id before the rename. It runs `assay mcp` and `assay hook`, a command benchbook does not install.
 LEGACY_PLUGIN = "assay@assay"
 
 
