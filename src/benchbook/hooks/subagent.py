@@ -72,8 +72,8 @@ def main(event: str, harness: str | None = None) -> spooler.ReplaySummary | None
 
 def _main(event: str, harness: str | None) -> spooler.ReplaySummary | None:
     if event != "replay":
-        # Claude Code runs this: nothing may reach stderr. Notes about pre-rename names (the `assay` command,
-        # ASSAY_* variables) are held and written to hook.log once the event turns out to be a worker's.
+        # Claude Code runs this: nothing may reach stderr. Notes about pre-rename names (ASSAY_* variables)
+        # are held and written to hook.log once the event turns out to be a worker's.
         config.hold_notices()
     try:
         spool = spooler._spool_dir()

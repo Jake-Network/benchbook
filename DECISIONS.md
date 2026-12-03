@@ -31,8 +31,12 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   embedded cluster, state directory) stays in use while the new one has no data, and doctor prints the move.
 - **Accept old names everywhere they are persisted; write only new ones.** Blob URIs, transcript markers, the viewer
   cookie, bench keys. The auto-capture hash domain keeps `assay:auto-captured` forever so stored hashes still match.
-- **A server started as `assay mcp` keeps the `assay_*` tool names,** which the old plugin's agent definition and
-  permission rules name; updating the plugin switches both.
+- **No `assay` command from the first PyPI release on.** Three packages on PyPI install one, and `uv tool install` stops
+  with "Executable already exists" when another tool has it, so benchbook could not be installed beside them. Nobody who
+  installs from PyPI ever ran `assay`; the git installs from before the rename run `benchbook install --mcp` and
+  remove the old plugin and the old `assay` uv tool, and doctor names what still calls it in the plugins, the Claude Code
+  settings and `.mcp.json`. The old plugin started its MCP server that way, so the `assay_*` tool
+  names went with it, and the hook script runs only `benchbook`: an `assay` on PATH can be someone else's.
 - **Old-name notices never reach stderr on the hook path.** They wait in memory and go to `hook.log`, and only for a
   worker's event.
 - **Renaming existing databases is a bootstrap, not a revision.** Legacy databases (0007 at most) are renamed in place

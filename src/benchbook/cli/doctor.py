@@ -7,6 +7,7 @@ the two sides.
 """
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import re
@@ -20,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import config
+from ..entry import HOOK_EVENTS
 from .plugins import LEGACY_PLUGIN, PLUGIN, Installed, claude_dir, installed, list_file
 
 ENV_KEYS = ("BENCHBOOK_DATABASE_URL", "BENCHBOOK_DATA_DIR", "BENCHBOOK_PROJECT")
@@ -109,7 +111,9 @@ def _manual_install(root: Path) -> str | None:
     servers = _read_json(root / ".mcp.json").get("mcpServers")
     if not isinstance(servers, dict):
         return None
-    return next((name for name in (config.NAME, config.LEGACY_NAME) if name in servers), None)
+    if config.NAME in servers:
+        return config.NAME
+    return config.LEGACY_NAME if config.NAME in " ".join(_server_words(servers.get(config.LEGACY_NAME))) else None
 
 
 def _main_worktree(root: Path) -> Path | None:
@@ -164,11 +168,6 @@ def check_plugin(root: Path) -> Check:
     has, enabled = state(PLUGIN)
     if has and enabled:
         return Check("claude code plugin", True, f"{PLUGIN} installed and enabled")
-    if all(state(LEGACY_PLUGIN)):
-        return Check("claude code plugin", True,
-                     f"{LEGACY_PLUGIN} installed and enabled (the plugin from before the rename; its `assay mcp` and "
-                     f"`assay hook` keep working in 0.1.x). To switch: claude plugin marketplace add "
-                     f"Jake-Network/benchbook && claude plugin install {PLUGIN}, then remove {LEGACY_PLUGIN}")
     if server := _manual_install(root):
         return Check("claude code plugin", True, f"manual install (.mcp.json has a server named {server})")
     if has:
@@ -404,15 +403,14 @@ def check_harness_input() -> Check | None:
 
 
 def _hook_commands(hooks: dict[str, Any]) -> set[str]:
-    """Every command an installed hooks.json runs, spelled with the current name (`assay hook ...` included)."""
+    """Every command an installed hooks.json runs."""
     out: set[str] = set()
     for entries in hooks.values():
         for e in entries if isinstance(entries, list) else []:
             for h in e.get("hooks", []) if isinstance(e, dict) else []:
                 cmd = h.get("command") if isinstance(h, dict) else None
                 if isinstance(cmd, str):
-                    cmd = SHIM.sub(f"{config.NAME} hook ", cmd.strip())  # 0.2: the plugin runs bin/benchbook-hook
-                    out.add(re.sub(rf"^{config.LEGACY_NAME} ", f"{config.NAME} ", cmd))
+                    out.add(SHIM.sub(f"{config.NAME} hook ", cmd.strip()))  # 0.2: the plugin runs bin/benchbook-hook
     return out
 
 
@@ -468,11 +466,13 @@ def check_plugin_hooks(root: Path) -> list[Check]:
     BENCHBOOK_HOOK_AGENTS says; before 0.1.3 no hook saw Bash results or task completions; before 0.2.7 the merge gate
     did not hold a git cherry-pick. Another checkout's install does not run here: an outdated one is only named."""
     stale: list[tuple[Installed, str]] = []
+    loaded = _loaded(root)
     for i in installed() or []:
+        if i.plugin == LEGACY_PLUGIN and i in loaded:
+            continue  # check_assay_command
         if i.plugin in (PLUGIN, LEGACY_PLUGIN) and i.path is not None and (why := _outdated(i.path)) is not None:
             stale.append((i, why))
     out = []
-    loaded = _loaded(root)
     if here := [(i, why) for i, why in stale if i in loaded]:
         i, why = here[0]
         out.append(Check("plugin hooks", False, f"the installed plugin ({i.path}) {why}",
@@ -531,6 +531,105 @@ def check_pin(url: str, root: Path) -> Check | None:
                                       "runs the pin", "benchbook --agent lead check pin")
 
 
+def _pre_rename(words: list[str]) -> bool:
+    """Whether a command line is the pre-rename CLI's `assay hook EVENT` or `assay mcp`, also in a script given to a
+    shell's -c. Other packages install an `assay` command, some with an `mcp` of their own, so what follows the name has
+    to be ours too."""
+    for n, word in enumerate(words):
+        if n and re.fullmatch(r"-\w*c", words[n - 1]) and _pre_rename(_words(word)):
+            return True
+        if Path(word).name != config.LEGACY_NAME:
+            continue
+        rest = list(itertools.takewhile(lambda w: not w or w.strip("();<>|&"), words[n + 1:]))  # up to an operator
+        while rest and rest[0].startswith("--"):  # --project P, --project=P, --json
+            rest = rest[1:] if "=" in rest[0] or rest[0] == "--json" else rest[2:]
+        if rest[:1] == ["hook"] and rest[1:2] and rest[1] in HOOK_EVENTS:
+            return True
+        if rest[:1] == ["mcp"] and re.fullmatch(r"(?:--(?:toolset|project)[ =]\S+ ?)*", " ".join(rest[1:])):
+            return True
+    return False
+
+
+def _words(command: str) -> list[str]:
+    """Shell words, with operators as words of their own."""
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lexer.whitespace_split, lexer.commenters = True, ""
+    try:
+        return list(lexer)
+    except ValueError:
+        return command.split()
+
+
+def _server_words(server: Any) -> list[str]:
+    """The command line of one mcpServers entry; empty for a server that is not a command."""
+    if not isinstance(server, dict) or not isinstance(server.get("command"), str):
+        return []
+    args = server.get("args")
+    return [server["command"], *(map(str, args) if isinstance(args, list) else ())]
+
+
+def _old_servers(table: Any) -> list[str]:
+    servers = table.get("mcpServers") if isinstance(table, dict) else None
+    return [n for n, s in servers.items() if _pre_rename(_server_words(s))] if isinstance(servers, dict) else []
+
+
+def _claude_json() -> Path:
+    """Where `claude mcp add` keeps the servers of the user scope and of each project's local scope."""
+    own = os.environ.get("CLAUDE_CONFIG_DIR")
+    return (Path(own) if own else Path.home()) / ".claude.json"
+
+
+# The MCP tools' names before the rename: another package's server can be named assay too.
+OLD_TOOLS = re.compile(r"\bmcp__\w*assay__assay_(?:brief|cancel_task|check_tried|complete_task|create_tasks|decide|get|"
+                       r"heartbeat|link|next_task|propose_claim|record_experiment|search|sql|status)\b")
+
+
+def check_assay_command(root: Path) -> Check | None:
+    """What still calls `assay`, the command's name before the rename, in the plugins, the Claude Code settings and MCP
+    servers, and this repository's .mcp.json. benchbook no longer installs it: the hook or the MCP server does not
+    start, or another package's `assay` runs in its place. A worker definition that allows only the old tool names is
+    named as well."""
+    found: list[tuple[str, str]] = []
+    for i in _loaded(root):
+        if i.plugin == LEGACY_PLUGIN and _enabled(root, i.plugin):
+            found.append((f"the plugin {i.plugin}", f"benchbook install --mcp && {i.line('uninstall')}"))
+    manual = ("take the manual install's files again (docs/claude-code.md), or remove that server and its worker and "
+              "skill files and run benchbook install --mcp")
+    for name in _old_servers(_read_json(root / ".mcp.json")):
+        found.append((f"the MCP server {name} in {root / '.mcp.json'}", manual))
+    own = _read_json(_claude_json())
+    projects = own.get("projects")
+    local = projects.get(str(root.resolve())) if isinstance(projects, dict) else None
+    for scope, table in (("user", own), ("local", local)):
+        for name in _old_servers(table):
+            found.append((f"the MCP server {name} in {_claude_json()} ({scope} scope)",
+                          f"claude mcp remove {shlex.quote(name)} --scope {scope} && benchbook install --mcp"))
+    for f in sorted((root / ".claude" / "agents").glob("*.md")):
+        try:
+            text = f.read_text(encoding="utf-8", errors="replace")
+        except OSError:  # a dangling link, a folder named x.md
+            continue
+        if OLD_TOOLS.search(text):
+            found.append((f"{f} (its tools are the old server's)", manual))
+    for f in settings_files(root):
+        if any(_pre_rename(_words(c)) for c in _commands(_read_json(f).get("hooks"))):
+            found.append((f"a hook in {f}", "write `benchbook hook` for `assay hook` there"))
+    if not found:
+        return None
+    return Check("assay command", False, f"{', '.join(what for what, _ in found)}: still on `assay`, the name before "
+                                         "the rename, a command benchbook does not install",
+                 "; ".join(dict.fromkeys(fix for _, fix in found)) + "; then restart Claude Code. If `uv tool list` "
+                 "still has the assay build from before the rename: uv tool uninstall assay")
+
+
+def _commands(hooks: Any) -> list[str]:
+    """Every `command` in a settings file's hooks table."""
+    if isinstance(hooks, dict):
+        own = hooks.get("command")
+        return [own] if isinstance(own, str) else [c for v in hooks.values() for c in _commands(v)]
+    return [c for v in hooks for c in _commands(v)] if isinstance(hooks, list) else []
+
+
 def _guarded(name: str, fn: Any, *args: Any) -> list[Check]:
     """A check that raises must not take the others (or --json) down with it."""
     try:
@@ -552,6 +651,7 @@ def claude_code_checks(root: Path) -> list[Check]:
         checks += _guarded("claude code env", check_env, root)
     else:
         checks.append(Check("claude code", True, f"{claude_dir()} not found; connection checks skipped"))
+    checks += _guarded("assay command", check_assay_command, root)
     checks += _guarded("hook failures", check_hook_log, root.resolve())
     checks += _guarded("harness hook input", check_harness_input)  # every harness but Claude Code (docs/harnesses.md)
     return checks

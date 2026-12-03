@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-The first release, 0.1.0. benchbook was developed as `assay`, whose names keep working (see "Upgrading from assay").
+The first release, 0.1.0. benchbook was developed as `assay`, whose stored names are still read (see "Upgrading from
+assay").
 Subagents of a swarm write their experiments, check runs and completions to a Postgres ledger instead of the lead's
 context, and the lead reads them back as a budgeted brief and by SQL; a reported "done" is re-run before it counts.
 
@@ -11,11 +12,13 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
 - Everything is named `benchbook`: package, command, `BENCHBOOK_*` variables, `.benchbook/`, schema `benchbook`, role
   `benchbook_reader`, MCP tools `benchbook_*`, plugin `benchbook@benchbook`, agent `benchbook-worker`,
   `program.benchbook.md`. Why: DECISIONS.md, "Name".
-- The `assay` command works during 0.1.x (one notice, then `benchbook`; deployed `assay hook` hooks write it to
-  `hook.log`). `ASSAY_*` variables are read when the `BENCHBOOK_*` one is unset.
+- There is no `assay` command: other packages on PyPI install one. Run `benchbook install --mcp` once after upgrading and
+  remove the old plugin and the old tool (`uv tool uninstall assay`); `benchbook doctor` fails as `assay command` for each
+  plugin, hook or MCP server of Claude Code that still calls it and prints the fix. `ASSAY_*` variables are read when the
+  `BENCHBOOK_*` one is unset.
 - `.assay/config.toml`, the old embedded cluster and `~/.local/state/assay` stay in use while no new one exists;
-  `benchbook doctor` shows how to move each. `assay://blob/` artifacts, reports queued by an `assay` build and the old
-  plugin (`assay@assay`, `assay-worker`, `assay_*` tools) keep working.
+  `benchbook doctor` shows how to move each. `assay://blob/` artifacts, reports queued by an `assay` build and
+  the worker type `assay-worker` keep working.
 - `benchbook migrate` or the first connection renames an `assay` schema and role in place, in one transaction (`migrate
   --json`: `renamed_from`). A database holding both schemas is refused; without the privilege to rename, the message
   prints the SQL for an administrator.
@@ -130,7 +133,7 @@ context, and the lead reads them back as a budgeted brief and by SQL; a reported
 
 ### Hooks and plugins
 
-- Claude Code plugins `benchbook` 0.2.9 (hooks only) and `benchbook-mcp` 0.2.4 (the MCP server, the `benchbook-worker`
+- Claude Code plugins `benchbook` 0.2.10 (hooks only) and `benchbook-mcp` 0.2.4 (the MCP server, the `benchbook-worker`
   subagent and the lead skill `/benchbook-mcp:benchbook-lead`). Manual install files and an AGENTS.md snippet cover
   other setups. Workers use the task's integrated evaluation command or `exp run`, and recover saved receipts first.
 - `hook subagent-stop` captures the types in `BENCHBOOK_HOOK_AGENTS` (default `benchbook-worker`) and confirms cited ids

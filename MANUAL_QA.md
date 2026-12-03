@@ -94,7 +94,8 @@ model request carries the brief.
 
 ## Upgrade from a pre-rename install
 
-With the `assay@assay` plugin, `.assay/` and `ASSAY_*` variables in place, `benchbook doctor` lists `config folder`,
+With the `assay@assay` plugin, `.assay/` and `ASSAY_*` variables in place, `benchbook doctor` fails with `assay command`
+(its fix ends that) and lists `config folder`,
 `data directory`, `state directory` and `legacy variables`, each with a command, and the commands in
 [docs/claude-code.md](docs/claude-code.md#installs-from-before-the-rename-assay) work.
 

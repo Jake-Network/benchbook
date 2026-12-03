@@ -49,7 +49,6 @@ CONTROL = frozenset({"|", "||", "&&", ";", "&", "|&", ";;", "(", ")"})
 _ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 _EXIT = re.compile(r"Exit code (-?\d+)\s*$")
 GLOBAL_FLAGS = ("--project", "--agent")
-COMMANDS = (config.NAME, config.LEGACY_NAME)
 BASE_BRANCHES = ("main", "master")
 
 
@@ -169,15 +168,15 @@ def _contains(d: Declared, segs: list[list[str]], ops: list[str]) -> bool:
 
 
 def wrapped_check(seg: list[str]) -> str | None:
-    """The check NAME of `benchbook [global options] check run NAME ...` (also through `uv run`, `python -m benchbook`
-    and the pre-rename `assay`), else None."""
+    """The check NAME of `benchbook [global options] check run NAME ...`, also through `uv run` and
+    `python -m benchbook`, else None."""
     it = list(seg)
     if it[:2] == ["uv", "run"]:
         it = it[2:]
     if len(it) >= 3 and re.fullmatch(r"python(?:3(?:\.\d+)?)?", Path(it[0]).name) and it[1] == "-m" \
-            and it[2] in COMMANDS:
+            and it[2] == config.NAME:
         it = [config.NAME, *it[3:]]
-    if not it or Path(it[0]).name not in COMMANDS:
+    if not it or Path(it[0]).name != config.NAME:
         return None
     i = 1
     while i < len(it):

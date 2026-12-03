@@ -28,8 +28,9 @@ the product, docs/ how each part works, DECISIONS.md why, CHANGELOG.md what chan
   `hook bash-result` returns within 50 ms, imports included (`tests/test_hooks.py`), so keep heavy imports off that
   path. The one exception is the completion gate, `hook task-completed`, which exits 2 with a stderr message to keep
   a task open.
-- The pre-rename names (`assay`, `ASSAY_*`, `.assay`, `assay-worker`, the `assay_*` MCP tools,
-  `assay:auto-captured`) are kept on purpose so installs from before the rename keep working; they are not leftovers.
+- The pre-rename names (`ASSAY_*`, `.assay`, `assay-worker`, the `assay_*` MCP tools in transcripts,
+  `assay:auto-captured`) are read on purpose so data from before the rename keeps working; they are not leftovers. The
+  `assay` command itself is gone.
   Accept old names wherever they were persisted, write only new ones (DECISIONS.md, "Name").
 - A schema change is a new Alembic revision: `src/benchbook/db/alembic/versions/NNNN_<name>.py` running one plain
   `src/benchbook/db/alembic/sql/NNNN_<name>.sql`. Migrations are forward-only; never edit a revision or SQL file that

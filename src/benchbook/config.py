@@ -26,10 +26,6 @@ LEGACY_ENV_PREFIX = "ASSAY_"
 
 # ---------------------------------------------------------------------- notices about the old name
 
-# Set by the `assay` console script (entry.legacy_main). The process was started by something that still uses the
-# old names, so what it is shown by name (the MCP tools) keeps them too.
-LEGACY_COMMAND = False
-
 _told: set[str] = set()
 _held: list[str] | None = None
 

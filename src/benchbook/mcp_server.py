@@ -1,11 +1,8 @@
 """MCP server: a thin adapter over the SDK (P10). Tools are prefixed benchbook_ and their descriptions
 start with when to call them (§7.3). Every tool takes `agent`, the caller's self-reported identity:
-unknown names are registered as workers.
-
-A server started through the pre-rename `assay` command serves the same tools as assay_* (see build)."""
+unknown names are registered as workers."""
 from __future__ import annotations
 
-import re
 import threading
 from collections.abc import Callable
 from typing import Any, TypeVar
@@ -24,11 +21,6 @@ from .errors import BenchbookError, ValidationFailed
 T = TypeVar("T")
 F = TypeVar("F", bound=Callable[..., Any])
 TOOLSETS = ("worker", "orchestrator", "all")
-# Every tool, without its prefix. Under the pre-rename names only these words are renamed in what the server says
-# (instructions, descriptions, briefs): a record that happens to mention benchbook_something keeps its text.
-TOOLS = ("brief", "next_task", "heartbeat", "check_tried", "record_experiment", "propose_claim", "link",
-         "complete_task", "get", "create_tasks", "decide", "cancel_task", "status", "sql", "search")
-TOOL_REF = re.compile(rf"\b{localcfg.NAME}(_(?:{'|'.join(TOOLS)})\b|://(?:schema|brief)\b)")
 
 INSTRUCTIONS = """benchbook is the shared lab notebook for this project. Results live in the ledger, not in messages.
 Workers: benchbook_next_task, then benchbook_brief. Before every evaluation call benchbook_check_tried; right after it \
@@ -94,25 +86,13 @@ async def _run(fn: Callable[[], T]) -> T:
                         "stopped, restart the MCP server (it reconnects on start).") from None
 
 
-def build(project: str | None = None, toolset: str = "all", legacy_names: bool | None = None) -> MCPServer:
-    """legacy_names: register the tools as assay_* and the resources as assay://, their names before the rename.
-    By default only a server started through the `assay` command does: that is a plugin or .mcp.json installed
-    before the rename, whose worker definition, skills and permission rules name the tools that way. Updating the
-    plugin switches the command, and with it the names."""
-    if legacy_names is None:
-        legacy_names = localcfg.LEGACY_COMMAND
-    new, old = localcfg.NAME, localcfg.LEGACY_NAME
-
-    def named(text: str) -> str:
-        """Tool and resource names in text, as this server registers them."""
-        return TOOL_REF.sub(lambda m: old + m.group(1), text) if legacy_names else text
-
+def build(project: str | None = None, toolset: str = "all") -> MCPServer:
     srv = Server(project, toolset)
-    mcp: MCPServer = MCPServer(name=old if legacy_names else new, instructions=named(INSTRUCTIONS))
+    mcp: MCPServer = MCPServer(name=localcfg.NAME, instructions=INSTRUCTIONS)
     orchestrator = toolset in ("orchestrator", "all")
 
     def tool(fn: F) -> F:
-        mcp.tool(name=named(fn.__name__), description=named(fn.__doc__ or "") if legacy_names else None)(fn)
+        mcp.tool()(fn)
         return fn
 
     # ---------------------------------------------------------------- worker set
@@ -122,7 +102,7 @@ def build(project: str | None = None, toolset: str = "all", legacy_names: bool |
         """Call right after taking a task, and again after a long step: returns what you need to know now
         (goal, current best, verified claims, what was already tried, open questions) as markdown with ids.
         tags (code projects): only these modules, e.g. ["mod:media"]."""
-        return named(await _run(lambda: srv.lg(agent).brief(task_id, budget_tokens, tags=tags)))
+        return await _run(lambda: srv.lg(agent).brief(task_id, budget_tokens, tags=tags))
 
     @tool
     async def benchbook_next_task(agent: str, tags: list[str] | None = None,
@@ -262,27 +242,25 @@ def build(project: str | None = None, toolset: str = "all", legacy_names: bool |
             Returns one line per record with its id; the line ends with the record's tags."""
             return await _run(lambda: srv.lg(agent).search(text, kind, status, tags, limit, all_tags=all_tags))
 
-    @mcp.resource(named("benchbook://schema"), name="schema", mime_type="text/markdown",
-                  description=named("The v_* views benchbook_sql can read, with their columns. "
-                                    "Read before benchbook_sql."))
+    @mcp.resource("benchbook://schema", name="schema", mime_type="text/markdown",
+                  description="The v_* views benchbook_sql can read, with their columns. Read before benchbook_sql.")
     async def schema_resource() -> str:
         def build_doc() -> str:
             rows = srv.lg("lead").sql_internal(
                 "SELECT table_name, string_agg(column_name, ', ' ORDER BY ordinal_position) AS cols"
                 " FROM information_schema.columns WHERE table_schema='benchbook_q' GROUP BY table_name ORDER BY 1")
-            out = [named("# benchbook views (benchbook_sql)"), "Each view is already filtered to the current project.",
-                   ""]
+            out = ["# benchbook views (benchbook_sql)", "Each view is already filtered to the current project.", ""]
             for r in rows:
-                out += [f"## {r['table_name']}", named(SCHEMA_DOC.get(r["table_name"], "")),
+                out += [f"## {r['table_name']}", SCHEMA_DOC.get(r["table_name"], ""),
                         f"columns: {r['cols']}", ""]
             return "\n".join(out)
 
         return await anyio.to_thread.run_sync(build_doc)
 
-    @mcp.resource(named("benchbook://brief"), name="brief", mime_type="text/markdown",
+    @mcp.resource("benchbook://brief", name="brief", mime_type="text/markdown",
                   description="The project's default brief (no task).")
     async def brief_resource() -> str:
-        return named(await anyio.to_thread.run_sync(lambda: srv.lg("lead").brief()))
+        return await anyio.to_thread.run_sync(lambda: srv.lg("lead").brief())
 
     return mcp
 
