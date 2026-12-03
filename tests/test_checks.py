@@ -849,6 +849,37 @@ def test_a_commit_cannot_lead_a_copied_file_astray(tmp_path: Path, vtmp: Path, c
     assert list(outside.iterdir()) == [] and not (tmp_path / "nowhere").exists()
 
 
+@pytest.mark.parametrize("layout", ["separate git dir, linked inside", "separate git dir, linked elsewhere",
+                                    "bare repository named .git", "core.worktree"])
+def test_only_a_real_main_worktree_is_copied_from(tmp_path: Path, vtmp: Path, layout: str) -> None:
+    """The folder that holds the git directory is not always the main worktree: its .env is another project's."""
+    source = make_env_repo(tmp_path / "source", "")
+    sha = git(source, "rev-parse", "main")
+    work, store = tmp_path / "work", tmp_path / "store"
+    store.mkdir()
+    (store / ".env").write_text("not this repository's\n")
+    linked = tmp_path / "agent-x"
+    if layout == "bare repository named .git":
+        git(tmp_path, "clone", "-q", "--bare", str(source), str(store / ".git"))
+        git(store / ".git", "worktree", "add", "-q", "--detach", str(linked), sha)
+    else:
+        git(tmp_path, "clone", "-q", "--separate-git-dir", str(store / "repo.git"), str(source), str(work))
+        (work / ".env").write_text("the main worktree's\n")
+        if layout == "core.worktree":
+            git(work, "config", "core.worktree", str(work))
+        elif "inside" in layout:
+            linked = work / ".claude" / "worktrees" / "agent-x"
+        git(work, "worktree", "add", "-q", "--detach", str(linked), sha)
+    done = rerun.Prepared()
+    show = config.CheckSpec("show", "cat .env; exit 1")
+    results, _ = rerun.run_checks(linked, sha, [show], None, config.VerifyPrep(copy=(".env",)), done)
+    if layout in ("separate git dir, linked inside", "core.worktree"):
+        assert done.error is None and "the main worktree's" in results[0].tail
+    else:  # nothing leads from the linked worktree to the main one, or there is none
+        assert done.error is not None and ".env" in done.error and done.copied == []
+        assert results[0].status == "not_run"
+
+
 def test_a_copy_file_in_neither_worktree_names_both(tmp_path: Path, vtmp: Path) -> None:
     repo = make_env_repo(tmp_path / "repo", "")
     linked = tmp_path / "agent-x"

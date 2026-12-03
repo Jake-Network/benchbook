@@ -112,7 +112,8 @@ parallel_baseline = false       # true: the merge-base's JUnit run for test coun
 
 `copy` takes regular files inside the working tree that the commit does not track. A re-run that starts from a linked
 worktree (a subagent's `.claude/worktrees/agent-<id>`, where git checks out no ignored file) uses that worktree's own
-file when it has one, else the main worktree's. A path outside the working tree, a symlink (the file, or a folder of
+file when it has one, else the main worktree's. With a git directory outside the main worktree
+(`git init --separate-git-dir`), the main worktree is found only from a linked worktree inside it. A path outside the working tree, a symlink (the file, or a folder of
 its path in the commit), a file missing from both or a tracked path fails the preparation. The attempt records the
 names of the copied files and whether `prepare` ran (`metrics.prepared`), never their content. When the preparation
 fails, no check runs: the attempt is an environment failure (`run_status = "error"`, `metrics.environment = true`),

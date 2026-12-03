@@ -14,10 +14,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ..config import CheckSpec, VerifyPrep, main_worktree
+from ..config import CheckSpec, VerifyPrep
 from ..core.runner import Interrupted, _trap_signals, run_command
 from . import signature
-from .gitrepo import _git
+from .gitrepo import _git, main_checkout
 
 MAX_FAILED_SHOWN = 50  # failing test ids kept on a result for the table; the signature is made from all of them
 STATUSES = ("ok", "fail", "timeout", "not_run")
@@ -94,7 +94,7 @@ def _prepare(repo: Path, commit: str, wt: Path, out: Path, prep: VerifyPrep, env
     """T02: copy prep.copy from the working tree at repo into the worktree (regular files inside it that the commit
     does not track), then run prep.prepare there. A file that a linked worktree does not have (a subagent's: git checks
     out no ignored file there) comes from the main worktree. A failure is written to done.error, and no check runs."""
-    main = main_worktree(repo.resolve())
+    main = main_checkout(repo) if prep.copy else None
     roots = [repo] if main is None else [repo, main]
     for rel in prep.copy:
         root = next((r for r in roots if os.path.lexists(r / rel)), repo)

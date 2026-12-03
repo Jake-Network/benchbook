@@ -31,6 +31,27 @@ def toplevel(path: Path) -> Path:
     return Path(p.stdout.strip())
 
 
+def main_checkout(repo: Path) -> Path | None:
+    """The main worktree of the repository whose linked worktree is at repo. None when repo is the main one, when there
+    is none (a bare repository), or when it cannot be found: git keeps no path to it, and `git worktree list` names the
+    git directory instead after `git init --separate-git-dir`. So a folder counts only when git, asked there, calls it
+    the top of a working tree and uses the shared git directory itself, as no linked worktree does."""
+    def ask(at: Path, what: str) -> Path | None:
+        p = _git(at, "rev-parse", what, check=False)
+        return (at / p.stdout.rstrip("\n")).resolve() if p.returncode == 0 and p.stdout.strip() else None
+
+    common = ask(repo, "--git-common-dir")
+    if common is None or ask(repo, "--git-dir") == common:
+        return None
+    # core.worktree (a submodule), the folders above (.claude/worktrees/agent-<id> is inside the main one), then the
+    # folder that holds .git
+    for d in (ask(common, "--show-toplevel"), *repo.resolve().parents, common.parent):
+        if d is not None and (d / ".git").exists() and ask(d, "--git-dir") == common \
+                and ask(d, "--show-toplevel") == d.resolve():
+            return d
+    return None
+
+
 def resolve_commit(repo: Path, ref: str) -> str:
     """Step 1: the full sha of a commit-ish."""
     p = _git(repo, "rev-parse", "--verify", "--quiet", "--end-of-options", f"{ref}^{{commit}}", check=False)

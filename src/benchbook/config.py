@@ -214,11 +214,11 @@ def find_config(start: Path | None = None) -> Path | None:
     for d in (cur, *cur.parents):
         if (p := _config_in(d)) is not None:
             return p
-    main = main_worktree(cur)
+    main = _main_worktree(cur)
     return _config_in(main) if main is not None else None
 
 
-def main_worktree(cur: Path) -> Path | None:
+def _main_worktree(cur: Path) -> Path | None:
     """The main worktree of the linked git worktree containing cur. Reads the .git file and commondir instead of
     running git, so hooks stay fast."""
     for d in (cur, *cur.parents):
