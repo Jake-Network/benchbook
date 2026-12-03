@@ -39,7 +39,7 @@ else a local `main` or `master`:
   version pyproject.toml names.
 - When none of the `testpaths` in pyproject.toml exists, nor any other test file, no unit check is proposed and init says
   so. A `pytest.toml`, `.pytest.toml`, `pytest.ini` or `.pytest.ini`, which pytest reads instead, or options that collect
-  files of other names (`python_files`, doctests) keep the proposal.
+  files of other names (`python_files`, `--doctest-modules`) keep the proposal.
 - In a Node repository the tracked lockfile names the package manager of the checks and of `[verify] prepare`, its install
   command ([the worktree](code-verify.md#the-verification-worktree)). An untracked lockfile counts only when there is no
   other, and gives no `prepare`.

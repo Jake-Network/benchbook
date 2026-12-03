@@ -148,8 +148,8 @@ def _python(root: Path, prop: Proposal) -> None:
     run = "uv run " if uv else "poetry run " if (root / "poetry.lock").is_file() else ""
     own_config = any((root / name).is_file() for name in PYTEST_CONFIGS)
     has_tests = own_config or (root / "tests").is_dir() or any(root.glob("test_*.py"))
-    # python_files and the doctest options make pytest collect files of other names
-    if (not own_config and not re.search("python_files|doctest", text)
+    # python_files and the --doctest-... options make pytest collect files of other names
+    if (not own_config and not re.search("python_files|--doctest-", text)
             and (missing := _missing_testpaths(root, data)) and not _has_python_tests(root)):
         prop.no_tests = (f"no unit check proposed: pytest's testpaths in pyproject.toml ({', '.join(missing)}) does "
                          "not exist here, and there is no other test file")

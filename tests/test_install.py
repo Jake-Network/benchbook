@@ -372,6 +372,8 @@ def test_purge_removes_a_cluster_only_after_its_server_is_confirmed_stopped(
      {"unit": "python -m pytest -q --junitxml={junit}"}),
     ({"pyproject.toml": "[tool.pytest.ini_options]\ntestpaths = ['tests']\naddopts = '--doctest-modules'\n"},
      {"unit": "python -m pytest -q --junitxml={junit}"}),
+    ({"pyproject.toml": "[project]\nname = 'x'\n[project.optional-dependencies]\ntest = ['pytest-doctestplus']\n"
+                        "[tool.pytest.ini_options]\ntestpaths = ['tests']\ndoctest_optionflags = 'ELLIPSIS'\n"}, {}),
     ({"pyproject.toml": "[tool.pytest.ini_options]\ntestpaths = ['tests']\n"}, {}),
     ({"pyproject.toml": "[tool.pytest.ini_options]\ntestpaths = ['tests']\n", "tox.ini": "[pytest]\n"}, {}),
     ({"pyproject.toml": "[tool.pytest.ini_options]\ntestpaths = ['tests']\n", "pkg/test_a.py": ""},  # pytest finds it
