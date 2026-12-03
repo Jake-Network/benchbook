@@ -101,8 +101,9 @@ def _prepare(repo: Path, commit: str, wt: Path, out: Path, prep: VerifyPrep, env
         src = root / rel
         try:
             inside = src.resolve().is_relative_to(root.resolve())
-        except OSError:
-            inside = False
+        except (OSError, RuntimeError) as e:  # RuntimeError: a symlink loop, before Python 3.13
+            done.error = f"[verify] copy: {rel}: {getattr(e, 'strerror', None) or e}"
+            return
         if not inside:
             done.error = f"[verify] copy: {rel} is outside the repository"
             return
@@ -120,7 +121,7 @@ def _prepare(repo: Path, commit: str, wt: Path, out: Path, prep: VerifyPrep, env
                 return
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(src, dst)
-        except (OSError, RuntimeError) as e:  # RuntimeError: a symlink loop, before Python 3.13
+        except (OSError, RuntimeError) as e:
             done.error = f"[verify] copy: {rel}: {getattr(e, 'strerror', None) or e}"
             return
         done.copied.append(rel)

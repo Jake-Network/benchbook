@@ -880,6 +880,20 @@ def test_only_a_real_main_worktree_is_copied_from(tmp_path: Path, vtmp: Path, la
         assert results[0].status == "not_run"
 
 
+@pytest.mark.parametrize("rel", [".env", "loop/.env"])
+def test_a_symlink_loop_as_the_copy_source_is_a_failed_preparation(tmp_path: Path, vtmp: Path, lead_lg: Ledger,
+                                                                   rel: str) -> None:
+    repo = make_env_repo(tmp_path / "repo", f"\n[verify]\ncopy = [{json.dumps(rel)}]\n")
+    sha = piece(repo, "good", {"impl.txt": "fixed\n"})
+    link = repo / rel.split("/")[0]
+    link.unlink(missing_ok=True)
+    link.symlink_to(link)
+    linked = tmp_path / "agent-x"
+    git(repo, "worktree", "add", "-q", "--detach", str(linked), sha)
+    v, rec = checks.verify(lead_lg, "media", sha, repo=linked, reported_by="impl")
+    assert v.run_status == "error" and v.environment is not None and rel in v.environment and rec.relation is None
+
+
 def test_a_copy_file_in_neither_worktree_names_both(tmp_path: Path, vtmp: Path) -> None:
     repo = make_env_repo(tmp_path / "repo", "")
     linked = tmp_path / "agent-x"
