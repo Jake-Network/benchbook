@@ -2,6 +2,7 @@
 count the tests on both sides, and find passing runs of the piece elsewhere."""
 from __future__ import annotations
 
+import functools
 import json
 import posixpath
 import re
@@ -181,8 +182,9 @@ _RESOLUTION = re.compile(r"config|\.d\.(?:[^/]+\.)?[cm]?ts$|(?:^|/)(?:package(?:
                          r"pnpm-(?:lock|workspace)\.yaml|yarn\.lock|bun\.lockb?|\.npmrc|\.yarnrc\.yml)$", re.IGNORECASE)
 
 
-# tsc options and arguments that give it other paths than the tsconfig.json of its folder.
-_OTHER_PATHS = re.compile(r"\s--?(?:p|project|b|build|baseurl|paths)\b|\s@|\.[cm]?[jt]sx?\b", re.IGNORECASE)
+# A tsc command known to use the tsconfig.json of its folder: another option, a file or a variable can change the paths.
+_OWN_TSCONFIG = re.compile(r"(?:[a-z]+ )*tsc(?: --?(?:noemit|pretty|incremental|skiplibcheck)(?: (?:true|false))?"
+                           r"| (?:-p|--?project) (?:\./?|(?:\./)?tsconfig\.json))*", re.IGNORECASE)
 
 
 def _aliased(asset: str, folder: str, read: Callable[[str], str | None]) -> set[str]:
@@ -194,6 +196,7 @@ def _aliased(asset: str, folder: str, read: Callable[[str], str | None]) -> set[
             return set()
         folder = folder[:folder.rstrip("/").rfind("/") + 1]
     strings = r'("(?:\\.|[^"\\])*")'  # kept as they are: "@/*" opens no comment
+    text = text.removeprefix(chr(0xFEFF))  # a byte order mark
     text = re.sub(strings + r"|//[^\n]*|/\*.*?\*/", lambda m: m[1] or "", text, flags=re.DOTALL)
     try:
         config = json.loads(re.sub(strings + r"|,(?=\s*[}\]])", lambda m: m[1] or "", text))
@@ -249,7 +252,7 @@ def lacks_only_declarations(r: CheckResult, cmd: str, own: Collection[str], trac
         for importer in importers:  # several when packages have the same file: it has to hold for each
             if asset.startswith(("./", "../")):
                 found = {posixpath.normpath(posixpath.join(posixpath.dirname(importer), asset))}
-            elif _OTHER_PATHS.search(tsc) or seen != printed:
+            elif not _OWN_TSCONFIG.fullmatch(tsc) or seen != printed:
                 return False
             else:  # the rest of the importer's path is the folder tsc ran in
                 found = _aliased(asset, importer.removesuffix(seen), read)
@@ -275,6 +278,7 @@ def classify_environment(repo: Path, b: Base, results: list[CheckResult], env: d
     if undeclared:
         tree = set(_git(repo, "ls-tree", "-r", "-z", "--name-only", "--full-tree", b.merge_base).stdout.split("\0"))
 
+        @functools.cache  # asked for each error
         def read(path: str) -> str | None:
             return _git(repo, "show", f"{b.merge_base}:{path}").stdout if path in tree else None
 

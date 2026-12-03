@@ -135,7 +135,8 @@ of an environment difference: a failing check is an environment failure only whe
    - only type declarations are missing: the check failed at `tsc`, and only on "cannot find module" (TS2307) for images
      or CSS modules that the merge-base has, as when an ignored `next-env.d.ts` is not in the clean worktree. An import
      that is not relative counts only when `compilerOptions.paths` in the `tsconfig.json` that `tsc` finds leads to the
-     file (not with `-p`, nor with `extends` and no `baseUrl` of its own): it may name a missing package. That `tsc`
+     file (not when `tsc` gets another config, a file or an option that can change the paths, nor with `extends` and no
+     `baseUrl` of its own): it may name a missing package. That `tsc`
      is what failed has to show: it is a step of its own in the check's command or in a script banner of the output
      (`> tsc --noEmit`), and all of them join their steps with `&&` alone. Every other line of the output is a script
      runner's or a linter's that found no error. The piece changed neither the importing file nor the imported one, nor

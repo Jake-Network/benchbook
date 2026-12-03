@@ -1035,7 +1035,12 @@ NEXT = '{"compilerOptions": {"paths": {"@/*": ["./src/*"]}}}'
     ("npx tsc", "@/logo.png", {"web/tsconfig.json": NEXT.replace('"@/*"', '"@/*": ["./src/*"], "@/logo*"')
                                .replace('["./src/*"]}', '["./app/*"]}')}, False),  # the longest pattern only
     ("npx tsc", "@/logo.png", {"web/tsconfig.json": NEXT.replace("{", '{"extends": "x", ', 1)}, False),  # its baseUrl?
+    ("npx tsc", "@/logo.png", {"web/tsconfig.json": chr(0xFEFF) + NEXT}, True),
+    ("pnpm exec tsc --noEmit --pretty false -p .", "@/logo.png", {"web/tsconfig.json": NEXT}, True),
     ("npx tsc -p tsconfig.build.json", "@/logo.png", {"web/tsconfig.json": NEXT}, False),
+    ('npx tsc "-p" other', "@/logo.png", {"web/tsconfig.json": NEXT}, False),
+    ("npx tsc $TSC_ARGS", "@/logo.png", {"web/tsconfig.json": NEXT}, False),
+    ("npx tsc src/logo", "@/logo.png", {"web/tsconfig.json": NEXT}, False),
     ("npx tsc", "@/logo.png", {"web/tsconfig.json": "[not json"}, False),
 ])
 def test_an_import_that_is_not_relative_needs_its_alias(cmd: str, asset: str, configs: dict[str, str],
