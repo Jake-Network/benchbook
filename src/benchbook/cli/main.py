@@ -345,7 +345,7 @@ def get(id: str) -> None:
 @app.command()
 def search(text: Annotated[str | None, typer.Argument()] = None,
            kind: Annotated[str | None, typer.Option()] = None,
-           status: Annotated[str | None, typer.Option()] = None,
+           status: Annotated[str | None, typer.Option(help="one status, or several (comma separated)")] = None,
            tags: Annotated[str | None, typer.Option(help="records with ANY of these tags (comma separated)")] = None,
            all_tags: Annotated[str | None, typer.Option("--all-tags",
                                                         help="records with ALL of these tags (comma separated)")]

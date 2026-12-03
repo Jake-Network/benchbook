@@ -160,10 +160,10 @@ class CheckSpec:
 @dataclass(frozen=True)
 class VerifyPrep:
     """[verify]: what a clean verification worktree needs before the checks run (T02). copy: gitignored files
-    (.env) copied from the repository root, read there and never recorded beyond their names; prepare: a command run
-    in the worktree first (uv sync --frozen). parallel_baseline: when a piece changed guarded files, run the JUnit
-    checks at the merge-base (for their test counts) beside the commit's instead of after them; only for checks that
-    share no port, database or other resource between two worktrees."""
+    (.env) copied from the working tree verify runs in, else the main worktree, read there and never recorded beyond
+    their names; prepare: a command run in the worktree first (uv sync --frozen). parallel_baseline: when a piece
+    changed guarded files, run the JUnit checks at the merge-base (for their test counts) beside the commit's instead
+    of after them; only for checks that share no port, database or other resource between two worktrees."""
     copy: tuple[str, ...] = ()
     prepare: str | None = None
     prepare_timeout: float = 600.0

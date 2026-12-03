@@ -29,6 +29,7 @@ class Section:
     total: int | None = None  # total available items, if more than len(items) exist in the DB
     hint: str = "benchbook_search"
     tail: list[str] = field(default_factory=list)  # lines that are always shown under the title
+    foot: list[str] = field(default_factory=list)  # lines shown after the items
     shown: int = -1
 
     def __post_init__(self) -> None:
@@ -37,14 +38,14 @@ class Section:
         self.shown = len(self.items)
 
     def render(self) -> list[str]:
-        if self.shown == 0 and not self.tail:
+        if self.shown == 0 and not self.tail and not self.foot:
             return []
         lines = ["", "## " + self.title.format(shown=self.shown, total=self.total), *self.tail,
                  *self.items[: self.shown]]
         more = (self.total or 0) - self.shown
         if more > 0:
             lines.append(f"(+{more} more: {self.hint})")
-        return lines
+        return lines + self.foot
 
 
 def age(now: datetime, t: datetime) -> str:

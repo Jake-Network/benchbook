@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import re
+import subprocess
 from pathlib import Path
+
+import pytest
 
 from benchbook import Ledger
 
@@ -45,6 +48,24 @@ def test_readmes_say_what_benchbook_fits() -> None:
                   ["시도마다 숫자 지표", "재실행 가능", "같은 공간의 동시 탐색", "코드 구현"]):
         text = en if words[0].isascii() else ko
         assert all(w in text for w in words), words
+
+
+@pytest.mark.parametrize("name", ["README.md", "README.ko.md"])
+def test_readme_links_open_outside_the_repository(name: str) -> None:
+    """PyPI renders README.md as it is, so a relative link there is a 404; README.ko.md is kept the same."""
+    root = Path(__file__).resolve().parent.parent
+    text = (root / name).read_text(encoding="utf-8")
+    targets = re.findall(r"\]\(\s*<?([^)\s>]+)", text) + re.findall(r"(?m)^\s*\[[^\]]+\]:\s*(\S+)", text)
+    targets += re.findall(r"""(?:href|src)=["']([^"']+)""", text)
+    assert targets
+    assert [t for t in targets if not t.startswith(("http://", "https://", "#", "mailto:"))] == []
+    tracked = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True, text=True,
+                             check=True).stdout.split("\0")
+    folders = {str(p) for f in tracked if f for p in Path(f).parents}
+    ours = re.compile(r"https://github\.com/Jake-Network/benchbook/(blob|tree)/main/([^#?]+)")
+    paths = [(m[1], m[2].rstrip("/")) for t in targets if (m := ours.match(t))]
+    assert paths
+    assert [p for kind, p in paths if p not in (tracked if kind == "blob" else folders)] == []
 
 
 def test_benchmark_tables_are_filled_with_a_gate_verdict() -> None:
