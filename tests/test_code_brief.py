@@ -8,7 +8,9 @@ import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
+import psycopg
 import pytest
 
 from benchbook import Ledger
@@ -562,8 +564,18 @@ def test_a_rerun_that_could_not_judge_says_why(tmp_path: Path, db_url: str, code
     assert f"- auth-login at {'2' * 12} ({short('claim', other.id)}, reported just now, checked: none)" in out
 
 
+def _stamp(db_url: str, experiment: UUID | None, at: datetime) -> None:
+    """Set when an attempt was recorded: what a later run clears goes by created_at, and the test machine's clock may
+    step. The ledger is append-only, so the triggers are off for this one update."""
+    with psycopg.connect(db_url) as conn:
+        conn.execute("SET LOCAL session_replication_role = replica")
+        assert conn.execute("UPDATE benchbook.experiments SET created_at = %s WHERE id = %s",
+                            (at, experiment)).rowcount == 1
+
+
 def test_an_old_report_shows_todays_rerun_error_until_a_run_gets_past_it(db_url: str, code: str) -> None:
     lead = agent(db_url, code, "lead", "orchestrator")
+    now = datetime.now(UTC)
     why = f"[verify] prepare (uv sync {'--extra something-long ' * 8}) timed out"
     with lead._conn() as conn:
         for name, commit, days in (("p", "1" * 40, 8), ("q", "2" * 40, 8), ("q", "3" * 40, 1)):
@@ -572,16 +584,19 @@ def test_an_old_report_shows_todays_rerun_error_until_a_run_gets_past_it(db_url:
                          " 'commit', %s::text), 'lead', now() - make_interval(days => %s))",
                          (code, name + commit, name + commit, name, commit, days))
     ran = {"checks_declared": ["unit", "lint"], "check_definitions": {"unit": "d", "lint": "e"}}
-    lead.record_experiment({"piece": "p", "checks": ["unit", "lint"]},  # lint passed, so only unit is to run again
-                           {**ran, "checks": {"unit": "fail", "lint": "ok"}, "environment": True}, run_status="error",
-                           code_ref="1" * 40,
-                           notes=f"x; environment: {why}; not counted against the piece")
-    out = compile_brief(lead, None, 2000, log=False)
+    r = lead.record_experiment({"piece": "p", "checks": ["unit", "lint"]},  # lint passed: only unit is to run again
+                               {**ran, "checks": {"unit": "fail", "lint": "ok"}, "environment": True},
+                               run_status="error", code_ref="1" * 40,
+                               notes=f"x; environment: {why}; not counted against the piece")
+    _stamp(db_url, r.id, now - timedelta(hours=2))
+    out = compile_brief(lead, None, 2000, now=now, log=False)
     [line] = [x for x in out.splitlines() if x.startswith("- p at")]
-    assert "re-run error just now: [verify] prepare (uv sync" in line and "timed out)" in line
-    lead.record_experiment({"piece": "p", "checks": ["unit"]}, {**ran, "checks": {"unit": "ok"}, "checks_passed": 1,
-                           "checks_total": 1}, run_status="ok", code_ref="1" * 40)  # partial, so it links nothing
-    out = compile_brief(lead, None, 2000, log=False)
+    assert "re-run error 2h ago: [verify] prepare (uv sync" in line and "timed out)" in line
+    r = lead.record_experiment({"piece": "p", "checks": ["unit"]},  # partial, so it links nothing
+                               {**ran, "checks": {"unit": "ok"}, "checks_passed": 1, "checks_total": 1},
+                               code_ref="1" * 40)
+    _stamp(db_url, r.id, now - timedelta(hours=1))
+    out = compile_brief(lead, None, 2000, now=now, log=False)
     assert "re-run error" not in out and "- q at 333333333333" in out
     assert "(2 older than 3 days: benchbook search --kind completion --status proposed --limit 200)" in out
 
@@ -596,30 +611,62 @@ def test_a_rerun_error_stays_until_its_checks_run_again(tmp_path: Path, db_url: 
                                           '[verify]\ncopy = ["service.env"]\n')
     sha = piece(repo, "p", {"impl.txt": "fixed\n"})
     lead = agent(db_url, code, "lead", "orchestrator")
+    now = datetime.now(UTC)
+    times = (now - timedelta(hours=h) for h in range(9, 0, -1))  # of the attempts, in the order recorded
 
     def run(*only: str) -> checks.Verification:
         v, rec = checks.verify(lead, "p", sha, repo=repo, reported_by="impl-a", only=only)
         assert rec.relation is None  # an error or a partial pass: the completion stays reported, not re-run
+        _stamp(db_url, rec.experiment_id, next(times))
         return v
 
     def state() -> str:
-        return _line(compile_brief(lead, None, 2000, log=False), f"- p at {sha[:12]}").split("reported just now, ")[1]
+        return _line(compile_brief(lead, None, 2000, now=now, log=False), f"- p at {sha[:12]}").split(", ", 2)[2]
 
     failed = run("unit", "lint")  # the preparation failed, so neither ran: both are to run again
     assert failed.metrics()["checks"] == {"unit": "not_run", "lint": "not_run"}
-    assert state().startswith("re-run error just now: [verify] copy: service.env")
+    assert state().startswith("re-run error 9h ago: [verify] copy: service.env")
     (repo / "service.env").write_text("X=1\n")
-    lead.record_experiment({"piece": "p", "checks": ["latency"]},
-                           {"checks_passed": 1, "checks_total": 1, "p95_ms": 12.5}, code_ref=sha)
+    r = lead.record_experiment({"piece": "p", "checks": ["latency"]},
+                               {"checks_passed": 1, "checks_total": 1, "p95_ms": 12.5}, code_ref=sha)
+    _stamp(db_url, r.id, next(times))
     assert state().startswith("re-run error")
     assert run("types").all_passed and state().startswith("re-run error")
     assert run("lint").all_passed and state().startswith("re-run error")
     passed = {**failed.metrics(), "checks": {"unit": "ok", "lint": "ok"}, "checks_passed": 2,
               "check_definitions": {"unit": "another command", "lint": "another command"}}
     del passed["environment"]
-    lead.record_experiment(failed.config(), passed, code_ref=sha)  # other commands under the same names
+    r = lead.record_experiment(failed.config(), passed, code_ref=sha)  # other commands under the same names
+    _stamp(db_url, r.id, next(times))
     assert state().startswith("re-run error")
     assert run("unit").all_passed and state() == "checked: none)"
+
+
+@pytest.mark.parametrize("old", [{"unit": "timeout 5", "lint": "l"}, None], ids=["changed", "not-recorded"])
+def test_a_run_of_every_declared_check_clears_a_rerun_error(db_url: str, code: str, old: dict[str, str] | None) -> None:
+    """Review of the PR #52 fix: after the definition that caused the error was changed (a longer timeout, another
+    command or name), no later run had it, so a clean check verify without --reported-by left the error standing."""
+    lead = agent(db_url, code, "lead", "orchestrator")
+    lead.propose_claim("completion", "p is complete", payload={"piece": "p", "commit": "1" * 40})
+    now = datetime.now(UTC)
+
+    def state(hours: int, declared: list[str], ran: dict[str, str], definitions: dict[str, str] | None) -> str:
+        """The line after one more check verify attempt, recorded that many hours ago."""
+        error = "not_run" in ran.values()
+        r = lead.record_experiment(
+            {"piece": "p", "checks": list(ran)},
+            {"checks": ran, "checks_declared": declared, "checks_total": len(ran),
+             "checks_passed": 0 if error else len(ran), **({"check_definitions": definitions} if definitions else {}),
+             **({"environment": True} if error else {})},
+            run_status="error" if error else "ok", code_ref="1" * 40)
+        _stamp(db_url, r.id, now - timedelta(hours=hours))
+        return _line(compile_brief(lead, None, 2000, now=now, log=False), "- p at").split(", ", 2)[2]
+
+    new = {"unit-tests": "timeout 60", "unit": "timeout 60", "lint": "l"}
+    assert state(5, ["unit", "lint"], {"unit": "not_run", "lint": "not_run"}, old) == "re-run error 5h ago)"
+    assert state(4, ["unit", "lint"], {"unit": "ok"}, new) == "re-run error 5h ago)"  # partial, another definition
+    assert state(3, ["unit-tests", "lint"], {"unit-tests": "ok", "lint": "ok"}, new) == "checked: none)"
+    assert state(2, ["unit-tests", "lint"], {"lint": "not_run"}, new) == "re-run error 2h ago)"  # only earlier errors
 
 
 @pytest.mark.parametrize(("linked", "title"), [(False, "Reported done, not re-run"), (True, "Re-run, not decided")])

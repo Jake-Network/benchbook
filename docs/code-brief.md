@@ -35,8 +35,9 @@ It shows, in this order:
    [environment failure](code-verify.md#environment-failures), which links nothing to the completion, the line says
    `re-run error 20h ago: <why>` instead: what to fix is usually `[verify]`. The error stays until each check it left
    unjudged (every requested check when the preparation failed, else the failing ones) has a result in a later
-   `check verify` of the commit, in one run or several, under the same definition (`metrics.check_definitions`). A pass
-   of another check (`--checks lint`), the implementer's own runs and other experiments of the piece leave it.
+   `check verify` of the commit, in one run or several, under the same definition (`metrics.check_definitions`), or
+   until one later run finishes every check it declares, whatever their definitions. A pass of another check (`--checks
+   lint`), the implementer's own runs and other experiments of the piece leave it.
 4. **Discarded approaches, do not repeat**: the claims above for the pieces in scope, each with its approach, piece,
    signature, first attempt and number of failed attempts; most recently failed first.
 5. **Open out-of-scope findings**: [findings](code-findings.md#out-of-scope-findings) still `proposed` or `inconclusive`, matched by

@@ -141,22 +141,32 @@ _COMPLETION_SCOPE = """(%(all)s OR c.payload ->> 'piece' IN (SELECT piece FROM p
 # not judge the commit (an environment error) leaves no link (checks/verify.py), so without error_at the line would read
 # as if nothing had run. An error stands until each check it left unjudged (none ran, or it failed as at the merge-base)
 # has a result in a later check verify run of the commit under the same definition: a pass of another check, or another
-# experiment with the piece's name, says nothing about it. Only check verify records checks_declared without via. A run
-# from before check_definitions matches no other run, so its error stands until the completion gets a link.
+# experiment with the piece's name, says nothing about it. A later run that finished every check it declares clears the
+# error whatever the definitions (judged_at): the fix may have been a longer timeout, another command or another name.
+# Only check verify records checks_declared without via. A run from before check_definitions matches no partial run.
 # The runs are read once, not per completion: the brief runs in every session.
 REPORTED = f"""
-WITH {PIECES}, results AS (
-  SELECT DISTINCT ON (piece, e.code_ref, r.name, definition) e.config ->> 'piece' AS piece, e.code_ref, r.name,
-         coalesce(e.metrics -> 'check_definitions' ->> r.name, e.id::text) AS definition, e.created_at, e.notes, e.id,
-         e.run_status = 'error' AND r.status <> 'ok' AS error
-  FROM benchbook.experiments_valid e
-  CROSS JOIN LATERAL jsonb_each_text(CASE WHEN jsonb_typeof(e.metrics -> 'checks') = 'object' THEN e.metrics -> 'checks'
-                                     ELSE '{{}}'::jsonb END) AS r(name, status)
-  WHERE e.project_id = %(p)s AND e.metrics ->> 'via' IS NULL AND e.metrics ? 'checks_declared' AND e.config ? 'piece'
-    AND (e.run_status = 'ok' OR e.run_status = 'error' AND e.metrics -> 'environment' = 'true'::jsonb)
-  ORDER BY piece, e.code_ref, r.name, definition, e.created_at DESC, e.id
+WITH {PIECES}, verifies AS MATERIALIZED (
+  SELECT id, config ->> 'piece' AS piece, code_ref, created_at, notes, run_status, metrics
+  FROM benchbook.experiments_valid
+  WHERE project_id = %(p)s AND metrics ->> 'via' IS NULL AND config ? 'piece'
+    AND jsonb_typeof(metrics -> 'checks_declared') = 'array' AND jsonb_typeof(metrics -> 'checks') = 'object'
+    AND (run_status = 'ok' OR run_status = 'error' AND metrics -> 'environment' = 'true'::jsonb)
+), runs AS (
+  SELECT *, max(created_at) FILTER (
+              WHERE run_status = 'ok' AND metrics -> 'checks_declared' <> '[]'::jsonb
+                AND metrics -> 'checks' ?& ARRAY(SELECT jsonb_array_elements_text(metrics -> 'checks_declared'))
+            ) OVER (PARTITION BY piece, code_ref) AS judged_at
+  FROM verifies
+), results AS (
+  SELECT DISTINCT ON (piece, code_ref, name, definition) piece, code_ref, r.name, created_at, notes, id, judged_at,
+         coalesce(metrics -> 'check_definitions' ->> r.name, id::text) AS definition,
+         run_status = 'error' AND r.status <> 'ok' AS error
+  FROM runs CROSS JOIN LATERAL jsonb_each_text(metrics -> 'checks') AS r(name, status)
+  ORDER BY piece, code_ref, name, definition, created_at DESC, id
 ), errors AS MATERIALIZED (
-  SELECT DISTINCT ON (piece, code_ref) piece, code_ref, created_at, notes FROM results WHERE error
+  SELECT DISTINCT ON (piece, code_ref) piece, code_ref, created_at, notes FROM results
+  WHERE error AND (judged_at IS NULL OR created_at > judged_at)
   ORDER BY piece, code_ref, created_at DESC, id
 ), open AS (
   SELECT s.id, c.payload ->> 'piece' AS piece, c.payload ->> 'commit' AS commit, s.created_at,
