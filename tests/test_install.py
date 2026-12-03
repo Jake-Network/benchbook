@@ -346,7 +346,7 @@ def test_removing_a_deleted_worktrees_install_leaves_the_checkout_around_it(
     plugin_list(tmp_path, json.dumps({"plugins": {"benchbook@benchbook": [
         {"scope": scope, "projectPath": str(gone)}]}}))
     kept = next(s for s in install.uninstall(repo).done if s.startswith("kept benchbook@benchbook"))
-    command = kept.split("to remove it: ")[1].removesuffix("   (then delete the folder again)")
+    command = kept.split("then delete the folder again: ")[1]  # to the end of the line, as it is pasted
     (tmp_path / "bin" / "claude").write_text(
         f'#!/bin/sh\necho "$*" > "{tmp_path}/args"\ngit rev-parse --show-toplevel > "{tmp_path}/edited"\n')
     subprocess.run(["sh", "-c", command], check=True, cwd=tmp_path)
@@ -367,7 +367,25 @@ def test_an_install_made_in_an_unreadable_folder_is_another_checkouts(path_with_
         plan = install.uninstall(repo, dry_run=True)
     finally:
         private.chmod(0o700)
-    assert any(s.startswith("kept benchbook@benchbook") for s in plan.done)
+    kept = next(s for s in plan.done if s.startswith("kept benchbook@benchbook"))
+    assert "gone" not in kept and "delete" not in kept and "mkdir" not in kept  # it may well be there
+
+
+def test_uninstall_in_a_linked_worktree_says_that_the_main_one_is_off_too(path_with_fakes: Path,
+                                                                          tmp_path: Path) -> None:
+    """Both worktrees' local scope is the main worktree's settings.local.json (Claude Code 2.1.335)."""
+    main, linked, other = tmp_path / "main", tmp_path / "linked", tmp_path / "other"
+    for repo in (main, other):
+        repo.mkdir()
+        git(repo, "init", "-q")
+        git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x")
+    git(main, "worktree", "add", "-q", str(linked))
+    plugin_list(tmp_path, json.dumps({"plugins": {
+        "benchbook@benchbook": [{"scope": "local", "projectPath": str(p)} for p in (main, linked, other)],
+        "benchbook-mcp@benchbook": [{"scope": "local", "projectPath": str(main)}]}}))
+    kept = [s for s in install.uninstall(linked).done if s.startswith("kept benchbook")]
+    assert [("now turned off there too" in s, s.split("to remove it: ")[1].split(" &&")[0]) for s in kept] == [
+        (True, f"cd {main}"), (False, f"cd {other}"), (False, f"cd {main}")]  # the last one was not installed in linked
 
 
 def test_uninstall_keeps_the_folder_when_git_does_not_answer(path_with_fakes: Path, tmp_path: Path) -> None:

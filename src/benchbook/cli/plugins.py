@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import shlex
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -40,8 +41,15 @@ class Installed:
 
     @property
     def gone(self) -> bool:
-        """Whether the folder the install was made from is no longer there."""
-        return self.project is not None and not os.path.isdir(self.project)
+        """Whether the folder the install was made from is no longer there. One this user cannot read is there."""
+        try:
+            if self.project is not None:
+                self.project.stat()
+        except (FileNotFoundError, NotADirectoryError):
+            return True
+        except OSError:
+            pass
+        return False
 
     def command(self, verb: str) -> list[str]:
         """`claude plugin <verb>` for this install. Without --scope, uninstall means the user scope and update the
@@ -50,7 +58,7 @@ class Installed:
         return ["claude", "plugin", verb, self.plugin, *scope]
 
     def line(self, verb: str) -> str:
-        """The command to paste, from any folder."""
+        """The command to paste, from any folder. For a gone one it makes the folder again, to be deleted afterwards."""
         command = shlex.join(self.command(verb))
         if self.scope not in ("local", "project") or self.project is None:
             return command
@@ -60,6 +68,16 @@ class Installed:
         # Claude Code edits the settings of the git checkout around the folder: without a repository of its own, the
         # recreated folder of a worktree in .claude/worktrees turns the plugin off in the main checkout (2.1.335).
         return f"mkdir -p {folder} && cd {folder} && git init -q && {command}"
+
+
+def main_worktree(folder: Path) -> Path | None:
+    try:
+        p = subprocess.run(["git", "-C", str(folder), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                           capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    common = Path(p.stdout.strip())
+    return common.parent if p.returncode == 0 and common.name == ".git" else None
 
 
 def list_file() -> Path:
