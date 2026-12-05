@@ -22,9 +22,11 @@ T = TypeVar("T")
 F = TypeVar("F", bound=Callable[..., Any])
 TOOLSETS = ("worker", "orchestrator", "all")
 
-INSTRUCTIONS = """benchbook is the shared lab notebook for this project. Results live in the ledger, not in messages.
-Workers: benchbook_next_task, then benchbook_brief. Before every evaluation call benchbook_check_tried; right after it \
-call
+INSTRUCTIONS = """benchbook is this project's shared ledger for agent swarms. Results live in the ledger, not in \
+messages, and a reported "done" is re-run before it counts: in a coding project an implementer ends its report with \
+DONE <sha>, and the Claude Code hooks re-run the declared checks on that commit (elsewhere: benchbook check verify).
+Experiment workers: benchbook_next_task, then benchbook_brief. Before every evaluation call benchbook_check_tried; \
+right after it call
 benchbook_record_experiment (failures too). Propose generalisable findings with benchbook_propose_claim and \
 evidence ids.
 Finish with benchbook_complete_task and reply to the lead with a short summary and the record ids.
