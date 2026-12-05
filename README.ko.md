@@ -39,11 +39,12 @@ Code에서 `/benchbook-mcp:benchbook-lead Minimise val_loss of train.py; 3 round
   돌려준다. 리드는 예산이 정해진 brief(최고 결과, 남은 일, 반복하지 말 것)를 읽고 필요할 때 SQL로 자세히 묻는다.
 - **잃는 것이 없다.** worker가 기록한 평가와 hook이 읽을 수 있는 선언된 검사의 실행은 끝나는 순간 한 행이 된다. 규칙을
   무시한 subagent의 보고도 hook이 잡아 둔다.
-- **반복하지 않는다.** 같은 config, 코드, seed는 거절되고 seed만 다르면 replicate로 센다. 실패한 접근은 실패
-  signature와 함께 brief에 남는다.
+- **반복하지 않는다.** 같은 실험(config, 코드, seed)은 거절되고 seed만 다르면 replicate로 센다. 실패한 접근은 실험에서도
+  코드 구현에서도 실패 signature와 함께 brief에 남는다.
 - **세션과 compaction 너머**(실험 단계): 새 세션이나 compaction 뒤의 세션은 누군가의 기억이 아니라 brief에서 시작한다.
 - **결과는 쌓아 올리기 전에 확인한다.** 실험 결과는 다른 에이전트가 재현한 뒤에야 기준이 되고, worker의 `DONE <sha>`는
-  그 commit의 깨끗한 worktree에서 다시 돌린다([코딩 작업](https://github.com/Jake-Network/benchbook/blob/main/docs/code.md)).
+  그 commit의 깨끗한 worktree에서 다시 돌린다([코딩 작업](https://github.com/Jake-Network/benchbook/blob/main/docs/code.md)). 이 보장은
+  실수를 잡는다. 데이터베이스를 함께 쓸 때는 에이전트별 token이 각 기록을 그 에이전트에 묶는다([정직한 한계](https://github.com/Jake-Network/benchbook/blob/main/docs/concepts.md#honest-limits)).
 
 hook은 stderr에 쓰지 않고 0으로 끝난다. 예외는 task를 열어 두려고 2로 끝나는 완료 게이트, 그리고 자기가 쓴
 record를 인용하면서 id를 빼고도 600자가 넘는 worker 보고를 한 번 돌려보내 짧게 다시 쓰게 하는 SubagentStop hook이다.
@@ -86,13 +87,13 @@ Gemini CLI, OpenCode, Pi도 brief와 검사 기록을 받는다([하네스](http
   같은 config를 다시 돌릴 수 있다), **같은 공간의 동시 탐색**(여러 worker가 같은 공간을 함께 찾는다). GPU 여러 대에서는
   [autoresearch](https://github.com/Jake-Network/benchbook/blob/main/docs/autoresearch.md).
 
-## 무엇이 아닌가
+## 함께 쓰는 도구
 
-- orchestrator가 아니다. 에이전트를 돌리거나 배정하지 않고 Claude Code, Codex, Cursor나 직접 만든 loop 아래에 놓인다.
-- 코드 리뷰어나 테스트 작성기가 아니다. 재실행은 선언된 검사가 다루는 것만 확인한다.
-- 코드 구현의 중복 차단기가 아니다. 코드에서는 정확한 반복이 아니라 어떤 접근이 왜 실패했는지를 기억한다.
-- 단일 에이전트 메모리(mem0, Letta)도, observability 도구도 아니다(레코드에 `trace_ref`를 남길 수 있다).
-- owner URL을 공유할 때 악의적인 에이전트를 막는 장치가 아니다. 보장은 실수를 잡는다([정직한 한계](https://github.com/Jake-Network/benchbook/blob/main/docs/concepts.md#honest-limits)).
+- **orchestrator.** 에이전트를 돌리고 배정하는 것은 Claude Code, Codex, Cursor나 직접 만든 loop이고, benchbook은 그들이
+  한 일을 기록한다.
+- **테스트와 리뷰어.** 재실행은 선언된 검사가 다루는 만큼 확인하므로, 검사가 좋을수록 증거가 강해진다.
+- **에이전트 메모리와 tracing.** mem0나 Letta는 에이전트 하나를 위해 기억하고, benchbook은 swarm 전체가 함께 쓰는
+  기록이다. 레코드에 observability 도구로 가는 `trace_ref`를 남길 수 있다.
 
 ## 문서
 

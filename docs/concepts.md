@@ -3,8 +3,8 @@
 benchbook is a Postgres ledger for agent swarms. Workers write what they did (experiments, check runs, completions,
 findings) to the ledger the moment it ends and hand back record ids. The lead reads the ledger, not the workers'
 messages: a brief within a token budget, one record by id, anything else by read-only SQL. So the lead's context
-holds conclusions and ids, and a swarm can grow without filling it. benchbook does not pass messages between agents
-and it does not run them.
+holds conclusions and ids, and a swarm can grow without filling it. Your runtime runs the agents and carries their
+messages; benchbook keeps the record.
 
 ## How the ledger works
 
@@ -165,8 +165,8 @@ away. No LLM is involved.
 5. **Failures are records, not context.** Negative results are always stored but shown only where relevant.
 6. **Conclusions and ids in context.** Every read is budgeted; details on request.
 7. **Zero setup.** Embedded Postgres locally; a URL for teams.
-8. **Not an orchestrator.** benchbook records; your runtime runs agents.
-9. **Not an observability tool.** Traces stay where they are; experiments keep a `trace_ref`.
+8. **Under your orchestrator.** Your runtime runs and routes agents; benchbook records what they did.
+9. **Beside your tracing.** Traces stay in your observability tool; experiments keep a `trace_ref` to them.
 10. **One place for logic.** CLI, MCP server, viewer and hooks are thin layers over the Python SDK.
 
 ## Honest limits

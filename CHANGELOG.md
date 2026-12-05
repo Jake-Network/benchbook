@@ -8,7 +8,8 @@
   benchbook`) instead of from git; the hook plugin is 0.2.11 for its missing-CLI note.
 - A build from a checkout reads its version from `v*` tags only, so a `bench-*` tag no longer stops it.
 - The package summary and keywords, the README's opening and the plugin descriptions name Claude Code subagents and
-  agent swarms; README.md carries the `mcp-name` line the MCP Registry checks.
+  agent swarms; README.md carries the `mcp-name` line the MCP Registry checks. The README's scope section is "Works
+  with" (orchestrator, tests and reviewers, agent memory and tracing) instead of "What it is not".
 
 ## 0.1.0 - 2026-12-05
 
