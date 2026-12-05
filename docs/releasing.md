@@ -11,8 +11,9 @@ uploads anything and the repository stores no PyPI token: PyPI trusts the workfl
 | `smoke` | `scripts/smoke_wheel.sh` on Ubuntu and macOS with the wheel from `build` | a file is missing from the wheel, or the embedded Postgres does not install or start |
 | `publish` | `uv publish` in the `pypi` environment, with `id-token: write` and nothing else | PyPI has no trusted publisher for this repository, workflow file and environment |
 
-The version is not written in any file. hatch-vcs derives it from git: the commit tagged `v0.1.0` builds `0.1.0`, any
-other commit builds `0.1.devN+g<commit>`. `benchbook --version` and the first line of `benchbook doctor` print it.
+The version is not written in any file. hatch-vcs derives it from git, from `v*` tags only: the commit tagged `v0.1.0`
+builds `0.1.0`, a later commit builds `0.1.1.devN+g<commit>`, and other tags (`bench-*`) are ignored.
+`benchbook --version` and the first line of `benchbook doctor` print it.
 
 These checks run long before a tag:
 
