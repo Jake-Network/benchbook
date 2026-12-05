@@ -656,6 +656,10 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   pin would let the pull request choose its own checks. For the same reason init runs in an empty repository under
   `RUNNER_TEMP`, not the checkout, and the `BENCHBOOK_*` and `ASSAY_*` ledger variables are unset. Deciding and tokens
   need a shared ledger and are ignored with a warning.
+- **The workflows pin every action by commit SHA, with its version in a comment** (`tests/test_release.py`). A major
+  tag can be moved to other code, and the release job holds the publishing permission; setup-uv has published no major
+  tags since v8, so a version had to be named exactly anyway. Updating an action means replacing the SHA and the
+  comment together; the sample workflow in integrations/github-action/README.md pins the same way.
 
 ## Experiments and autoresearch
 

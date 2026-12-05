@@ -25,7 +25,8 @@ These checks run long before a tag:
   is in the wheel (SQL, packs, templates, static files, `py.typed`, the generated `_version.py`), the sdist is the
   tracked tree, and a file that only a local or global git exclude hides is reported instead of shipped.
   `tests/test_release.py` reads the two workflows: no stored token, the publishing permission in the `publish` job
-  alone, both systems in the smoke run, and the names in this document equal to the ones in `release.yml`.
+  alone, both systems in the smoke run, the names in this document equal to the ones in `release.yml`, and every
+  action pinned by commit SHA.
 
 To run the smoke check yourself (it moves `HOME` to a temp directory, so it never touches your ledger):
 
@@ -162,5 +163,3 @@ checked by hand on real machines after the first upload.
 
 - PEP 740 attestations. The uv guide adds `astral-sh/attest-action` before `uv publish`; it is left out until it has
   a stable release, because it would run in the one job that holds the publishing permission.
-- The workflows pin actions by major version tag, like `ci.yml`. Pinning the `publish` job's actions by commit SHA is
-  the stricter choice.
