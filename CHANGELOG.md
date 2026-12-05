@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.0 - 2026-12-05
 
-The first release, 0.1.0. benchbook was developed as `assay`, whose stored names are still read (see "Upgrading from
+The first release. benchbook was developed as `assay`, whose stored names are still read (see "Upgrading from
 assay").
 Subagents of a swarm write their experiments, check runs and completions to a Postgres ledger instead of the lead's
 context, and the lead reads them back as a budgeted brief and by SQL; a reported "done" is re-run before it counts.
