@@ -1,12 +1,14 @@
 {
   "name": "benchbook",
   "version": "0.2.11",
-  "description": "Hooks only: declared check runs, subagent reports and boundary briefs go to the benchbook ledger with no tool for the agent to call. The MCP server is the separate benchbook-mcp plugin.",
+  "description": "Re-runs a subagent's reported \"done\" before it counts, and records check runs and subagent reports in a Postgres ledger, with a brief at session start and compaction. Hooks only: no tools added to the agent's context. The MCP server is the separate benchbook-mcp plugin.",
   "license": "Apache-2.0",
   "keywords": [
+    "claude-code",
+    "subagents",
+    "multi-agent",
     "verification",
     "hooks",
-    "subagents",
     "ledger",
     "compaction"
   ]

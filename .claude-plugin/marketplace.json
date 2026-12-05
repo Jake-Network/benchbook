@@ -7,12 +7,12 @@
     {
       "name": "benchbook",
       "source": "./integrations/claude-code",
-      "description": "Hooks only: checks re-run and recorded, subagent reports captured, a brief at compaction and session start. No MCP tools in your context."
+      "description": "Re-runs a subagent's reported \"done\" before it counts, and records check runs and subagent reports in a Postgres ledger, with a brief at session start and compaction. Hooks only: no tools added to the agent's context."
     },
     {
       "name": "benchbook-mcp",
       "source": "./integrations/claude-code-mcp",
-      "description": "The benchbook MCP server, worker subagent and lead skill, for research loops that call the ledger as tools."
+      "description": "MCP server, worker subagent and lead skill for experiment swarms: workers record every result in the ledger and hand back record ids, and the lead reads a brief and SQL instead of their reports."
     }
   ]
 }
