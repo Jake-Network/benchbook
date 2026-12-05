@@ -7,6 +7,8 @@
 - The install lines and the fixes `benchbook doctor` prints install from PyPI (`uv tool install --python 3.13
   benchbook`) instead of from git; the hook plugin is 0.2.11 for its missing-CLI note.
 - A build from a checkout reads its version from `v*` tags only, so a `bench-*` tag no longer stops it.
+- The package summary and keywords, the README's opening and the plugin descriptions name Claude Code subagents and
+  agent swarms; README.md carries the `mcp-name` line the MCP Registry checks.
 
 ## 0.1.0 - 2026-12-05
 

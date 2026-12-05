@@ -1,5 +1,14 @@
 # benchbook: a Postgres ledger for agent swarms
 
+<!-- mcp-name: io.github.Jake-Network/benchbook -->
+
+[![PyPI](https://img.shields.io/pypi/v/benchbook)](https://pypi.org/project/benchbook/)
+[![Python](https://img.shields.io/pypi/pyversions/benchbook)](https://pypi.org/project/benchbook/)
+[![License](https://img.shields.io/pypi/l/benchbook)](https://github.com/Jake-Network/benchbook/blob/main/LICENSE)
+
+Subagents' results go to a database, not your lead agent's context, and their "done" is re-run before you trust it. On
+SWE-bench Verified, 7 of 39 completions Claude Code reported as done failed the benchmark's tests on re-run (17.9%).
+
 **benchbook re-runs the commit a subagent reports as done, in a clean worktree, before the report counts: on its own
 with the Claude Code plugin, by `benchbook check verify` elsewhere. The experiments agents record and the check runs
 and completions its hooks see go into one Postgres ledger, which the lead reads by SQL instead of from the subagents'

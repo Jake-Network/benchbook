@@ -1,12 +1,13 @@
 [project]
 name = "benchbook"
 dynamic = ["version"]
-description = "A Postgres ledger for agent swarms: subagents write results to the database instead of the lead's context, and the lead reads them back by SQL."
+description = "Shared ledger for Claude Code subagents and agent swarms: results go to Postgres instead of the lead's context, and a subagent's \"done\" is re-run before it counts."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
-keywords = ["agents", "multi-agent", "claude-code", "mcp", "experiment-tracking", "reproducibility", "verification",
-            "ledger", "autoresearch", "postgres"]
+keywords = ["agents", "ai-agents", "multi-agent", "subagents", "agent-swarm", "coding-agents", "claude-code", "codex",
+            "cursor", "mcp", "mcp-server", "context-engineering", "agent-memory", "experiment-tracking",
+            "reproducibility", "verification", "ledger", "autoresearch", "postgres"]
 # Only what CI runs: Linux and macOS, Python 3.11 to 3.13. The licence is the SPDX expression above (PEP 639), so
 # there is no licence classifier.
 classifiers = [

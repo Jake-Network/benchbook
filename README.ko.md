@@ -1,5 +1,13 @@
 # benchbook: 에이전트 swarm을 위한 Postgres 원장
 
+[![PyPI](https://img.shields.io/pypi/v/benchbook)](https://pypi.org/project/benchbook/)
+[![Python](https://img.shields.io/pypi/pyversions/benchbook)](https://pypi.org/project/benchbook/)
+[![License](https://img.shields.io/pypi/l/benchbook)](https://github.com/Jake-Network/benchbook/blob/main/LICENSE)
+
+subagent의 결과는 리드 에이전트의 context가 아니라 데이터베이스로 가고, subagent의 "done"은 믿기 전에 다시 실행해
+확인한다. SWE-bench Verified에서 Claude Code가 done이라고 보고한 완료 39건 중 7건(17.9%)이 다시 실행하면 benchmark
+테스트에 실패했다.
+
 **benchbook은 subagent가 done이라고 보고한 커밋을 깨끗한 worktree에서 다시 실행해 확인한 뒤에야 완료로 센다. Claude
 Code plugin에서는 저절로, 다른 하네스에서는 `benchbook check verify`로 한다. agent가 기록한 실험과 hook이 본 검사
 실행, 완료 보고는 Postgres 원장 한곳에 남고, 리드는 subagent의 보고 대신 SQL로 꺼내 읽는다.**
