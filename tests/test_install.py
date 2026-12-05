@@ -222,7 +222,7 @@ def test_the_hook_cli_check_asks_for_an_install_only_when_benchbook_is_missing(
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
     missing = doctor.check_hook_cli()
     assert missing is not None and missing.fix is not None
-    assert "uv tool install --python 3.13 --from git+" in missing.fix
+    assert "uv tool install --python 3.13 benchbook" in missing.fix
     record.unlink()
     assert doctor.check_hook_cli() is None
 

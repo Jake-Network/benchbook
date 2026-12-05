@@ -102,3 +102,25 @@ def test_release_doc_lists_the_steps_that_wait_for_the_owner_and_the_exit_condit
                  "uvx --python 3.13 benchbook doctor"):
         assert step in doc, step
     assert "The owner confirms each one right before it is done." in " ".join(doc.split())
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_the_version_is_read_from_v_tags_only(tmp_path: Path) -> None:
+    """A bench-* tag pins measured code (bench/results). Read as the version, bench-h5-lead-context stopped every
+    build of a later commit: the describe command hatch-vcs runs must pass over it to the nearest v* tag."""
+    options = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["hatch"]["version"]
+    command = options["raw-options"]["git_describe_command"]
+    assert command[:2] == ["git", "describe"]
+
+    def git(*args: str) -> str:
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=tmp_path,
+                              capture_output=True, text=True, check=True).stdout.strip()
+
+    git("init", "-q")
+    git("commit", "-q", "--allow-empty", "-m", "release")
+    git("tag", "-a", "v0.1.0", "-m", "v0.1.0")
+    git("commit", "-q", "--allow-empty", "-m", "measured")
+    git("tag", "bench-h5-lead-context")
+    git("commit", "-q", "--allow-empty", "-m", "later")
+    out = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, check=True).stdout.strip()
+    assert out.startswith("v0.1.0-2-g"), out

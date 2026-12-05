@@ -32,7 +32,7 @@ benchbook project they leave without touching the database.
 ## Install
 
 ```bash
-uv tool install --python 3.13 --from git+https://github.com/Jake-Network/benchbook benchbook
+uv tool install --python 3.13 benchbook
 benchbook install --no-cli          # the marketplace and the hook plugin; --mcp adds benchbook-mcp
 ```
 

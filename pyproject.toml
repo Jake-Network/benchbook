@@ -64,6 +64,9 @@ build-backend = "hatchling.build"
 # which commit it was built from (`benchbook --version`).
 [tool.hatch.version]
 source = "vcs"
+# Only v<digit> tags are versions. The bench-* tags pin measured code and would otherwise be read as the version
+# (bench-h5-lead-context has no version in it, and the build stops).
+raw-options = { git_describe_command = ["git", "describe", "--dirty", "--tags", "--long", "--match", "v[0-9]*"] }
 
 [tool.hatch.build.hooks.vcs]
 version-file = "src/benchbook/_version.py"

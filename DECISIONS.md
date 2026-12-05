@@ -78,6 +78,9 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
 - **A function that tests replace is called through its module** (`rerun.run_checks`, the spooler's functions), so
   replacing it reaches every caller. The Ledger class stays in one file: its methods share one connection and
   transaction discipline.
+- **The version comes from `v*` tags only** (hatch-vcs with `git describe --match 'v[0-9]*'`). The `bench-*` tags pin
+  the code of measured runs and are named in bench/results; read as versions, `bench-h5-lead-context` stopped every
+  build of a commit after it. Matching the version tags keeps those names, instead of moving or deleting them.
 
 ## Storage and schema
 
