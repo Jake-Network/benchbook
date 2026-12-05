@@ -40,8 +40,8 @@ steps 4 and 5 depend on the rename in step 3.
 
 1. **Trademark search (once).** Search `benchbook` in the USPTO trademark search, the WIPO Global Brand Database and
    KIPRIS, for software and software services (Nice classes 9 and 42). The name was chosen from registry
-   availability alone; no trademark search has been done. Write the date and the result in `DECISIONS.md`. A live
-   registration for developer software under the same name is a reason to stop before step 3.
+   availability alone; `DECISIONS.md`, "Trademark", has what was searched and when. Write the date and the result
+   there. A live registration for developer software under the same name is a reason to stop before step 3.
 
 2. **Check that the names are still free.** They were on 2026-11-21. `404` means free:
 

@@ -25,8 +25,12 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   describe themselves with the same words (AI evidence, verification layer). `benchbook` was free on PyPI, npm,
   crates.io and as a GitHub account on 2026-11-21. Weak point: it can be read as a benchmark tool, so the README's first
   lines say what it does.
-- **Trademark: not searched yet.** The name was chosen from registry availability alone. The search comes before the
-  names are reserved (docs/releasing.md, "Before the first release"); its date and result go here.
+- **Trademark: web search only (2026-12-05).** Web searches for `benchbook` as a product, an app and a mark (English
+  and Korean, Nice classes 9 and 42) found no software or registration under the name. What uses it are judges'
+  reference books (a "benchbook", such as the Canadian Trade-mark Law Benchbook) and near names in other fields (Bench
+  bookkeeping, Benchling). The USPTO, WIPO Global Brand Database and KIPRIS searches themselves were not run: they need
+  a browser session. The owner chose to release 0.1.0 on this result; a database search is still owed before the name
+  is registered or defended.
 - **Never move a user's folder on upgrade.** A server or a hook may be using it. A pre-rename location (config folder,
   embedded cluster, state directory) stays in use while the new one has no data, and doctor prints the move.
 - **Accept old names everywhere they are persisted; write only new ones.** Blob URIs, transcript markers, the viewer
