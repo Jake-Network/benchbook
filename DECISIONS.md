@@ -17,7 +17,11 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   limits: the re-run happens on its own only with the Claude Code plugin, by `check verify` in other harnesses. A
   lede that promises more than a harness does is the first claim a user tests. The README states H5 as measured:
   report tokens to the lead fell by more than half and peak lead context fell at 8 and 16 workers; wider swarms are
-  not measured like for like.
+  not measured like for like. The README's scope section is "Works with": it names what benchbook sits beside (your
+  orchestrator, your tests and reviewers, agent memory and tracing) instead of a list of what it is not. Why: a
+  list of negatives reads as a list of shortcomings, while the same facts said as how it fits keep the scope and
+  the names people and agents compare it with (mem0, Letta, orchestrators). The limits stay where they apply: a
+  re-run checks only the declared checks, and the guarantees catch mistakes (concepts.md, "Honest limits").
 
 ## Name
 

@@ -43,13 +43,15 @@ to watch at http://127.0.0.1:7466.
   queries details by SQL when it needs them.
 - **Nothing lost.** Every evaluation a worker records, and every run of a declared check the hooks can read, is a
   row the moment it ends. A hook keeps a subagent's report even when the agent ignored the rules.
-- **Nothing repeated.** The same config, code and seed is refused; a new seed counts as a replicate. A failed
-  approach stays in the brief with its failure signature.
+- **Nothing repeated.** The same experiment (config, code and seed) is refused, and a new seed counts as a
+  replicate. A failed approach, in code implementation as in experiments, stays in the brief with its failure
+  signature.
 - **Across sessions and compaction** (experimental): a new or compacted session starts from the brief, not from
   what someone remembered.
 - **Results are checked before they are built on.** An experiment result becomes the baseline only after other
   agents replicate it, and a worker's `DONE <sha>` is re-run on that commit in a clean worktree
-  ([coding work](https://github.com/Jake-Network/benchbook/blob/main/docs/code.md)).
+  ([coding work](https://github.com/Jake-Network/benchbook/blob/main/docs/code.md)). These guarantees catch mistakes;
+  on a shared database, per-agent tokens bind each write to its agent ([honest limits](https://github.com/Jake-Network/benchbook/blob/main/docs/concepts.md#honest-limits)).
 
 Hooks never write to stderr and exit 0, except the completion gate, which exits 2 to keep a task open, and a worker's
 report with over 600 characters besides the ids of records it wrote, which the SubagentStop hook sends back once for a
@@ -93,14 +95,14 @@ Methods, every pilot and the raw reports: [docs/results.md](https://github.com/J
   same config runs again with only the seed changed) and **One space, explored together** (several workers search
   it at once). On many GPUs: [autoresearch](https://github.com/Jake-Network/benchbook/blob/main/docs/autoresearch.md).
 
-## What it is not
+## Works with
 
-- Not an orchestrator: it does not run or route agents. It sits under Claude Code, Codex, Cursor or your own loop.
-- Not a code reviewer or test writer: a re-run checks only what your declared checks cover.
-- Not a duplicate blocker for code implementation: for code it remembers which approaches failed, not exact repeats.
-- Not a single-agent memory (mem0, Letta) or an observability tool (records can carry a `trace_ref`).
-- Not a defence against a hostile agent on a shared owner URL: the guarantees catch mistakes
-  ([honest limits](https://github.com/Jake-Network/benchbook/blob/main/docs/concepts.md#honest-limits)).
+- **Your orchestrator.** Claude Code, Codex, Cursor or your own loop runs and routes the agents; benchbook records
+  what they did.
+- **Your tests and reviewers.** A re-run checks exactly what your declared checks cover, so better checks give
+  stronger evidence.
+- **Agent memory and tracing.** mem0 or Letta remember for one agent, and benchbook is the shared record of a swarm;
+  records can carry a `trace_ref` to your observability tool.
 
 ## Docs
 
