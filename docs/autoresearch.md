@@ -33,7 +33,7 @@ not copy or modify autoresearch code.
 
 ```bash
 cd autoresearch && uv run prepare.py                     # once
-uv tool install --python 3.13 --from git+https://github.com/Jake-Network/benchbook benchbook
+uv tool install --python 3.13 benchbook
 bash /path/to/benchbook/integrations/autoresearch/launch_local.sh 4   # prints 4 commands, one per GPU
 benchbook serve                                              # viewer at http://127.0.0.1:7466
 ```

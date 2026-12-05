@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Project
+
+- The install lines and the fixes `benchbook doctor` prints install from PyPI (`uv tool install --python 3.13
+  benchbook`) instead of from git; the hook plugin is 0.2.11 for its missing-CLI note.
+
 ## 0.1.0 - 2026-12-05
 
 The first release. benchbook was developed as `assay`, whose stored names are still read (see "Upgrading from

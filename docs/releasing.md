@@ -112,15 +112,13 @@ A release candidate (`v0.1.0rc1`) goes through the same three jobs and is a way 
 real upload: it creates the PyPI project, and that version number is used for good. uv and pip install a
 pre-release only when asked for one or when the project has no final release.
 
-After the first release, the install lines that still say `uv tool install --python 3.13 --from git+https://...` can
-use the PyPI name and keep `--python` (`uv tool install --python 3.13 benchbook`, `uvx --python 3.13 benchbook`):
-`README.md`, `README.ko.md`, `docs/claude-code.md`, `docs/autoresearch.md`,
+The install lines install from PyPI and name the Python (`uv tool install --python 3.13 benchbook`, `uvx --python 3.13
+benchbook`): `README.md`, `README.ko.md`, `docs/claude-code.md`, `docs/autoresearch.md`,
 `integrations/autoresearch/template/README.md`, `integrations/codex/README.md`, `integrations/cursor/README.md`, the
 fix lines of the `path` and `hook cli` checks in `src/benchbook/cli/doctor.py` and the message in
-`integrations/claude-code/bin/benchbook-hook` (a plugin version bump). Change them only once the
-package is on PyPI, or they point at nothing. `--python` stays because uv may otherwise pick a free-threaded Python,
-for which the embedded server's `pixeltable-pgserver` has no wheel. `benchbook install` needs no change: a release
-installs from PyPI under the Python version it runs on.
+`integrations/claude-code/bin/benchbook-hook` (a plugin version bump). `--python` stays because uv may otherwise pick
+a free-threaded Python, for which the embedded server's `pixeltable-pgserver` has no wheel. `benchbook install`
+installs a release from PyPI under the Python version it runs on, and a development build from its git commit.
 
 ## Phase 0 exit condition
 

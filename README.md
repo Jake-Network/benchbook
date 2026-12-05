@@ -13,7 +13,7 @@ moment they end and hands back only record ids, and the lead pulls what it needs
 ## Start
 
 ```bash
-uv tool install --python 3.13 --from git+https://github.com/Jake-Network/benchbook benchbook   # no Docker needed
+uv tool install --python 3.13 benchbook   # no Docker needed
 benchbook install --no-cli --mcp   # Claude Code plugins: the hooks, plus the MCP server and the worker agent
 ```
 

@@ -400,7 +400,7 @@ def test_plugin_and_manual_hooks_run_both_events() -> None:
 # The plugin's files as of its version. Claude Code keeps an installed version's cached files, so a change under
 # integrations/claude-code/ reaches users only with a new version in plugin.json: change a file, and this fails until
 # the version is bumped and the pair updated (docs/claude-code.md, "Bump version").
-PLUGIN_RELEASE = ("0.2.10", "e80a5a311d9de19d1fc30e4fba74783d58ef342f76c1a504ed38b4b7b33863c4")
+PLUGIN_RELEASE = ("0.2.11", "e3f4dfa691ead9db4a3b49ca0d2156e6a9d4693bcb56c1b7653e52e3d62e58cb")
 
 
 def test_the_plugin_version_moves_with_its_files() -> None:
