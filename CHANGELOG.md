@@ -13,6 +13,8 @@
   what each page covers and when to read it.
 - `benchbook --help` opens with the package summary, and the MCP server's instructions name both modes: experiment
   workers record through the tools, and a coding implementer ends its report with `DONE <sha>`.
+- `integrations/mcp-registry/server.json` is the MCP Registry entry (`uvx --python 3.13 benchbook mcp`);
+  docs/releasing.md has the step that publishes it after each upload to PyPI.
 
 ## 0.1.0 - 2026-12-05
 
