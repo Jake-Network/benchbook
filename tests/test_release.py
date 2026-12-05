@@ -83,6 +83,18 @@ def test_smoke_script_is_valid_bash_and_refuses_a_missing_wheel(tmp_path: Path) 
     assert p.returncode == 2 and "no such wheel" in p.stderr
 
 
+def test_every_action_is_pinned_by_commit_sha() -> None:
+    """A major tag can be moved to other code, and the release job holds the publishing permission (DECISIONS.md, "CI
+    and the GitHub Action"). The comment names the version, so an update replaces both."""
+    for workflow in ("ci.yml", "release.yml"):
+        text = (WORKFLOWS / workflow).read_text(encoding="utf-8")
+        uses = re.findall(r"uses: (\S+)(.*)", text)
+        assert uses, workflow
+        for ref, rest in uses:
+            assert re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", ref), (workflow, ref)
+            assert re.match(r"\s+# v\d+\.\d+\.\d+", rest), (workflow, ref, rest)
+
+
 def test_release_doc_names_what_the_trusted_publisher_must_match() -> None:
     """PyPI matches the project, the workflow file and the environment exactly; a rename on one side only stops
     the next release at the publish step."""
