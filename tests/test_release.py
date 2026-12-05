@@ -3,6 +3,7 @@ edit must not store a token, widen the publishing job, drop a system from the sm
 PyPI's trusted publisher is registered with."""
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import subprocess
@@ -102,6 +103,22 @@ def test_release_doc_lists_the_steps_that_wait_for_the_owner_and_the_exit_condit
                  "uvx --python 3.13 benchbook doctor"):
         assert step in doc, step
     assert "The owner confirms each one right before it is done." in " ".join(doc.split())
+
+
+
+def test_the_mcp_registry_entry_names_the_last_release() -> None:
+    """The registry takes the entry's version as written and checks its name against the mcp-name line of the README
+    PyPI shows (docs/releasing.md, "Every release"); an entry left at an older version describes the wrong release."""
+    entry = json.loads((ROOT / "integrations" / "mcp-registry" / "server.json").read_text(encoding="utf-8"))
+    [package] = entry["packages"]
+    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    released = re.search(r"^## (\d+\.\d+\.\d+) - \d{4}-\d{2}-\d{2}$", changelog, re.M)
+    assert released and entry["version"] == package["version"] == released.group(1)
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    assert (package["registryType"], package["identifier"]) == ("pypi", project["name"])
+    assert entry["repository"]["url"] == project["urls"]["Repository"]
+    assert f"<!-- mcp-name: {entry['name']} -->" in (ROOT / "README.md").read_text(encoding="utf-8")
+    assert 0 < len(entry["description"]) <= 100
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="needs git")

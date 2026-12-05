@@ -97,6 +97,8 @@ steps 4 and 5 depend on the rename in step 3.
 
 - [ ] `main` is green in CI, `smoke` included on both systems.
 - [ ] `CHANGELOG.md`: the `Unreleased` heading carries the version and the date.
+- [ ] `integrations/mcp-registry/server.json` carries the same version, in `version` and in its package
+  (`tests/test_release.py` compares them with the CHANGELOG heading).
 - [ ] `uv build --no-sources && bash scripts/smoke_wheel.sh` passes locally.
 - [ ] **Owner confirms**, then tag the commit CI ran on and push only that tag:
 
@@ -107,6 +109,9 @@ steps 4 and 5 depend on the rename in step 3.
 
 - [ ] Watch the `release` run; approve the `pypi` environment when `publish` asks.
 - [ ] https://pypi.org/project/benchbook/ shows the version and renders the README, and its links open on GitHub.
+- [ ] **Owner:** publish the [MCP Registry](https://github.com/modelcontextprotocol/registry) entry. The registry
+  checks the `mcp-name` line of the README that PyPI shows for this version, so it comes after the upload:
+  `mcp-publisher login github`, then `mcp-publisher publish integrations/mcp-registry/server.json`.
 - [ ] The check under "Phase 0 exit condition" passes on a machine that installs from PyPI.
 
 A release candidate (`v0.1.0rc1`) goes through the same three jobs and is a way to rehearse the pipeline. It is a

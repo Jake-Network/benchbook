@@ -97,9 +97,25 @@ Gemini CLI, OpenCode, Pi도 brief와 검사 기록을 받는다([하네스](http
 
 ## 문서
 
-[개념](https://github.com/Jake-Network/benchbook/blob/main/docs/concepts.md) · [코딩 작업](https://github.com/Jake-Network/benchbook/blob/main/docs/code.md) · [Claude Code](https://github.com/Jake-Network/benchbook/blob/main/docs/claude-code.md) · [다른 하네스](https://github.com/Jake-Network/benchbook/blob/main/docs/harnesses.md) ·
-[결과](https://github.com/Jake-Network/benchbook/blob/main/docs/results.md) · [스키마와 SQL](https://github.com/Jake-Network/benchbook/blob/main/docs/schema.md) · [여러 머신](https://github.com/Jake-Network/benchbook/blob/main/docs/multi-machine.md) ·
-[Python SDK](https://github.com/Jake-Network/benchbook/blob/main/docs/sdk.md) · [autoresearch](https://github.com/Jake-Network/benchbook/blob/main/docs/autoresearch.md) · [circle packing 데모](https://github.com/Jake-Network/benchbook/blob/main/examples/circle-packing/README.md) ·
-[릴리스](https://github.com/Jake-Network/benchbook/blob/main/docs/releasing.md) (모두 영어)
+문서마다 무엇을 다루고 언제 읽는지 적었다(모두 영어).
+
+- [개념](https://github.com/Jake-Network/benchbook/blob/main/docs/concepts.md): 원장, brief, claim, 검증이 움직이는 방식과 정직한 한계. 가장 먼저 읽는다.
+- [코딩 작업](https://github.com/Jake-Network/benchbook/blob/main/docs/code.md): piece, `DONE <sha>` 재실행, 거짓 완료율. 코딩 swarm은 여기서 시작한다. 자세히:
+  [재실행](https://github.com/Jake-Network/benchbook/blob/main/docs/code-verify.md), [brief](https://github.com/Jake-Network/benchbook/blob/main/docs/code-brief.md),
+  [piece와 경로 점유](https://github.com/Jake-Network/benchbook/blob/main/docs/code-pieces.md), [범위 밖 finding](https://github.com/Jake-Network/benchbook/blob/main/docs/code-findings.md),
+  [CI 증거](https://github.com/Jake-Network/benchbook/blob/main/docs/code-ci.md).
+- [Claude Code](https://github.com/Jake-Network/benchbook/blob/main/docs/claude-code.md): 세션에서 hook마다 하는 일, plugin 두 개의 설치, 리드와 worker의 loop.
+- [다른 하네스](https://github.com/Jake-Network/benchbook/blob/main/docs/harnesses.md): Codex, Cursor, Gemini CLI, OpenCode, Pi가 무엇을 기록하는지와 각각의 설치.
+- [GitHub Action](https://github.com/Jake-Network/benchbook/blob/main/integrations/github-action/README.md): pull request가 끝낸 piece마다 재실행하고 요약 댓글 하나를
+  유지한다.
+- [여러 GPU의 autoresearch](https://github.com/Jake-Network/benchbook/blob/main/docs/autoresearch.md): 여러 autoresearch 에이전트가 원장 하나를 함께 쓴다.
+  pi-autoresearch 같은 [skill](https://github.com/Jake-Network/benchbook/blob/main/docs/autoresearch-skills.md)도 여기에 기록한다.
+- [circle packing 데모](https://github.com/Jake-Network/benchbook/blob/main/examples/circle-packing/README.md): CPU에서 도는 실험 swarm. 스크립트로 1분, 또는
+  Claude Code로.
+- [결과](https://github.com/Jake-Network/benchbook/blob/main/docs/results.md): 모든 측정과 방법, 원본 보고서.
+- [스키마와 SQL](https://github.com/Jake-Network/benchbook/blob/main/docs/schema.md): 테이블과 `benchbook sql`이 읽는 읽기 전용 `v_*` view.
+- [Python SDK](https://github.com/Jake-Network/benchbook/blob/main/docs/sdk.md): `Ledger` API. 하네스 없이 직접 만든 loop에서 쓴다.
+- [여러 머신](https://github.com/Jake-Network/benchbook/blob/main/docs/multi-machine.md): Postgres 하나를 함께 쓰는 법, 읽기 전용 role, 에이전트별 token.
+- [릴리스](https://github.com/Jake-Network/benchbook/blob/main/docs/releasing.md): `v*` tag가 PyPI 릴리스가 되는 과정.
 
 License: Apache-2.0.

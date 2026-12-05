@@ -1,0 +1,45 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.Jake-Network/benchbook",
+  "title": "benchbook",
+  "description": "Shared ledger for agent swarms: workers record results by tool, and the lead reads a brief and SQL",
+  "repository": {
+    "url": "https://github.com/Jake-Network/benchbook",
+    "source": "github",
+    "id": "1464258903"
+  },
+  "version": "0.1.1",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "benchbook",
+      "version": "0.1.1",
+      "runtimeHint": "uvx",
+      "runtimeArguments": [
+        {
+          "type": "named",
+          "name": "--python",
+          "value": "3.13",
+          "description": "uv may otherwise pick a free-threaded Python, for which the embedded Postgres has no wheel"
+        }
+      ],
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        }
+      ],
+      "environmentVariables": [
+        {
+          "name": "BENCHBOOK_DATABASE_URL",
+          "isRequired": false,
+          "isSecret": true,
+          "description": "A shared Postgres; without it benchbook runs an embedded one on this machine"
+        }
+      ],
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}

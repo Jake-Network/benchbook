@@ -106,9 +106,28 @@ Methods, every pilot and the raw reports: [docs/results.md](https://github.com/J
 
 ## Docs
 
-[Concepts](https://github.com/Jake-Network/benchbook/blob/main/docs/concepts.md) · [Coding work](https://github.com/Jake-Network/benchbook/blob/main/docs/code.md) · [Claude Code](https://github.com/Jake-Network/benchbook/blob/main/docs/claude-code.md) ·
-[Other harnesses](https://github.com/Jake-Network/benchbook/blob/main/docs/harnesses.md) · [Results](https://github.com/Jake-Network/benchbook/blob/main/docs/results.md) · [Schema and SQL](https://github.com/Jake-Network/benchbook/blob/main/docs/schema.md) ·
-[Several machines](https://github.com/Jake-Network/benchbook/blob/main/docs/multi-machine.md) · [Python SDK](https://github.com/Jake-Network/benchbook/blob/main/docs/sdk.md) · [autoresearch](https://github.com/Jake-Network/benchbook/blob/main/docs/autoresearch.md) ·
-[Circle-packing demo](https://github.com/Jake-Network/benchbook/blob/main/examples/circle-packing/README.md) · [Releasing](https://github.com/Jake-Network/benchbook/blob/main/docs/releasing.md)
+Each page and when to read it:
+
+- [Concepts](https://github.com/Jake-Network/benchbook/blob/main/docs/concepts.md): how the ledger, briefs, claims and verification work, and the honest limits.
+  Read this first.
+- [Coding work](https://github.com/Jake-Network/benchbook/blob/main/docs/code.md): pieces, `DONE <sha>` re-runs and the false completion rate; start here for a
+  coding swarm. In depth: [re-runs](https://github.com/Jake-Network/benchbook/blob/main/docs/code-verify.md), [the brief](https://github.com/Jake-Network/benchbook/blob/main/docs/code-brief.md),
+  [pieces and path occupancy](https://github.com/Jake-Network/benchbook/blob/main/docs/code-pieces.md), [out-of-scope findings](https://github.com/Jake-Network/benchbook/blob/main/docs/code-findings.md),
+  [CI evidence](https://github.com/Jake-Network/benchbook/blob/main/docs/code-ci.md).
+- [Claude Code](https://github.com/Jake-Network/benchbook/blob/main/docs/claude-code.md): what each hook does in a session, installing the two plugins, the lead
+  and worker loop.
+- [Other harnesses](https://github.com/Jake-Network/benchbook/blob/main/docs/harnesses.md): what Codex, Cursor, Gemini CLI, OpenCode and Pi record, and how to
+  install each.
+- [GitHub Action](https://github.com/Jake-Network/benchbook/blob/main/integrations/github-action/README.md): re-run each piece a pull request completes and keep
+  one summary comment on it.
+- [autoresearch on many GPUs](https://github.com/Jake-Network/benchbook/blob/main/docs/autoresearch.md): many autoresearch agents on one shared ledger;
+  [skills](https://github.com/Jake-Network/benchbook/blob/main/docs/autoresearch-skills.md) such as pi-autoresearch record into it too.
+- [Circle-packing demo](https://github.com/Jake-Network/benchbook/blob/main/examples/circle-packing/README.md): an experiment swarm on a CPU, scripted in one
+  minute or with Claude Code.
+- [Results](https://github.com/Jake-Network/benchbook/blob/main/docs/results.md): every measurement with its method and raw reports.
+- [Schema and SQL](https://github.com/Jake-Network/benchbook/blob/main/docs/schema.md): the tables and the read-only `v_*` views `benchbook sql` reads.
+- [Python SDK](https://github.com/Jake-Network/benchbook/blob/main/docs/sdk.md): the `Ledger` API, for your own loop without a harness.
+- [Several machines](https://github.com/Jake-Network/benchbook/blob/main/docs/multi-machine.md): one shared Postgres, the read-only role and per-agent tokens.
+- [Releasing](https://github.com/Jake-Network/benchbook/blob/main/docs/releasing.md): how a `v*` tag becomes a PyPI release.
 
 License: Apache-2.0.
