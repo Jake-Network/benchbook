@@ -1,13 +1,16 @@
 {
   "name": "benchbook-mcp",
   "version": "0.2.4",
-  "description": "The benchbook MCP server, the benchbook-worker subagent and the lead skill, for research loops that call the ledger as tools. Install with the benchbook hook plugin.",
+  "description": "MCP server, worker subagent and lead skill for experiment swarms: workers record every result in the ledger and hand back record ids, and the lead reads a brief and SQL instead of their reports. Install with the benchbook hook plugin.",
   "license": "Apache-2.0",
   "keywords": [
-    "research",
-    "experiments",
+    "claude-code",
+    "mcp",
     "subagents",
-    "ledger",
-    "mcp"
+    "multi-agent",
+    "agent-swarm",
+    "experiments",
+    "research",
+    "ledger"
   ]
 }

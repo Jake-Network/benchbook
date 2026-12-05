@@ -7,16 +7,17 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
 
 ## Positioning
 
-- **A ledger for agent swarms, opened by the two problems people search for.** The package summary and the README's
-  title present benchbook as a Postgres ledger for agent swarms: subagents write their results to the database
-  instead of the lead's context, and the lead reads them back as a budgeted brief and by SQL. The README's first two
-  sentences name what someone asking for a multi-agent coding setup looks for: a subagent's "done" is re-run before
-  it counts (on its own only with the Claude Code plugin, by `check verify` in other harnesses), and what agents
-  record and the hooks see stays in one Postgres ledger. They name those limits because a lede that promises more
-  than a harness does is the first claim a user tests. Why: an opening that promised a smaller lead
-  context claimed what the measurements do not show yet, while the strongest measurement (17.9% of reported
-  completions failed a re-run, SWE-bench Verified) sat further down. The README states H5 as measured: report tokens
-  to the lead fell by more than half, peak lead context did not.
+- **A ledger for agent swarms, opened by the two problems people search for.** The README's title presents benchbook
+  as a Postgres ledger for agent swarms. The package summary, the GitHub description and the plugin descriptions lead
+  with who it is for (Claude Code subagents, agent swarms) and both problems: results go to the ledger instead of the
+  lead's context, and a subagent's "done" is re-run before it counts. Why: the name can be read as a benchmark tool,
+  and someone or some agent searching for a multi-agent setup uses those words, not "Postgres ledger"; the package
+  keywords and the GitHub topics carry the same search terms. The README opens with that sentence and the strongest
+  measurement (17.9% of reported completions failed a re-run, SWE-bench Verified), then a bold lede that names the
+  limits: the re-run happens on its own only with the Claude Code plugin, by `check verify` in other harnesses. A
+  lede that promises more than a harness does is the first claim a user tests. The README states H5 as measured:
+  report tokens to the lead fell by more than half and peak lead context fell at 8 and 16 workers; wider swarms are
+  not measured like for like.
 
 ## Name
 
