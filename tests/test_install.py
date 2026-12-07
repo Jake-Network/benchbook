@@ -96,12 +96,29 @@ def test_install_runs_uv_and_the_claude_plugin_commands(path_with_fakes: Path, m
     monkeypatch.setattr(install, "version", lambda: "0.1.0")
     plan = install.install()
     calls = path_with_fakes.read_text().splitlines()
-    assert calls == [" ".join([*UV, "benchbook==0.1.0"]),
+    assert calls == [" ".join([*UV, "benchbook==0.1.0"]), "uv tool dir --bin",
                      "claude plugin marketplace add Jake-Network/benchbook",
                      "claude plugin install benchbook@benchbook"]
     assert any("benchbook init" in s for s in plan.done)
     install.install(mcp=True, cli=False)
     assert path_with_fakes.read_text().splitlines()[-1] == "claude plugin install benchbook-mcp@benchbook"
+
+
+@pytest.mark.parametrize("on_path", [True, False])
+def test_install_says_when_the_tool_folder_is_not_on_path(path_with_fakes: Path, tmp_path: Path,
+                                                         monkeypatch: pytest.MonkeyPatch, on_path: bool) -> None:
+    """uvx benchbook install as a container's non-root user: uv's own warning stayed in the captured output, and the
+    next shell had no benchbook."""
+    tools = tmp_path / "home" / ".local" / "bin"
+    uv = tmp_path / "bin" / "uv"
+    uv.write_text(f'#!/bin/sh\n[ "$*" = "tool dir --bin" ] && echo "{tools}"\nexit 0\n')
+    if on_path:
+        monkeypatch.setenv("PATH", f"{tools}/:{os.environ['PATH']}")
+    monkeypatch.setattr(install, "version", lambda: "0.1.0")
+    notes = [s for s in install.install().done if "not on PATH" in s]
+    assert notes == ([] if on_path else [f"note: benchbook is in {tools}, which is not on PATH: run uv tool "
+                                         "update-shell, then open a new shell"])
+    assert not [s for s in install.install(dry_run=True).done if "not on PATH" in s]
 
 
 def git_source(commit: str) -> dict[str, object]:

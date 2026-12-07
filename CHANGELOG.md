@@ -11,6 +11,8 @@
 
 - `benchbook install` without Claude Code on PATH prints one line with every plugin command to run; it printed the
   first command alone and then all of them again.
+- `benchbook install` says when uv's tool folder is not on PATH and names `uv tool update-shell`; uv's own warning
+  stayed in the output install captures, so after `uvx benchbook install` the next shell had no `benchbook`.
 - `benchbook init` prints one line before it creates the embedded Postgres (first run only), which took 4-16 s with no
   output.
 
