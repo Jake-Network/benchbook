@@ -47,11 +47,12 @@ The project is the one of the folder the session started in, and a session can d
 folder's repository. So a report's findings are recorded only when the report is about the repository:
 
 - the run has a piece (the `piece:` tag under "What is recorded"), or
-- the subagent's own transcript (Claude Code's `agent_transcript_path`) shows a successful Edit, MultiEdit, Write or
-  NotebookEdit of a file in a working tree of the repository, outside `.git`; any file counts here, a bare name too,
+- the subagent's own transcript (Claude Code's `agent_transcript_path`) shows a successful Edit or Write of a file
+  in a working tree of the repository ([harnesses](harnesses.md#claude-code-where-a-subagent-worked)), outside `.git`; any file counts here, a bare name too,
   since an edit names the file it changed, or
-- a finding names a file of the repository: a path with a directory part (`src/x.py`, not `calc.py`) that is a
-  regular file in the working tree, or in the linked worktree an absolute path names, when the report is processed.
+- a finding names a file of the repository that is a regular file when the report is processed: an absolute path
+  inside a working tree of it (any file, `/src/shop/pyproject.toml` too), or a relative path with a directory part
+  (`src/x.py`, not `calc.py`) under the repository root or the session's folder.
   A folder (`docs/`) does not count, since almost every repository has one, nor does a bare name (`README.md`,
   `index.html`), which can be another repository's file.
 

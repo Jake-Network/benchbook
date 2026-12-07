@@ -78,9 +78,9 @@ class Finding:
     text: str  # the item's first paragraph, markup kept, whitespace collapsed
     details: str  # nested items and paragraphs under it, one per line
     paths: tuple[str, ...]  # repository-relative paths it names, the item's own text first
-    # where each of paths points on this machine: under the worktree an absolute path named, else under the first
-    # root; "" without a root. Not part of the key.
-    located: tuple[str, ...] = ()
+    # each of paths as the report wrote it when that was an absolute path inside a working tree of the repository,
+    # "" for a relative one. Not part of the key.
+    absolute: tuple[str, ...] = ()
 
     @property
     def file(self) -> str | None:
@@ -144,8 +144,8 @@ def _indent(line: str) -> int:
 
 def parse(report: str, heading: str, roots: Sequence[str] = ()) -> list[Finding]:
     """The findings under every section titled heading, in report order, one per distinct key. roots: the working
-    trees of the repository (checks.run.worktree_roots), its root first: an absolute path under one of them becomes
-    relative to that one, a relative path is read as relative to the first."""
+    trees of the repository (checks.run.worktree_roots): an absolute path under one of them becomes relative to that
+    one. A relative path is taken as written, as relative to the repository root."""
     if isinstance(roots, str):
         roots = (roots,)
     want = _label(heading)
@@ -158,7 +158,7 @@ def parse(report: str, heading: str, roots: Sequence[str] = ()) -> list[Finding]
         if not sentence or _is_nothing(sentence):
             continue
         located = _paths(sentence, roots) or _paths(" ".join(details), roots)
-        f = Finding(sentence, "\n".join(details), tuple(p for p, _ in located), tuple(w for _, w in located))
+        f = Finding(sentence, "\n".join(details), tuple(p for p, _ in located), tuple(a for _, a in located))
         if f.key not in seen:
             seen.add(f.key)
             found.append(f)
@@ -240,8 +240,8 @@ def _items(lines: list[str], want: str) -> list[tuple[str, list[str]]]:
 
 
 def _paths(text: str, roots: Sequence[str]) -> tuple[tuple[str, str], ...]:
-    """(repository-relative path, where it is) of each path named in text, in order (docs/code-findings.md defines
-    what counts as one)."""
+    """(repository-relative path, the absolute path written or "") of each path named in text, in order
+    (docs/code-findings.md defines what counts as one)."""
     out: dict[str, str] = {}
     ticked = [(m.group(1).strip(), True) for m in _TICKED.finditer(text)]
     bare = [(m.group(0), False) for m in _BARE.finditer(_TICKED.sub(" ", text))]
@@ -276,31 +276,39 @@ def _path(token: str, in_ticks: bool, roots: Sequence[str]) -> tuple[str, str] |
             return None  # "and/or", "read/write"
     elif not (ext and ext.group(1).lower() in KNOWN_EXT and len(last) > len(ext.group(0))):
         return None
-    base = roots[0].rstrip("/") if roots else ""
+    absolute = ""
     if token.startswith("/"):
         inside = under_roots(token, roots)
         if inside is None:
             return None  # outside every working tree of the repository: not a repository path
-        token, base = inside
+        absolute, token = token, inside[0]
     parts = [p for p in PurePosixPath(token).parts if p not in (".", "", "/")]
     if not parts or ".." in parts:
         return None
-    rel = "/".join(parts) + ("/" if token.endswith("/") else "")
-    return rel, f"{base}/{rel}" if base else ""
+    return "/".join(parts) + ("/" if token.endswith("/") else ""), absolute
 
 
-def names_repo_file(found: Iterable[Finding]) -> bool:
-    """Whether a finding names a file of the repository the hook reads the report for: a path with a directory part
-    (src/x.py, not calc.py: a bare name like README.md or index.html can be another repository's file) that is a
-    regular file now (not a folder: docs/ or tests/ exist in almost every repository). The hook records the findings
-    of a report without a piece only then (docs/code-findings.md, "Which reports are recorded")."""
-    return any(where and "/" in rel and not rel.endswith("/") and Path(where).is_file()
-               for f in found for rel, where in zip(f.paths, f.located, strict=False))
+def names_repo_file(found: Iterable[Finding], bases: Sequence[str]) -> bool:
+    """Whether a finding names a file of the repository the hook reads the report for, a regular file now (not a
+    folder: docs/ or tests/ exist in almost every repository): an absolute path inside a working tree of it, or a
+    relative path with a directory part (src/x.py, not calc.py: a bare name like README.md or index.html can be
+    another repository's file) under one of bases (the repository root, the session's folder). The hook records the
+    findings of a report without a piece only then (docs/code-findings.md, "Which reports are recorded")."""
+    for f in found:
+        for rel, absolute in zip(f.paths, f.absolute or ("",) * len(f.paths), strict=True):
+            if rel.endswith("/"):
+                continue
+            if absolute:
+                if Path(absolute).is_file():
+                    return True
+            elif "/" in rel and any((Path(b) / rel).is_file() for b in bases):
+                return True
+    return False
 
 
 def edits_repo_file(paths: Iterable[str], roots: Sequence[str]) -> bool:
     """Whether the run changed a file of the repository: an absolute path a successful edit named (the transcript's
-    Edit, Write or NotebookEdit) inside one of its working trees, not in .git. Any file counts, a bare name too: an
+    Edit or Write) inside one of its working trees, not in .git. Any file counts, a bare name too: an
     edit names the file it changed, so no other repository's file of the same name is meant."""
     for p in paths:
         inside = under_roots(posixpath.normpath(p), roots) if p.startswith("/") else None

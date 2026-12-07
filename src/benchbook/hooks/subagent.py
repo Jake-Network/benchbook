@@ -119,8 +119,8 @@ def _main(event: str, harness: str | None) -> spooler.ReplaySummary | None:
                 entry["findings_only"] = True
             if cfg.out_of_scope_heading:  # read with the project, so a replay looks for the section this run had
                 entry["out_of_scope_heading"] = cfg.out_of_scope_heading
-            if project != cfg.toml_project:  # BENCHBOOK_PROJECT named another project than the folder's
-                entry["project_from_env"] = True
+            # BENCHBOOK_PROJECT named another project than the folder's config.toml
+            entry["project_from_env"] = project != cfg.toml_project
             spooler._write_spool(spool, entry)
         else:
             spooler.log(f"{event}: not captured: no benchbook project for {cwd} (no .benchbook/config.toml there or "
@@ -258,14 +258,15 @@ def _mark_handback(data: dict[str, Any]) -> None:
 
 def process(event: str, data: dict[str, Any], cwd: str | None = None, *, project: str | None = None,
             fired_at: float | None = None, accepted: bool = False, out_of_scope_heading: str | None = None,
-            findings_only: bool = False, sent_back: bool = False, project_from_env: bool = False) -> str:
+            findings_only: bool = False, sent_back: bool = False, project_from_env: bool | None = None) -> str:
     """Returns 'skipped:<reason>', 'cited' or 'captured:<claim id>'. accepted: the hook entry point already decided
     to capture this event (spool entries record it), so the current BENCHBOOK_HOOK_AGENTS is not consulted again.
     out_of_scope_heading: [report] out_of_scope_heading as the hook read it; without a project the config of the
     working directory supplies both. In a code-pack project its findings are recorded whether or not the report
     cites its own records (code/findings.py); the return value stays about the report itself. project_from_env:
     BENCHBOOK_PROJECT named the project, not the folder's config.toml, so the findings are recorded without asking
-    whether the report is about the folder's repository."""
+    whether the report is about the folder's repository; None (an entry queued before the hook recorded it): the
+    project is compared with the folder's config.toml now."""
     if not accepted and not is_worker(_agent_type(data), require_type=False):
         return f"skipped:not-a-worker ({_agent_type(data)})"
     text = extract_text(data).replace("\x00", "").strip()  # Postgres text cannot hold NUL
@@ -283,6 +284,11 @@ def process(event: str, data: dict[str, Any], cwd: str | None = None, *, project
         cfg = config.load(Path(data.get("cwd") or cwd or os.getcwd()))
         project, out_of_scope_heading = cfg.project, out_of_scope_heading or cfg.out_of_scope_heading
         project_from_env = project_from_env or (bool(project) and project != cfg.toml_project)
+    elif project_from_env is None and out_of_scope_heading:
+        try:
+            project_from_env = project != config.load(Path(data.get("cwd") or cwd or os.getcwd())).toml_project
+        except Exception:  # noqa: BLE001 - a config.toml broken since: decide as for the folder's own project
+            project_from_env = False
     if not project:
         spooler.log(f"{event}: not captured: no benchbook project for {data.get('cwd') or cwd or os.getcwd()}")
         return "skipped:no-project"
@@ -299,7 +305,7 @@ def process(event: str, data: dict[str, Any], cwd: str | None = None, *, project
               "harness_version": data.get("harness_version")}
     if out_of_scope_heading and lg.pack.name == "code" and not sent_back:  # the first entry of this report took them
         _capture_findings(lg, event, text, out_of_scope_heading, data, when,
-                          {k: v for k, v in source.items() if v}, any_repo=project_from_env)
+                          {k: v for k, v in source.items() if v}, any_repo=bool(project_from_env))
     if findings_only:  # taken by [report] agents, not as a worker: no note of the report itself (T05)
         return "findings-only"
     # sent_back: the hook asked for a shorter rewrite, which keeps the ids but may drop what was never recorded
@@ -331,13 +337,18 @@ def _capture_findings(lg: Any, event: str, text: str, heading: str, data: dict[s
     # Paths are relative to the repository root, not to the folder the session started in, and an absolute path in
     # another worktree of the same repository (a piece's linked worktree) is relative to that worktree.
     repo = find_repo(Path(cwd)) if cwd else None
-    roots = tuple(str(r) for r in worktree_roots(repo)) if repo is not None else ()
-    found = findings.parse(text, heading, roots)
+    roots = [str(r) for r in worktree_roots(repo)] if repo is not None else []
+    if repo is not None and cwd and Path(cwd).is_absolute():
+        # find_repo resolves symlinks, but a report and an edit write paths as the session's folder spells them
+        raw = Path(cwd)
+        roots += [str(d) for d in (raw, *raw.parents) if (d / ".git").exists()][:1]
+    found = findings.parse(text, heading, tuple(dict.fromkeys(roots)))
     if not found:
         return  # no section, or nothing in it: no transcript read, no writes
     _, receipts, edited = scan_transcript(data, fired_at)
     piece = _run_piece(lg, receipts) or _reported_piece(repo, text)
-    if not (any_repo or piece or findings.edits_repo_file(edited, roots) or findings.names_repo_file(found)):
+    bases = [str(repo), str(cwd)] if repo is not None else []  # a relative path: from the root or the session's folder
+    if not (any_repo or piece or findings.edits_repo_file(edited, roots) or findings.names_repo_file(found, bases)):
         where = str(repo) if repo is not None else f"no git repository at {cwd}"
         spooler.log(f"{event}: out-of-scope findings: not captured: report names no piece or file of {where} "
                     f"(project {lg.project_id}, agent_type {data.get('agent_type')}, session {data.get('session_id')}, "

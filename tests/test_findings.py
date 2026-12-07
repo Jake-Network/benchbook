@@ -160,13 +160,13 @@ def test_section_rules() -> None:
 def test_paths(tmp_path: Path) -> None:
     root = str(tmp_path)
     [f] = parse(f"## X\n- {root}/src/a.py:12 and ./lib/b.ts#L3 and /etc/passwd and ../up.py\n", "X", (root,))
-    assert f.paths == ("src/a.py", "lib/b.ts") and f.located == (f"{root}/src/a.py", f"{root}/lib/b.ts")
+    assert f.paths == ("src/a.py", "lib/b.ts") and f.absolute == (f"{root}/src/a.py", "")
     # the longest root wins: a worktree inside the main checkout is its own root
     wt = f"{root}/.claude/worktrees/w5"
     [f] = parse(f"## X\n- {wt}/docs/decisions.md:52 and {root}/../elsewhere/x.py\n", "X", (root, wt))
-    assert f.paths == ("docs/decisions.md",) and f.located == (f"{wt}/docs/decisions.md",)
-    [f] = parse(f"## X\n- {root}/src/a.py and src/b.py\n", "X")  # no root: relative paths only, located nowhere
-    assert f.paths == ("src/b.py",) and f.located == ("",)
+    assert f.paths == ("docs/decisions.md",) and f.absolute == (f"{wt}/docs/decisions.md:52".removesuffix(":52"),)
+    [f] = parse(f"## X\n- {root}/src/a.py and src/b.py\n", "X")  # no root: relative paths only
+    assert f.paths == ("src/b.py",) and f.absolute == ("",)
     [f] = parse("## X\n- see hooks.py, config.toml, `src/media` and src/app/modules/media/\n", "X")
     assert f.paths == ("src/media", "hooks.py", "config.toml", "src/app/modules/media/")
     [f] = parse("## X\n- 설정은 config.py에서 읽고 https://example.com/a/b.py 는 링크입니다\n", "X")
@@ -723,7 +723,7 @@ def _transcript(path: Path, edits: list[tuple[str, str, bool]]) -> Path:
 @pytest.mark.parametrize(("edits", "recorded"), [
     ([("Edit", "{repo}/README.md", False)], True),  # an edit names the file it changed: a bare name counts
     ([("Write", "{wt}/notes/new.md", False)], True),  # a new file in a linked worktree
-    ([("NotebookEdit", "{repo}/nb/a.ipynb", False)], True),
+    ([("NotebookEdit", "{repo}/nb/a.ipynb", False)], False),  # its input field is not documented
     ([("Edit", "{repo}/README.md", True)], False),  # a failed edit changed nothing
     ([("Edit", "{book}/parts/ch05.html", False)], False),  # another folder
     ([("Edit", "{repo}/.git/config", False)], False),
@@ -766,3 +766,36 @@ def test_a_label_followed_by_nothing_is_not_a_finding(item: str, n: int) -> None
 def test_finding_add_drops_a_label_followed_by_nothing(lead: Ledger) -> None:
     assert findings.record_noted(lead, "CSS와 shell 요청: 없습니다.", []).claims == ()
     assert findings.record_noted(lead, "없음: 테스트가 깨진다", []).new == 1
+
+
+def test_review_cases_of_the_capture_decision(tmp_path: Path, code_project: str, lead: Ledger, state: Path,
+                                              monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review of the branch: a session folder reached through a symlink, a path relative to the session's subfolder,
+    and an absolute path to a file at the repository root all name a file of this repository."""
+    repo = _git_repo(tmp_path / "repo", code_project)
+    (tmp_path / "link").symlink_to(repo)
+    (repo / "services" / "api" / "handlers").mkdir(parents=True)
+    (repo / "services" / "api" / "handlers" / "auth.py").write_text("x\n", encoding="utf-8")
+    (repo / "pyproject.toml").write_text("x\n", encoding="utf-8")
+    link = tmp_path / "link"
+    cases = [(link, f"{link}/src/app.py:3의 import가 순환합니다.", "file:src/app.py"),
+             (repo / "services" / "api", "handlers/auth.py의 토큰 검사가 빠졌습니다.", "file:handlers/auth.py"),
+             (repo, f"{repo}/pyproject.toml:14의 psycopg 고정이 오래됐습니다.", "file:pyproject.toml")]
+    for cwd, item, tag in cases:
+        assert _findings_only(cwd, f"## 범위 밖\n- {item}\n") == "findings-only"
+        assert any(tag in r["tags"] for r in _findings(lead)), (cwd, item)
+    assert "not captured" not in _hook_log()
+
+
+def test_an_entry_queued_before_the_flag_compares_with_config_toml(tmp_path: Path, code_project: str,
+                                                                   lead: Ledger, state: Path) -> None:
+    """Review of the branch: an entry an earlier build queued from a BENCHBOOK_PROJECT session has no
+    project_from_env; its project differs from the folder's config.toml, so it is not checked either."""
+    repo = _git_repo(tmp_path / "repo", "the-folders-project")
+    spool = spooler._spool_dir()
+    spool.mkdir(parents=True)
+    data = {**_event("subagent_stop_one_line.json", repo), "last_assistant_message": ELSEWHERE}
+    spooler._write_spool(spool, {"event": "subagent-stop", "project": code_project, "data": data,
+                                 "accepted": True, "findings_only": True, "out_of_scope_heading": "범위 밖"})
+    assert spooler.replay_now(spool).ok
+    assert len(_findings(lead)) == 2

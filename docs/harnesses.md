@@ -31,6 +31,20 @@ For a harness without compatible hooks, add this line to the project's `AGENTS.m
 cursor_hooks.md and gemini_hooks_ref.md are the hook references, codex_context.rs and gemini_shell.ts Codex and Gemini
 CLI source files. These copies are not in the repository; each section links the official page.
 
+## Claude Code: where a subagent worked
+
+To decide whether a report's out-of-scope findings belong to the session's repository
+([code-findings](code-findings.md#which-reports-are-recorded)), the processor reads the subagent's own transcript
+(`agent_transcript_path`, quoted above) for its successful `Edit` and `Write` calls and their `file_path`. Claude
+Code hooks reference (https://code.claude.com/docs/en/hooks, read on 2026-12-07), "PreToolUse input":
+
+- "For the file tools `Write`, `Edit`, and `Read`, `tool_input.file_path` is always absolute"
+- "Write": `file_path`, "Absolute path to the file to write"; "Edit": `file_path`, "Absolute path to the file to edit".
+- "On Windows, the path arrives with backslash separators": such a path is under no POSIX root and counts for nothing.
+
+`NotebookEdit` is not read: the reference does not name its path field. A failed call (`is_error` on its
+`tool_result`) changed nothing and is not counted.
+
 ## How the hook learns its harness
 
 The manifest's command carries it: `benchbook hook bash-result --harness codex` (also `--harness=codex`). Without

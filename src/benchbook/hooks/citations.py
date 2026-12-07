@@ -22,8 +22,9 @@ WRITE_TOOLS = {"benchbook_record_experiment": "e", "benchbook_propose_claim": "c
 CLI_WRITES = {("exp", "record"): "e", ("exp", "run"): "e", ("claim", "add"): "c"}
 COMMANDS = (config.NAME, config.LEGACY_NAME)
 AGENT_ASSIGNMENTS = (config.ENV_PREFIX + "AGENT=", config.LEGACY_ENV_PREFIX + "AGENT=")
-# Claude Code's file-changing tools and the input field naming the file (absolute, in the tools reference)
-EDIT_TOOLS = {"Edit": "file_path", "MultiEdit": "file_path", "Write": "file_path", "NotebookEdit": "notebook_path"}
+# Claude Code's file-changing tools whose input field naming the file is documented, always absolute
+# (docs/harnesses.md, "Claude Code: where a subagent worked")
+EDIT_TOOLS = {"Edit": "file_path", "Write": "file_path"}
 
 
 def extract_text(data: dict[str, Any]) -> str:
@@ -202,7 +203,7 @@ def _edit_target(block: dict[str, Any]) -> str | None:
 def scan_transcript(data: dict[str, Any], fired_at: datetime) -> tuple[
         datetime | None, dict[str, str | None], tuple[str, ...]]:
     """One read of this subagent's own transcript: the run start and the receipts of its successful benchbook writes
-    (_run_receipts), and the files its successful Edit, MultiEdit, Write and NotebookEdit calls changed, which tell
+    (_run_receipts), and the files its successful Edit and Write calls changed, which tell
     where the subagent worked (hooks.subagent._capture_findings)."""
     candidates: list[Path] = []
     edited: dict[str, None] = {}

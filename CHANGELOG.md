@@ -8,9 +8,10 @@
   absolute path in a linked worktree of the same repository (a piece's worktree, also one under
   `.claude/worktrees/`) is tagged relative to that worktree instead of being dropped.
 - A subagent report's out-of-scope findings are recorded only when the report is about the session's repository: it
-  has a piece, its transcript shows a successful edit of a file of the repository, or a finding names a file of the
+  has a piece, its transcript shows a successful Edit or Write of a file of the repository, or a finding names a file of the
   repository (a path with a directory part that is a file in the working tree). Other reports leave a `not captured` line in hook.log. A session whose `BENCHBOOK_PROJECT` names another
-  project than config.toml is not checked, so other work can run from the same folder.
+  project than config.toml is not checked, so other work can run from the same folder. Because the paths changed
+  (repository root, worktrees), a finding recorded before under its old path or none can be recorded once more.
 - A report item that is a label followed by nothing (`CSS와 shell 요청: 없습니다.`, `src/a.py:12: none`) is no longer
   recorded as an out-of-scope finding; `benchbook finding add` drops it too.
 
