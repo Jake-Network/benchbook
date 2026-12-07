@@ -119,6 +119,8 @@ def _main(event: str, harness: str | None) -> spooler.ReplaySummary | None:
                 entry["findings_only"] = True
             if cfg.out_of_scope_heading:  # read with the project, so a replay looks for the section this run had
                 entry["out_of_scope_heading"] = cfg.out_of_scope_heading
+            if project != cfg.toml_project:  # BENCHBOOK_PROJECT named another project than the folder's
+                entry["project_from_env"] = True
             spooler._write_spool(spool, entry)
         else:
             spooler.log(f"{event}: not captured: no benchbook project for {cwd} (no .benchbook/config.toml there or "
@@ -256,12 +258,14 @@ def _mark_handback(data: dict[str, Any]) -> None:
 
 def process(event: str, data: dict[str, Any], cwd: str | None = None, *, project: str | None = None,
             fired_at: float | None = None, accepted: bool = False, out_of_scope_heading: str | None = None,
-            findings_only: bool = False, sent_back: bool = False) -> str:
+            findings_only: bool = False, sent_back: bool = False, project_from_env: bool = False) -> str:
     """Returns 'skipped:<reason>', 'cited' or 'captured:<claim id>'. accepted: the hook entry point already decided
     to capture this event (spool entries record it), so the current BENCHBOOK_HOOK_AGENTS is not consulted again.
     out_of_scope_heading: [report] out_of_scope_heading as the hook read it; without a project the config of the
     working directory supplies both. In a code-pack project its findings are recorded whether or not the report
-    cites its own records (code/findings.py); the return value stays about the report itself."""
+    cites its own records (code/findings.py); the return value stays about the report itself. project_from_env:
+    BENCHBOOK_PROJECT named the project, not the folder's config.toml, so the findings are recorded without asking
+    whether the report is about the folder's repository."""
     if not accepted and not is_worker(_agent_type(data), require_type=False):
         return f"skipped:not-a-worker ({_agent_type(data)})"
     text = extract_text(data).replace("\x00", "").strip()  # Postgres text cannot hold NUL
@@ -278,6 +282,7 @@ def process(event: str, data: dict[str, Any], cwd: str | None = None, *, project
     if project is None:
         cfg = config.load(Path(data.get("cwd") or cwd or os.getcwd()))
         project, out_of_scope_heading = cfg.project, out_of_scope_heading or cfg.out_of_scope_heading
+        project_from_env = project_from_env or (bool(project) and project != cfg.toml_project)
     if not project:
         spooler.log(f"{event}: not captured: no benchbook project for {data.get('cwd') or cwd or os.getcwd()}")
         return "skipped:no-project"
@@ -294,7 +299,7 @@ def process(event: str, data: dict[str, Any], cwd: str | None = None, *, project
               "harness_version": data.get("harness_version")}
     if out_of_scope_heading and lg.pack.name == "code" and not sent_back:  # the first entry of this report took them
         _capture_findings(lg, event, text, out_of_scope_heading, data, when,
-                          {k: v for k, v in source.items() if v})
+                          {k: v for k, v in source.items() if v}, any_repo=project_from_env)
     if findings_only:  # taken by [report] agents, not as a worker: no note of the report itself (T05)
         return "findings-only"
     # sent_back: the hook asked for a shorter rewrite, which keeps the ids but may drop what was never recorded
@@ -310,9 +315,14 @@ def process(event: str, data: dict[str, Any], cwd: str | None = None, *, project
 
 
 def _capture_findings(lg: Any, event: str, text: str, heading: str, data: dict[str, Any], fired_at: datetime,
-                      source: dict[str, Any]) -> None:
+                      source: dict[str, Any], *, any_repo: bool = False) -> None:
     """The out-of-scope section of the report as finding claims (code/findings.py). The claims are written by whoever
-    the hook writes as (the token's agent under a token); source names the subagent that reported them."""
+    the hook writes as (the token's agent under a token); source names the subagent that reported them.
+
+    The project is the one of the session's folder, which need not be what the subagent worked on: a session started
+    in one repository can delegate work elsewhere. So a report's findings are recorded only when the report is about
+    this repository: it has a piece, or a finding names a file of the repository (findings.names_repo_file).
+    any_repo: BENCHBOOK_PROJECT chose the project, so the folder says nothing about the work."""
     from ..checks.run import find_repo, worktree_roots
     from ..code import findings
 
@@ -324,8 +334,14 @@ def _capture_findings(lg: Any, event: str, text: str, heading: str, data: dict[s
     found = findings.parse(text, heading, roots)
     if not found:
         return  # no section, or nothing in it: no transcript read, no writes
-    r = findings.record(lg, found, text, heading, source=source,
-                        piece=_run_piece(lg, data, fired_at) or _reported_piece(repo, text))
+    piece = _run_piece(lg, data, fired_at) or _reported_piece(repo, text)
+    if not (any_repo or piece or findings.names_repo_file(found)):
+        where = str(repo) if repo is not None else f"no git repository at {cwd}"
+        spooler.log(f"{event}: out-of-scope findings: not captured: report names no piece or file of {where} "
+                    f"(project {lg.project_id}, agent_type {data.get('agent_type')}, session {data.get('session_id')}, "
+                    f"{len(found)} items)")
+        return
+    r = findings.record(lg, found, text, heading, source=source, piece=piece)
     spooler.log(f"{event}: out-of-scope findings: {r.findings} ({r.new} new) {' '.join(r.claims)}")
 
 

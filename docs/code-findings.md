@@ -41,6 +41,37 @@ final report of a listed subagent is queued for its findings only: no `[auto-cap
 `BENCHBOOK_HOOK_AGENTS`, when set, still decides alone. `benchbook init --pack code` writes the `[report]` table
 above when config.toml has none yet.
 
+### Which reports are recorded
+
+The project is the one of the folder the session started in, and a session can delegate work that is not about that
+folder's repository. So a report's findings are recorded only when the report is about the repository:
+
+- the run has a piece (the `piece:` tag under "What is recorded"), or
+- a finding names a file of the repository: a path with a directory part (`src/x.py`, not `calc.py`) that is a
+  regular file in the working tree, or in the linked worktree an absolute path names, when the report is processed.
+  A folder (`docs/`) does not count, since almost every repository has one, nor does a bare name (`README.md`,
+  `index.html`), which can be another repository's file.
+
+Otherwise no claim is written and hook.log gets one line:
+
+```
+subagent-stop: out-of-scope findings: not captured: report names no piece or file of /src/shop (project shop, agent_type implementer, session 9b1f3c2e-sess, 2 items)
+```
+
+Outside a git repository (a config.toml with no `.git` above it) only a piece counts, and the line says
+`no git repository at <folder>`. A replay decides with the working tree as it is then. A recorded finding still gets a
+`file:` tag for a path the repository does not have, since it may name a file to create. `benchbook finding add` is
+not checked.
+
+**Other work from the same folder.** Start that session with `BENCHBOOK_PROJECT=<its project> claude`. When the
+variable names another project than config.toml, the hook records the session's findings in that project and skips
+the check above, since the folder says nothing about the work. The project must exist and use the code pack
+(`benchbook init --project <name>` in the other work's folder); otherwise the hook fails on an unknown project or
+records no findings. Only the project changes: `[report]`, `[checks]`, `[guard]` and `[verify]` still come from the
+folder's config.toml, so that session's completion gate and check runs follow this repository's settings and are
+recorded in the other project. Read its brief with the same variable or from its own folder. Starting the session in
+the other work's own folder avoids all of this.
+
 ### What counts as a finding
 
 - **The section**: a markdown heading of any level, or a line that is bold as a whole (`**Out of scope**`,

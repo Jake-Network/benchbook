@@ -43,8 +43,17 @@ def _event(name: str, cwd: Path) -> dict[str, Any]:
     return json.loads((FX / name).read_text(encoding="utf-8").replace("{CWD}", str(cwd)))  # type: ignore[no-any-return]
 
 
-def _repo(path: Path, project: str, heading: str | None) -> Path:
+def _repo(path: Path, project: str, heading: str | None, *, git: bool = True) -> Path:
+    """A project folder. git: also a .git directory (enough for checks.run.find_repo) and the files the fixture
+    reports name, so their findings count as this repository's (findings.names_repo_file)."""
     write_config(path, project)
+    if git:
+        if not (path / ".git").exists():
+            (path / ".git").mkdir()
+        for rel in REPORTED:
+            if not (path / rel).exists():
+                (path / rel).parent.mkdir(parents=True, exist_ok=True)
+                (path / rel).write_text("x\n", encoding="utf-8")
     if heading is not None:
         with (path / ".benchbook" / "config.toml").open("a", encoding="utf-8") as f:
             f.write(f'\n[report]\nout_of_scope_heading = "{heading}"\n')
@@ -62,9 +71,6 @@ def _git_repo(path: Path, project: str, heading: str | None = "범위 밖") -> P
     for k, v in (("user.email", "t@example.com"), ("user.name", "t"), ("commit.gpgsign", "false")):
         _git(path, "config", k, v)
     _repo(path, project, heading)
-    for rel in REPORTED:
-        (path / rel).parent.mkdir(parents=True, exist_ok=True)
-        (path / rel).write_text("x\n", encoding="utf-8")
     _git(path, "add", "-A")
     _git(path, "commit", "-qm", "base")
     return path
@@ -598,3 +604,100 @@ def test_an_absolute_path_is_relative_to_the_repository_root(tmp_path: Path, cod
     assert _findings_only(sub, f"## 범위 밖\n- {repo}/src/app.py:3의 import가 순환합니다.\n") == "findings-only"
     [row] = _findings(lead)
     assert "file:src/app.py" in row["tags"]
+
+
+# ---------------------------------------------------------------------- which reports are recorded
+
+
+ELSEWHERE = "## 범위 밖\n- parts/ch05.html의 그림 번호가 본문과 다릅니다.\n- calc.py의 반올림이 교재 표와 다릅니다.\n"
+
+
+def _hook_log() -> str:
+    log = spooler._state_dir() / "hook.log"
+    return log.read_text(encoding="utf-8") if log.exists() else ""
+
+
+@pytest.fixture
+def state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.delenv("BENCHBOOK_PROJECT", raising=False)
+    return tmp_path / "state"
+
+
+def test_a_report_about_another_folder_records_nothing(tmp_path: Path, code_project: str, lead: Ledger,
+                                                       state: Path) -> None:
+    """(a): the session's folder is this repository, the subagent worked elsewhere and names files that are not
+    here; no piece. Nothing recorded, one line in hook.log."""
+    repo = _git_repo(tmp_path / "repo", code_project)
+    assert _findings_only(repo, ELSEWHERE) == "findings-only"
+    assert _findings(lead) == []
+    assert lead.sql_internal("SELECT id FROM benchbook.sources WHERE project_id = %s", (lead.project_id,)) == []
+    [line] = [x for x in _hook_log().splitlines() if "not captured" in x]
+    assert line.endswith(f"subagent-stop: out-of-scope findings: not captured: report names no piece or file of "
+                         f"{repo} (project {code_project}, agent_type implementer, session 5e5e-sess, 2 items)")
+
+
+def test_a_report_with_a_piece_records_whatever_it_names(tmp_path: Path, code_project: str, lead: Ledger,
+                                                         state: Path) -> None:
+    """(b): the same report ending in DONE <sha>, the tip of a piece branch: recorded, tagged with the piece."""
+    repo = _git_repo(tmp_path / "repo", code_project)
+    _git(repo, "checkout", "-qb", "hook-piece")
+    (repo / "src" / "piece.py").write_text("x = 1\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "piece")
+    sha = _git(repo, "rev-parse", "HEAD")
+    assert _findings_only(repo, ELSEWHERE + f"\nDONE {sha}\n") == "findings-only"
+    rows = _findings(lead)
+    assert len(rows) == 2 and all("piece:hook-piece" in r["tags"] for r in rows)
+    assert "file:parts/ch05.html" in rows[0]["tags"]  # a path not in the repository is still a tag
+    assert "not captured" not in _hook_log()
+
+
+@pytest.mark.parametrize(("names", "recorded"), [
+    ("`src/app.py`의 import가 순환합니다.", True),  # (c): a file of the repository
+    (f"{THUMB}:88의 회전이 빠집니다.", True),
+    ("`docs/`의 목차가 오래됐습니다.", False),  # (d): a folder
+    ("README.md의 설치 줄이 틀렸습니다.", False),  # (d): a bare name, although the file is at the root
+    ("`src/nothere.py`가 필요합니다.", False),  # a path with a directory, not a file here
+])
+def test_without_a_piece_a_file_of_the_repository_decides(tmp_path: Path, code_project: str, lead: Ledger,
+                                                          state: Path, names: str, recorded: bool) -> None:
+    repo = _git_repo(tmp_path / "repo", code_project)
+    assert (repo / "README.md").is_file() and (repo / "docs").is_dir()
+    assert _findings_only(repo, f"## 범위 밖\n- {names}\n") == "findings-only"
+    assert len(_findings(lead)) == (1 if recorded else 0)
+    assert ("not captured" in _hook_log()) is not recorded
+
+
+def test_outside_a_git_repository_only_a_piece_counts(tmp_path: Path, code_project: str, lead: Ledger,
+                                                      state: Path) -> None:
+    """(g): config.toml without a git repository: no path can be checked, so without a piece nothing is recorded."""
+    folder = _repo(tmp_path / "folder", code_project, "범위 밖", git=False)
+    (folder / "src").mkdir()
+    (folder / "src" / "app.py").write_text("x\n", encoding="utf-8")
+    assert _findings_only(folder, "## 범위 밖\n- `src/app.py`의 import가 순환합니다.\n") == "findings-only"
+    assert _findings(lead) == []
+    assert f"report names no piece or file of no git repository at {folder} (project" in _hook_log()
+
+
+def test_a_session_that_named_its_project_records_without_the_check(tmp_path: Path, code_project: str,
+                                                                    lead: Ledger, state: Path,
+                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    """(h): BENCHBOOK_PROJECT names another project than the folder's config.toml (a book written from a folder of
+    another repository): the folder says nothing about the work, so the findings are recorded there."""
+    repo = _git_repo(tmp_path / "repo", "the-folders-project")
+    monkeypatch.setenv("BENCHBOOK_PROJECT", code_project)
+    monkeypatch.setenv("BENCHBOOK_HOOK_AGENTS", "implementer")
+    monkeypatch.setattr(hooks.subprocess, "Popen", lambda *a, **k: None)
+    data = {**_event("subagent_stop_one_line.json", repo), "last_assistant_message": ELSEWHERE}
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(data)))
+    hooks.main("subagent-stop")
+    spool = spooler._spool_dir()
+    [entry] = [json.loads(p.read_text(encoding="utf-8")) for p in spool.glob("*.json")]
+    assert entry["project"] == code_project and entry["project_from_env"] is True
+    monkeypatch.delenv("BENCHBOOK_PROJECT")  # a replay from another shell keeps the run's decision
+    assert spooler.replay_now(spool).captured == 1
+    assert len(_findings(lead)) == 2
+    # the variable naming the folder's own project is no other project
+    monkeypatch.setenv("BENCHBOOK_PROJECT", "the-folders-project")
+    assert config.load(repo).toml_project == config.load(repo).project == "the-folders-project"

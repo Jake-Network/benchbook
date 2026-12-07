@@ -22,9 +22,9 @@ from __future__ import annotations
 import hashlib
 import re
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
 from ..core.dedup import normalize_statement
@@ -272,6 +272,15 @@ def _path(token: str, in_ticks: bool, roots: Sequence[str]) -> tuple[str, str] |
         return None
     rel = "/".join(parts) + ("/" if token.endswith("/") else "")
     return rel, f"{base}/{rel}" if base else ""
+
+
+def names_repo_file(found: Iterable[Finding]) -> bool:
+    """Whether a finding names a file of the repository the hook reads the report for: a path with a directory part
+    (src/x.py, not calc.py: a bare name like README.md or index.html can be another repository's file) that is a
+    regular file now (not a folder: docs/ or tests/ exist in almost every repository). The hook records the findings
+    of a report without a piece only then (docs/code-findings.md, "Which reports are recorded")."""
+    return any(where and "/" in rel and not rel.endswith("/") and Path(where).is_file()
+               for f in found for rel, where in zip(f.paths, f.located, strict=False))
 
 
 @dataclass

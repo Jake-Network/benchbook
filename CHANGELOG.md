@@ -7,6 +7,10 @@
 - Out-of-scope finding paths are relative to the repository root, not to the folder the session started in, and an
   absolute path in a linked worktree of the same repository (a piece's worktree, also one under
   `.claude/worktrees/`) is tagged relative to that worktree instead of being dropped.
+- A subagent report's out-of-scope findings are recorded only when the report is about the session's repository: it
+  has a piece, or a finding names a file of the repository (a path with a directory part that is a file in the working
+  tree). Other reports leave a `not captured` line in hook.log. A session whose `BENCHBOOK_PROJECT` names another
+  project than config.toml is not checked, so other work can run from the same folder.
 
 ## 0.1.1 - 2026-12-05
 

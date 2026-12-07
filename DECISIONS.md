@@ -519,6 +519,16 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
 - **Findings are parsed in the background processor,** not the hook process, which gains no work or imports; the heading
   is stored with the queued report so a replay reads the run's setting. A `mod:` tag appears only when the item writes
   it.
+- **A report's findings are recorded only when the report is about this repository:** it has a piece, or a finding
+  names a file of the repository (a path with a directory part that is a regular file now; a linked worktree's path
+  counts in that worktree). The project comes from the session's folder, and one session started in a shop's
+  repository delegated a book's chapters: 46 findings about `parts/ch05.html` and `calc.py` reached the shop's brief.
+  Folders (`docs/`, `tests/`) and bare names (`README.md`, `index.html`) are in almost every repository, so they
+  would let such a report through. A dropped report leaves a line in hook.log, not a claim, which the brief would show
+  again. The folder deciding the project is the limit: a session whose `BENCHBOOK_PROJECT` names another project than
+  config.toml records there without the check, and that is how other work runs from the same folder. Paths are
+  relative to the repository root; the worktree roots are listed once per report from
+  `<common dir>/worktrees/*/gitdir` rather than found by walking up from each path.
 - **A report's findings take the piece its commit names,** through the function the automatic re-run uses
   (`verify_requests.reported_target`), so the two agree.
 
