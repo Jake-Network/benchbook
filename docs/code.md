@@ -26,9 +26,9 @@ The pack's defaults also set `partition_key = "piece"`, so best results and outc
 
 `benchbook init` proposes the checks it finds (a `Makefile`, `pyproject.toml`, `package.json`, `go.mod`,
 `Cargo.toml`) and writes them to `.benchbook/config.toml` when you confirm (`--yes` writes them without asking),
-with guard paths for the language (Python `**/tests/**`, `**/conftest.py`, `**/test_*.py`; Node `**/*.test.*`,
-`**/*.spec.*`, `**/__tests__/**`, the `tests`, `test` and `e2e` folders and the Vitest, Jest and Playwright config
-files that exist; Go `**/*_test.go`; Rust `tests/**`; always `.benchbook/config.toml`) and `base` from `origin/HEAD`,
+with guard paths for the language (Python `**/tests/**`, `**/conftest.py`, `**/test_*.py` and the pytest config's
+`python_files`; Node `**/*.test.*`, `**/*.spec.*`, `**/__tests__/**`, the `tests`, `test` and `e2e` folders and the
+Vitest, Jest and Playwright config files that exist; Go `**/*_test.go`; Rust `tests/**`; always `.benchbook/config.toml`) and `base` from `origin/HEAD`,
 else a local `main` or `master`:
 
 - A Makefile's `test` and `lint` targets come first, as `make test` and `make lint`, and the Makefile is guarded with
@@ -44,9 +44,12 @@ else a local `main` or `master`:
   PATH where init runs (Debian, Ubuntu and macOS outside a virtual environment): a check that cannot start fails
   with exit 127, which the re-run can only report as an environment failure (docs/code-verify.md).
 - A Python repository without a pyproject.toml gets `python -m pytest -q --junitxml={junit}` when it has tests: a
-  `setup.py`, `setup.cfg`, `requirements.txt`, `tox.ini` or pytest config with files pytest collects by default
-  (`test_*.py`, `*_test.py`; init names that file as the source), a pytest config with a `tests` folder, or test
-  files alone (init names their folder). It comes after the other
+  `setup.py`, `setup.cfg`, `requirements.txt`, `tox.ini` or pytest config with files pytest collects (init names
+  that file as the source), a pytest config with a `tests` folder, or test files alone (init names their folder).
+  The files pytest collects are those its config's `python_files` names (`test_*.py` and `*_test.py` by default),
+  under one of its `testpaths` when one of them exists, read from the config pytest itself reads (`pytest.toml`,
+  `.pytest.toml`, `pytest.ini`, `.pytest.ini`, `pyproject.toml`, `tox.ini`'s `[pytest]`, `setup.cfg`'s
+  `[tool:pytest]`); their patterns join the guard paths. It comes after the other
   files: a Makefile `test` target, a package.json test script, `go.mod` or `Cargo.toml` keep the unit check.
 - In a Node repository the tracked lockfile names the package manager of the checks and of `[verify] prepare`, its install
   command ([the worktree](code-verify.md#the-verification-worktree)). An untracked lockfile counts only when there is no

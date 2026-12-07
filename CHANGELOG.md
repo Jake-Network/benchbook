@@ -26,9 +26,11 @@
 ### Code pack: verified completion
 
 - `benchbook init` proposes `python -m pytest -q --junitxml={junit}` in a Python repository without a pyproject.toml
-  that has files pytest collects by default (`test_*.py`, `*_test.py`), beside `setup.py`, `setup.cfg`,
-  `requirements.txt`, `tox.ini` or a pytest config, or alone; a `tests` folder without such files counts only beside
-  a pytest config. The proposal is named after the file that triggered it; before, there was none.
+  that has files pytest collects (the pytest config's `python_files` under its `testpaths`; `test_*.py` and
+  `*_test.py` by default; non-ASCII paths included), beside `setup.py`, `setup.cfg`, `requirements.txt`, `tox.ini`
+  or a pytest config, or alone; a `tests` folder without such files counts only beside a pytest config. The proposal
+  is named after the file that triggered it; before, there was none. The `python_files` patterns join the guard
+  paths.
 - A pytest check `init` proposes without uv or poetry names `python3` when `python` is not on PATH (Debian, Ubuntu,
   macOS): `python -m pytest` exited 127 there and the re-run refuted the commit.
 - A check that is one simple command whose program is not on PATH (exit 127, with the shell's "not found" for that

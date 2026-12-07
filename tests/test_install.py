@@ -730,6 +730,19 @@ PYTEST = {"unit": "python -m pytest -q --junitxml={junit}"}
     ({"pytest.ini": "[pytest]\npython_files = check_*.py\n", "tests/check_a.py": ""}, PYTEST, "pytest.ini"),
     ({"setup.cfg": "[metadata]\nname = x\n", "src/pkg/test_a.py": ""}, PYTEST, "setup.cfg"),
     ({"pkg/tests/test_a.py": ""}, PYTEST, "pkg/tests/"),  # test files alone: their folder
+    # the review's cases (PR #67): git quotes a non-ASCII path, and a config names other files and folders
+    ({"tests/한글/test_smoke.py": ""}, PYTEST, "tests/한글/"),
+    ({"requirements.txt": "", "tests/한글/test_smoke.py": ""}, PYTEST, "requirements.txt"),
+    ({"pytest.ini": "[pytest]\ntestpaths = qa\npython_files = spec_*.py\n", "qa/spec_smoke.py": ""}, PYTEST,
+     "pytest.ini"),
+    ({"tox.ini": "[pytest]\npython_files = spec_*.py\n", "qa/spec_smoke.py": ""}, PYTEST, "tox.ini"),
+    ({"setup.cfg": "[tool:pytest]\npython_files = spec_*.py check_*.py\n", "qa/check_a.py": ""}, PYTEST,
+     "setup.cfg"),
+    ({"pytest.toml": "[pytest]\npython_files = ['spec_*.py']\n", "qa/spec_smoke.py": ""}, PYTEST, "pytest.toml"),
+    # pytest collects neither: a test file outside testpaths, or one python_files does not name
+    ({"pytest.ini": "[pytest]\ntestpaths = qa\n", "qa/helpers.py": "", "tools/test_gen.py": ""}, {}, None),
+    ({"requirements.txt": "", "setup.cfg": "[tool:pytest]\npython_files = spec_*.py\n", "pkg/test_a.py": ""}, {},
+     None),
     ({"test_a.py": ""}, PYTEST, "test_a.py"),
     ({"requirements.txt": "", "pyproject.toml": "", "tests/test_a.py": ""}, PYTEST, "requirements.txt"),
     ({"requirements.txt": "requests\n"}, {}, None),  # no tests
@@ -750,6 +763,14 @@ def test_python_tests_without_a_pyproject_get_pytest(tmp_path: Path, files: dict
     prop = proposals.propose(tmp_path)
     assert (prop.checks, prop.found_in) == (want, [source] if source else [])
     assert ("**/tests/**" in prop.guard_paths) is (want == PYTEST)
+
+
+def test_the_guard_covers_the_test_files_the_pytest_config_names(tmp_path: Path) -> None:
+    (tmp_path / "pytest.ini").write_text("[pytest]\ntestpaths = qa\npython_files = spec_*.py\n")
+    (tmp_path / "qa").mkdir()
+    (tmp_path / "qa" / "spec_smoke.py").write_text("")
+    git(tmp_path, "init", "-q", "-b", "main")
+    assert "**/spec_*.py" in proposals.propose(tmp_path).guard_paths
 
 
 @pytest.mark.parametrize(("on_path", "python"), [

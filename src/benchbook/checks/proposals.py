@@ -4,6 +4,8 @@ pyproject.toml), with the guard paths of those languages, the base branch and wh
 ([verify]). Standard library only; nothing is run."""
 from __future__ import annotations
 
+import configparser
+import fnmatch
 import json
 import re
 import shlex
@@ -138,16 +140,66 @@ def _python_cmd() -> str:
     return "python3" if shutil.which("python") is None and shutil.which("python3") is not None else "python"
 
 
+def _pytest_options(root: Path) -> dict[str, list[str]]:
+    """python_files and testpaths of the config pytest reads, found the way pytest finds it: the first of
+    pytest.toml, .pytest.toml, pytest.ini, .pytest.ini, pyproject.toml with a [tool.pytest] table, tox.ini with
+    [pytest], setup.cfg with [tool:pytest]. Empty when there is none or it does not parse."""
+    for name in (*PYTEST_CONFIGS, "pyproject.toml", "tox.ini", "setup.cfg"):
+        if not (root / name).is_file():
+            continue
+        text = _read(root / name)
+        try:
+            if name.endswith(".toml"):
+                data = tomllib.loads(text)
+                table = data.get("tool", {}).get("pytest") if name == "pyproject.toml" else data.get("pytest", {})
+                if not isinstance(table, dict):
+                    continue
+                table = {**table, **table.get("ini_options", {})}
+            else:
+                ini = configparser.ConfigParser(interpolation=None)
+                ini.read_string(text)
+                section = "tool:pytest" if name == "setup.cfg" else "pytest"
+                if not ini.has_section(section):
+                    if name in PYTEST_CONFIGS:
+                        return {}
+                    continue
+                table = dict(ini[section])
+        except (tomllib.TOMLDecodeError, configparser.Error, AttributeError):
+            return {}
+        return {key: value.split() if isinstance(value, str) else [str(v) for v in value]
+                for key in ("python_files", "testpaths") if isinstance(value := table.get(key), str | list)}
+    return {}
+
+
 def _python_test_files(root: Path) -> list[str]:
-    """The test files in the repository, as pytest names them by default: the file name is test_*.py or *_test.py
-    (the pathspecs also match scripts/latest_release.py, which pytest does not collect)."""
-    p = subprocess.run(["git", "-C", str(root), "ls-files", "--cached", "--others", "--exclude-standard", "--",
-                        "*test_*.py", "*_test.py"], capture_output=True, text=True)
-    return [f for f in p.stdout.splitlines() if re.fullmatch(r"test_.*\.py|.*_test\.py", f.rsplit("/", 1)[-1])]
+    """The test files pytest collects in the repository: a .py file whose name matches python_files of the pytest
+    config (test_*.py and *_test.py by default), under one of its testpaths when one of them exists (pytest falls
+    back to the whole folder otherwise). git lists them with -z: it quotes a path with non-ASCII characters
+    (tests/한글/test_smoke.py) in its plain output."""
+    options = _pytest_options(root)
+    patterns = options.get("python_files") or ["test_*.py", "*_test.py"]
+    p = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--",
+                        "*.py"], capture_output=True, text=True, encoding="utf-8", errors="surrogateescape")
+    files = [f for f in dict.fromkeys(p.stdout.split("\0")) if f
+             and any(fnmatch.fnmatchcase(f if "/" in pat else f.rsplit("/", 1)[-1], pat) for pat in patterns)]
+    try:  # Path.glob fails on "." before Python 3.13
+        tops = [d.relative_to(root).as_posix() for t in options.get("testpaths", [])
+                for d in (root.glob(t) if any(c in t for c in "*?[") else [root / t]) if d.exists()]
+    except (ValueError, NotImplementedError):  # not a relative pattern
+        tops = []
+    if not tops or "." in tops:
+        return files
+    return [f for f in files if any(f == t or f.startswith(t + "/") for t in tops)]
+
+
+def _python_guard(root: Path) -> list[str]:
+    """The guard paths of Python tests: the usual ones and the pytest config's own python_files patterns."""
+    extra = [f"**/{pat}" for pat in _pytest_options(root).get("python_files", []) if "/" not in pat]
+    return list(dict.fromkeys([*PYTHON_TESTS, *extra]))
 
 
 def _has_python_tests(root: Path) -> bool:
-    """A test file anywhere in the repository, as pytest names them by default."""
+    """A test file anywhere in the repository that pytest collects (_python_test_files)."""
     return bool(_python_test_files(root))
 
 
@@ -173,7 +225,7 @@ def _python_without_pyproject(root: Path, prop: Proposal) -> None:
     else:
         return
     prop.add("unit", f"{_python_cmd()} -m pytest -q --junitxml={{junit}}", source)
-    prop.guard(*PYTHON_TESTS)
+    prop.guard(*_python_guard(root))
 
 
 def _python(root: Path, prop: Proposal) -> None:
@@ -195,7 +247,7 @@ def _python(root: Path, prop: Proposal) -> None:
                          "not exist here, and there is no other test file")
     elif "pytest" in text or ("pytest" in data.get("tool", {})) or has_tests:
         prop.add("unit", f"{run or _python_cmd() + ' -m '}pytest -q --junitxml={{junit}}", "pyproject.toml")
-        prop.guard(*PYTHON_TESTS)
+        prop.guard(*_python_guard(root))
     if "ruff" in text:
         prop.add("lint", _ruff(data) if uv else f"{run}ruff check", "pyproject.toml")
 
@@ -295,9 +347,9 @@ def _make(root: Path, prop: Proposal) -> None:
             prop.guard("Makefile")
             prop.make_runs_node |= _NODE_TOOL.search(text) is not None
     if prop.checks.get("unit") == "make test" and re.search(r"\b(?:tox|nox)\b", text):
-        prop.guard(*PYTHON_TESTS)
+        prop.guard(*_python_guard(root))
     if prop.checks.get("unit") == "make test" and "pytest" in text:
-        prop.guard(*PYTHON_TESTS)
+        prop.guard(*_python_guard(root))
         prop.notes.append("make test writes no JUnit report: for the failing tests' names and the test count, make the "
                           "unit check a pytest command with --junitxml={junit} and junit = true")
 
