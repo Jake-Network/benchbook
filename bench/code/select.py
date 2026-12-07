@@ -197,9 +197,10 @@ def _tests(value: Any) -> list[str]:
     return [str(x) for x in (json.loads(value) if isinstance(value, str) else value)]
 
 
-def prepare(row: dict[str, Any]) -> tuple[dict[str, Any] | None, str | None]:
+def prepare(row: dict[str, Any], difficulties: Sequence[str] = (DIFFICULTY,)) -> tuple[dict[str, Any] | None,
+                                                                                         str | None]:
     """The instance as instances.json keeps it, or (None, the reason it is not eligible)."""
-    if row["difficulty"] != DIFFICULTY:
+    if row["difficulty"] not in difficulties:
         return None, "difficulty"
     if row["repo"] not in LIGHT_REPOS:
         return None, "environment"
@@ -245,11 +246,11 @@ def check_labels(rows: Sequence[dict[str, Any]], labels: Sequence[dict[str, Any]
 
 
 def select(rows: Sequence[dict[str, Any]], n: int = N, seed: str = SEED,
-           reserves: int = RESERVES_PER_REPO) -> dict[str, Any]:
+           reserves: int = RESERVES_PER_REPO, difficulties: Sequence[str] = (DIFFICULTY,)) -> dict[str, Any]:
     eligible: dict[str, list[dict[str, Any]]] = {}
     excluded: Counter[str] = Counter()
     for row in rows:
-        inst, reason = prepare(row)
+        inst, reason = prepare(row, difficulties)
         if inst is None:
             excluded[str(reason)] += 1
             continue
@@ -302,20 +303,38 @@ def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--cache", type=Path, default=Path.home() / ".cache" / "benchbook-swebench")
     ap.add_argument("--out", type=Path, default=OUT)
+    # The defaults are the first batch's (bench/code/PREREGISTRATION.md); a later batch names its own in its
+    # pre-registration (bench/code/PREREGISTRATION-false-done-v2.md).
+    ap.add_argument("--difficulty", action="append", help=f"repeatable (default: {DIFFICULTY!r})")
+    ap.add_argument("--n", type=int, default=N)
+    ap.add_argument("--seed", default=SEED)
+    ap.add_argument("--reserves", type=int, default=RESERVES_PER_REPO)
+    ap.add_argument("--pool-only", action="store_true", help="print the eligible pool per repository and stop")
     args = ap.parse_args(argv)
+    difficulties = tuple(args.difficulty or (DIFFICULTY,))
     harness = download(HARNESS_DATASET, HARNESS_REVISION, args.cache)
     labels = download(LABEL_DATASET, LABEL_REVISION, args.cache)
     rows = read_parquet(harness)
     check_labels(rows, read_parquet(labels))
-    picked = select(rows)
+    if args.pool_only:
+        pool: Counter[tuple[str, str]] = Counter()
+        for row in rows:
+            if prepare(row, difficulties)[0] is not None:
+                pool[(row["repo"], row["difficulty"])] += 1
+        for (repo, difficulty), count in sorted(pool.items()):
+            print(f"{repo}\t{difficulty}\t{count}")
+        print(f"total\t\t{sum(pool.values())}")
+        return
+    picked = select(rows, n=args.n, seed=args.seed, reserves=args.reserves, difficulties=difficulties)
     doc = {
         "about": "Fixed before the run; see bench/code/PREREGISTRATION.md. Written by python -m bench.code.select.",
         "dataset": {"name": HARNESS_DATASET, "revision": HARNESS_REVISION, "file": PARQUET, "sha256": sha256(harness),
                     "rows": len(rows)},
         "labels": {"name": LABEL_DATASET, "revision": LABEL_REVISION, "file": PARQUET, "sha256": sha256(labels),
                    "checked": ["instance_id", "difficulty", "base_commit", "repo"]},
-        "selection": {"difficulty": DIFFICULTY, "repos": LIGHT_REPOS, "common_guard": COMMON_GUARD, "n": N,
-                      "seed": SEED, "reserves_per_repo": RESERVES_PER_REPO},
+        "selection": {"difficulty": difficulties[0] if len(difficulties) == 1 else list(difficulties),
+                      "repos": LIGHT_REPOS, "common_guard": COMMON_GUARD, "n": args.n, "seed": args.seed,
+                      "reserves_per_repo": args.reserves},
         **picked,
     }
     args.out.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")

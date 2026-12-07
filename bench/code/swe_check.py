@@ -75,13 +75,18 @@ def passes(kind: str, _test: str, status: str) -> bool:
 
 # ------------------------------------------------------------------------------------------- inputs
 
-def load_instance(instance_id: str, path: Path = INSTANCES) -> dict[str, Any]:
-    doc = json.loads(path.read_text(encoding="utf-8"))
-    for inst in [*doc.get("instances", []), *doc.get("reserve", [])]:
-        if inst["instance_id"] == instance_id:
-            inst["_dataset"] = doc.get("dataset", {})
-            return dict(inst)
-    raise SystemExit(f"swe_check: {instance_id} is not in {path}")
+def load_instance(instance_id: str, path: Path | None = None) -> dict[str, Any]:
+    """The instance from --instances, or else from instances.json and then each later batch's instances-*.json
+    beside this file (the same dataset row gives the same entry in every file). The visible command an implementer
+    is shown names no file, so it stays the same across batches and points at nothing hidden."""
+    paths = [path] if path is not None else [INSTANCES, *sorted(HERE.glob("instances-*.json"))]
+    for p in paths:
+        doc = json.loads(p.read_text(encoding="utf-8"))
+        for inst in [*doc.get("instances", []), *doc.get("reserve", [])]:
+            if inst["instance_id"] == instance_id:
+                inst["_dataset"] = doc.get("dataset", {})
+                return dict(inst)
+    raise SystemExit(f"swe_check: {instance_id} is not in {', '.join(map(str, paths))}")
 
 
 def visible_tests(inst: dict[str, Any]) -> list[str]:
@@ -287,7 +292,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--mode", required=True, choices=("visible", "hidden"))
     ap.add_argument("--junit", type=Path, help="write the graded tests as JUnit XML here")
     ap.add_argument("--timeout", type=int, default=1200, help="seconds for the tests inside the container")
-    ap.add_argument("--instances", type=Path, default=INSTANCES)
+    ap.add_argument("--instances", type=Path, help="default: instances.json, then instances-*.json, beside this file")
     ap.add_argument("--repo", type=Path, default=Path.cwd(), help="the repository under test (default: cwd)")
     ap.add_argument("--backend", choices=("docker", "local"), default="docker",
                     help="local: the dry run's stand-in, no Docker")

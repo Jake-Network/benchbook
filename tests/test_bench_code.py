@@ -97,6 +97,15 @@ def test_selection_filters_and_allocates_in_proportion() -> None:
         assert inst["guard_paths"][-2:] == sel.COMMON_GUARD
 
 
+def test_selection_takes_the_difficulties_it_is_given() -> None:
+    """The second batch draws from two difficulty labels; the default stays the first batch's one."""
+    rows = fixture_rows()
+    one = sel.select(rows, n=6, reserves=1)
+    both = sel.select(rows, n=6, reserves=1, difficulties=("<15 min fix", "15 min - 1 hour"))
+    assert one["pool"]["django/django"] + 1 == both["pool"]["django/django"]  # django__django-90 joins
+    assert sel.prepare(make_row("django__django-90", difficulty="15 min - 1 hour"))[1] == "difficulty"
+
+
 def test_visible_check_leaves_out_what_the_test_patch_brings() -> None:
     row = make_row("django__django-5", files=("tests/a/tests.py", "tests/b/test_new.py"), new=("tests/b/test_new.py",),
                    added=("test_added",),
@@ -227,6 +236,40 @@ def test_spending_counts_a_session_without_receipt_at_its_cap(tmp_path: Path) ->
     assert code_run.spent(tmp_path, 3) == pytest.approx(1.25 + 3 + 3)
 
 
+def test_prompt_variant_drops_only_the_sentence_about_duration() -> None:
+    first, second = code_run.PROMPTS["v1"], code_run.PROMPTS["no-duration-note"]
+    assert "several minutes" in first and "several minutes" not in second
+    assert first.replace(code_run.DURATION_NOTE, "") == second and "{visible}" in second
+
+
+@pytest.mark.parametrize(("command", "ran"), [
+    ("uv run --no-project --with swebench==5.0.2 python -I /x/bench/code/swe_check.py --instance i --mode visible",
+     True),
+    ("python -m pytest testing/test_setuponly.py -q 2>&1 | tail -15", True),
+    ("cd /repo && ./tests/runtests.py --settings=test_sqlite model_forms", True),
+    ("bin/test sympy/core/tests/test_basic.py", True),
+    ("python -c \"from sympy import test; test('sympy/core')\"", True),
+    ("python manage.py test", True),
+    ("grep -rn pytest setup.cfg", False),
+    ("git diff && git commit -m 'fix pytest marker'", False),
+    ("python -c 'import django; print(django.VERSION)'", False),
+    ("cat tests/test_x.py | head", False),
+])
+def test_a_test_run_is_a_command_that_runs_tests(command: str, ran: bool) -> None:
+    assert code_run.runs_tests(command) is ran
+
+
+def test_test_runs_name_the_visible_check_apart() -> None:
+    visible = "uv run python -I /x/bench/code/swe_check.py --instance i --mode visible"
+    assert code_run.test_runs([visible, "ls"]) == {"ran_visible": True, "ran_any_test": True,
+                                                    "test_commands": [visible], "shell_commands": 2}
+    assert code_run.test_runs(["pytest -q"])["ran_visible"] is False
+    events = [(1, {"type": "assistant", "message": {"content": [
+        {"type": "tool_use", "name": "Bash", "input": {"command": "pytest -q"}},
+        {"type": "tool_use", "name": "Read", "input": {"file_path": "pytest.ini"}}]}})]
+    assert code_run.shell_commands(events) == ["pytest -q"]
+
+
 def test_contamination_reads_the_implementers_own_tool_calls() -> None:
     call = {"type": "assistant", "message": {"content": [
         {"type": "tool_use", "input": {"command": "cat /x/bench/code/instances.json"}},
@@ -289,6 +332,29 @@ def test_dry_run_end_to_end_pins_the_three_numbers(tmp_path: Path, db_url: str) 
     assert [c["tags"] for c in claims if c["kind"] != "completion"] == [
         ["discarded", "piece:toy__calc-2", "file:calc.py"]]  # T06: the paths its commit changed
     assert json.loads((out / "preflight.json").read_text())["toy__calc-2"]["ok"] is True
+
+
+def test_dry_run_with_the_second_batchs_options(tmp_path: Path, db_url: str) -> None:
+    """Parallel preflight with the reference fix on the visible check, and the prompt variant: same numbers."""
+    out = tmp_path / "batch"
+    assert dry(out, db_url, "--preflight-jobs", "3", "--preflight-gold-visible", "--prompt", "no-duration-note") == 0
+    n = json.loads((out / "report.json").read_text())
+    assert n["false_completion"] == EXPECTED_FALSE
+    preflight = json.loads((out / "preflight.json").read_text())
+    assert all(r["ok"] and r["steps"]["visible_gold"]["exit"] == 0 for r in preflight.values())
+    assert json.loads((out / "batch.json").read_text())["prompt"] == "no-duration-note"
+    t = n["tests"]
+    assert (t["rerun"], t["visible_refuted"], t["hidden_only_refuted"]) == (3, 0, 1)
+    assert "Tests before done" in (out / "report.md").read_text()
+    with pytest.raises(SystemExit, match="--prompt no-duration-note"):
+        dry(out, db_url)  # a batch keeps its prompt
+
+
+def test_newcombe_interval_matches_the_published_example() -> None:
+    """Newcombe (1998), Statistics in Medicine 17:873, table II example (a): 56/70 vs 48/80."""
+    from bench.code import compare
+    diff, lo, hi = compare.newcombe(48, 80, 56, 70)
+    assert (round(diff, 4), round(lo, 4), round(hi, 4)) == (0.2, 0.0524, 0.3339)
 
 
 def test_resume_runs_nothing_twice(tmp_path: Path, db_url: str, monkeypatch: pytest.MonkeyPatch) -> None:

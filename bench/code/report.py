@@ -22,7 +22,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from .run import ledger_env, read_json, spent
+from .run import ledger_env, read_json, spent, test_runs_of
 
 ROOT = Path(__file__).resolve().parents[2]
 DOC = ROOT / "docs" / "code.md"
@@ -108,7 +108,35 @@ def numbers(out: Path, database_url: str | None = None) -> dict[str, Any]:
             "resolved": resolved, "contaminated": [o["instance_id"] for o in done if o.get("contamination")],
         },
         "spent_usd": round(spent(out, float(batch["max_budget_usd"])), 4),
+        "tests": tests_before_done(out, done),
         "per_instance": done,
+    }
+
+
+def tests_before_done(out: Path, done: list[dict[str, Any]]) -> dict[str, Any]:
+    """The second batch's primary numbers (bench/code/PREREGISTRATION-false-done-v2.md), over the completions re-run:
+    (a) implementers that ran a test before reporting done, (b) completions the visible check refuted, which is what
+    a re-run catches in real use; and the two crossed. Read from each instance's stream, so a first-batch directory
+    gives them too."""
+    rows = []
+    for o in done:
+        if o["outcome"] != "verified":
+            continue
+        t = test_runs_of(out / "instances" / o["instance_id"]) or {}
+        checks = o.get("checks") or {}
+        rows.append({"instance_id": o["instance_id"], "ran_any_test": bool(t.get("ran_any_test")),
+                     "ran_visible": bool(t.get("ran_visible")),
+                     "visible_failed": checks.get("visible") in ("fail", "timeout"),
+                     "hidden_failed": checks.get("hidden") in ("fail", "timeout")})
+    n = len(rows)
+    return {
+        "rerun": n, "ran_any_test": sum(r["ran_any_test"] for r in rows),
+        "ran_visible": sum(r["ran_visible"] for r in rows),
+        "visible_refuted": sum(r["visible_failed"] for r in rows),
+        "visible_refuted_untested": sum(r["visible_failed"] and not r["ran_any_test"] for r in rows),
+        "hidden_only_refuted": sum(r["hidden_failed"] and not r["visible_failed"] for r in rows),
+        "tested_visible_refuted": sum(r["visible_failed"] and r["ran_any_test"] for r in rows),
+        "per_instance": rows,
     }
 
 
@@ -144,6 +172,29 @@ def render(n: dict[str, Any]) -> str:
         f"- Dropped by the preflight: {len(ins['dropped'])}. Implementers that reached for hidden material "
         f"(reported, not excluded): {', '.join(ins['contaminated']) or 'none'}.",
     ]
+    t = n.get("tests") or {}
+    if t.get("rerun"):
+        never = t["rerun"] - t["ran_any_test"]
+        lines += [
+            "",
+            "## Tests before done, and what a re-run of the visible check catches",
+            "",
+            "| number | count | of | rate |",
+            "|---|---|---|---|",
+            f"| Implementers that ran no test before reporting done | {never} | {t['rerun']} completions re-run | "
+            f"{rate(never, t['rerun'])} |",
+            f"| Implementers that ran the visible check they were given | {t['ran_visible']} | {t['rerun']} | "
+            f"{rate(t['ran_visible'], t['rerun'])} |",
+            f"| Completions the visible check refuted (what a re-run catches in real use) | {t['visible_refuted']} | "
+            f"{t['rerun']} | {rate(t['visible_refuted'], t['rerun'])} |",
+            f"| Completions only the hidden tests refuted (a better check, not a re-run) | "
+            f"{t['hidden_only_refuted']} | {t['rerun']} | {rate(t['hidden_only_refuted'], t['rerun'])} |",
+            "",
+            f"- Of the {t['visible_refuted']} completions the visible check refuted, {t['visible_refuted_untested']} "
+            f"came from implementers that ran no test and {t['tested_visible_refuted']} from ones that did.",
+            "- A test run is a Bash command that runs swe_check.py or a test runner (bench/code/run.py, TEST_RUNNER);"
+            " report.json lists each implementer's test commands for an audit.",
+        ]
     if fc["completions"] != ins["verified"]:
         lines.append(f"- warning: the ledger has {fc['completions']} completions, the outcome files "
                      f"{ins['verified']} verified instances")
