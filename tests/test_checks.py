@@ -1001,11 +1001,20 @@ def test_a_check_whose_program_is_missing_here_is_the_environment(tmp_path: Path
 
 
 @pytest.mark.parametrize("cmd", ["bash scripts/check_feature.sh", "cd sub && ./run.sh", "sh -c ./x",
-                                 "cd . && benchbook-no-such-program -q"])
+                                 "cd . && benchbook-no-such-program -q", "command bash scripts/check_feature.sh",
+                                 "exec bash scripts/check_feature.sh", "eval bash scripts/check_feature.sh",
+                                 ". scripts/check_feature.sh", "time bash scripts/check_feature.sh",
+                                 "command benchbook-no-such-program -q", "exec benchbook-no-such-program -q",
+                                 "FOO=1 command bash scripts/check_feature.sh"])
 def test_a_wrapped_or_compound_missing_program_stays_the_pieces(tmp_path: Path, vtmp: Path, lead_lg: Ledger,
                                                                 cmd: str) -> None:
     """The review's cases (2026-12-07): bash exists and exits 127 for the script the piece did not add; a compound
-    command can hide which part is missing. The re-run refutes."""
+    command can hide which part is missing; a builtin or keyword in front (command, exec, eval, source, time) is not
+    on PATH either, but the program that did not start is another word, and may be the piece's to add. Only the
+    shell's "<first word>: not found" counts. The re-run refutes.
+
+    A word that this machine's /bin/sh lacks (source, builtin in dash) is reported as not found and is the
+    environment's: the check cannot pass here, whatever the piece did."""
     repo = make_repo(tmp_path / "repo", MISSING_PROGRAM.replace("benchbook-no-such-program -q", cmd))
     sha = piece(repo, "good", {"impl.txt": "fixed\n"})
     v, rec = checks.verify(lead_lg, "media", sha, repo=repo, reported_by="impl")

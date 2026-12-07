@@ -265,18 +265,24 @@ def lacks_only_declarations(r: CheckResult, cmd: str, own: Collection[str], trac
 
 
 def missing_program(r: CheckResult, cmd: str, path: str | None = None) -> bool:
-    """The check is one simple command whose program is not on PATH (exit 127 or 126, and shutil.which finds nothing):
-    the machine lacks it (python where only python3 is installed), whatever the piece did. Not this: a program named by
-    a path (./scripts/test.sh), a program that exists and exits 127 itself (bash scripts/new.sh, npm test calling a
-    missing binary), or a compound command (cd sub && ./run.sh): the missing part may be the piece's to add."""
-    if r.exit_code not in (126, 127) or re.search(r"&&|\|\||[;|&`<>]|\$\(", cmd):
+    """The check is one simple command whose program is not on PATH, and the shell said so: exit 127, shutil.which
+    finds nothing, and a line of the output is the shell's "<program>: not found" (dash) or "<program>: command not
+    found" (bash) for the command's first word. The machine lacks it (python where only python3 is installed),
+    whatever the piece did. Not this: a program named by a path (./scripts/test.sh), a program that exists and exits
+    127 itself (bash scripts/new.sh, npm test calling a missing binary), a builtin or keyword in front of the program
+    (command bash scripts/new.sh, whose first word is not on PATH either, but the shell's message names the script),
+    or a compound command (cd sub && ./run.sh): the missing part may be the piece's to add."""
+    if r.exit_code != 127 or re.search(r"&&|\|\||[;|&`<>]|\$\(", cmd):
         return False
     try:
         words = shlex.split(cmd)
     except ValueError:
         return False
     words = [w for i, w in enumerate(words) if not all(re.match(r"[A-Za-z_]\w*=", x) for x in words[:i + 1])]
-    return bool(words) and "/" not in words[0] and shutil.which(words[0], path=path) is None
+    if not words or "/" in words[0] or shutil.which(words[0], path=path) is not None:
+        return False
+    said = re.compile(rf"(?:^|: ){re.escape(words[0])}: (?:command )?not found$")
+    return any(said.search(line.rstrip()) for line in r.tail.splitlines())
 
 
 def classify_environment(repo: Path, b: Base, results: list[CheckResult], env: dict[str, str] | None,

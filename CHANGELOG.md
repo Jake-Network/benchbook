@@ -31,9 +31,10 @@
   a pytest config. The proposal is named after the file that triggered it; before, there was none.
 - A pytest check `init` proposes without uv or poetry names `python3` when `python` is not on PATH (Debian, Ubuntu,
   macOS): `python -m pytest` exited 127 there and the re-run refuted the commit.
-- A check that is one simple command whose program is not on PATH (exit 127 or 126), failing the same way at the
-  merge-base, is an environment failure ("not counted against the piece") instead of a refutation. A program named by
-  a path, one that exists and exits 127 itself (`bash scripts/new.sh`) and a compound command still refute.
+- A check that is one simple command whose program is not on PATH (exit 127, with the shell's "not found" for that
+  program in the output), failing the same way at the merge-base, is an environment failure ("not counted against the
+  piece") instead of a refutation. A program named by a path, one that exists and exits 127 itself (`bash
+  scripts/new.sh`), a builtin in front of it (`command bash scripts/new.sh`) and a compound command still refute.
 
 ### Brief and status
 

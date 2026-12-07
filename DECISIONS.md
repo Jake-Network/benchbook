@@ -446,13 +446,16 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
 
 ### Environment failures (T03)
 
-- **A check whose program is not on the machine is the environment's.** Exit 127 or 126 from a check that is one
-  simple command whose program is not found on PATH (`python` where only `python3` exists), failing the same way at
-  the merge-base, is an environment failure without a pass elsewhere. Why: a clean Debian container refuted a correct
-  commit this way (2026-12-07), and a false refutation is the costliest error for a tool whose claim is catching false
-  completions. Left out, because what is missing may be the piece's to add: a program named by a path
-  (`./scripts/test.sh`), a program that exists and exits 127 itself (`bash scripts/new.sh`, which a first version of
-  this rule excused), and compound commands.
+- **A check whose program is not on the machine is the environment's.** Exit 127 from a check that is one simple
+  command whose first word is not found on PATH (`python` where only `python3` exists) and which the shell's own
+  message names as not found, failing the same way at the merge-base, is an environment failure without a pass
+  elsewhere. Why: a clean Debian container refuted a correct commit this way (2026-12-07), and a false refutation is
+  the costliest error for a tool whose claim is catching false completions. Left out, because what is missing may be
+  the piece's to add: a program named by a path (`./scripts/test.sh`), a program that exists and exits 127 itself
+  (`bash scripts/new.sh`, which a first version of this rule excused), and compound commands. The shell's message is
+  required, not a list of builtins to skip: `command bash scripts/new.sh` passed a rule that looked the first word up
+  on PATH (`command` is a builtin, so not found there) and lost a real refutation; a list of wrappers is never
+  complete, while the message names the word that did not start.
 - **An environment failure needs a pass elsewhere, or only missing type declarations.** A goal check fails at the
   merge-base by design, so "fails the same way at the merge-base" alone would never refute a commit that leaves it
   failing. Either the implementer's own clean run of the commit passed it (passing there and failing in the clean
