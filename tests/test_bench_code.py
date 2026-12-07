@@ -425,8 +425,9 @@ def test_a_kept_rerun_is_of_the_same_commit_and_count(tmp_path: Path, monkeypatc
 
     o = {"instance_id": "i", "commit": "c1", "repo": "o/r"}
     ran: list[tuple[str, int]] = []
-    monkeypatch.setattr(rr, "visible_refuted", lambda out: [dict(o)])
-    monkeypatch.setattr(rr, "rerun", lambda out, inst, times: ran.append((inst["commit"], times)) or [1] * times)
+    monkeypatch.setattr(rr, "refuted", lambda out, mode: [dict(o)])
+    monkeypatch.setattr(rr, "rerun",
+                        lambda out, inst, times, mode: ran.append((inst["commit"], times)) or [1] * times)
     with pytest.raises(SystemExit):
         rr.main([str(tmp_path), "--times", "0"])
     assert rr.main([str(tmp_path), "--times", "2"]) == 0

@@ -93,9 +93,10 @@ CLI는 하네스 없이도 쓸 수 있다.
 
 - **구현자는 done이라고 보고하기 전에 테스트를 거의 돌리지 않는다.** SWE-bench Verified, Claude Code의
   `claude-sonnet-5-5`: 39명 중 36명이 테스트 없이 done이라고 보고했다([결과](https://github.com/Jake-Network/benchbook/blob/main/docs/results.md#coding-work)).
-- **재실행은 검사가 다루는 만큼 잡는다.** 같은 측정에서 보이는 테스트를 다시 돌리면 완료 39건 중 3건(7.7%)이
-  반박됐고, 그중 2건은 정답 패치도 같은 테스트에서 실패한다. 벤치마크의 숨은 테스트까지 더하면 7건(17.9%)이 실패했다.
-  더해진 4건은 재실행이 아니라 더 나은 검사가 필요한 경우다.
+- **재실행은 검사가 다루는 만큼만 잡는다.** 같은 측정에서 완료 39건 중 4건(10.3%)은 이슈를 고치지 못했다. 구현자에게
+  준 보이는 테스트, 즉 benchbook이 실제로 다시 돌릴 테스트는 네 건 중 하나도 잡지 못했고, 벤치마크의 숨은 테스트만
+  잡았다. 시계가 안정된 상태에서 다시 확인한 결과다
+  ([자세히](https://github.com/Jake-Network/benchbook/blob/main/bench/results/2026-12-07-swe-verified-recheck/README.md)).
 - **실험 swarm: 리드가 읽는 보고 token은 절반 이하**이고, worker 8명과 16명에서 리드 context 최대치가 더 낮다
   ([결과](https://github.com/Jake-Network/benchbook/blob/main/docs/results.md#benchmark-experiment-swarms)).
 - **실험 swarm: API 비용은 일반 subagent와 비슷하다**(worker 8명, 각 3회, 0.96배).

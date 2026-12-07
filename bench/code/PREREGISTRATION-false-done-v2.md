@@ -9,7 +9,8 @@
 The first batch (`bench/results/2026-11-23-swe-verified/`, 39 completions, `claude-sonnet-5-5`) found that only 3
 of 39 implementers ran any test before reporting `DONE <sha>`, although the prompt gave them the test command, and
 that a re-run of the visible check refuted 3 of 39 completions (7.7%, 95% CI 2.7% to 20.3%). Both numbers rest on 39
-easy instances. This batch asks, on 200 instances of two difficulties:
+easy instances. Re-checked under a stable clock (2026-12-07, before any implementer of this batch started), one of
+the three was a clock failure and the other two the check's own (bench/results/2026-12-07-swe-verified-recheck/). This batch asks, on 200 instances of two difficulties:
 
 1. How many implementers report done without running a test? (primary)
 2. How many completions does a re-run of the visible check refute, which is what benchbook catches in real use?

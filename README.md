@@ -96,9 +96,10 @@ Codex, Cursor, Gemini CLI, OpenCode and Pi get the brief and the check recording
 
 - **Implementers rarely test before reporting done.** SWE-bench Verified, `claude-sonnet-5-5` in Claude Code:
   36 of 39 reported done without running a test ([results](https://github.com/Jake-Network/benchbook/blob/main/docs/results.md#coding-work)).
-- **A re-run catches what your checks cover.** In that run, re-running the visible tests refuted 3 of 39 completions
-  (7.7%); in two of them the reference fix fails the same test. With the benchmark's hidden tests, 7 of 39 failed
-  (17.9%); the extra four need better checks, not a re-run.
+- **A re-run catches only what your checks cover.** In that run 4 of 39 completions (10.3%) did not fix their issue.
+  The visible tests the implementers were given, which are what benchbook would re-run, caught none of the four; only
+  the benchmark's hidden tests did. Re-checked under a stable clock
+  ([details](https://github.com/Jake-Network/benchbook/blob/main/bench/results/2026-12-07-swe-verified-recheck/README.md)).
 - **Experiment swarms: the lead reads less than half the report tokens**, and its peak context is lower at 8 and 16
   workers ([results](https://github.com/Jake-Network/benchbook/blob/main/docs/results.md#benchmark-experiment-swarms)).
 - **Experiment swarms: about the same API cost as plain subagents** (0.96x at 8 workers, 3 runs each).

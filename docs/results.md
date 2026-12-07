@@ -11,8 +11,8 @@ sections below give the methods, and earlier numbers stay there as they were rep
 | claim | number | conditions | measured | details |
 |---|---|---|---|---|
 | Implementers that reported done without running a test | 36 of 39 (92.3%, 95% CI 79.7% to 97.3%) | SWE-bench Verified, 39 `<15 min fix` instances; Claude Code 2.1.330, `claude-sonnet-5-5`; the prompt named the test command | 2026-11-23 | [Coding work](#coding-work) |
-| Completions a re-run of the visible checks refuted (what benchbook re-runs in real use) | 3 of 39 (7.7%, 2.7% to 20.3%); 1 of 39 without the two the check itself caused | the same run | 2026-11-23 | [Coding work](#coding-work) |
-| Completions that failed the benchmark's declared checks, hidden tests included | 7 of 39 (17.9%, 9.0% to 32.7%) | the same run; the hidden tests are not available in real use | 2026-11-23 | [Coding work](#coding-work) |
+| Completions that did not fix their issue (the benchmark's hidden tests fail them, the check not at fault) | 4 of 39 (10.3%, 4.1% to 23.6%) | the same run, failing checks re-run under a stable clock; the hidden tests are not available in real use | 2026-12-07 | [Coding work](#coding-work) |
+| Of those, refuted by a re-run of the visible tests the implementer was given (what benchbook re-runs in real use) | 0 of 4; the visible tests refuted 2 other completions, both because the reference fix fails the same test | the same | 2026-12-07 | [Coding work](#coding-work) |
 | Peak lead context, benchbook against plain subagents | 40.2k against 47.9k (8 workers), 58.5k against 88.0k (16) | circle packing, 3 runs per arm and width, Claude Code 2.1.333 | 2026-12-01 | [Fan-in after the lead-context changes](#benchmark-experiment-swarms) |
 | Report tokens that reached the lead | 7.0k against 15.7k (8 workers), 14.1k against 32.0k (16) | the same runs | 2026-12-01 | the same |
 | API cost, benchbook against plain subagents | 0.96x (USD 1.110 against 1.159 per run; the ranges overlap) | circle packing, 8 workers, 3 runs each, one-call recording (`exp run`), Claude Code 2.1.333 | 2026-12-02 | [A against C after one-call recording](#benchmark-experiment-swarms) |
@@ -107,6 +107,14 @@ Post hoc, re-running only the visible checks a project declares, which is what b
 0.5% to 13.2%). The four completions that only the hidden tests refuted need a better check, not a re-run.
 Details, including two refutations caused by
 the visible check itself: [bench/results/2026-11-23-swe-verified/](../bench/results/2026-11-23-swe-verified/README.md).
+
+**Re-checked under a stable clock (2026-12-07).** The batch ran while the machine's wall clock stepped about +69 s
+and back every 5 s, inside the containers too, and time-based tests fail at random then. Every completion a check had
+failed was re-run twice after the time sync was fixed. django-13089 passed both checks both times (its failures were
+cache expiry tests), so 6 of 39 failed a declared check, not 7. **4 of 39 (10.3%, 4.1% to 23.6%) did not fix their
+issue**, and the visible tests caught none of them: only the hidden tests did. The visible tests refuted 2 of 39,
+both because the reference fix fails the same test. Resolve rate 35 of 39. Details:
+[bench/results/2026-12-07-swe-verified-recheck/](../bench/results/2026-12-07-swe-verified-recheck/README.md).
 `bench/code/` is the harness. `bench/boundary/` measures what a lead still knows after compaction and restarts, across
 six arms ([PREREGISTRATION.md](../bench/boundary/PREREGISTRATION.md)).
 

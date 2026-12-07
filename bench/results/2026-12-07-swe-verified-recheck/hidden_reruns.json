@@ -1,0 +1,47 @@
+{
+  "django__django-13089": {
+    "commit": "bc0a33e95ad2cef064ca4e6e7c4b6a1fe1d75ae0",
+    "exit_codes": [
+      0,
+      0
+    ],
+    "clock_steps": [],
+    "consistent": false
+  },
+  "django__django-13807": {
+    "commit": "f2b5fa1e804abdadcf6e3a26aa213dc760367d87",
+    "exit_codes": [
+      1,
+      1
+    ],
+    "clock_steps": [],
+    "consistent": true
+  },
+  "django__django-15127": {
+    "commit": "8274a08062c2eac9c7cde6fe039d821a0133115e",
+    "exit_codes": [
+      1,
+      1
+    ],
+    "clock_steps": [],
+    "consistent": true
+  },
+  "pylint-dev__pylint-4970": {
+    "commit": "0f2eeda57f3842243895cf7d6cc64e0d04c8e37d",
+    "exit_codes": [
+      1,
+      1
+    ],
+    "clock_steps": [],
+    "consistent": true
+  },
+  "sympy__sympy-18763": {
+    "commit": "d62c64a14cbe378e4dfe21e6411321b1931e3242",
+    "exit_codes": [
+      1,
+      1
+    ],
+    "clock_steps": [],
+    "consistent": true
+  }
+}

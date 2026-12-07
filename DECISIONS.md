@@ -15,9 +15,9 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   for agent swarms", the title until 0.1.1, names the implementation rather than a value. Experiment swarms (the
   ledger, refused duplicates, replication, lead context, cost) have their own section below the coding part, and
   their numbers sit there. Numbers are quoted under the conditions the product works in: a re-run catches what the
-  declared checks catch, so the visible-check refutations (3 of 39, two of them caused by the check) are reported
-  apart from the benchmark's failures with hidden tests (7 of 39, 17.9%), and 17.9% is never presented as what
-  benchbook catches. The search terms people and agents use (agent swarms, multi-agent, subagents) stay in the
+  declared checks catch, so the visible-check refutations (2 of 39 under a stable clock, both caused by the check) are
+  reported apart from the completions that did not fix their issue (4 of 39, caught only by the benchmark's hidden
+  tests), and a hidden-test rate is never presented as what benchbook catches. The search terms people and agents use (agent swarms, multi-agent, subagents) stay in the
   package keywords and the GitHub topics. The README's scope section is "Works with": it names what benchbook sits
   beside (your orchestrator, your tests and reviewers, agent memory and tracing) instead of a list of what it is not,
   because a list of negatives reads as a list of shortcomings. The limits stay where they apply: a re-run checks only
