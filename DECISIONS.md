@@ -520,20 +520,24 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   is stored with the queued report so a replay reads the run's setting. A `mod:` tag appears only when the item writes
   it.
 - **A report's findings are recorded only when the report is about this repository:** it has a piece, its transcript
-  shows a successful edit of a file of the repository, or a finding names a file of the repository (a path with a
-  directory part that is a regular file now; a linked worktree's path counts in that worktree). The transcript tells
-  where the subagent worked even when its report names no path; it misses a subagent that only read, which the
-  report's paths cover. The repository checked is the one holding the config.toml the project came from, and a file
-  counts only when, symlinks resolved, its nearest working tree is one of that repository's: two reviews of the first
-  version found a nested repository, a symlink out of the checkout and a symlinked session folder each letting
-  another repository's files count, so the project and the check now come from the same place. The project comes from the session's folder, and one session started in a shop's
-  repository delegated a book's chapters: 46 findings about `parts/ch05.html` and `calc.py` reached the shop's brief.
-  Folders (`docs/`, `tests/`) and bare names (`README.md`, `index.html`) are in almost every repository, so they
-  would let such a report through. A dropped report leaves a line in hook.log, not a claim, which the brief would show
-  again. The folder deciding the project is the limit: a session whose `BENCHBOOK_PROJECT` names another project than
-  config.toml records there without the check, and that is how other work runs from the same folder. Paths are
-  relative to the repository root; the worktree roots are listed once per report from
-  `<common dir>/worktrees/*/gitdir` rather than found by walking up from each path.
+  shows a successful Edit or Write of a file of the repository, or a finding names a file of it (an absolute path, or
+  a relative path with a directory part, that is a regular file now). The project comes from the session's folder,
+  and one session started in a shop's repository delegated a book's chapters: 46 findings about `parts/ch05.html`
+  and `calc.py` reached the shop's brief. Folders (`docs/`, `tests/`) and bare names (`README.md`, `index.html`)
+  are in almost every repository, so they would let such a report through. The transcript tells where the subagent
+  worked even when its report names no path; it misses a subagent that only read, which the report's paths cover. A
+  dropped report leaves a line in hook.log, not a claim, which the brief would show again. The folder deciding the
+  project is the limit: a session whose `BENCHBOOK_PROJECT` names another project than config.toml records there
+  without the check, and that is how other work runs from the same folder.
+- **"The repository's file" is decided by git common dir, and the scope is queued with the project.** A path counts
+  when, symlinks resolved, the nearest working tree holding it has the git common dir of the repository holding the
+  project's config.toml; its tag is the resolved path relative to that working tree. The hook stores that scope in
+  the queued report next to the project. The first versions matched path strings against the repository root and
+  the worktrees git lists, and chose the repository again at replay; four review rounds each found another way in:
+  a nested repository, a symlink out of the checkout, a symlinked session folder, a stale worktree registration
+  whose path a new repository reused, a configuration changed between queueing and replay, and tags that named
+  another file than the one the check approved. Resolving each path and comparing common dirs leaves no path
+  spelling to match, and queuing the scope leaves nothing to choose again.
 - **A report's findings take the piece its commit names,** through the function the automatic re-run uses
   (`verify_requests.reported_target`), so the two agree.
 

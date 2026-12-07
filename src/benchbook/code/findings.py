@@ -21,12 +21,11 @@ findings (_is_nothing).
 from __future__ import annotations
 
 import hashlib
-import posixpath
 import re
 import unicodedata
-from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass, replace
-from pathlib import Path, PurePosixPath
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 
 from ..core.dedup import normalize_statement
@@ -79,7 +78,8 @@ class Finding:
     details: str  # nested items and paragraphs under it, one per line
     paths: tuple[str, ...]  # repository-relative paths it names, the item's own text first
     # every (path, the absolute path written or "" for a relative one) the text named, before paths dropped the
-    # repeats: the same file can be named relative and absolute, in another worktree. Not part of the key.
+    # repeats: the same file can be named relative and absolute. An absolute path outside every root has no path
+    # ("") here: the hook resolves it (hooks.repo_scope). Not part of the key.
     written: tuple[tuple[str, str], ...] = ()
 
     @property
@@ -143,9 +143,10 @@ def _indent(line: str) -> int:
 
 
 def parse(report: str, heading: str, roots: Sequence[str] = ()) -> list[Finding]:
-    """The findings under every section titled heading, in report order, one per distinct key. roots: the working
-    trees of the repository (checks.run.worktree_roots): an absolute path under one of them becomes relative to that
-    one. A relative path is taken as written, as relative to the repository root."""
+    """The findings under every section titled heading, in report order, one per distinct key. roots: folders an
+    absolute path under which becomes relative to the longest one; any other absolute path is kept in written only.
+    A relative path is taken as written, as relative to the repository root. The hook passes no roots and tags the
+    paths from the files they name (hooks/repo_scope.py)."""
     if isinstance(roots, str):
         roots = (roots,)
     want = _label(heading)
@@ -158,7 +159,7 @@ def parse(report: str, heading: str, roots: Sequence[str] = ()) -> list[Finding]
         if not sentence or _is_nothing(sentence):
             continue
         written = _paths(sentence, roots) or _paths(" ".join(details), roots)
-        f = Finding(sentence, "\n".join(details), tuple(dict.fromkeys(p for p, _ in written)), written)
+        f = Finding(sentence, "\n".join(details), tuple(dict.fromkeys(p for p, _ in written if p)), written)
         if f.key not in seen:
             seen.add(f.key)
             found.append(f)
@@ -244,13 +245,16 @@ def _paths(text: str, roots: Sequence[str]) -> tuple[tuple[str, str], ...]:
     MAX_PATHS distinct paths (docs/code-findings.md defines what counts as one). A path named twice, relative and
     absolute, is in it twice."""
     out: dict[tuple[str, str], None] = {}
+    distinct: set[str] = set()
     ticked = [(m.group(1).strip(), True) for m in _TICKED.finditer(text)]
     bare = [(m.group(0), False) for m in _BARE.finditer(_TICKED.sub(" ", text))]
     for token, in_ticks in ticked + bare:
         found = _path(token, in_ticks, roots)
         if found is not None:
-            if found[0] not in {p for p, _ in out} and len({p for p, _ in out}) >= MAX_PATHS:
+            name = found[0] or found[1]
+            if name not in distinct and len(distinct) >= MAX_PATHS:
                 break
+            distinct.add(name)
             out[found] = None
     return tuple(out)
 
@@ -280,53 +284,13 @@ def _path(token: str, in_ticks: bool, roots: Sequence[str]) -> tuple[str, str] |
     absolute = ""
     if token.startswith("/"):
         inside = under_roots(token, roots)
-        if inside is None:
-            return None  # outside every working tree of the repository: not a repository path
+        if inside is None:  # outside every root as written: the hook may still find it in the repository
+            return ("", token) if ".." not in PurePosixPath(token).parts else None
         absolute, token = token, inside[0]
     parts = [p for p in PurePosixPath(token).parts if p not in (".", "", "/")]
     if not parts or ".." in parts:
         return None
     return "/".join(parts) + ("/" if token.endswith("/") else ""), absolute
-
-
-def names_repo_file(found: Iterable[Finding], bases: Sequence[str], owns: Callable[[Path], bool]) -> bool:
-    """Whether a finding names a file of the repository the hook reads the report for, a regular file now (not a
-    folder: docs/ or tests/ exist in almost every repository): an absolute path inside a working tree of it, or a
-    relative path with a directory part (src/x.py, not calc.py: a bare name like README.md or index.html can be
-    another repository's file) under one of bases (the repository root, the session's folder). owns: whether a file
-    belongs to the repository once symlinks are resolved (checks.run.in_worktrees), not to a repository nested in it
-    or a folder a symlink in it leads to. The hook records the findings of a report without a piece only then
-    (docs/code-findings.md, "Which reports are recorded")."""
-    for f in found:
-        for rel, absolute in f.written:
-            if rel.endswith("/"):
-                continue
-            files = [Path(absolute)] if absolute else [Path(b) / rel for b in bases] if "/" in rel else []
-            if any(p.is_file() and owns(p) for p in files):
-                return True
-    return False
-
-
-def edits_repo_file(paths: Iterable[str], roots: Sequence[str], owns: Callable[[Path], bool]) -> bool:
-    """Whether the run changed a file of the repository: an absolute path a successful edit named (the transcript's
-    Edit or Write) inside one of its working trees, not in .git, and owned by it (names_repo_file). Any file counts,
-    a bare name too: an edit names the file it changed, so no other repository's file of the same name is meant."""
-    for p in paths:
-        inside = under_roots(posixpath.normpath(p), roots) if p.startswith("/") else None
-        if inside is not None and inside[0].split("/", 1)[0] != ".git" and owns(Path(p)):
-            return True
-    return False
-
-
-def rebased(f: Finding, moved: dict[str, str]) -> Finding:
-    """f with each relative path in moved renamed (a path relative to the session's subfolder made relative to the
-    repository root), so its tags and its dedup key name the file as every other report does."""
-    if not moved:
-        return f
-    # paths from what was written, renamed: a relative name moved to the subfolder keeps the same name written as
-    # an absolute path in a worktree
-    written = tuple(dict.fromkeys((moved.get(p, p) if not a else p, a) for p, a in f.written))
-    return replace(f, paths=tuple(dict.fromkeys(p for p, _ in written))[:MAX_PATHS], written=written)
 
 
 @dataclass

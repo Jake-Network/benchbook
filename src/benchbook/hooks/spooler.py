@@ -379,7 +379,8 @@ def process_file(path: Path) -> str:
                              out_of_scope_heading=heading if isinstance(heading, str) else None,
                              findings_only=spooled.get("findings_only") is True,
                              sent_back=spooled.get("sent_back") is True,
-                             project_from_env=from_env if isinstance(from_env, bool) else None)
+                             project_from_env=from_env if isinstance(from_env, bool) else None,
+                             scope=spooled.get("scope"), scope_queued="scope" in spooled)
         log(f"{event}: {result}")
         if adopted_id is not None:  # before the removal: _adopt must never copy it again
             with (path.parent / ADOPTED_DONE).open("a", encoding="utf-8") as f:

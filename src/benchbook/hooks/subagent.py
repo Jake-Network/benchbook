@@ -121,6 +121,13 @@ def _main(event: str, harness: str | None) -> spooler.ReplaySummary | None:
                 entry["out_of_scope_heading"] = cfg.out_of_scope_heading
             # BENCHBOOK_PROJECT named another project than the folder's config.toml
             entry["project_from_env"] = project != cfg.toml_project
+            if cfg.out_of_scope_heading:
+                # the repository the findings are checked against, from the same config.toml as the project: a replay
+                # after the configuration changed keeps the pair (hooks/repo_scope.py)
+                from .repo_scope import scope_of
+
+                scope = scope_of(cwd, cfg.path)
+                entry["scope"] = scope.to_dict() if scope is not None else None
             spooler._write_spool(spool, entry)
         else:
             spooler.log(f"{event}: not captured: no benchbook project for {cwd} (no .benchbook/config.toml there or "
@@ -258,15 +265,22 @@ def _mark_handback(data: dict[str, Any]) -> None:
 
 def process(event: str, data: dict[str, Any], cwd: str | None = None, *, project: str | None = None,
             fired_at: float | None = None, accepted: bool = False, out_of_scope_heading: str | None = None,
-            findings_only: bool = False, sent_back: bool = False, project_from_env: bool | None = None) -> str:
+            findings_only: bool = False, sent_back: bool = False, project_from_env: bool | None = None,
+            scope: Any = None, scope_queued: bool = False) -> str:
     """Returns 'skipped:<reason>', 'cited' or 'captured:<claim id>'. accepted: the hook entry point already decided
     to capture this event (spool entries record it), so the current BENCHBOOK_HOOK_AGENTS is not consulted again.
     out_of_scope_heading: [report] out_of_scope_heading as the hook read it; without a project the config of the
     working directory supplies both. In a code-pack project its findings are recorded whether or not the report
     cites its own records (code/findings.py); the return value stays about the report itself. project_from_env:
     BENCHBOOK_PROJECT named the project, not the folder's config.toml, so the findings are recorded without asking
-    whether the report is about the folder's repository; None (an entry queued before the hook recorded it): the
-    project is compared with the folder's config.toml now."""
+    whether the report is about the folder's repository. scope, scope_queued: the repository the findings are
+    checked against as the hook queued it (hooks/repo_scope.py), None for a report outside a git repository.
+    An entry queued before 0.1.2 has neither: BENCHBOOK_PROJECT now must name its project for the check to be
+    skipped, and the folder's config.toml now must name it for the folder's repository to be the scope."""
+    from .repo_scope import Scope, scope_of
+
+    where = data.get("cwd") or cwd or os.getcwd()
+    no_scope = f"no git repository at {where}"
     if not accepted and not is_worker(_agent_type(data), require_type=False):
         return f"skipped:not-a-worker ({_agent_type(data)})"
     text = extract_text(data).replace("\x00", "").strip()  # Postgres text cannot hold NUL
@@ -280,17 +294,26 @@ def process(event: str, data: dict[str, Any], cwd: str | None = None, *, project
     if data.get("tool_name") in ("Agent", "Task") and isinstance(data.get("tool_response"), dict) \
             and data["tool_response"].get("status") == "async_launched":
         return "skipped:async-launch"
+    checked: Scope | None = Scope.from_dict(scope) if scope_queued else None
     if project is None:
-        cfg = config.load(Path(data.get("cwd") or cwd or os.getcwd()))
+        cfg = config.load(Path(where))
         project, out_of_scope_heading = cfg.project, out_of_scope_heading or cfg.out_of_scope_heading
         project_from_env = project_from_env or (bool(project) and project != cfg.toml_project)
-    elif project_from_env is None and out_of_scope_heading:
+        if out_of_scope_heading and not scope_queued:
+            checked = scope_of(Path(where), cfg.path)
+    elif out_of_scope_heading and not scope_queued:
         try:
-            folder = config.load(Path(data.get("cwd") or cwd or os.getcwd()))
-        except Exception:  # noqa: BLE001 - a config.toml broken since: decide as for the folder's own project
+            folder = config.load(Path(where))
+        except Exception:  # noqa: BLE001 - a config.toml broken since: nothing to tie the project to
             folder = None
-        # a config.toml removed since says nothing about the session having named another project: checked
-        project_from_env = folder is not None and folder.path is not None and project != folder.toml_project
+        if project_from_env is None:
+            # only the variable naming the project now says the session named it; a config.toml that differs or is
+            # gone may have changed since the report was queued
+            project_from_env = config.env("PROJECT") == project and (folder is None or project != folder.toml_project)
+        if folder is not None and folder.path is not None and folder.toml_project == project:
+            checked = scope_of(Path(where), folder.path)
+        else:
+            no_scope = f"no config.toml of project {project} at {where}"
     if not project:
         spooler.log(f"{event}: not captured: no benchbook project for {data.get('cwd') or cwd or os.getcwd()}")
         return "skipped:no-project"
@@ -307,7 +330,8 @@ def process(event: str, data: dict[str, Any], cwd: str | None = None, *, project
               "harness_version": data.get("harness_version")}
     if out_of_scope_heading and lg.pack.name == "code" and not sent_back:  # the first entry of this report took them
         _capture_findings(lg, event, text, out_of_scope_heading, data, when,
-                          {k: v for k, v in source.items() if v}, any_repo=bool(project_from_env))
+                          {k: v for k, v in source.items() if v}, any_repo=bool(project_from_env), scope=checked,
+                          no_scope=no_scope)
     if findings_only:  # taken by [report] agents, not as a worker: no note of the report itself (T05)
         return "findings-only"
     # sent_back: the hook asked for a shorter rewrite, which keeps the ids but may drop what was never recorded
@@ -323,84 +347,37 @@ def process(event: str, data: dict[str, Any], cwd: str | None = None, *, project
 
 
 def _capture_findings(lg: Any, event: str, text: str, heading: str, data: dict[str, Any], fired_at: datetime,
-                      source: dict[str, Any], *, any_repo: bool = False) -> None:
+                      source: dict[str, Any], *, any_repo: bool = False, scope: Any = None,
+                      no_scope: str = "") -> None:
     """The out-of-scope section of the report as finding claims (code/findings.py). The claims are written by whoever
     the hook writes as (the token's agent under a token); source names the subagent that reported them.
 
     The project is the one of the session's folder, which need not be what the subagent worked on: a session started
     in one repository can delegate work elsewhere. So a report's findings are recorded only when the report is about
-    this repository: it has a piece, the run edited a file of the repository (its transcript), or a finding names a
-    file of the repository (findings.names_repo_file).
-    any_repo: BENCHBOOK_PROJECT chose the project, so the folder says nothing about the work."""
-    from ..checks.run import in_worktrees
+    the project's repository (scope, hooks/repo_scope.py): it has a piece, the run edited a file of the repository
+    (its transcript), or a finding names a file of it. Each path is tagged as the file of the repository it names.
+    any_repo: BENCHBOOK_PROJECT chose the project, so the folder says nothing about the work. no_scope: why there is
+    no scope, for the log line."""
+    from ..checks.run import find_repo
     from ..code import findings
 
-    cwd = data.get("cwd")
-    repo, roots, session = _scope(str(cwd) if cwd else None)
-    found = findings.parse(text, heading, roots)
+    found = findings.parse(text, heading)
     if not found:
         return  # no section, or nothing in it: no transcript read, no writes
     _, receipts, edited = scan_transcript(data, fired_at)
-    piece = _run_piece(lg, receipts) or _reported_piece(repo, text)
-    # a relative path: from the repository root, or from the session's folder when that is in the repository
-    bases = [str(repo), *([str(cwd)] if session is not None else [])] if repo is not None else []
-    real = [Path(r) for r in roots]
-
-    def owns(p: Path) -> bool:
-        return in_worktrees(p, real)
-
-    if not (any_repo or piece or findings.edits_repo_file(edited, roots, owns)
-            or findings.names_repo_file(found, bases, owns)):
-        where = str(repo) if repo is not None else f"no git repository at {cwd}"
+    cwd = data.get("cwd")
+    piece = _run_piece(lg, receipts) or _reported_piece(find_repo(Path(cwd)) if cwd else None, text)
+    names = False
+    if scope is not None:
+        found, names = scope.locate(found)
+    if not (any_repo or piece or names or (scope is not None and scope.edited(edited))):
+        where = str(scope.root) if scope is not None else no_scope
         spooler.log(f"{event}: out-of-scope findings: not captured: report names no piece or file of {where} "
                     f"(project {lg.project_id}, agent_type {data.get('agent_type')}, session {data.get('session_id')}, "
                     f"{len(found)} items)")
         return
-    if repo is not None and session is not None and session != repo and session.is_relative_to(repo):
-        # a path written relative to the session's subfolder: tagged from the repository root like any other, as the
-        # file the check above found there (a file wins over a folder of the same name at the root)
-        prefix = session.relative_to(repo).as_posix()
-
-        def from_session(p: str) -> bool:
-            root, here = repo / p, session / p
-            return (here.is_file() and not root.is_file()) or (not root.exists() and here.exists())
-
-        found = [findings.rebased(f, {p: f"{prefix}/{p}" for p, a in f.written if not a and from_session(p)})
-                 for f in found]
     r = findings.record(lg, found, text, heading, source=source, piece=piece)
     spooler.log(f"{event}: out-of-scope findings: {r.findings} ({r.new} new) {' '.join(r.claims)}")
-
-
-def _scope(cwd: str | None) -> tuple[Path | None, tuple[str, ...], Path | None]:
-    """(repository, its working-tree roots, the session's folder) the findings of a report from cwd are checked
-    against. The repository is the one holding the project's config.toml, the same one the project was chosen
-    from: a session started in a separate repository nested in it (outer/vendor/book, no config.toml of its own)
-    records in outer's project, so it is checked against outer. The session's folder is kept (resolved) only when it
-    lies in a working tree of that repository, where its relative paths may be written from it. The roots are the
-    working trees (checks.run.worktree_roots), first the one the session is in, plus the session's folder as spelled
-    when a lexical ancestor of it resolves to one of them: a report and an edit spell paths that way, but a symlinked
-    path through another repository (shop/link) adds nothing of that repository."""
-    from ..checks.run import find_repo, worktree_roots
-
-    if not cwd:
-        return None, (), None
-    raw = Path(cwd)
-    here = find_repo(raw)
-    found = config.find_config(raw)
-    # no config.toml (removed since, or the project named by BENCHBOOK_PROJECT), or one outside any repository (a
-    # folder holding several): the session's repository
-    repo = (find_repo(found.parent) if found is not None else None) or here
-    if repo is None:
-        return None, (), None
-    trees = worktree_roots(repo)
-    real = {t.resolve() for t in trees}
-    session = None
-    if here is not None and here in real:  # find_repo resolves, so here is a real path
-        trees, repo, session = (here, *trees), here, raw.resolve()
-    roots = [str(t) for t in trees]
-    if raw.is_absolute():
-        roots += [str(d) for d in (raw, *raw.parents) if d.resolve() in real][:1]
-    return repo, tuple(dict.fromkeys(roots)), session
 
 
 def _reported_piece(repo: Path | None, text: str) -> str | None:
