@@ -22,6 +22,9 @@ WRITE_TOOLS = {"benchbook_record_experiment": "e", "benchbook_propose_claim": "c
 CLI_WRITES = {("exp", "record"): "e", ("exp", "run"): "e", ("claim", "add"): "c"}
 COMMANDS = (config.NAME, config.LEGACY_NAME)
 AGENT_ASSIGNMENTS = (config.ENV_PREFIX + "AGENT=", config.LEGACY_ENV_PREFIX + "AGENT=")
+# Claude Code's file-changing tools whose input field naming the file is documented, always absolute
+# (docs/harnesses.md, "Claude Code: where a subagent worked")
+EDIT_TOOLS = {"Edit": "file_path", "Write": "file_path"}
 
 
 def extract_text(data: dict[str, Any]) -> str:
@@ -186,7 +189,24 @@ def _exp_run_receipt(text: str) -> dict[str, Any] | None:
 
 def _run_receipts(data: dict[str, Any], fired_at: datetime) -> tuple[datetime | None, dict[str, str | None]]:
     """Read the run start and successful writing tool receipts from this subagent's own transcript."""
+    start, receipts, _ = scan_transcript(data, fired_at)
+    return start, receipts
+
+
+def _edit_target(block: dict[str, Any]) -> str | None:
+    inp = block.get("input")
+    key = EDIT_TOOLS.get(str(block.get("name", "")))
+    path = inp.get(key) if key and isinstance(inp, dict) else None
+    return path if isinstance(path, str) and path else None
+
+
+def scan_transcript(data: dict[str, Any], fired_at: datetime) -> tuple[
+        datetime | None, dict[str, str | None], tuple[str, ...]]:
+    """One read of this subagent's own transcript: the run start and the receipts of its successful benchbook writes
+    (_run_receipts), and the files its successful Edit and Write calls changed, which tell
+    where the subagent worked (hooks.subagent._capture_findings)."""
     candidates: list[Path] = []
+    edited: dict[str, None] = {}
     if data.get("agent_transcript_path"):
         candidates.append(Path(str(data["agent_transcript_path"])))
     if data.get("transcript_path") and data.get("agent_id"):
@@ -195,6 +215,7 @@ def _run_receipts(data: dict[str, Any], fired_at: datetime) -> tuple[datetime | 
     for path in candidates:
         start: datetime | None = None
         calls: dict[str, tuple[str, str | None, bool]] = {}
+        edits: dict[str, str] = {}
         receipts: dict[str, str | None] = {}
         for row in _transcript_lines(path):
             t = _ts(row.get("timestamp"))
@@ -206,15 +227,21 @@ def _run_receipts(data: dict[str, Any], fired_at: datetime) -> tuple[datetime | 
                 if b.get("type") == "tool_use" and isinstance(b.get("id"), str):
                     if write := _write_tool(b):
                         calls[b["id"]] = write
+                    elif target := _edit_target(b):
+                        edits[b["id"]] = target
                 elif b.get("type") == "tool_result":
                     tool_id = b.get("tool_use_id")
-                    if isinstance(tool_id, str) and (call := calls.pop(tool_id, None)) and not b.get("is_error"):
+                    if not isinstance(tool_id, str):
+                        continue
+                    if (call := calls.pop(tool_id, None)) and not b.get("is_error"):
                         prefix, author, is_mcp = call
                         if ref := _receipt(_flatten(b.get("content")).strip(), prefix, is_mcp):
                             receipts[ref] = author
+                    elif (target := edits.pop(tool_id, None)) and not b.get("is_error"):
+                        edited[target] = None
         if receipts:
-            return start, receipts
-    return None, {}
+            return start, receipts, tuple(edited)
+    return None, {}, tuple(edited)
 
 
 def _cites_own_record(lg: Any, text: str, data: dict[str, Any], fired_at: datetime) -> bool:

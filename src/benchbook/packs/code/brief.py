@@ -60,6 +60,7 @@ _TEST_FILE = re.compile(r"([\w./-]+?)::")
 RECENT_DAYS = 3
 FETCH = 200  # rows read per section; the section's total counts all of them
 FILE_TAG = "file:"
+PIECE_TAG = "piece:"
 
 
 @dataclass(frozen=True)
@@ -113,8 +114,9 @@ WHERE s.project_id = %(p)s AND s.kind = 'observation' AND 'discarded' = ANY(s.ta
 ORDER BY last_at DESC NULLS LAST, s.created_at DESC, s.id
 LIMIT %(n)s"""
 FINDINGS = """
-SELECT s.id, s.statement, s.tags, s.n_support, count(*) OVER () AS total
-FROM benchbook.v_claim_status s
+SELECT s.id, s.statement, s.tags, s.n_support, count(*) OVER () AS total,
+       coalesce((c.payload -> 'source') ? 'noted_by', false) AS noted
+FROM benchbook.v_claim_status s JOIN benchbook.claims c ON c.project_id = s.project_id AND c.id = s.id
 WHERE s.project_id = %(p)s AND s.kind = 'observation' AND 'out-of-scope' = ANY(s.tags)
   AND s.status IN ('proposed', 'inconclusive')
   AND (%(all)s OR s.tags && %(t)s::text[]
@@ -480,7 +482,10 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
         files = [t[len(FILE_TAG):] for t in r["tags"] if t.startswith(FILE_TAG)]
         where = f" ({clip(', '.join(files[:3]), 120)}{' …' if len(files) > 3 else ''})" if files else ""
         reports = f" · {r['n_support']} reports" if r["n_support"] > 1 else ""
-        return f'- {short("claim", r["id"])} "{clip(r["statement"], 160)}"{where}{reports}'
+        # who it came from, as first recorded: the piece that reported it, the lead's finding add, or neither
+        piece = next((t[len(PIECE_TAG):] for t in r["tags"] if t.startswith(PIECE_TAG)), None)
+        origin = clip(piece, 60) if piece else "lead" if r["noted"] else "no piece"
+        return f'- {short("claim", r["id"])} [{origin}] "{clip(r["statement"], 160)}"{where}{reports}'
 
     def occupied_line(r: dict[str, Any]) -> str:
         spec = r["spec"] or {}

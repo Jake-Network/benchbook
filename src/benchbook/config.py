@@ -181,6 +181,9 @@ class VerifyPrep:
 @dataclass
 class LocalConfig:
     project: str | None = None
+    # project as config.toml says it, before BENCHBOOK_PROJECT: the hook tells a session that named another project
+    # from one that took the folder's
+    toml_project: str | None = None
     default_budget_tokens: int = 2000
     path: Path | None = None
     legacy: bool = False  # read from .assay/config.toml (the folder's name before the rename)
@@ -242,7 +245,7 @@ def load(start: Path | None = None) -> LocalConfig:
         import tomllib  # here, not at the top: the hook entry imports this module for every subagent stop
 
         data = tomllib.loads(p.read_text(encoding="utf-8"))
-        cfg.project = data.get("project")
+        cfg.project = cfg.toml_project = data.get("project")
         cfg.default_budget_tokens = int(data.get("default_budget_tokens", 2000))
         cfg.path = p
         cfg.legacy = p.parent.name == LEGACY_CONFIG_DIR.name

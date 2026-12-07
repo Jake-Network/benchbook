@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+### Hooks and plugins
+
+- A subagent report's out-of-scope findings are recorded only when the report is about the project's repository (the
+  one holding the config.toml the project came from): it has a piece, its transcript shows a successful Edit or Write
+  of a file of the repository, or a finding names a file of it. A file is the repository's when, symlinks resolved,
+  its working tree has the repository's git common dir, so a nested repository, a symlink out of the checkout or a
+  stale worktree path does not count. The hook queues this scope with the project. Other reports leave a
+  `not captured` line in hook.log. A session whose `BENCHBOOK_PROJECT` names another project than config.toml is
+  not checked, so other work can run from the same folder.
+- Out-of-scope finding paths are tagged as the files they name, relative to the working tree holding them: an
+  absolute path in a linked worktree is tagged from that worktree instead of being dropped, and a relative path
+  written from a session's subfolder is tagged from the repository root. A finding recorded before under its old
+  path can be recorded once more.
+- A report item that is a label followed by nothing (`CSS와 shell 요청: 없습니다.`, `src/a.py:12: none`) is no longer
+  recorded as an out-of-scope finding; `benchbook finding add` drops it too.
+
+### Brief and status
+
+- Each line of the code brief's "Open out-of-scope findings" starts with where the finding came from: the reporting
+  piece (`[w5-review-fix]`), `[lead]` for `benchbook finding add`, or `[no piece]`.
+
 ## 0.1.1 - 2026-12-05
 
 ### Project
