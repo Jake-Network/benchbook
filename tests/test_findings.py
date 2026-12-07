@@ -160,13 +160,14 @@ def test_section_rules() -> None:
 def test_paths(tmp_path: Path) -> None:
     root = str(tmp_path)
     [f] = parse(f"## X\n- {root}/src/a.py:12 and ./lib/b.ts#L3 and /etc/passwd and ../up.py\n", "X", (root,))
-    assert f.paths == ("src/a.py", "lib/b.ts") and f.absolute == (f"{root}/src/a.py", "")
+    assert f.paths == ("src/a.py", "lib/b.ts")
+    assert f.written == (("src/a.py", f"{root}/src/a.py"), ("lib/b.ts", ""))
     # the longest root wins: a worktree inside the main checkout is its own root
     wt = f"{root}/.claude/worktrees/w5"
     [f] = parse(f"## X\n- {wt}/docs/decisions.md:52 and {root}/../elsewhere/x.py\n", "X", (root, wt))
-    assert f.paths == ("docs/decisions.md",) and f.absolute == (f"{wt}/docs/decisions.md:52".removesuffix(":52"),)
+    assert f.paths == ("docs/decisions.md",) and f.written == (("docs/decisions.md", f"{wt}/docs/decisions.md"),)
     [f] = parse(f"## X\n- {root}/src/a.py and src/b.py\n", "X")  # no root: relative paths only
-    assert f.paths == ("src/b.py",) and f.absolute == ("",)
+    assert f.paths == ("src/b.py",) and f.written == (("src/b.py", ""),)
     [f] = parse("## X\n- see hooks.py, config.toml, `src/media` and src/app/modules/media/\n", "X")
     assert f.paths == ("src/media", "hooks.py", "config.toml", "src/app/modules/media/")
     [f] = parse("## X\n- 설정은 config.py에서 읽고 https://example.com/a/b.py 는 링크입니다\n", "X")
@@ -779,7 +780,8 @@ def test_review_cases_of_the_capture_decision(tmp_path: Path, code_project: str,
     (repo / "pyproject.toml").write_text("x\n", encoding="utf-8")
     link = tmp_path / "link"
     cases = [(link, f"{link}/src/app.py:3의 import가 순환합니다.", "file:src/app.py"),
-             (repo / "services" / "api", "handlers/auth.py의 토큰 검사가 빠졌습니다.", "file:handlers/auth.py"),
+             (repo / "services" / "api", "handlers/auth.py의 토큰 검사가 빠졌습니다.",
+              "file:services/api/handlers/auth.py"),
              (repo, f"{repo}/pyproject.toml:14의 psycopg 고정이 오래됐습니다.", "file:pyproject.toml")]
     for cwd, item, tag in cases:
         assert _findings_only(cwd, f"## 범위 밖\n- {item}\n") == "findings-only"
@@ -799,3 +801,75 @@ def test_an_entry_queued_before_the_flag_compares_with_config_toml(tmp_path: Pat
                                  "accepted": True, "findings_only": True, "out_of_scope_heading": "범위 밖"})
     assert spooler.replay_now(spool).ok
     assert len(_findings(lead)) == 2
+
+
+# ---------------------------------------------------------------------- second review of PR #66
+
+
+def test_a_nested_repository_or_an_outside_symlink_is_not_this_repository(tmp_path: Path, code_project: str,
+                                                                         lead: Ledger, state: Path) -> None:
+    """A separate repository inside the checkout (repo/vendor/book) and a symlink to a folder outside it
+    (repo/external) are not this repository: naming or editing their files records nothing."""
+    repo = _git_repo(tmp_path / "repo", code_project)
+    book = repo / "vendor" / "book"
+    (book / "parts").mkdir(parents=True)
+    _git(book, "init", "-q")
+    (book / "parts" / "ch05.html").write_text("x\n", encoding="utf-8")
+    outside = tmp_path / "outside"
+    (outside / "notes").mkdir(parents=True)
+    (outside / "notes" / "ai.md").write_text("x\n", encoding="utf-8")
+    (repo / "external").symlink_to(outside)
+    for item in (f"{book}/parts/ch05.html의 그림 번호가 다릅니다.",
+                 "vendor/book/parts/ch05.html의 그림 번호가 다릅니다.",
+                 f"{repo}/external/notes/ai.md의 표가 틀렸습니다.", "external/notes/ai.md의 표가 틀렸습니다."):
+        assert _findings_only(repo, f"## 범위 밖\n- {item}\n") == "findings-only"
+    for edited in (book / "parts" / "ch05.html", repo / "external" / "notes" / "ai.md"):
+        transcript = _transcript(tmp_path / "agent.jsonl", [("Edit", str(edited), False)])
+        data = {**_event("subagent_stop_one_line.json", repo), "last_assistant_message": ELSEWHERE,
+                "agent_transcript_path": str(transcript)}
+        assert process("subagent-stop", data, accepted=True, findings_only=True) == "findings-only"
+    assert _findings(lead) == []
+
+
+def test_a_path_relative_to_the_session_folder_is_tagged_from_the_root(tmp_path: Path, code_project: str,
+                                                                       lead: Ledger, state: Path) -> None:
+    """A finding reported from repo/services/api as handlers/auth.py is tagged services/api/handlers/auth.py, so a
+    brief scoped to file:services/api/ shows it."""
+    repo = _git_repo(tmp_path / "repo", code_project)
+    api = repo / "services" / "api"
+    (api / "handlers").mkdir(parents=True)
+    (api / "handlers" / "auth.py").write_text("x\n", encoding="utf-8")
+    assert _findings_only(api, "## 범위 밖\n- handlers/auth.py의 토큰 검사가 빠졌습니다.\n") == "findings-only"
+    [row] = _findings(lead)
+    auth = "services/api/handlers/auth.py"
+    assert f"file:{auth}" in row["tags"] and row["payload"]["file"] == auth
+    assert "토큰 검사" in compile_brief(lead, None, 2000, log=False, tags=["file:services/api/"])
+
+
+def test_a_worktree_file_counts_whatever_order_the_paths_come_in(tmp_path: Path, code_project: str, lead: Ledger,
+                                                                 state: Path) -> None:
+    """A file only in a linked worktree, named first relative and then absolute, still counts."""
+    repo = _git_repo(tmp_path / "repo", code_project)
+    wt = tmp_path / "repo-w5"
+    _git(repo, "worktree", "add", "-q", "-b", "w5", str(wt))
+    (wt / "docs" / "design.md").write_text("x\n", encoding="utf-8")
+    assert not (repo / "docs" / "design.md").exists()
+    item = f"docs/design.md와 {wt}/docs/design.md의 절이 어긋납니다."
+    assert _findings_only(repo, f"## 범위 밖\n- {item}\n") == "findings-only"
+    [row] = _findings(lead)
+    assert "file:docs/design.md" in row["tags"]
+
+
+def test_an_old_entry_whose_config_toml_is_gone_is_still_checked(tmp_path: Path, code_project: str, lead: Ledger,
+                                                                state: Path) -> None:
+    """An entry queued before the flag, replayed after config.toml was removed: nothing says the session named
+    another project, so the report is checked."""
+    repo = _git_repo(tmp_path / "repo", code_project)
+    (repo / ".benchbook" / "config.toml").unlink()
+    spool = spooler._spool_dir()
+    spool.mkdir(parents=True)
+    data = {**_event("subagent_stop_one_line.json", repo), "last_assistant_message": ELSEWHERE}
+    spooler._write_spool(spool, {"event": "subagent-stop", "project": code_project, "data": data,
+                                 "accepted": True, "findings_only": True, "out_of_scope_heading": "범위 밖"})
+    assert spooler.replay_now(spool).ok
+    assert _findings(lead) == [] and "not captured" in _hook_log()

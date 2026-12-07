@@ -52,7 +52,10 @@ folder's repository. So a report's findings are recorded only when the report is
   since an edit names the file it changed, or
 - a finding names a file of the repository that is a regular file when the report is processed: an absolute path
   inside a working tree of it (any file, `/src/shop/pyproject.toml` too), or a relative path with a directory part
-  (`src/x.py`, not `calc.py`) under the repository root or the session's folder.
+  (`src/x.py`, not `calc.py`) under the repository root or the session's folder. A file counts only when, symlinks
+  resolved, the nearest working tree holding it is one of the repository's: not a repository nested in it (a
+  submodule, a separate clone under `vendor/`) and not a folder outside it that a symlink leads to. The same holds
+  for the edits above.
   A folder (`docs/`) does not count, since almost every repository has one, nor does a bare name (`README.md`,
   `index.html`), which can be another repository's file.
 
@@ -63,7 +66,9 @@ subagent-stop: out-of-scope findings: not captured: report names no piece or fil
 ```
 
 Outside a git repository (a config.toml with no `.git` above it) only a piece counts, and the line says
-`no git repository at <folder>`. A replay decides with the working tree as it is then. A recorded finding still gets a
+`no git repository at <folder>`. A report queued by a release before 0.1.2 does not say whether `BENCHBOOK_PROJECT`
+chose its project: it is checked unless its project differs from the folder's config.toml, and checked when that
+file is gone. A replay decides with the working tree as it is then. A recorded finding still gets a
 `file:` tag for a path the repository does not have, since it may name a file to create. `benchbook finding add` is
 not checked.
 
@@ -96,7 +101,9 @@ the other work's own folder avoids all of this.
   in backticks, ends in `/` or ends in an extension (`src/app/x.py`, `src/app/modules/media/`); without a `/` only
   when it ends in a common source or config extension (`hooks.py`, `config.toml`, but not `os.path` or
   `hooks.process`). A `:12`, `:12:5` or `#L12` suffix and a leading `./` are dropped. A relative path is read as
-  relative to the repository root (the working tree holding the session's directory). An absolute path counts only
+  relative to the repository root (the working tree holding the session's directory); one that exists only under the
+  session's subfolder is read from there and tagged from the root (`handlers/auth.py` from `services/api` is
+  `services/api/handlers/auth.py`). An absolute path counts only
   inside a working tree of that repository (that one, the main checkout or a linked worktree, found from the
   `.git` files without running git) and is made relative to it, the innermost one when worktrees nest
   (`.claude/worktrees/<name>`); outside a git repository no absolute path counts. A path with `..` never counts. Paths come

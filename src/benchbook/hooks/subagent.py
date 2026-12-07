@@ -286,9 +286,11 @@ def process(event: str, data: dict[str, Any], cwd: str | None = None, *, project
         project_from_env = project_from_env or (bool(project) and project != cfg.toml_project)
     elif project_from_env is None and out_of_scope_heading:
         try:
-            project_from_env = project != config.load(Path(data.get("cwd") or cwd or os.getcwd())).toml_project
+            folder = config.load(Path(data.get("cwd") or cwd or os.getcwd()))
         except Exception:  # noqa: BLE001 - a config.toml broken since: decide as for the folder's own project
-            project_from_env = False
+            folder = None
+        # a config.toml removed since says nothing about the session having named another project: checked
+        project_from_env = folder is not None and folder.path is not None and project != folder.toml_project
     if not project:
         spooler.log(f"{event}: not captured: no benchbook project for {data.get('cwd') or cwd or os.getcwd()}")
         return "skipped:no-project"
@@ -330,7 +332,7 @@ def _capture_findings(lg: Any, event: str, text: str, heading: str, data: dict[s
     this repository: it has a piece, the run edited a file of the repository (its transcript), or a finding names a
     file of the repository (findings.names_repo_file).
     any_repo: BENCHBOOK_PROJECT chose the project, so the folder says nothing about the work."""
-    from ..checks.run import find_repo, worktree_roots
+    from ..checks.run import find_repo, in_worktrees, worktree_roots
     from ..code import findings
 
     cwd = data.get("cwd")
@@ -348,12 +350,23 @@ def _capture_findings(lg: Any, event: str, text: str, heading: str, data: dict[s
     _, receipts, edited = scan_transcript(data, fired_at)
     piece = _run_piece(lg, receipts) or _reported_piece(repo, text)
     bases = [str(repo), str(cwd)] if repo is not None else []  # a relative path: from the root or the session's folder
-    if not (any_repo or piece or findings.edits_repo_file(edited, roots) or findings.names_repo_file(found, bases)):
+    real = [Path(r) for r in roots]
+
+    def owns(p: Path) -> bool:
+        return in_worktrees(p, real)
+
+    if not (any_repo or piece or findings.edits_repo_file(edited, roots, owns)
+            or findings.names_repo_file(found, bases, owns)):
         where = str(repo) if repo is not None else f"no git repository at {cwd}"
         spooler.log(f"{event}: out-of-scope findings: not captured: report names no piece or file of {where} "
                     f"(project {lg.project_id}, agent_type {data.get('agent_type')}, session {data.get('session_id')}, "
                     f"{len(found)} items)")
         return
+    if repo is not None and cwd and (here := Path(cwd).resolve()) != repo and here.is_relative_to(repo):
+        # a path written relative to the session's subfolder: tagged from the repository root like any other
+        prefix = here.relative_to(repo).as_posix()
+        found = [findings.rebased(f, {p: f"{prefix}/{p}" for p, a in f.written
+                                      if not a and not (repo / p).exists() and (here / p).exists()}) for f in found]
     r = findings.record(lg, found, text, heading, source=source, piece=piece)
     spooler.log(f"{event}: out-of-scope findings: {r.findings} ({r.new} new) {' '.join(r.claims)}")
 

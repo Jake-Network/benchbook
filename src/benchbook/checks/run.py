@@ -27,6 +27,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -86,6 +87,14 @@ def worktree_roots(repo: Path) -> tuple[Path, ...]:
             dot = Path(os.path.normpath(line if os.path.isabs(line) else d / line))
             roots += [dot.parent, dot.parent.resolve()]
     return tuple(dict.fromkeys(roots))
+
+
+def in_worktrees(path: Path, roots: Iterable[Path]) -> bool:
+    """Whether path, symlinks resolved, is in one of roots (working trees of one repository, worktree_roots) and not
+    in a repository nested in it (a submodule, a separate clone) or a folder outside it that a symlink leads to:
+    the nearest working tree containing it must be one of roots."""
+    repo = find_repo(path)
+    return repo is not None and repo in {Path(r).resolve() for r in roots}
 
 
 def git_dir(repo: Path) -> Path | None:
