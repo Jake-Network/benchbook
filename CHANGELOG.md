@@ -2,16 +2,21 @@
 
 ## Unreleased
 
+### Ledger and SDK
+
+- The embedded Postgres loads without platformdirs' `RuntimeDirWarning` on stderr when `XDG_RUNTIME_DIR` is unset (a
+  container, ssh or cron session): every command printed it, hooks included.
+
+### Command line
+
+- `benchbook install` without Claude Code on PATH prints one line with every plugin command to run; it printed the
+  first command alone and then all of them again.
+
 ### Code pack: verified completion
 
 - `benchbook init` proposes `python -m pytest -q --junitxml={junit}` in a Python repository without a pyproject.toml
   that has tests (`setup.py`, `setup.cfg` or `requirements.txt` with a `tests` folder or `test_*.py` files), named
   after the file that triggered it; before, it proposed nothing there.
-
-### Ledger and SDK
-
-- The embedded Postgres loads without platformdirs' `RuntimeDirWarning` on stderr when `XDG_RUNTIME_DIR` is unset (a
-  container, ssh or cron session): every command printed it, hooks included.
 
 ## 0.1.1 - 2026-12-05
 

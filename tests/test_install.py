@@ -204,9 +204,10 @@ def test_without_claude_every_plugin_command_is_printed(tmp_path: Path, monkeypa
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     plan = install.install(mcp=True, cli=False)
-    [line] = [s for s in plan.done if s.startswith("run yourself: ")]
-    assert line == ("run yourself: claude plugin marketplace add Jake-Network/benchbook && claude plugin install "
-                    "benchbook@benchbook && claude plugin install benchbook-mcp@benchbook")
+    # in a clean container the first command came alone and then again with the others
+    [line] = [s for s in plan.done if s.startswith("run yourself")]
+    assert line == ("run yourself (claude not found): claude plugin marketplace add Jake-Network/benchbook && claude "
+                    "plugin install benchbook@benchbook && claude plugin install benchbook-mcp@benchbook")
 
 
 def test_the_hook_cli_check_asks_for_an_install_only_when_benchbook_is_missing(

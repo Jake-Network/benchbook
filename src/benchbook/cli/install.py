@@ -213,11 +213,12 @@ def install(harness: str = "claude-code", *, dry_run: bool = False, mcp: bool = 
                              f"--from {GIT_SOURCE} benchbook, or pass --no-cli")
     if harness == "claude-code":
         plugins = [PLUGINS[0], *([PLUGINS[1]] if mcp else [])]
-        if plan.run(["claude", "plugin", "marketplace", "add", MARKETPLACE]):
-            for name in plugins:
-                plan.run(["claude", "plugin", "install", name])
-        elif not dry_run:
-            plan.done.append("run yourself: " + " && ".join(
+        if dry_run or shutil.which("claude") is not None:
+            if plan.run(["claude", "plugin", "marketplace", "add", MARKETPLACE]):
+                for name in plugins:
+                    plan.run(["claude", "plugin", "install", name])
+        else:  # one line with every command, not the first one alone and then all of them
+            plan.done.append("run yourself (claude not found): " + " && ".join(
                 [f"claude plugin marketplace add {MARKETPLACE}", *(f"claude plugin install {n}" for n in plugins)]))
     else:
         target = manifest_target(harness)
