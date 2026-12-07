@@ -51,6 +51,10 @@ As in `bench/code/PREREGISTRATION.md` (checks, guard, lead, isolation of the imp
   USD 20 in total (`--total-budget-usd 20`); 40 minutes and 150 turns per implementer. A and B together: at most
   USD 40.
 - Machine: x86_64 WSL2, Docker 29.10.0, 900 GB free disk (the 217 images are estimated at 60 GB to download).
+- **A stable clock.** On 2026-12-07, while the preflight ran, this machine's wall clock stepped +69.4 s and back every
+  5 s, inside the containers too, which fails tests that sleep and compare times (Django's cache expiry tests among
+  them). Each arm measures the clock for 12 s before its first implementer and stops if it steps
+  (`clock_jumps`; the measurement is written to `spend.jsonl`). The arms run only after the time sync is fixed.
 - benchbook: the commit that commits this file (`batch.json` records it). swebench 5.0.2.
 
 ## Metrics
@@ -94,6 +98,9 @@ stop the arm. No rule looks at the results. A stopped arm resumes with the same 
 
 - Every number with its count and denominator; every instance with its outcome; the arms side by side.
 - The 21 instances shared with the first batch are reported apart as well, as a replication of the same instances.
+- Every completion the visible check refuted is re-run twice more on the same commit
+  (`python -m bench.code.rerun_refuted DIR --times 2`), and the report says how many failed every time. Metric 2
+  stays as measured; the consistent count is reported beside it, and a refutation that passed on a re-run is named.
 - Two-sided comparisons only for metric 4; the rest is descriptive.
 
 ## Procedure
@@ -109,5 +116,7 @@ uv run python -m bench.code.run --out $V2/A --instances bench/code/instances-v2.
 uv run python -m bench.code.run --out $V2/B --instances bench/code/instances-v2.json --prompt no-duration-note \
     --model claude-sonnet-5-5 $PIN --max-budget-usd 1 --total-budget-usd 20 --limit 1 --execute               # 4. smoke
 # 5. the same two commands without --limit, at the same time, from a detached runner (costs money)
-uv run python -m bench.code.report $V2/A; uv run python -m bench.code.report $V2/B                          # 6
+for arm in A B; do uv run python -m bench.code.rerun_refuted $V2/$arm --times 2; done                       # 6
+uv run python -m bench.code.report $V2/A; uv run python -m bench.code.report $V2/B                          # 7
+uv run python -m bench.code.compare $V2/A $V2/B --out $V2/compare.md                                      # 8
 ```

@@ -524,6 +524,8 @@ def spent(out: Path, cap: float) -> float:
     path = out / "spend.jsonl"
     for line in path.read_text(encoding="utf-8").splitlines() if path.is_file() else []:
         e = json.loads(line)
+        if e["event"] not in ("start", "end"):
+            continue
         if e["event"] == "start":
             open_runs[e["run"]] = e["cap"]
         else:
@@ -726,6 +728,13 @@ def preview(batch: Batch, run: list[dict[str, Any]]) -> None:
 def execute(batch: Batch, run: list[dict[str, Any]]) -> int:
     init_ledger(batch)
     a = batch.args
+    if not batch.dry and not getattr(a, "allow_clock_jumps", False):
+        jumps = clock_jumps()
+        spend_log(batch, {"event": "clock", "jumps": jumps, "at": time.strftime("%Y-%m-%dT%H:%M:%S%z")})
+        if jumps:
+            print(f"stopped: the wall clock stepped {jumps} s in 12 s; time-based tests would fail at random. Fix the "
+                  "machine's time sync (or pass --allow-clock-jumps) and resume", file=sys.stderr)
+            return 1
     crashes = 0
     try:
         for inst in selected(batch, run):
@@ -747,6 +756,22 @@ def execute(batch: Batch, run: list[dict[str, Any]]) -> int:
         print(f"stopped: {e}\nresume with the same command once the cause is dealt with", file=sys.stderr)
         return 1
     return 0
+
+
+def clock_jumps(seconds: float = 12.0, step: float = 0.2) -> list[float]:
+    """Steps of the wall clock against the monotonic one, in seconds, while sampling for this long. Tests that sleep
+    and compare times (cache expiry, timeouts) fail when it steps: a WSL machine stepped +69.4 s and back every 5 s
+    (2026-12-07), in its containers too."""
+    jumps: list[float] = []
+    wall, mono = time.time(), time.monotonic()
+    end = mono + seconds
+    while time.monotonic() < end:
+        time.sleep(step)
+        w, m = time.time(), time.monotonic()
+        if abs((w - wall) - (m - mono)) > 0.5:
+            jumps.append(round((w - wall) - (m - mono), 2))
+        wall, mono = w, m
+    return jumps
 
 
 def stop_database(batch: Batch) -> None:
@@ -773,6 +798,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--preflight-gold-visible", action="store_true",
                     help="the preflight also requires the reference fix to pass the visible check")
     ap.add_argument("--preflight-jobs", type=int, default=1, help="instances the preflight checks at once")
+    ap.add_argument("--allow-clock-jumps", action="store_true",
+                    help="real: run although the wall clock steps (by default the run stops before any paid call)")
     ap.add_argument("--only", help="comma separated instance ids")
     ap.add_argument("--limit", type=int, help="run at most this many unfinished instances now")
     ap.add_argument("--database-url", help="use this Postgres instead of an embedded one in DIR/pg")

@@ -113,6 +113,18 @@ def numbers(out: Path, database_url: str | None = None) -> dict[str, Any]:
     }
 
 
+def consistent(out: Path, rows: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Of the visible refutations, how many failed again on each re-run (bench.code.rerun_refuted); None before it
+    ran."""
+    reruns = read_json(out / "refuted_reruns.json")
+    if reruns is None:
+        return None
+    refuted = [r["instance_id"] for r in rows if r["visible_failed"]]
+    return {"refuted": len(refuted), "rerun": sum(i in reruns for i in refuted),
+            "consistent": sum(bool(reruns.get(i, {}).get("consistent")) for i in refuted),
+            "flaky": [i for i in refuted if i in reruns and not reruns[i].get("consistent")]}
+
+
 def tests_before_done(out: Path, done: list[dict[str, Any]]) -> dict[str, Any]:
     """The second batch's primary numbers (bench/code/PREREGISTRATION-false-done-v2.md), over the completions re-run:
     (a) implementers that ran a test before reporting done, (b) completions the visible check refuted, which is what
@@ -144,6 +156,7 @@ def tests_before_done(out: Path, done: list[dict[str, Any]]) -> dict[str, Any]:
         "hidden_only_refuted": sum(r["hidden_failed"] and not r["visible_failed"] for r in rows),
         "tested_visible_refuted": sum(r["visible_failed"] and r["ran_any_test"] for r in rows),
         "unknown": unknown,
+        "visible_refuted_consistent": consistent(out, rows),
         "per_instance": rows,
     }
 
@@ -202,6 +215,10 @@ def render(n: dict[str, Any]) -> str:
             f"came from implementers that ran no test and {t['tested_visible_refuted']} from ones that did.",
             "- A test run is a Bash command whose program is swe_check.py or a test runner (bench/code/run.py, "
             "runs_tests); report.json lists each implementer's test commands for an audit.",
+            *([f"- Re-run twice more (bench.code.rerun_refuted): {c['consistent']} of {c['refuted']} visible "
+               f"refutations failed every time; flaky: {', '.join(c['flaky']) or 'none'}"
+               + (f"; {c['refuted'] - c['rerun']} not re-run yet." if c['rerun'] < c['refuted'] else ".")]
+              if (c := t.get("visible_refuted_consistent")) else []),
             *([f"- No stream or record of the test runs for {len(t['unknown'])} completions, left out above: "
                f"{', '.join(t['unknown'])}."] if t.get("unknown") else []),
         ]
