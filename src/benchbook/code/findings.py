@@ -323,8 +323,10 @@ def rebased(f: Finding, moved: dict[str, str]) -> Finding:
     repository root), so its tags and its dedup key name the file as every other report does."""
     if not moved:
         return f
+    # paths from what was written, renamed: a relative name moved to the subfolder keeps the same name written as
+    # an absolute path in a worktree
     written = tuple(dict.fromkeys((moved.get(p, p) if not a else p, a) for p, a in f.written))
-    return replace(f, paths=tuple(dict.fromkeys(moved.get(p, p) for p in f.paths)), written=written)
+    return replace(f, paths=tuple(dict.fromkeys(p for p, _ in written))[:MAX_PATHS], written=written)
 
 
 @dataclass

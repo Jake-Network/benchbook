@@ -873,3 +873,73 @@ def test_an_old_entry_whose_config_toml_is_gone_is_still_checked(tmp_path: Path,
                                  "accepted": True, "findings_only": True, "out_of_scope_heading": "범위 밖"})
     assert spooler.replay_now(spool).ok
     assert _findings(lead) == [] and "not captured" in _hook_log()
+
+
+# ---------------------------------------------------------------------- third review of PR #66
+
+
+def test_the_repository_checked_is_the_one_of_the_projects_config(tmp_path: Path, code_project: str,
+                                                                  lead: Ledger, state: Path) -> None:
+    """A separate repository without a config.toml inside the project's checkout (outer/vendor/book): the session
+    started there takes outer's project, so its files are not the project's repository."""
+    outer = _git_repo(tmp_path / "outer", code_project)
+    book = outer / "vendor" / "book"
+    (book / "parts").mkdir(parents=True)
+    _git(book, "init", "-q")
+    (book / "parts" / "ch05.html").write_text("x\n", encoding="utf-8")
+    assert config.load(book).project == code_project
+    for item in ("parts/ch05.html의 그림 번호가 다릅니다.", f"{book}/parts/ch05.html의 그림 번호가 다릅니다."):
+        assert _findings_only(book, f"## 범위 밖\n- {item}\n") == "findings-only"
+    transcript = _transcript(tmp_path / "agent.jsonl", [("Edit", str(book / "parts" / "ch05.html"), False)])
+    data = {**_event("subagent_stop_one_line.json", book), "last_assistant_message": ELSEWHERE,
+            "agent_transcript_path": str(transcript)}
+    assert process("subagent-stop", data, accepted=True, findings_only=True) == "findings-only"
+    assert _findings(lead) == []
+    assert f"report names no piece or file of {outer} (project" in _hook_log()
+    # the project's own files still count from there
+    assert _findings_only(book, f"## 범위 밖\n- {outer}/src/app.py:3의 import가 순환합니다.\n") == "findings-only"
+    assert len(_findings(lead)) == 1
+
+
+def test_a_cwd_symlink_into_another_repository_checks_that_repository(tmp_path: Path, code_project: str,
+                                                                      lead: Ledger, state: Path) -> None:
+    """The session starts at shop/link, a symlink into the project's repository: the shop repository the path
+    passes through is not checked, only spellings that resolve to a working tree of the project's repository."""
+    repo = _git_repo(tmp_path / "repo", code_project)
+    shop = tmp_path / "shop"
+    (shop / "src").mkdir(parents=True)
+    _git(shop, "init", "-q")
+    (shop / "src" / "x.py").write_text("x\n", encoding="utf-8")
+    (shop / "link").symlink_to(repo / "src")
+    (shop / "whole").symlink_to(repo)
+    cwd = shop / "link"
+    assert _findings_only(cwd, f"## 범위 밖\n- {shop}/src/x.py:3의 타입이 틀렸습니다.\n") == "findings-only"
+    assert _findings(lead) == []
+    assert _findings_only(shop / "whole", f"## 범위 밖\n- {shop}/whole/src/app.py:3의 import가 순환합니다.\n") \
+        == "findings-only"
+    [row] = _findings(lead)
+    assert "file:src/app.py" in row["tags"]
+
+
+def test_the_tag_names_the_file_the_check_found(tmp_path: Path, code_project: str, lead: Ledger,
+                                                state: Path) -> None:
+    """a/f.py is a folder at the root and a file in the session's folder: the finding is tagged with the file. A
+    name that is a file both in the session's folder and in a linked worktree keeps both tags."""
+    repo = _git_repo(tmp_path / "repo", code_project)
+    api = repo / "services" / "api"
+    (repo / "a" / "f.py").mkdir(parents=True)
+    (api / "a").mkdir(parents=True)
+    (api / "a" / "f.py").write_text("x\n", encoding="utf-8")
+    assert _findings_only(api, "## 범위 밖\n- a/f.py의 반환값이 틀렸습니다.\n") == "findings-only"
+    [row] = _findings(lead)
+    assert "file:services/api/a/f.py" in row["tags"] and "file:a/f.py" not in row["tags"]
+    wt = tmp_path / "repo-w5"
+    _git(repo, "worktree", "add", "-q", "-b", "w5", str(wt))
+    (api / "handlers").mkdir()
+    (api / "handlers" / "auth.py").write_text("x\n", encoding="utf-8")
+    (wt / "handlers").mkdir()
+    (wt / "handlers" / "auth.py").write_text("x\n", encoding="utf-8")
+    item = f"handlers/auth.py와 {wt}/handlers/auth.py의 검사가 다릅니다."
+    assert _findings_only(api, f"## 범위 밖\n- {item}\n") == "findings-only"
+    row = next(r for r in _findings(lead) if "검사가 다릅니다" in r["statement"])
+    assert {"file:services/api/handlers/auth.py", "file:handlers/auth.py"} <= set(row["tags"])

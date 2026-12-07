@@ -523,7 +523,10 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   shows a successful edit of a file of the repository, or a finding names a file of the repository (a path with a
   directory part that is a regular file now; a linked worktree's path counts in that worktree). The transcript tells
   where the subagent worked even when its report names no path; it misses a subagent that only read, which the
-  report's paths cover. The project comes from the session's folder, and one session started in a shop's
+  report's paths cover. The repository checked is the one holding the config.toml the project came from, and a file
+  counts only when, symlinks resolved, its nearest working tree is one of that repository's: two reviews of the first
+  version found a nested repository, a symlink out of the checkout and a symlinked session folder each letting
+  another repository's files count, so the project and the check now come from the same place. The project comes from the session's folder, and one session started in a shop's
   repository delegated a book's chapters: 46 findings about `parts/ch05.html` and `calc.py` reached the shop's brief.
   Folders (`docs/`, `tests/`) and bare names (`README.md`, `index.html`) are in almost every repository, so they
   would let such a report through. A dropped report leaves a line in hook.log, not a claim, which the brief would show

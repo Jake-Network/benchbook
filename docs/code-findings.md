@@ -44,7 +44,10 @@ above when config.toml has none yet.
 ### Which reports are recorded
 
 The project is the one of the folder the session started in, and a session can delegate work that is not about that
-folder's repository. So a report's findings are recorded only when the report is about the repository:
+folder's repository. So a report's findings are recorded only when the report is about the repository, the one
+holding the project's config.toml (a session started in a separate repository nested in it, such as
+`vendor/book` without a config.toml of its own, records in the outer project and is checked against the outer
+repository):
 
 - the run has a piece (the `piece:` tag under "What is recorded"), or
 - the subagent's own transcript (Claude Code's `agent_transcript_path`) shows a successful Edit or Write of a file
@@ -101,9 +104,9 @@ the other work's own folder avoids all of this.
   in backticks, ends in `/` or ends in an extension (`src/app/x.py`, `src/app/modules/media/`); without a `/` only
   when it ends in a common source or config extension (`hooks.py`, `config.toml`, but not `os.path` or
   `hooks.process`). A `:12`, `:12:5` or `#L12` suffix and a leading `./` are dropped. A relative path is read as
-  relative to the repository root (the working tree holding the session's directory); one that exists only under the
-  session's subfolder is read from there and tagged from the root (`handlers/auth.py` from `services/api` is
-  `services/api/handlers/auth.py`). An absolute path counts only
+  relative to the repository root (the working tree holding the session's directory); one the session's subfolder
+  has as a file (and the root does not), or that only the subfolder has, is read from there and tagged from the root
+  (`handlers/auth.py` from `services/api` is `services/api/handlers/auth.py`). An absolute path counts only
   inside a working tree of that repository (that one, the main checkout or a linked worktree, found from the
   `.git` files without running git) and is made relative to it, the innermost one when worktrees nest
   (`.claude/worktrees/<name>`); outside a git repository no absolute path counts. A path with `..` never counts. Paths come

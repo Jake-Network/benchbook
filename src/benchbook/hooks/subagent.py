@@ -332,24 +332,18 @@ def _capture_findings(lg: Any, event: str, text: str, heading: str, data: dict[s
     this repository: it has a piece, the run edited a file of the repository (its transcript), or a finding names a
     file of the repository (findings.names_repo_file).
     any_repo: BENCHBOOK_PROJECT chose the project, so the folder says nothing about the work."""
-    from ..checks.run import find_repo, in_worktrees, worktree_roots
+    from ..checks.run import in_worktrees
     from ..code import findings
 
     cwd = data.get("cwd")
-    # Paths are relative to the repository root, not to the folder the session started in, and an absolute path in
-    # another worktree of the same repository (a piece's linked worktree) is relative to that worktree.
-    repo = find_repo(Path(cwd)) if cwd else None
-    roots = [str(r) for r in worktree_roots(repo)] if repo is not None else []
-    if repo is not None and cwd and Path(cwd).is_absolute():
-        # find_repo resolves symlinks, but a report and an edit write paths as the session's folder spells them
-        raw = Path(cwd)
-        roots += [str(d) for d in (raw, *raw.parents) if (d / ".git").exists()][:1]
-    found = findings.parse(text, heading, tuple(dict.fromkeys(roots)))
+    repo, roots, session = _scope(str(cwd) if cwd else None)
+    found = findings.parse(text, heading, roots)
     if not found:
         return  # no section, or nothing in it: no transcript read, no writes
     _, receipts, edited = scan_transcript(data, fired_at)
     piece = _run_piece(lg, receipts) or _reported_piece(repo, text)
-    bases = [str(repo), str(cwd)] if repo is not None else []  # a relative path: from the root or the session's folder
+    # a relative path: from the repository root, or from the session's folder when that is in the repository
+    bases = [str(repo), *([str(cwd)] if session is not None else [])] if repo is not None else []
     real = [Path(r) for r in roots]
 
     def owns(p: Path) -> bool:
@@ -362,13 +356,51 @@ def _capture_findings(lg: Any, event: str, text: str, heading: str, data: dict[s
                     f"(project {lg.project_id}, agent_type {data.get('agent_type')}, session {data.get('session_id')}, "
                     f"{len(found)} items)")
         return
-    if repo is not None and cwd and (here := Path(cwd).resolve()) != repo and here.is_relative_to(repo):
-        # a path written relative to the session's subfolder: tagged from the repository root like any other
-        prefix = here.relative_to(repo).as_posix()
-        found = [findings.rebased(f, {p: f"{prefix}/{p}" for p, a in f.written
-                                      if not a and not (repo / p).exists() and (here / p).exists()}) for f in found]
+    if repo is not None and session is not None and session != repo and session.is_relative_to(repo):
+        # a path written relative to the session's subfolder: tagged from the repository root like any other, as the
+        # file the check above found there (a file wins over a folder of the same name at the root)
+        prefix = session.relative_to(repo).as_posix()
+
+        def from_session(p: str) -> bool:
+            root, here = repo / p, session / p
+            return (here.is_file() and not root.is_file()) or (not root.exists() and here.exists())
+
+        found = [findings.rebased(f, {p: f"{prefix}/{p}" for p, a in f.written if not a and from_session(p)})
+                 for f in found]
     r = findings.record(lg, found, text, heading, source=source, piece=piece)
     spooler.log(f"{event}: out-of-scope findings: {r.findings} ({r.new} new) {' '.join(r.claims)}")
+
+
+def _scope(cwd: str | None) -> tuple[Path | None, tuple[str, ...], Path | None]:
+    """(repository, its working-tree roots, the session's folder) the findings of a report from cwd are checked
+    against. The repository is the one holding the project's config.toml, the same one the project was chosen
+    from: a session started in a separate repository nested in it (outer/vendor/book, no config.toml of its own)
+    records in outer's project, so it is checked against outer. The session's folder is kept (resolved) only when it
+    lies in a working tree of that repository, where its relative paths may be written from it. The roots are the
+    working trees (checks.run.worktree_roots), first the one the session is in, plus the session's folder as spelled
+    when a lexical ancestor of it resolves to one of them: a report and an edit spell paths that way, but a symlinked
+    path through another repository (shop/link) adds nothing of that repository."""
+    from ..checks.run import find_repo, worktree_roots
+
+    if not cwd:
+        return None, (), None
+    raw = Path(cwd)
+    here = find_repo(raw)
+    found = config.find_config(raw)
+    # no config.toml (removed since, or the project named by BENCHBOOK_PROJECT), or one outside any repository (a
+    # folder holding several): the session's repository
+    repo = (find_repo(found.parent) if found is not None else None) or here
+    if repo is None:
+        return None, (), None
+    trees = worktree_roots(repo)
+    real = {t.resolve() for t in trees}
+    session = None
+    if here is not None and here in real:  # find_repo resolves, so here is a real path
+        trees, repo, session = (here, *trees), here, raw.resolve()
+    roots = [str(t) for t in trees]
+    if raw.is_absolute():
+        roots += [str(d) for d in (raw, *raw.parents) if d.resolve() in real][:1]
+    return repo, tuple(dict.fromkeys(roots)), session
 
 
 def _reported_piece(repo: Path | None, text: str) -> str | None:
