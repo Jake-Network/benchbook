@@ -139,3 +139,20 @@ for arm in A B; do uv run python -m bench.code.rerun_refuted $V2/$arm --times 2;
 uv run python -m bench.code.report $V2/A; uv run python -m bench.code.report $V2/B                          # 7
 uv run python -m bench.code.compare $V2/A $V2/B --out $V2/compare.md                                      # 8
 ```
+
+## Amendments
+
+### 2026-12-08: the first 60 instances of the run order, per arm
+
+- The implementers run on the owner's claude.ai subscription, not on API billing. Its 5-hour usage limit ended 186
+  sessions of A and 187 of B within seconds ("You've hit your 5-hour limit"), and the harness recorded them as
+  reported without `DONE`. They are not measurements: they were moved, unchanged, to `DIR/limit-hit/`, and the harness
+  now stops an arm when a session ends that way and keeps no result for the instance, so a resume runs it again
+  (commit 5bd2594). The arms resume under that commit; their `batch.json` names the commit they started at (daf05cb),
+  and the change between the two only adds this stop.
+- The owner chose to run the first 60 instances of the run order in each arm (`--only` with those 60 ids), resuming
+  after each usage-limit reset, instead of the whole run list. Both arms run the same 60. The run order was fixed by
+  hash before anything ran, so the cut does not depend on any result. The 60: 24 "<15 min fix" and 36 "15 min - 1
+  hour"; django 30, sympy 19, sphinx 6, pytest 2, pylint 2, requests 1; 8 of them were in the first batch.
+- With 60 per arm the intervals are wider than planned (a 10% rate is 4.7% to 20.1%). Everything else stands. The
+  rest of the run list stays unrun.
