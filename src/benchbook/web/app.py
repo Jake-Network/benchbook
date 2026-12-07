@@ -99,7 +99,10 @@ class Viewer:
     def __init__(self, lg: Ledger) -> None:
         self.lg = lg
         self.env = Environment(loader=FileSystemLoader(HERE / "templates"), autoescape=select_autoescape())
-        self.env.globals.update(short=short, config_line=config_line, project=lg.project)
+        # A code project's runs are check runs and its partitions are pieces: its pages read them as pieces
+        # (benchbook status), never as experiments with a best value, lineage or GPU minutes.
+        self.code = lg.pack.name == "code"
+        self.env.globals.update(short=short, config_line=config_line, project=lg.project, code=self.code)
         self.env.filters["num"] = lambda v: "" if v is None else f"{v:.6g}"
         self.env.filters["js"] = lambda v: json.dumps(jsonable(v), ensure_ascii=False, indent=2, default=str)
         self.hub = NotifyHub(lg.url, notification_channel(lg.project_id))
@@ -120,7 +123,7 @@ class Viewer:
     # ------------------------------------------------------------------ partitions (Step 3, §14)
     @property
     def partitioned(self) -> bool:
-        return bool(self.lg.project.settings.get("partition_key"))
+        return not self.code and bool(self.lg.project.settings.get("partition_key"))
 
     def _partition_list(self) -> list[str]:
         rows = self.lg.sql_internal(
@@ -142,9 +145,7 @@ class Viewer:
         st = await anyio.to_thread.run_sync(ar_status, self.lg, cur) if cur else {"partitions": []}
         ps = st["partitions"][0] if st["partitions"] else None
         now = (await self.q("SELECT now() AS t"))[0]["t"]
-        activity = await self.q(
-            "SELECT * FROM benchbook.v_activity WHERE project_id=%s AND kind <> 'task_event'"
-            " ORDER BY created_at DESC LIMIT 25", (self.lg.project_id,))
+        activity = await self._activity()
         return self.render("ar_overview.html", request, ps=ps, parts=parts, cur=cur, activity=activity, now=now,
                            age=_age)
 
@@ -251,14 +252,43 @@ class Viewer:
         return out[:3000]
 
     # ------------------------------------------------------------------ pages
+    async def code_overview(self, request: Request) -> Response:
+        from ..code import status as code_status
+
+        current = await anyio.to_thread.run_sync(code_status.counts, self.lg)
+        rows = await anyio.to_thread.run_sync(code_status.pieces, self.lg)
+        now = (await self.q("SELECT now() AS t"))[0]["t"]
+        activity = await self._activity()
+        return self.render("code_overview.html", request, counts=current, pieces=rows, activity=activity, now=now,
+                           age=_age)
+
+    async def _activity(self) -> list[dict[str, Any]]:
+        """The overview's recent activity. In a code project an experiment is a check run: its line says what the
+        run found (pass, fail or error, checks passed, failure signature), not an outcome against a best value."""
+        rows = await self.q("SELECT * FROM benchbook.v_activity WHERE project_id=%s AND kind <> 'task_event'"
+                            " ORDER BY created_at DESC LIMIT 25", (self.lg.project_id,))
+        runs = [r["id"] for r in rows if r["kind"] == "experiment"]
+        if self.code and runs:
+            from ..code.status import run_line
+
+            found = {str(r["id"]): r for r in await self.q(
+                "SELECT id, config ->> 'piece' AS piece, code_ref, run_status, metrics FROM benchbook.experiments"
+                " WHERE project_id=%s AND id::text = ANY(%s)", (self.lg.project_id, runs))}
+            for r in rows:
+                e = found.get(r["id"]) if r["kind"] == "experiment" else None
+                if e is not None:
+                    at = f" at {e['code_ref'][:12]}" if e["code_ref"] else ""
+                    r["summary"] = f"check run of {e['piece'] or '?'}{at}: {run_line(e['run_status'], e['metrics'])}"
+        return rows
+
     async def overview(self, request: Request) -> Response:
+        if self.code:
+            return await self.code_overview(request)
         if self.partitioned:
             return await self.partition_overview(request)
-        pid = self.lg.project_id
         st = await anyio.to_thread.run_sync(self.lg.status)
         now = (await self.q("SELECT now() AS t"))[0]["t"]
-        activity = await self.q("SELECT * FROM benchbook.v_activity WHERE project_id=%s AND kind <> 'task_event'"
-                                " ORDER BY created_at DESC LIMIT 25", (pid,))
+        activity = await self._activity()
         verified = st["claims"].get("verified", 0)
         return self.render("overview.html", request, st=st, activity=activity, verified=verified, now=now,
                            age=_age)
@@ -285,6 +315,11 @@ class Viewer:
                                (self.lg.project_id,))
         tags = await self.q("SELECT DISTINCT unnest(tags) AS tag FROM benchbook.tasks WHERE project_id=%s ORDER BY 1",
                             (self.lg.project_id,))
+        if self.code:
+            from ..code.status import run_verdict
+
+            for r in rows:
+                r["verdict"] = run_verdict(r["run_status"], r["metrics"])
         return self.render("experiments.html", request, rows=rows, authors=[a["author"] for a in authors],
                            tags=[t["tag"] for t in tags], f={"author": author, "outcome": outcome, "tag": tag})
 
@@ -307,7 +342,12 @@ class Viewer:
         except BenchbookError as e:
             return PlainTextResponse(str(e), status_code=404)
         diff = await anyio.to_thread.run_sync(self._diff, rec)
-        return self.render("record.html", request, r=rec, diff=diff)
+        verdict = None
+        if self.code and rec["kind"] == "experiment":
+            from ..code.status import run_line
+
+            verdict = run_line(rec["record"]["run_status"], rec["record"]["metrics"])
+        return self.render("record.html", request, r=rec, diff=diff, verdict=verdict)
 
     # ------------------------------------------------------------------ live updates
     async def events(self, request: Request) -> Response:

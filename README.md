@@ -78,6 +78,7 @@ Then in Claude Code `/benchbook-mcp:benchbook-lead Minimise val_loss of train.py
 ```bash
 benchbook status                  # verified, undecided, reported only, mismatched; open findings; hook health
 benchbook brief --here            # what the subagents have done on this branch, in a token budget
+benchbook serve                   # the same pieces in a browser (http://127.0.0.1:7466), each with its latest re-run
 benchbook sql "SELECT ..."        # anything else, read-only
 benchbook get c:7f3a91c2          # one record in at most 400 tokens
 ```

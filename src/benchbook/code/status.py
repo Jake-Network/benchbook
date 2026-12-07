@@ -6,6 +6,7 @@ import os
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from uuid import UUID
 
 if TYPE_CHECKING:
     from ..core.ledger import Ledger
@@ -14,16 +15,18 @@ RECORDING_STOPPED = "benchbook: recording stopped: "
 
 # Count each piece at its most recently reported active commit, even when several agents reported that commit.
 # Verification and disagreements are read from the ledger. A failed rerun leaves a refutation before a decision.
-COUNTS = """
+# PIECE_STATES is shared by the counts (benchbook status, the statusline) and the viewer's list of pieces, so the two
+# cannot disagree about a piece.
+PIECE_STATES = """
 WITH reports AS (
-  SELECT c.id, c.payload ->> 'piece' AS piece, c.payload ->> 'commit' AS commit,
+  SELECT c.id, c.payload ->> 'piece' AS piece, c.payload ->> 'commit' AS commit, c.author,
          s.created_at, s.status, s.last_oracle, s.n_support, s.n_refute, s.evidence_invalidated
   FROM benchbook.claims c JOIN benchbook.v_claim_status s ON s.project_id = c.project_id AND s.id = c.id
   WHERE c.project_id = %(project)s AND c.kind = 'completion'
     AND s.status NOT IN ('retracted', 'superseded')
     AND c.payload ->> 'piece' IS NOT NULL AND c.payload ->> 'commit' IS NOT NULL
 ), latest AS (
-  SELECT DISTINCT ON (piece) piece, commit FROM reports ORDER BY piece, created_at DESC, id DESC
+  SELECT DISTINCT ON (piece) piece, commit, id, author, created_at FROM reports ORDER BY piece, created_at DESC, id DESC
 ), pieces AS (
   SELECT r.piece,
          CASE WHEN bool_or(r.status = 'refuted' OR (r.status = 'inconclusive' AND r.last_oracle = 'rerun')
@@ -33,7 +36,8 @@ WITH reports AS (
               ELSE 'reported_only' END AS state
   FROM reports r JOIN latest l USING (piece, commit)
   GROUP BY r.piece
-)
+)"""
+COUNTS = PIECE_STATES + """
 SELECT count(*) FILTER (WHERE state = 'verified') AS verified,
        count(*) FILTER (WHERE state = 'rerun_undecided') AS rerun_undecided,
        count(*) FILTER (WHERE state = 'reported_only') AS reported_only,
@@ -43,6 +47,24 @@ SELECT count(*) FILTER (WHERE state = 'verified') AS verified,
           AND status IN ('proposed', 'inconclusive')) AS open_findings
 FROM pieces
 """
+# Each counted piece with its latest report and the latest finished check run of that report's commit (check verify,
+# the hook's re-run or the implementer's own check run): its verdict and failure signature. Mismatches come first.
+PIECES = PIECE_STATES + """
+SELECT p.piece, p.state, l.commit, l.id AS completion, l.author AS reported_by, l.created_at AS reported_at,
+       r.id AS run, r.author AS run_by, r.created_at AS run_at, r.run_status, r.metrics, r.notes
+FROM pieces p JOIN latest l USING (piece)
+LEFT JOIN LATERAL (
+  SELECT e.id, e.author, e.created_at, e.run_status, e.metrics, e.notes FROM benchbook.experiments_valid e
+  WHERE e.project_id = %(project)s AND e.config ->> 'piece' = p.piece AND e.code_ref = l.commit
+    AND e.run_status IN ('ok', 'error')
+  ORDER BY e.created_at DESC, e.id DESC LIMIT 1
+) r ON true
+ORDER BY array_position(ARRAY['rerun_mismatch', 'rerun_undecided', 'reported_only', 'verified'], p.state),
+         l.created_at DESC, p.piece
+LIMIT %(n)s
+"""
+STATE_LABELS = {"verified": "verified", "rerun_undecided": "re-run not decided", "reported_only": "reported only",
+                "rerun_mismatch": "rerun mismatch"}
 
 
 def counts(lg: Ledger) -> dict[str, int]:
@@ -50,6 +72,46 @@ def counts(lg: Ledger) -> dict[str, int]:
         result: dict[str, int] | None = conn.execute(COUNTS, {"project": lg.project_id}).fetchone()
     assert result is not None
     return result
+
+
+def run_verdict(run_status: str | None, metrics: dict[str, Any] | None) -> str | None:
+    """A finished check run as the all_pass rule reads it (attempt_summary): pass, fail, or error when it could not
+    judge the commit (an environment failure, an interrupted run). None for no run."""
+    from ..core.ledger import attempt_summary
+
+    if run_status is None:
+        return None
+    if run_status != "ok":
+        return "error"
+    return "pass" if attempt_summary(UUID(int=0), "", metrics or {})["passed"] else "fail"
+
+
+def run_fields(run_status: str | None, metrics: Any) -> dict[str, str | None]:
+    """A check run's verdict, its checks passed (`1/2`) and, unless it passed, its failure signature."""
+    m = metrics if isinstance(metrics, dict) else {}
+    verdict = run_verdict(run_status, m)
+    passed, total = m.get("checks_passed"), m.get("checks_total")
+    sig = m.get("failure_signature")
+    return {"verdict": verdict,
+            "checks": f"{passed}/{total}" if isinstance(passed, int) and isinstance(total, int) else None,
+            "signature": sig if verdict != "pass" and isinstance(sig, str) and sig else None}
+
+
+def run_line(run_status: str | None, metrics: Any) -> str:
+    """One check run in a line: its verdict, how many checks passed, and the failure signature."""
+    f = run_fields(run_status, metrics)
+    return (f"{f['verdict'] or 'no run'}" + (f" {f['checks']} checks" if f["checks"] else "")
+            + (f": {f['signature']}" if f["signature"] else ""))
+
+
+def pieces(lg: Ledger, limit: int = 200) -> list[dict[str, Any]]:
+    """The pieces benchbook status counts, each with its state, latest report and latest check run of that report's
+    commit (verdict and failure signature)."""
+    with lg._conn() as conn:
+        rows: list[dict[str, Any]] = conn.execute(PIECES, {"project": lg.project_id, "n": limit}).fetchall()
+    for r in rows:
+        r.update(label=STATE_LABELS[r["state"]], **run_fields(r["run_status"], r["metrics"]))
+    return rows
 
 
 def status(lg: Ledger, root: Path) -> dict[str, Any]:

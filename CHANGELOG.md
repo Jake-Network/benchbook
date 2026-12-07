@@ -35,6 +35,14 @@
   merge-base, is an environment failure ("not counted against the piece") instead of a refutation. A program named by
   a path, one that exists and exits 127 itself (`bash scripts/new.sh`) and a compound command still refute.
 
+### Brief and status
+
+- In a code project the overview of `benchbook serve` shows the piece counts of `benchbook status` (verified, re-run
+  not decided, reported only, rerun mismatch) and each piece with its latest report and the verdict and failure
+  signature of the latest check run at that commit. It showed the experiment dashboard (replication counts, GPU
+  minutes saved), so a DONE that a failing re-run refuted looked fine, and a check run is now pass, fail or error
+  wherever the viewer showed an experiment's outcome ("improved" for a first failing run).
+
 ## 0.1.1 - 2026-12-05
 
 ### Project

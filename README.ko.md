@@ -76,6 +76,7 @@ benchbook init --goal "Minimise validation loss" --metric val_loss --direction m
 ```bash
 benchbook status                  # 검증됨, 판정 안 됨, 보고만 됨, 불일치; 열린 발견; hook 상태
 benchbook brief --here            # 이 브랜치에서 subagent들이 한 일, token 예산 안에서
+benchbook serve                   # 같은 조각들을 브라우저에서(http://127.0.0.1:7466), 조각마다 마지막 재실행과 함께
 benchbook sql "SELECT ..."        # 그 밖의 모든 것, 읽기 전용
 benchbook get c:7f3a91c2          # 레코드 하나를 최대 400 token으로
 ```

@@ -10,6 +10,8 @@ from benchbook import Ledger
 from benchbook.db.conn import notification_channel
 from benchbook.errors import BenchbookError
 from benchbook.web.app import NotifyHub, allowed_hosts, create_app
+from tests.conftest import make_project
+from tests.test_code_brief import _verify, agent, attempt
 
 MCP_INIT = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
     "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}}
@@ -42,6 +44,49 @@ def test_pages(lead: Ledger, worker: Ledger) -> None:
         assert client.get("/static/htmx.min.js").status_code == 200
         init = client.post("/mcp", json=MCP_INIT, headers=MCP_HEADERS)
         assert init.status_code == 200 and "benchbook" in init.text
+
+
+def test_code_project_overview_shows_pieces_as_status_does(db_url: str) -> None:
+    """The README demo's state (2026-12-07): one DONE refuted by a failing re-run. The overview showed the experiment
+    dashboard (0 verified, 0 refuted, GPU minutes saved) and the failing run as "improved", the outcome the ledger
+    stores for a first scored run; benchbook status said 1 rerun mismatch."""
+    from benchbook.code import status as code_status
+    from benchbook.packs import load_pack
+
+    defaults = load_pack("code").project_defaults
+    name = make_project(db_url, metric=defaults["metric"], direction=defaults["direction"], pack="code",
+                        settings=dict(defaults["settings"]))
+    impl, lead = agent(db_url, name, "impl-1"), agent(db_url, name, "lead", "harness")
+    sha = "7e3e2268" + "0" * 32
+    done = impl.propose_claim("completion", f"feature is complete at {sha[:12]}",
+                              payload={"piece": "feature", "commit": sha}, tags=["piece:feature", f"commit:{sha}"])
+    run = attempt(lead, "feature", sha=sha, failed=[["tests/test_calc.py::test_mul_zero", "AssertionError"]])
+    lead.link(run.experiment_id, "refutes", done.id)
+    _verify(db_url, name, "other", "1" * 40)
+    impl.propose_claim("completion", "untested is complete", payload={"piece": "untested", "commit": "2" * 40})
+    [row] = lead.sql_internal("SELECT outcome, metrics FROM benchbook.experiments WHERE id = %s", (run.experiment_id,))
+    assert row["outcome"] == "improved"  # what the page must not repeat
+    signature = row["metrics"]["failure_signature"]
+    assert signature and "test_mul_zero" in signature
+    assert code_status.counts(lead) == {"verified": 1, "rerun_undecided": 0, "reported_only": 1, "rerun_mismatch": 1,
+                                        "open_findings": 0}
+
+    with TestClient(create_app(name, with_mcp=False), base_url="http://127.0.0.1:7466") as client:
+        page = client.get("/").text
+        runs = client.get("/experiments").text
+        record = client.get(f"/r/e:{str(run.experiment_id)[:8]}").text
+    for label, n in (("verified", 1), ("re-run not decided", 0), ("reported only", 1), ("rerun mismatch", 1)):
+        assert f'<div class="k">{label}</div><div class="v">{n}</div>' in page
+    for experiment_only in ("improved", "GPU", "replication", "best-so-far", "Lineage", "Knobs"):
+        assert experiment_only not in page
+    rows = page.split("<h3>pieces</h3>")[1].split("<h3>recent activity</h3>")[0]
+    assert rows.index("<td>feature</td>") < rows.index("<td>untested</td>") < rows.index("<td>other</td>")
+    feature = rows.split("<td>feature</td>")[1].split("</tr>")[0]
+    assert "rerun mismatch" in feature and 'class="v-fail">fail</a> 0/1 checks' in feature and signature in feature
+    assert "not run at this commit" in rows.split("<td>untested</td>")[1].split("</tr>")[0]
+    assert f"check run of feature at {sha[:12]}: fail 0/1 checks: {signature}" in page  # the activity line
+    assert "improved" not in runs and "<td>fail</td>" in runs
+    assert "check run: fail 0/1 checks" in record
 
 
 def test_host_header_is_checked(lead: Ledger) -> None:
