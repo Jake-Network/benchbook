@@ -96,12 +96,29 @@ def test_install_runs_uv_and_the_claude_plugin_commands(path_with_fakes: Path, m
     monkeypatch.setattr(install, "version", lambda: "0.1.0")
     plan = install.install()
     calls = path_with_fakes.read_text().splitlines()
-    assert calls == [" ".join([*UV, "benchbook==0.1.0"]),
+    assert calls == [" ".join([*UV, "benchbook==0.1.0"]), "uv tool dir --bin",
                      "claude plugin marketplace add Jake-Network/benchbook",
                      "claude plugin install benchbook@benchbook"]
     assert any("benchbook init" in s for s in plan.done)
     install.install(mcp=True, cli=False)
     assert path_with_fakes.read_text().splitlines()[-1] == "claude plugin install benchbook-mcp@benchbook"
+
+
+@pytest.mark.parametrize("on_path", [True, False])
+def test_install_says_when_the_tool_folder_is_not_on_path(path_with_fakes: Path, tmp_path: Path,
+                                                         monkeypatch: pytest.MonkeyPatch, on_path: bool) -> None:
+    """uvx benchbook install as a container's non-root user: uv's own warning stayed in the captured output, and the
+    next shell had no benchbook."""
+    tools = tmp_path / "home" / ".local" / "bin"
+    uv = tmp_path / "bin" / "uv"
+    uv.write_text(f'#!/bin/sh\n[ "$*" = "tool dir --bin" ] && echo "{tools}"\nexit 0\n')
+    if on_path:
+        monkeypatch.setenv("PATH", f"{tools}/:{os.environ['PATH']}")
+    monkeypatch.setattr(install, "version", lambda: "0.1.0")
+    notes = [s for s in install.install().done if "not on PATH" in s]
+    assert notes == ([] if on_path else [f"note: benchbook is in {tools}, which is not on PATH: run uv tool "
+                                         "update-shell, then open a new shell"])
+    assert not [s for s in install.install(dry_run=True).done if "not on PATH" in s]
 
 
 def git_source(commit: str) -> dict[str, object]:
@@ -204,9 +221,10 @@ def test_without_claude_every_plugin_command_is_printed(tmp_path: Path, monkeypa
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     plan = install.install(mcp=True, cli=False)
-    [line] = [s for s in plan.done if s.startswith("run yourself: ")]
-    assert line == ("run yourself: claude plugin marketplace add Jake-Network/benchbook && claude plugin install "
-                    "benchbook@benchbook && claude plugin install benchbook-mcp@benchbook")
+    # in a clean container the first command came alone and then again with the others
+    [line] = [s for s in plan.done if s.startswith("run yourself")]
+    assert line == ("run yourself (claude not found): claude plugin marketplace add Jake-Network/benchbook && claude "
+                    "plugin install benchbook@benchbook && claude plugin install benchbook-mcp@benchbook")
 
 
 def test_the_hook_cli_check_asks_for_an_install_only_when_benchbook_is_missing(
@@ -697,6 +715,69 @@ def test_a_proposal_leaves_out_tables_the_config_has(tmp_path: Path) -> None:
     text = proposals.propose(tmp_path).toml(present=tomllib.loads(config))
     assert tomllib.loads(config + text) == {"guard": {"paths": ["x/**"]}, "verify": {"copy": [".env"]},
                                             "checks": {"unit": {"cmd": "npm test"}}}
+
+
+PYTEST = {"unit": "python -m pytest -q --junitxml={junit}"}
+
+
+@pytest.mark.parametrize(("files", "want", "source"), [
+    ({"requirements.txt": "pytest\n", "tests/test_a.py": ""}, PYTEST, "requirements.txt"),
+    ({"setup.py": "from setuptools import setup\nsetup()\n", "tests/conftest.py": ""}, PYTEST, "setup.py"),
+    ({"setup.cfg": "[metadata]\nname = x\n", "src/pkg/test_a.py": ""}, PYTEST, "setup.cfg"),
+    ({"pkg/tests/test_a.py": ""}, PYTEST, "pkg/tests/"),  # test files alone: their folder
+    ({"test_a.py": ""}, PYTEST, "test_a.py"),
+    ({"requirements.txt": "", "pyproject.toml": "", "tests/test_a.py": ""}, PYTEST, "requirements.txt"),
+    ({"requirements.txt": "requests\n"}, {}, None),  # no tests
+    ({"requirements.txt": "", "pyproject.toml": "[tool", "tests/test_a.py": ""}, {}, None),  # pytest stops on it
+    # the other languages' files say more about how the tests run
+    ({"package.json": json.dumps({"scripts": {"test": "vitest run"}}), "tools/test_gen.py": ""},
+     {"unit": "npm test"}, "package.json"),
+    ({"Makefile": "test:\n\t./run-tests\n", "requirements.txt": "", "tests/test_a.py": ""},
+     {"unit": "make test"}, "Makefile"),
+])
+def test_python_tests_without_a_pyproject_get_pytest(tmp_path: Path, files: dict[str, str], want: dict[str, str],
+                                                     source: str | None) -> None:
+    """A repository with requirements.txt or setup.py and a tests folder got no check from init."""
+    for name, text in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text)
+    git(tmp_path, "init", "-q", "-b", "main")
+    prop = proposals.propose(tmp_path)
+    assert (prop.checks, prop.found_in) == (want, [source] if source else [])
+    assert ("**/tests/**" in prop.guard_paths) is (want == PYTEST)
+
+
+@pytest.mark.parametrize(("on_path", "python"), [
+    ({"python", "python3"}, "python"), ({"python3"}, "python3"), ({"python"}, "python"), (set(), "python")])
+@pytest.mark.parametrize("files", [{"pyproject.toml": "[project]\nname = 'x'\n", "tests/test_a.py": ""},
+                                   {"requirements.txt": "", "tests/test_a.py": ""}])
+def test_a_pytest_check_without_a_runner_names_the_python_on_path(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, files: dict[str, str], on_path: set[str], python: str) -> None:
+    """In a clean Debian container python -m pytest exited 127 (Debian has python3 only), and check verify refuted
+    the commit for it."""
+    for name, text in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text)
+    git(tmp_path, "init", "-q", "-b", "main")
+    monkeypatch.setattr(proposals.shutil, "which", lambda name: f"/usr/bin/{name}" if name in on_path else None)
+    assert proposals.propose(tmp_path).checks == {"unit": f"{python} -m pytest -q --junitxml={{junit}}"}
+    if "pyproject.toml" in files:  # a runner's form stays as it is
+        (tmp_path / "uv.lock").write_text("")
+        assert proposals.propose(tmp_path).checks == {"unit": "uv run pytest -q --junitxml={junit}"}
+
+
+def test_init_names_the_file_its_pytest_check_comes_from(tmp_path: Path, db_url: str) -> None:
+    import uuid
+
+    (tmp_path / "requirements.txt").write_text("pytest\n")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_a.py").write_text("def test_a(): pass\n")
+    git(tmp_path, "init", "-q", "-b", "main")
+    p = subprocess.run([sys.executable, "-m", "benchbook.cli", "init", "--yes", "--project",
+                        f"t-{uuid.uuid4().hex[:10]}"], cwd=tmp_path, capture_output=True, text=True, timeout=120,
+                       env={**os.environ, "BENCHBOOK_DATABASE_URL": db_url, "XDG_STATE_HOME": str(tmp_path / "state")})
+    assert p.returncode == 0, p.stderr
+    assert "checks: unit from requirements.txt" in p.stdout
 
 
 def test_python_guard_covers_tests_folders_below_the_root(tmp_path: Path) -> None:

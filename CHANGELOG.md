@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased
+
+### Ledger and SDK
+
+- The embedded Postgres loads without platformdirs' `RuntimeDirWarning` on stderr when `XDG_RUNTIME_DIR` is unset (a
+  container, ssh or cron session): every command printed it, hooks included.
+
+### Command line
+
+- `benchbook install` without Claude Code on PATH prints one line with every plugin command to run; it printed the
+  first command alone and then all of them again.
+- `benchbook install` says when uv's tool folder is not on PATH and names `uv tool update-shell`; uv's own warning
+  stayed in the output install captures, so after `uvx benchbook install` the next shell had no `benchbook`.
+- `benchbook init` prints one line before it creates the embedded Postgres (first run only), which took 4-16 s with no
+  output.
+
+### Code pack: verified completion
+
+- `benchbook init` proposes `python -m pytest -q --junitxml={junit}` in a Python repository without a pyproject.toml
+  that has tests (`setup.py`, `setup.cfg` or `requirements.txt` with a `tests` folder or `test_*.py` files), named
+  after the file that triggered it; before, it proposed nothing there.
+- A pytest check `init` proposes without uv or poetry names `python3` when `python` is not on PATH (Debian, Ubuntu,
+  macOS): `python -m pytest` exited 127 there and the re-run refuted the commit.
+- A check that exits 127 or 126 because its program is not on PATH, and fails the same way at the merge-base, is an
+  environment failure ("not counted against the piece") instead of a refutation; a program named by a path still
+  refutes.
+
 ## 0.1.1 - 2026-12-05
 
 ### Project

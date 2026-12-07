@@ -139,6 +139,17 @@ def cli_install_command(v: str | None = None, source: Any = _UNREAD) -> list[str
     return None
 
 
+def _path_note(plan: Plan) -> None:
+    """uv warns when its tool folder is not on PATH, but Plan.run keeps uv's output to itself: say so here, or the next
+    shell finds no benchbook (uvx benchbook install, in a container's non-root user)."""
+    p = subprocess.run(["uv", "tool", "dir", "--bin"], capture_output=True, text=True)
+    bin_dir = p.stdout.strip()
+    on_path = {os.path.normpath(d) for d in os.environ.get("PATH", "").split(os.pathsep) if d}
+    if p.returncode == 0 and bin_dir and os.path.normpath(bin_dir) not in on_path:
+        plan.done.append(f"note: benchbook is in {bin_dir}, which is not on PATH: run uv tool update-shell, then open "
+                         "a new shell")
+
+
 def manifest(harness: str) -> dict[str, Any]:
     """The packaged hooks.json of a harness (the wheel's copy, else the repository's)."""
     here = Path(__file__).resolve().parents[1]  # the benchbook package
@@ -206,18 +217,20 @@ def install(harness: str = "claude-code", *, dry_run: bool = False, mcp: bool = 
     plan = Plan(dry_run)
     if cli:
         if (cmd := cli_install_command()) is not None:
-            plan.run(cmd, optional=True)
+            if plan.run(cmd, optional=True) and not dry_run:
+                _path_note(plan)
         else:
             plan.done.append(f"kept the current benchbook CLI: build {version()} has no source to install it from "
                              f"again (a local or modified checkout); install one with uv tool install --python 3.13 "
                              f"--from {GIT_SOURCE} benchbook, or pass --no-cli")
     if harness == "claude-code":
         plugins = [PLUGINS[0], *([PLUGINS[1]] if mcp else [])]
-        if plan.run(["claude", "plugin", "marketplace", "add", MARKETPLACE]):
-            for name in plugins:
-                plan.run(["claude", "plugin", "install", name])
-        elif not dry_run:
-            plan.done.append("run yourself: " + " && ".join(
+        if dry_run or shutil.which("claude") is not None:
+            if plan.run(["claude", "plugin", "marketplace", "add", MARKETPLACE]):
+                for name in plugins:
+                    plan.run(["claude", "plugin", "install", name])
+        else:  # one line with every command, not the first one alone and then all of them
+            plan.done.append("run yourself (claude not found): " + " && ".join(
                 [f"claude plugin marketplace add {MARKETPLACE}", *(f"claude plugin install {n}" for n in plugins)]))
     else:
         target = manifest_target(harness)

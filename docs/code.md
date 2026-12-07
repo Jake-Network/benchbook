@@ -40,6 +40,13 @@ else a local `main` or `master`:
 - When none of the `testpaths` in pyproject.toml exists, nor any other test file, no unit check is proposed and init says
   so. A `pytest.toml`, `.pytest.toml`, `pytest.ini` or `.pytest.ini`, which pytest reads instead, or options that collect
   files of other names (`python_files`, `--doctest-modules`) keep the proposal.
+- A pytest check without a runner (no `uv.lock` or `poetry.lock`) names `python`, or `python3` when only that is on
+  PATH where init runs (Debian, Ubuntu and macOS outside a virtual environment): a check that cannot start fails
+  with exit 127, and the re-run refutes the commit for it.
+- A Python repository without a pyproject.toml gets `python -m pytest -q --junitxml={junit}` when it has tests: a
+  `setup.py`, `setup.cfg`, `requirements.txt`, `tox.ini` or pytest config with a `tests` folder or `test_*.py`
+  files (init names that file as the source), or test files alone (init names their folder). It comes after the other
+  files: a Makefile `test` target, a package.json test script, `go.mod` or `Cargo.toml` keep the unit check.
 - In a Node repository the tracked lockfile names the package manager of the checks and of `[verify] prepare`, its install
   command ([the worktree](code-verify.md#the-verification-worktree)). An untracked lockfile counts only when there is no
   other, and gives no `prepare`.

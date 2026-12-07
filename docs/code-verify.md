@@ -147,6 +147,10 @@ of an environment difference: a failing check is an environment failure only whe
      runner's or a linter's that found no error. The piece changed neither the importing file nor the imported one, nor
      a file that decides what an import finds (`package.json`, a lockfile, a `.d.ts`, any path with `config` in it).
      Step 2 must give the same whole output, line numbers included, or
+   - its program is not on this machine: it exited 127 or 126 (not found, not runnable) and its command's program is
+     looked up on PATH, such as `python` where only `python3` is installed. A program named by a path
+     (`./scripts/test.sh`) does not count, since adding it can be the piece's job. The message names the check and
+     says to install the program or change the check's `cmd`, or
    - the implementer's own run of this commit passed it: an attempt of the piece at the commit with `via` set and a
      clean checkout, from `benchbook check run` or the Bash hook, whose author is one of the piece's reporters (or,
      for the Bash hook, whose `metrics.run_by` names one: the agent type it saw), and which ran the same definition
