@@ -6,6 +6,7 @@ import functools
 import json
 import posixpath
 import re
+import shlex
 import threading
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
@@ -261,18 +262,33 @@ def lacks_only_declarations(r: CheckResult, cmd: str, own: Collection[str], trac
     return True
 
 
+def missing_program(r: CheckResult, cmd: str) -> bool:
+    """The check's own program was not found or not runnable (exit 127 or 126) and is looked up on PATH, not a file of
+    the repository: the machine lacks it (python where only python3 is installed), whatever the piece did. A program
+    named by a path (./scripts/test.sh) may be the piece's to add, so it is not this."""
+    if r.exit_code not in (126, 127):
+        return False
+    try:
+        words = shlex.split(cmd)
+    except ValueError:
+        return False
+    words = [w for i, w in enumerate(words) if not all(re.match(r"[A-Za-z_]\w*=", x) for x in words[:i + 1])]
+    return bool(words) and "/" not in words[0]
+
+
 def classify_environment(repo: Path, b: Base, results: list[CheckResult], env: dict[str, str] | None,
                          elsewhere: set[str], own: Collection[str] = ()
                          ) -> tuple[str | None, str | None, BaseException | None]:
     """T03: a failing check is an environment failure when it fails the same way at the merge-base, which is then
     re-run, and something says the piece did not cause or have to fix it: the implementer's own clean run of this
-    commit passed it (elsewhere), or only type declarations are missing (lacks_only_declarations) and the whole output
-    is the merge-base's, line numbers included. Any other check that fails at the merge-base can do so by design (the
-    piece's goal), whichever file its failure is in, and stays the piece's failure. Returns (the reason when every
-    failing check is an environment failure, the merge-base's signature of those checks, an interruption of the
-    baseline run)."""
+    commit passed it (elsewhere), its program is missing from the machine (missing_program), or only type
+    declarations are missing (lacks_only_declarations) and the whole output is the merge-base's, line numbers included.
+    Any other check that fails at the merge-base can do so by design (the piece's goal), whichever file its failure is
+    in, and stays the piece's failure. Returns (the reason when every failing check is an environment failure, the
+    merge-base's signature of those checks, an interruption of the baseline run)."""
     failing = [r for r in results if r.status in ("fail", "timeout")]
-    undeclared = [r for r in failing if r.name not in elsewhere]
+    missing = {r.name for r in failing if r.name in b.checks and missing_program(r, b.checks[r.name].cmd)}
+    undeclared = [r for r in failing if r.name not in elsewhere and r.name not in missing]
     if not failing or not all(r.tsc_output for r in undeclared):
         return None, None, None
     if undeclared:
@@ -287,7 +303,7 @@ def classify_environment(repo: Path, b: Base, results: list[CheckResult], env: d
     runs, interrupted = baseline(repo, b, [b.checks[r.name] for r in failing], env)
     for r in failing:
         r.environment = r.name in runs and same_failure(r, runs[r.name]) and (
-            r.name in elsewhere or r.tsc_output == runs[r.name].tsc_output)
+            r.name in elsewhere or r.name in missing or r.tsc_output == runs[r.name].tsc_output)
     if interrupted is not None or not all(r.environment for r in failing):
         return None, None, interrupted
     names = ", ".join(r.name for r in failing)
@@ -295,6 +311,9 @@ def classify_environment(repo: Path, b: Base, results: list[CheckResult], env: d
     why = (f" ({', '.join(r.name for r in undeclared)}: image or CSS module imports without type declarations, in "
            "files the piece did not change; have [verify] copy or prepare provide the .d.ts, such as Next.js's "
            "next-env.d.ts)"
-           if undeclared else "")
+           if undeclared else
+           f" ({', '.join(sorted(missing))}: the check's program is not on this machine's PATH; install it or change "
+           "the check's cmd in .benchbook/config.toml)"
+           if missing else "")
     return (f"{names} {'fails' if len(failing) == 1 else 'fail'} the same way at the merge-base "
             f"{b.merge_base[:12]}{why}", sig, None)

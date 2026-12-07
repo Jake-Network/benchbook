@@ -23,6 +23,9 @@
   after the file that triggered it; before, it proposed nothing there.
 - A pytest check `init` proposes without uv or poetry names `python3` when `python` is not on PATH (Debian, Ubuntu,
   macOS): `python -m pytest` exited 127 there and the re-run refuted the commit.
+- A check that exits 127 or 126 because its program is not on PATH, and fails the same way at the merge-base, is an
+  environment failure ("not counted against the piece") instead of a refutation; a program named by a path still
+  refutes.
 
 ## 0.1.1 - 2026-12-05
 

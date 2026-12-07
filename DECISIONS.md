@@ -438,6 +438,11 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
 
 ### Environment failures (T03)
 
+- **A check whose program is not on the machine is the environment's.** Exit 127 or 126 from a check whose program is
+  looked up on PATH (`python` where only `python3` exists), failing the same way at the merge-base, is an environment
+  failure without a pass elsewhere. Why: a clean Debian container refuted a correct commit this way (2026-12-07), and a
+  false refutation is the costliest error for a tool whose claim is catching false completions. A program named by a
+  path (`./scripts/test.sh`) is left out: adding it may be the piece's job.
 - **An environment failure needs a pass elsewhere, or only missing type declarations.** A goal check fails at the
   merge-base by design, so "fails the same way at the merge-base" alone would never refute a commit that leaves it
   failing. Either the implementer's own clean run of the commit passed it (passing there and failing in the clean

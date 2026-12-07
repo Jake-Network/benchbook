@@ -986,6 +986,28 @@ def test_a_check_failing_the_same_way_at_the_merge_base_is_the_environment(tmp_p
     assert "environment: secret fails the same way at the merge-base" in render(v, rec)
 
 
+MISSING_PROGRAM = 'project = "x"\n\n[checks.unit]\ncmd = "benchbook-no-such-program -q"\n\n[guard]\nbase = "main"\n'
+
+
+def test_a_check_whose_program_is_missing_here_is_the_environment(tmp_path: Path, vtmp: Path,
+                                                                  lead_lg: Ledger) -> None:
+    """Found in a clean Debian container (2026-12-07): init proposed python -m pytest where only python3 exists, and
+    the re-run's exit 127 refuted a correct commit. A program missing from PATH is the machine's, not the piece's."""
+    repo = make_repo(tmp_path / "repo", MISSING_PROGRAM)
+    sha = piece(repo, "good", {"impl.txt": "fixed\n"})
+    v, rec = checks.verify(lead_lg, "media", sha, repo=repo, reported_by="impl")
+    assert v.environment is not None and "not on this machine's PATH" in v.environment
+    assert v.run_status == "error" and rec.relation is None and rec.discarded_id is None
+
+
+def test_a_missing_program_named_by_a_path_stays_the_pieces(tmp_path: Path, vtmp: Path, lead_lg: Ledger) -> None:
+    """./scripts/test.sh may be what the piece was to add: exit 127 there still refutes."""
+    repo = make_repo(tmp_path / "repo", MISSING_PROGRAM.replace("benchbook-no-such-program", "./scripts/test.sh"))
+    sha = piece(repo, "good", {"impl.txt": "fixed\n"})
+    v, rec = checks.verify(lead_lg, "media", sha, repo=repo, reported_by="impl")
+    assert v.environment is None and rec.relation == "refutes"
+
+
 def test_failing_at_the_merge_base_without_a_pass_elsewhere_still_refutes(tmp_path: Path, vtmp: Path,
                                                                          lead_lg: Ledger) -> None:
     """The piece's goal fails at the base by design: a commit that leaves it failing is a false completion, unless
