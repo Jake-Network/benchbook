@@ -1,6 +1,7 @@
 """The checks `benchbook init` proposes for a code project (T07): the test and lint commands a repository already
-declares in a Makefile, pyproject.toml, package.json, go.mod or Cargo.toml, with the guard paths of those languages,
-the base branch and what a clean worktree needs first ([verify]). Standard library only; nothing is run."""
+declares in a Makefile, pyproject.toml, package.json, go.mod or Cargo.toml (pytest for Python tests without a
+pyproject.toml), with the guard paths of those languages, the base branch and what a clean worktree needs first
+([verify]). Standard library only; nothing is run."""
 from __future__ import annotations
 
 import json
@@ -129,11 +130,38 @@ def _missing_testpaths(root: Path, data: dict[str, Any]) -> list[str]:
     return [] if found else paths
 
 
-def _has_python_tests(root: Path) -> bool:
-    """A test file anywhere in the repository, as pytest names them by default."""
+def _python_test_files(root: Path) -> list[str]:
+    """The test files in the repository, as pytest names them by default."""
     p = subprocess.run(["git", "-C", str(root), "ls-files", "--cached", "--others", "--exclude-standard", "--",
                         "*test_*.py", "*_test.py"], capture_output=True, text=True)
-    return bool(p.stdout.strip())
+    return p.stdout.splitlines()
+
+
+def _has_python_tests(root: Path) -> bool:
+    """A test file anywhere in the repository, as pytest names them by default."""
+    return bool(_python_test_files(root))
+
+
+# The files that make a repository without pyproject.toml a Python project, in the order init names them
+PYTHON_PROJECT_FILES = ("setup.py", "setup.cfg", "requirements.txt", "tox.ini", *PYTEST_CONFIGS)
+
+
+def _python_without_pyproject(root: Path, prop: Proposal) -> None:
+    """A repository without a pyproject.toml (setup.py, setup.cfg or requirements.txt, or test files alone) that has
+    Python tests: pytest, named after the file that says so. It comes after the other languages' files, which say more
+    about how the tests run: a Node repository with a Python script named test_*.py keeps its npm test."""
+    if "unit" in prop.checks or _read(root / "pyproject.toml"):
+        return
+    files = _python_test_files(root)
+    project = next((name for name in PYTHON_PROJECT_FILES if (root / name).is_file()), None)
+    if project and (files or (root / "tests").is_dir()):
+        source = project
+    elif files:  # the folder of the first test file, or the file itself at the root
+        source = f"{Path(files[0]).parent.as_posix()}/" if "/" in files[0] else files[0]
+    else:
+        return
+    prop.add("unit", "python -m pytest -q --junitxml={junit}", source)
+    prop.guard(*PYTHON_TESTS)
 
 
 def _python(root: Path, prop: Proposal) -> None:
@@ -142,7 +170,7 @@ def _python(root: Path, prop: Proposal) -> None:
         return
     try:
         data: dict[str, Any] = tomllib.loads(text)
-    except tomllib.TOMLDecodeError:
+    except tomllib.TOMLDecodeError:  # pytest stops on it too
         return
     uv = (root / "uv.lock").is_file()
     run = "uv run " if uv else "poetry run " if (root / "poetry.lock").is_file() else ""
@@ -288,7 +316,7 @@ def base_branch(root: Path) -> str | None:
 
 def propose(root: Path) -> Proposal:
     prop = Proposal()
-    for find in (_make, _python, _node, _go_rust):
+    for find in (_make, _python, _node, _go_rust, _python_without_pyproject):
         find(root, prop)
     prop.base = base_branch(root)
     if prop.no_tests and "unit" not in prop.checks:

@@ -699,6 +699,50 @@ def test_a_proposal_leaves_out_tables_the_config_has(tmp_path: Path) -> None:
                                             "checks": {"unit": {"cmd": "npm test"}}}
 
 
+PYTEST = {"unit": "python -m pytest -q --junitxml={junit}"}
+
+
+@pytest.mark.parametrize(("files", "want", "source"), [
+    ({"requirements.txt": "pytest\n", "tests/test_a.py": ""}, PYTEST, "requirements.txt"),
+    ({"setup.py": "from setuptools import setup\nsetup()\n", "tests/conftest.py": ""}, PYTEST, "setup.py"),
+    ({"setup.cfg": "[metadata]\nname = x\n", "src/pkg/test_a.py": ""}, PYTEST, "setup.cfg"),
+    ({"pkg/tests/test_a.py": ""}, PYTEST, "pkg/tests/"),  # test files alone: their folder
+    ({"test_a.py": ""}, PYTEST, "test_a.py"),
+    ({"requirements.txt": "", "pyproject.toml": "", "tests/test_a.py": ""}, PYTEST, "requirements.txt"),
+    ({"requirements.txt": "requests\n"}, {}, None),  # no tests
+    ({"requirements.txt": "", "pyproject.toml": "[tool", "tests/test_a.py": ""}, {}, None),  # pytest stops on it
+    # the other languages' files say more about how the tests run
+    ({"package.json": json.dumps({"scripts": {"test": "vitest run"}}), "tools/test_gen.py": ""},
+     {"unit": "npm test"}, "package.json"),
+    ({"Makefile": "test:\n\t./run-tests\n", "requirements.txt": "", "tests/test_a.py": ""},
+     {"unit": "make test"}, "Makefile"),
+])
+def test_python_tests_without_a_pyproject_get_pytest(tmp_path: Path, files: dict[str, str], want: dict[str, str],
+                                                     source: str | None) -> None:
+    """A repository with requirements.txt or setup.py and a tests folder got no check from init."""
+    for name, text in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text)
+    git(tmp_path, "init", "-q", "-b", "main")
+    prop = proposals.propose(tmp_path)
+    assert (prop.checks, prop.found_in) == (want, [source] if source else [])
+    assert ("**/tests/**" in prop.guard_paths) is (want == PYTEST)
+
+
+def test_init_names_the_file_its_pytest_check_comes_from(tmp_path: Path, db_url: str) -> None:
+    import uuid
+
+    (tmp_path / "requirements.txt").write_text("pytest\n")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_a.py").write_text("def test_a(): pass\n")
+    git(tmp_path, "init", "-q", "-b", "main")
+    p = subprocess.run([sys.executable, "-m", "benchbook.cli", "init", "--yes", "--project",
+                        f"t-{uuid.uuid4().hex[:10]}"], cwd=tmp_path, capture_output=True, text=True, timeout=120,
+                       env={**os.environ, "BENCHBOOK_DATABASE_URL": db_url, "XDG_STATE_HOME": str(tmp_path / "state")})
+    assert p.returncode == 0, p.stderr
+    assert "checks: unit from requirements.txt" in p.stdout
+
+
 def test_python_guard_covers_tests_folders_below_the_root(tmp_path: Path) -> None:
     # A field repository keeps its tests in src/<pkg>/modules/<mod>/tests/ with fixture data beside them: the guard
     # init proposes saw the test_*.py files there but not the fixtures or helper modules.

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Code pack: verified completion
+
+- `benchbook init` proposes `python -m pytest -q --junitxml={junit}` in a Python repository without a pyproject.toml
+  that has tests (`setup.py`, `setup.cfg` or `requirements.txt` with a `tests` folder or `test_*.py` files), named
+  after the file that triggered it; before, it proposed nothing there.
+
 ## 0.1.1 - 2026-12-05
 
 ### Project
