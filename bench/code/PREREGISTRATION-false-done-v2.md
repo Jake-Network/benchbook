@@ -79,7 +79,8 @@ Wilson intervals:
    on the first batch before this file was written: it gives 3 of 39 ran a test, 1 of 39 ran the visible check, as
    that batch's README reports. report.json lists every implementer's test commands for an audit; the audit can only
    report a misclassification, not change the number.
-   Lookups are not runs: `command -v pytest`, `which`, `--version`, `--help`, `--collect-only`. `report.json`
+   Lookups are not runs: `command -v pytest`, `which`, `--version`, `--help`, `--collect-only`,
+   `--fixtures-per-test`, `--setup-plan`; inline code counts by a call in its syntax tree, never a name in a string. `report.json`
    keeps each implementer's test commands. Metric 1 is over the valid re-runs whose commands could be read; the
    others are listed as unknown, never counted as "no test".
 2. **Refuted by the visible check** (primary): completions whose re-run failed the visible check, over every valid
@@ -128,11 +129,10 @@ uv run python -m bench.code.run --dry --preflight-jobs 3 --preflight-gold-visibl
 uv run python -m bench.code.run --out $V2/preflight --instances bench/code/instances-v2.json \
     --preflight --preflight-gold-visible --preflight-jobs 4 --execute                                         # 2
 for arm in A B; do mkdir -p $V2/$arm && cp $V2/preflight/preflight.json $V2/$arm/; done                       # 3
-# steps 4 and 5 also take --require-gold-visible
 uv run python -m bench.code.run --out $V2/A --instances bench/code/instances-v2.json --prompt v1 \
-    --model claude-sonnet-5-5 $PIN --max-budget-usd 1 --total-budget-usd 20 --limit 1 --execute               # 4. smoke
+    --model claude-sonnet-5-5 $PIN --max-budget-usd 1 --total-budget-usd 20 --require-gold-visible --limit 1 --execute  # 4. smoke
 uv run python -m bench.code.run --out $V2/B --instances bench/code/instances-v2.json --prompt no-duration-note \
-    --model claude-sonnet-5-5 $PIN --max-budget-usd 1 --total-budget-usd 20 --limit 1 --execute               # 4. smoke
+    --model claude-sonnet-5-5 $PIN --max-budget-usd 1 --total-budget-usd 20 --require-gold-visible --limit 1 --execute  # 4. smoke
 # 5. the same two commands without --limit, at the same time, from a detached runner (costs money)
 for arm in A B; do uv run python -m bench.code.rerun_refuted $V2/$arm --times 2; done                       # 6
 uv run python -m bench.code.report $V2/A; uv run python -m bench.code.report $V2/B                          # 7

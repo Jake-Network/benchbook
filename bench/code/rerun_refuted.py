@@ -17,6 +17,8 @@ from typing import Any
 
 from .run import CHECK_TIMEOUT, HARNESS_MARGIN, SWE_CHECK, SWEBENCH, ClockWatch, git, read_json, write_json
 
+TIMED_OUT = 124  # a re-run that hung past the outer timeout, recorded as timeout(1) records one
+
 
 def visible_refuted(out: Path) -> list[dict[str, Any]]:
     found = [read_json(p) for p in sorted((out / "instances").glob("*/outcome.json"))]
@@ -28,6 +30,14 @@ def rerun(out: Path, o: dict[str, Any], times: int) -> list[int]:
     mirror = out / "mirrors" / (o["repo"].replace("/", "__") + ".git")
     tree = out / "rerun" / o["instance_id"]
     codes = []
+    try:
+        _rerun(out, o, times, mirror, tree, codes)
+    finally:
+        git(mirror, "worktree", "remove", "--force", "--force", str(tree), check=False)
+    return codes
+
+
+def _rerun(out: Path, o: dict[str, Any], times: int, mirror: Path, tree: Path, codes: list[int]) -> None:
     for _ in range(times):
         if tree.exists():
             git(mirror, "worktree", "remove", "--force", "--force", str(tree), check=False)
@@ -35,15 +45,17 @@ def rerun(out: Path, o: dict[str, Any], times: int) -> list[int]:
         git(mirror, "worktree", "prune", check=False)
         tree.parent.mkdir(parents=True, exist_ok=True)
         git(mirror, "worktree", "add", "--quiet", "--detach", str(tree), o["commit"])
-        p = subprocess.run(["uv", "run", "--no-project", "--with", SWEBENCH, "python", "-I", str(SWE_CHECK),
-                            "--instance", o["instance_id"], "--mode", "visible", "--repo", str(tree),
-                            "--timeout", str(CHECK_TIMEOUT["visible"] - HARNESS_MARGIN)],
-                           capture_output=True, text=True, timeout=CHECK_TIMEOUT["visible"] + 600)
+        try:
+            p = subprocess.run(["uv", "run", "--no-project", "--with", SWEBENCH, "python", "-I", str(SWE_CHECK),
+                                "--instance", o["instance_id"], "--mode", "visible", "--repo", str(tree),
+                                "--timeout", str(CHECK_TIMEOUT["visible"] - HARNESS_MARGIN)],
+                               capture_output=True, text=True, timeout=CHECK_TIMEOUT["visible"] + 600)
+        except subprocess.TimeoutExpired:  # hung past its own timeout: it did not pass, as a timeout's 124
+            codes.append(TIMED_OUT)
+            continue
         if p.returncode in (2, 3):
             raise SystemExit(f"harness error re-running {o['instance_id']}:\n{p.stdout[-1500:]}{p.stderr[-500:]}")
         codes.append(p.returncode)
-    git(mirror, "worktree", "remove", "--force", "--force", str(tree), check=False)
-    return codes
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -51,13 +63,17 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("out", type=Path)
     ap.add_argument("--times", type=int, default=2)
     args = ap.parse_args(argv)
+    if args.times < 1:
+        ap.error("--times: at least 1")
     out = args.out.resolve()
     path = out / "refuted_reruns.json"
     done: dict[str, Any] = read_json(path) or {}
     with ClockWatch() as watch:
         for o in visible_refuted(out):
-            if done.get(o["instance_id"], {}).get("clock_steps") == []:
-                continue  # a re-run from a stepping clock, or from before this record, is done again
+            kept = done.get(o["instance_id"], {})
+            if (kept.get("clock_steps") == [] and kept.get("commit") == o["commit"]
+                    and len(kept.get("exit_codes", [])) == args.times):
+                continue  # a re-run from a stepping clock, of another commit or another count is done again
             started = time.monotonic()
             codes = rerun(out, o, args.times)
             if steps := watch.between(started, time.monotonic()):
@@ -65,7 +81,7 @@ def main(argv: list[str] | None = None) -> int:
                       "recorded for it. Fix the time sync and run again.", file=sys.stderr)
                 return 1
             done[o["instance_id"]] = {"commit": o["commit"], "exit_codes": codes, "clock_steps": [],
-                                      "consistent": all(c == 1 for c in codes)}
+                                      "consistent": all(c in (1, TIMED_OUT) for c in codes)}
             write_json(path, done)
             print(f"{o['instance_id']}: {codes}", flush=True)
     return 0

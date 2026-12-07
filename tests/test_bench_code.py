@@ -284,6 +284,21 @@ def test_prompt_variant_drops_only_the_sentence_about_duration() -> None:
     ("which pytest && pytest --help", False),
     ("bash -lc 'python -m pytest -q'", True),
     ("command pytest -q", True),
+    # /code-review of PR #67: a wrapper option's value is not the program; << in quotes or <<< is no heredoc
+    ("timeout -s KILL 600 python -m pytest tests/", True),
+    ("nice -n 10 pytest -q", True),
+    ("env -u FOO pytest -q", True),
+    ("xargs -n 1 pytest < files.txt", True),
+    ("python -c \"print(1 << n)\"\npython -m pytest tests/", True),
+    ("cat <<< word\npytest -q", True),
+    ("# don't keep it\ncat > /tmp/t.py <<EOF\npytest\nEOF", False),
+    # the third review's cases (PR #67): what pytest actually does with the option, and calls in strings
+    ("pytest --trace-config -q", True),
+    ("pytest --fixtures-per-test tests/", False),
+    ("pytest --setup-plan tests/", False),
+    ("python -c 'print(\"pytest.main()\")'", False),
+    ("python -c 'import pytest; pytest.main([\"-q\"])'", True),
+    ("python - <<'EOF'\nprint('unittest.main(')\nEOF", False),
 ])
 def test_a_test_run_is_a_command_that_runs_tests(command: str, ran: bool) -> None:
     assert code_run.runs_tests(command) is ran
@@ -313,6 +328,130 @@ def test_a_preflight_result_counts_only_with_its_clock_and_setting_recorded() ->
     assert not code_run.preflight_valid({**ok, "clock_steps": [69.4, -69.4]}, True)
     assert not code_run.preflight_valid({"ok": False, "steps": {"visible_base": {"exit": 1}}}, True)  # no records
     assert not code_run.preflight_valid({k: v for k, v in ok.items() if k != "gold_visible"}, True)
+
+
+def test_a_step_after_the_last_sample_is_seen_before_a_result_is_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The third review of PR #67: a +69 s step between the watch's samples, as the check ended, was written as a
+    clean result and seen only at the next sample."""
+    now = [0.0]
+    jump = [0.0]
+    monkeypatch.setattr(code_run.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(code_run.time, "time", lambda: now[0] + jump[0])
+    watch = code_run.ClockWatch()  # not started: only the samples the test takes
+    watch.sample()
+    now[0] = 1.0
+    jump[0] = 69.4  # the step, then the check ends before the thread's next sample
+    assert watch.between(0.5, 1.0) == [69.4]
+
+
+def test_a_resume_keeps_the_conditions_of_its_batch(tmp_path: Path, db_url: str) -> None:
+    """The third review of PR #67: an arm started at $1 and 150 turns resumed at $0.10 and 1 turn, while batch.json
+    kept the first conditions for compare.py."""
+    out = tmp_path / "batch"
+    assert dry(out, db_url, "--max-budget-usd", "1", "--limit", "1") == 0
+    for flags in (["--max-budget-usd", "0.1"], ["--max-budget-usd", "1", "--max-turns", "1"],
+                  ["--max-budget-usd", "1", "--wall-clock", "1"]):
+        with pytest.raises(SystemExit, match="resume with the same flags"):
+            dry(out, db_url, *flags)
+
+
+def test_a_run_without_a_receipt_costs_the_cap_it_started_with(tmp_path: Path) -> None:
+    (tmp_path / "spend.jsonl").write_text(
+        '{"event": "start", "run": "a", "cap": 1.0}\n{"event": "end", "run": "a", "cost": null}\n'
+        '{"event": "start", "run": "b", "cap": 1.0}\n')
+    assert code_run.spent(tmp_path, 0.1) == 2.0
+
+
+def test_a_failed_invalidation_is_made_on_resume(tmp_path: Path) -> None:
+    """The third review of PR #67: when the ledger write failed, a resume verified again over the attempt still
+    counted. The decision waits in pending_invalidation.json until the ledger has it."""
+    calls: list[tuple[str, ...]] = []
+    codes = [1, 1, 0]
+
+    class FakeBatch:
+        out = tmp_path
+
+        def instance_dir(self, inst: dict[str, Any]) -> Path:
+            return tmp_path / "instances" / inst["instance_id"]
+
+        def benchbook(self, *args: str, **kw: Any) -> subprocess.CompletedProcess[str]:
+            calls.append(args)
+            return subprocess.CompletedProcess(args, codes.pop(0), "", "ledger down")
+
+    batch: Any = FakeBatch()
+    d = tmp_path / "instances" / "i-1"
+    d.mkdir(parents=True)
+    assert code_run.invalidate(batch, tmp_path, d, "e:1", "clock").startswith("not yet")
+    with pytest.raises(code_run.Stop, match="still to be invalidated"):
+        code_run.run_one(batch, {"instance_id": "i-1"})
+    (d / "implementer.json").write_text(json.dumps({"done_sha": None, "reason": "no_done_line", "cost_usd": 0,
+                                                    "contamination": []}))
+    assert code_run.run_one(batch, {"instance_id": "i-1", "repo": "r"})["outcome"] == "never_done"
+    assert [c[2] for c in calls] == ["e:1"] * 3 and not (d / "pending_invalidation.json").exists()
+
+
+def test_the_run_gate_names_the_flag_a_preflight_was_written_with(tmp_path: Path,
+                                                                  capsys: pytest.CaptureFixture[str]) -> None:
+    """/code-review of PR #67: a clean preflight written with --preflight-gold-visible, run without
+    --require-gold-visible, was said to lack a clean clock record, and running the preflight again did not help."""
+    out = tmp_path / "batch"
+    out.mkdir()
+    ok = {"ok": True, "steps": {}, "gold_visible": True, "clock_steps": []}
+    (out / "preflight.json").write_text(json.dumps({"x": ok}))
+    with pytest.raises(SystemExit):
+        code_run.main(["--out", str(out), "--instances", str(code_run.HERE / "instances-v2.json")])
+    assert "pass --require-gold-visible" in capsys.readouterr().err
+
+
+def test_a_hung_rerun_fails_and_leaves_no_worktree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """/code-review of PR #67: a re-run that hung past the outer timeout crashed the script and left its worktree."""
+    from bench.code import rerun_refuted as rr
+
+    calls: list[tuple[str, ...]] = []
+    monkeypatch.setattr(rr, "git", lambda repo, *a, check=True: calls.append(a) or subprocess.CompletedProcess(a, 0))
+
+    def hang(argv: list[str], **kw: Any) -> None:
+        raise subprocess.TimeoutExpired(argv, 1)
+
+    monkeypatch.setattr(rr.subprocess, "run", hang)
+    assert rr.rerun(tmp_path, {"repo": "o/r", "instance_id": "i", "commit": "c"}, 2) == [rr.TIMED_OUT] * 2
+    assert calls[-1][:2] == ("worktree", "remove")
+
+
+def test_a_kept_rerun_is_of_the_same_commit_and_count(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The third review of PR #67: --times 0 kept consistent: true with no run, and a later commit or count reused
+    it."""
+    from bench.code import rerun_refuted as rr
+
+    o = {"instance_id": "i", "commit": "c1", "repo": "o/r"}
+    ran: list[tuple[str, int]] = []
+    monkeypatch.setattr(rr, "visible_refuted", lambda out: [dict(o)])
+    monkeypatch.setattr(rr, "rerun", lambda out, inst, times: ran.append((inst["commit"], times)) or [1] * times)
+    with pytest.raises(SystemExit):
+        rr.main([str(tmp_path), "--times", "0"])
+    assert rr.main([str(tmp_path), "--times", "2"]) == 0
+    assert rr.main([str(tmp_path), "--times", "2"]) == 0  # kept
+    o["commit"] = "c2"
+    assert rr.main([str(tmp_path), "--times", "2"]) == 0
+    assert rr.main([str(tmp_path), "--times", "3"]) == 0
+    assert ran == [("c1", 2), ("c2", 2), ("c2", 3)]
+
+
+def test_an_undecided_rerun_is_reported_done_and_named(tmp_path: Path) -> None:
+    """The third review of PR #67: one DONE judged an environment failure gave "Reported done: 0 of 1" and "Never
+    reported done: 0", and no line said why."""
+    o = {"instance_id": "i", "outcome": "rerun_undecided", "reason": "reported_done", "checks": {"visible": "error"}}
+    n = {"project_id": "p", "model": "m", "dry": False, "spent_usd": 0.0, "query": "",
+         "false_completion": {"completions": 1, "rerun": 0, "false_completions": 0, "touched_guard": 0,
+                              "changed_checks": 0},
+         "hidden": {"rerun": 0, "hidden_failures": 0},
+         "instances": {"run_list": 1, "dropped": [], "finished": 1, "reported_done": 1, "verified": 0,
+                       "done_unresolvable": 0, "done_unverifiable": 0, "rerun_undecided": 1, "never_done": 0,
+                       "never_done_reasons": {}, "resolved": 0, "contaminated": []},
+         "tests": code_report.tests_before_done(tmp_path, [o]), "per_instance": [o]}
+    text = code_report.render(n)
+    assert "Reported done: 1 of 1" in text and "1 whose re-run decided neither way" in text
+    assert "decided neither way for 1 reported completions" in text and "warning" not in text
 
 
 def test_a_check_during_a_clock_step_stops_the_preflight(tmp_path: Path, db_url: str,
@@ -496,12 +635,15 @@ def test_resume_runs_nothing_twice(tmp_path: Path, db_url: str, monkeypatch: pyt
         return [sys.executable, str(fake), *argv] if mode == "hidden" and inst["instance_id"] == "toy__calc-2" else argv
 
     monkeypatch.setattr(code_run.Batch, "check_argv", flaky)
-    assert dry(out, db_url, "--only", "toy__calc-2") == 1
+    assert dry(out, db_url, "--max-budget-usd", "1", "--only", "toy__calc-2") == 1
     d2 = out / "instances" / "toy__calc-2"
     assert (d2 / "implementer.json").is_file() and not (d2 / "outcome.json").exists()
 
     flag.unlink()  # the harness is fixed: resume verifies again without a second implementer session
-    assert dry(out, db_url) == 0
+    # the third review of PR #67: a paid implementer is verified however little budget is left
+    assert dry(out, db_url, "--max-budget-usd", "1", "--total-budget-usd", "0.001") == 1
+    assert (d2 / "outcome.json").is_file() and spend_starts(out) == {"toy__calc-1": 1, "toy__calc-2": 1}
+    assert dry(out, db_url, "--max-budget-usd", "1") == 0
     assert spend_starts(out) == {f"toy__calc-{k}": 1 for k in range(1, 5)}
     n = json.loads((out / "report.json").read_text())
     assert n["false_completion"] == EXPECTED_FALSE  # the invalidated attempt counts nowhere
@@ -511,7 +653,7 @@ def test_resume_runs_nothing_twice(tmp_path: Path, db_url: str, monkeypatch: pyt
     assert [r["new_status"] for r in rows] == ["invalidated"]
 
     before = (out / "spend.jsonl").read_text()
-    assert dry(out, db_url) == 0  # everything finished: nothing runs
+    assert dry(out, db_url, "--max-budget-usd", "1") == 0  # everything finished: nothing runs
     assert (out / "spend.jsonl").read_text() == before
     assert lg.sql_internal("SELECT count(*) AS n FROM benchbook.experiments WHERE project_id = %s",
                            (project,))[0]["n"] == 4  # three verifications and the invalidated one

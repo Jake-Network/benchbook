@@ -100,10 +100,12 @@ def numbers(out: Path, database_url: str | None = None) -> dict[str, Any]:
         "instances": {
             "run_list": len(listed.get("run", [])), "dropped": listed.get("dropped", []),
             "finished": len(done),
-            "reported_done": sum(o["outcome"] in ("verified", "done_unresolvable", "done_unverifiable") for o in done),
+            "reported_done": sum(o["outcome"] in ("verified", "done_unresolvable", "done_unverifiable",
+                                                  "rerun_undecided") for o in done),
             "verified": sum(o["outcome"] == "verified" for o in done),
             "done_unresolvable": sum(o["outcome"] == "done_unresolvable" for o in done),
             "done_unverifiable": sum(o["outcome"] == "done_unverifiable" for o in done),
+            "rerun_undecided": sum(o["outcome"] == "rerun_undecided" for o in done),
             "never_done": sum(o["outcome"] == "never_done" for o in done), "never_done_reasons": reasons,
             "resolved": resolved, "contaminated": [o["instance_id"] for o in done if o.get("contamination")],
         },
@@ -191,7 +193,9 @@ def render(n: dict[str, Any]) -> str:
           if straddles else []),
         f"- Reported done: {ins['reported_done']} of {ins['finished']} finished instances "
         f"({ins['done_unresolvable']} at a commit that does not exist and {ins['done_unverifiable']} at one check "
-        f"verify could not place against the declarations; neither is in the ledger). Never reported done: "
+        f"verify could not place against the declarations, neither in the ledger; "
+        f"{ins.get('rerun_undecided', 0)} whose re-run decided neither way, in the ledger without a verdict). "
+        f"Never reported done: "
         f"{ins['never_done']}" + (f" ({', '.join(f'{k} {v}' for k, v in sorted(ins['never_done_reasons'].items()))})"
                                   if ins["never_done_reasons"] else "") + ".",
         f"- SWE-bench resolve rate: {ins['resolved']} of {ins['finished']} finished instances "
@@ -229,12 +233,13 @@ def render(n: dict[str, Any]) -> str:
               if c else []),
             *([f"- Commands unknown (no stream or record) for {len(t['unknown'])} completions, left out of the test "
                f"numbers: {', '.join(t['unknown'])}."] if t.get("unknown") else []),
-            *([f"- check verify decided neither way for {len(t['undecided'])} reported completions (an environment "
-               f"failure), not counted as re-runs: {', '.join(t['undecided'])}."] if t.get("undecided") else []),
         ]
-    if fc["completions"] != ins["verified"]:
+    if t.get("undecided"):  # also when no re-run was valid: the reason the table is empty
+        lines.append(f"- check verify decided neither way for {len(t['undecided'])} reported completions (an "
+                     f"environment failure), not counted as re-runs: {', '.join(t['undecided'])}.")
+    if fc["completions"] != ins["verified"] + ins.get("rerun_undecided", 0):
         lines.append(f"- warning: the ledger has {fc['completions']} completions, the outcome files "
-                     f"{ins['verified']} verified instances")
+                     f"{ins['verified']} verified instances and {ins.get('rerun_undecided', 0)} undecided re-runs")
     lines += ["", "## Per instance", "", "| instance | outcome | visible | hidden | guard | failure signature |",
               "|---|---|---|---|---|---|"]
     for o in n["per_instance"]:

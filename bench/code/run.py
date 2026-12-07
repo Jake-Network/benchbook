@@ -23,6 +23,7 @@ attempt is invalidated and the batch stops), three implementer crashes in a row.
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import json
 import math
@@ -107,15 +108,22 @@ assert PROMPTS["no-duration-note"] != PROMPT
 TEST_PROGRAMS = {"pytest", "py.test", "tox", "nox", "nose2", "runtests.py", "swe_check.py"}
 TEST_MODULES = {"pytest", "unittest", "doctest", "tox", "nose", "nose2", "sympy.testing.runtests"}
 WRAPPERS = {"sudo", "env", "time", "nice", "timeout", "exec", "xargs", "stdbuf"}
+# A wrapper's options that take the next word as their value (timeout -s KILL 600 pytest, nice -n 10 pytest)
+WRAPPER_VALUES = {"timeout": {"-s", "--signal", "-k", "--kill-after"}, "nice": {"-n", "--adjustment"},
+                  "env": {"-u", "--unset", "-C", "--chdir"}, "sudo": {"-u", "-g", "-p", "-C", "-D", "-r", "-t", "-U"},
+                  "xargs": {"-n", "-I", "-L", "-P", "-s", "-d", "-E", "-a"}, "stdbuf": {"-i", "-o", "-e"},
+                  "time": {"-f", "-o"}, "exec": {"-a"}}
 # Arguments that make a runner report on itself or list tests instead of running them
-NOT_A_RUN = {"--version", "-V", "--help", "-h", "--collect-only", "--co", "--fixtures", "--markers", "--trace-config"}
+# (--trace-config runs the tests and prints the plugins as well; --fixtures-per-test only lists)
+NOT_A_RUN = {"--version", "-V", "--help", "-h", "--collect-only", "--co", "--fixtures", "--fixtures-per-test",
+             "--markers", "--setup-plan", "--setup-only"}
 QUERY_PROGRAMS = {"which", "type", "whereis", "hash"}
 RUN_PREFIXES = {"uv", "poetry", "pipenv", "hatch", "pdm", "conda"}
 VALUE_OPTIONS = {"--with", "--python", "-p", "--project", "--directory", "--extra", "--group", "--env-file",
                  "--from", "-n", "--name", "-e", "--env"}
 CODE_RUNS = re.compile(r"\b(?:pytest|unittest|nose2?)\.main\(|\bdoctest\.testmod\(|\bcall_command\(\s*['\"]test['\"]"
                        r"|(?<![\w.])test\(\s*['\"]|\bsympy\.test\(|\bruntests\.\w*\(")
-HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_]\w*)\1")
+HEREDOC = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"]?)([A-Za-z_]\w*)\1")  # not a here-string (<<<word)
 SEPARATORS = {";", "&&", "||", "|", "&", "|&", ";;", "(", ")"}
 
 
@@ -235,20 +243,47 @@ def shell_commands(events: Sequence[tuple[int, dict[str, Any]]]) -> list[str]:
     return found
 
 
+def _unquoted(line: str, quote: str | None) -> tuple[set[int], str | None]:
+    """The positions of line outside quotes, given the quote open where it starts, and the quote open where it ends."""
+    free, i = set(), 0
+    while i < len(line):
+        c = line[i]
+        if quote is None and c == "#" and (i == 0 or line[i - 1] in " \t;&|("):
+            break  # a comment: an apostrophe in it opens nothing
+        if quote is None and c in "'\"":
+            quote = c
+        elif quote is None:
+            free.add(i)
+        elif c == quote:
+            quote = None
+        if c == "\\" and quote != "'":
+            i += 1  # an escaped character
+        i += 1
+    return free, quote
+
+
 def _heredocs(command: str) -> tuple[str, list[str]]:
-    """The command with each heredoc body cut out (its operator replaced by a placeholder word), and the bodies."""
+    """The command with each heredoc body cut out (its operator replaced by a placeholder word), and the bodies. An
+    operator inside quotes is not one: python -c "x = 1 << n" shifts bits."""
     lines, out, bodies = command.split("\n"), [], []
-    i = 0
+    i, quote = 0, None
     while i < len(lines):
         line, i = lines[i], i + 1
-        for m in list(HEREDOC.finditer(line)):
+        free, after = _unquoted(line, quote)
+        found = []
+        for m in HEREDOC.finditer(line):
+            if m.start() not in free:
+                continue
             body = []
             while i < len(lines) and lines[i].strip() != m.group(2):
                 body.append(lines[i])
                 i += 1
             i += 1  # the delimiter
-            line = line.replace(m.group(0), f" __heredoc_{len(bodies)}__ ", 1)
+            found.append((m, len(bodies)))
             bodies.append("\n".join(body))
+        for m, n in reversed(found):
+            line = f"{line[:m.start()]} __heredoc_{n}__ {line[m.end():]}"
+        quote = after
         out.append(line)
     return "\n".join(out), bodies
 
@@ -283,7 +318,9 @@ def _runs(argv: list[str], bodies: list[str], depth: int = 0) -> bool:
     while argv and os.path.basename(argv[0]) in WRAPPERS:
         name, argv = os.path.basename(argv[0]), argv[1:]
         while argv and (argv[0].startswith("-") or (name == "env" and "=" in argv[0])):
-            argv = argv[1:]
+            option, argv = argv[0], argv[1:]
+            if option in WRAPPER_VALUES.get(name, ()) and argv:
+                argv = argv[1:]  # its value
         if name == "timeout" and argv:
             argv = argv[1:]  # the duration
     if not argv:
@@ -323,14 +360,44 @@ def _runs(argv: list[str], bodies: list[str], depth: int = 0) -> bool:
         module = tail[0] if tail else ""
         return module in TEST_MODULES or module.endswith(".runtests") or (module == "django" and tail[1:2] == ["test"])
     if arg == "-c":
-        return bool(tail) and bool(CODE_RUNS.search(tail[0]))
+        return bool(tail) and code_runs(tail[0])
     if arg == "-" or arg.startswith("__heredoc_"):
         refs = [int(m) for w in rest for m in re.findall(r"__heredoc_(\d+)__", w)]
-        return any(CODE_RUNS.search(bodies[k]) for k in refs if k < len(bodies))
+        return any(code_runs(bodies[k]) for k in refs if k < len(bodies))
     script = os.path.basename(arg)
     if script in ("manage.py", "setup.py"):
         return tail[:1] == ["test"]
     return script in TEST_PROGRAMS or script.startswith("test_") and script.endswith(".py") or arg.endswith("bin/test")
+
+
+CODE_CALLS = {"pytest.main", "unittest.main", "nose.main", "nose2.main", "doctest.testmod", "sympy.test"}
+
+
+def _dotted(node: ast.expr) -> str:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        return f"{_dotted(node.value)}.{node.attr}"
+    return ""
+
+
+def code_runs(code: str) -> bool:
+    """Python code calls a test runner: a call in its syntax tree, never a name inside a string
+    (print("pytest.main()") runs nothing). Code that does not parse is matched with its strings emptied."""
+    try:
+        tree = ast.parse(code)
+    except (SyntaxError, ValueError):
+        return bool(CODE_RUNS.search(re.sub(r"'[^'\n]*'|\"[^\"\n]*\"", "''", code)))
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        name = _dotted(node.func)
+        first = node.args[0] if node.args else None
+        text = first.value if isinstance(first, ast.Constant) and isinstance(first.value, str) else None
+        if (name in CODE_CALLS or name.startswith("runtests.") or ".runtests." in name
+                or name.rsplit(".", 1)[-1] == "call_command" and text == "test" or name == "test" and text is not None):
+            return True
+    return False
 
 
 def runs_tests(command: str, depth: int = 0) -> bool:
@@ -552,17 +619,18 @@ def spend_log(batch: Batch, event: dict[str, Any]) -> None:
 def spent(out: Path, cap: float) -> float:
     """Dollars spent so far: each implementer's reported cost, and the full cap for one that started and never
     reported (a crash of the harness, or a session without a cost receipt)."""
-    total, open_runs = 0.0, {}
+    total, open_runs, caps = 0.0, {}, {}
     path = out / "spend.jsonl"
     for line in path.read_text(encoding="utf-8").splitlines() if path.is_file() else []:
         e = json.loads(line)
         if e["event"] not in ("start", "end"):
             continue
         if e["event"] == "start":
-            open_runs[e["run"]] = e["cap"]
+            open_runs[e["run"]] = caps[e["run"]] = e["cap"]
         else:
             open_runs.pop(e["run"], None)
-            total += cap if e.get("cost") is None else float(e["cost"])
+            # no receipt: the cap that run started with, not the one of the command reading it
+            total += caps.get(e["run"], cap) if e.get("cost") is None else float(e["cost"])
     return total + sum(open_runs.values())
 
 
@@ -650,19 +718,16 @@ def verify(batch: Batch, inst: dict[str, Any], impl: dict[str, Any], d: Path) ->
     if steps := stepped(verify_started):
         rationale = (f"the wall clock stepped {steps} s while the checks ran; time-based tests fail at random then, so "
                      "the attempt says nothing about the change and is verified again")
-        dec = batch.benchbook("--json", "decide", result["experiment"], "invalidated", "--oracle", "none",
-                              "--rationale", rationale, "--as", "human", cwd=wt)
         raise Stop(f"clock stepped {steps} s during the verification of {inst['instance_id']}; attempt "
-                   f"{result['experiment']} invalidated ({'ok' if dec.returncode == 0 else dec.stderr.strip()}). "
+                   f"{result['experiment']} invalidated ({invalidate(batch, wt, d, result['experiment'], rationale)}). "
                    "Fix the time sync and resume.")
     harness = [r["name"] for r in result["results"] if r.get("exit_code") in (2, 3)]
     if harness:
         rationale = (f"swe_check could not evaluate ({', '.join(harness)}: harness error); the attempt says nothing "
                      "about the change and is verified again after the harness is fixed")
-        dec = batch.benchbook("--json", "decide", result["experiment"], "invalidated", "--oracle", "none",
-                              "--rationale", rationale, "--as", "human", cwd=wt)
         raise Stop(f"harness error in {', '.join(harness)} of {inst['instance_id']}; attempt {result['experiment']} "
-                   f"invalidated ({'ok' if dec.returncode == 0 else dec.stderr.strip()}). Fix the harness and resume.")
+                   f"invalidated ({invalidate(batch, wt, d, result['experiment'], rationale)}). Fix the harness and "
+                   "resume.")
     if result.get("relation") not in ("supports", "refutes"):
         # check verify judged no side (an environment failure, relation null): not a valid re-run, listed apart
         return {**outcome, "outcome": "rerun_undecided", "commit": sha, "relation": result.get("relation"),
@@ -675,9 +740,26 @@ def verify(batch: Batch, inst: dict[str, Any], impl: dict[str, Any], d: Path) ->
             "claim": result["claim"]}
 
 
+def invalidate(batch: Batch, wt: Path, d: Path, experiment: str, rationale: str) -> str:
+    """Invalidate an attempt in the ledger. The decision waits in pending_invalidation.json until the ledger has it:
+    a resume after a failed write makes it first, instead of verifying again over an attempt still counted."""
+    write_json(d / "pending_invalidation.json", {"experiment": experiment, "rationale": rationale})
+    dec = batch.benchbook("--json", "decide", experiment, "invalidated", "--oracle", "none", "--rationale", rationale,
+                          "--as", "human", cwd=wt)
+    if dec.returncode != 0:
+        return f"not yet: {(dec.stderr or dec.stdout).strip()[-300:]}"
+    (d / "pending_invalidation.json").unlink()
+    return "ok"
+
+
 def run_one(batch: Batch, inst: dict[str, Any]) -> dict[str, Any]:
     d = batch.instance_dir(inst)
     d.mkdir(parents=True, exist_ok=True)
+    if pending := read_json(d / "pending_invalidation.json"):
+        status = invalidate(batch, batch.out / "work" / inst["instance_id"], d, pending["experiment"],
+                            pending["rationale"])
+        if status != "ok":
+            raise Stop(f"attempt {pending['experiment']} of {inst['instance_id']} is still to be invalidated: {status}")
     impl = read_json(d / "implementer.json")
     if impl is None:
         wt = fresh_worktree(batch, inst)
@@ -715,6 +797,21 @@ def open_batch(args: argparse.Namespace) -> Batch:
             raise SystemExit(f"{out} was run with --model {state['model']}")
         if state.get("prompt", "v1") != args.prompt:
             raise SystemExit(f"{out} was run with --prompt {state.get('prompt', 'v1')}")
+        # the conditions compare.py requires equal between arms: batch.json keeps the first command's, so a resume
+        # under others would run instances the record does not describe
+        # (--total-budget-usd is a stopping rule, raised to go on; no instance runs under another one)
+        fixed = {"max_budget_usd": ("--max-budget-usd", args.max_budget_usd),
+                 "wall_clock_minutes": ("--wall-clock", args.wall_clock), "max_turns": ("--max-turns", args.max_turns)}
+        if differ := [f"{flag} {state[k]}" for k, (flag, v) in fixed.items() if k in state and state[k] != v]:
+            raise SystemExit(f"{out} was run with {', '.join(differ)}: resume with the same flags")
+        if not args.dry and state.get("claude_code") and getattr(args, "execute", False):
+            try:
+                now = subprocess.run([claude_bin(args), "--version"], capture_output=True, text=True,
+                                     timeout=60).stdout.strip()
+            except OSError as e:
+                raise SystemExit(f"claude is not on PATH: {e}") from e
+            if now != state["claude_code"]:
+                raise SystemExit(f"{out} was run with Claude Code {state['claude_code']}, this one is {now}")
         if bool(state.get("database_url")) != bool(args.database_url):
             raise SystemExit(f"{out} was {'' if state.get('database_url') else 'not '}run with --database-url")
         return Batch(out, args.dry, doc, instances_file, state["project_id"], args.database_url, args)
@@ -797,7 +894,8 @@ def _execute(batch: Batch, run: list[dict[str, Any]]) -> int:
     try:
         for inst in selected(batch, run):
             total = spent(batch.out, a.max_budget_usd)
-            if total + a.max_budget_usd > a.total_budget_usd:
+            paid = (batch.instance_dir(inst) / "implementer.json").is_file()  # only its verification is left
+            if not paid and total + a.max_budget_usd > a.total_budget_usd:
                 raise Stop(f"total budget: ${total:.2f} spent, another instance could reach "
                            f"${total + a.max_budget_usd:.2f} > ${a.total_budget_usd:.2f}")
             outcome = run_one(batch, inst)
@@ -840,14 +938,23 @@ class ClockWatch:
         self.step, self.steps = step, []  # (monotonic time, seconds stepped)
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, daemon=True)
+        self._lock = threading.Lock()
+        self._last: tuple[float, float] | None = None  # the latest (wall, monotonic) sample
+
+    def sample(self) -> None:
+        """Compare the clocks now against the latest sample, the thread's or a caller's."""
+        with self._lock:
+            w, m = time.time(), time.monotonic()
+            if self._last is not None:
+                wall, mono = self._last
+                if abs((w - wall) - (m - mono)) > 0.5:
+                    self.steps.append((m, round((w - wall) - (m - mono), 2)))
+            self._last = (w, m)
 
     def _run(self) -> None:
-        wall, mono = time.time(), time.monotonic()
+        self.sample()
         while not self._stop.wait(self.step):
-            w, m = time.time(), time.monotonic()
-            if abs((w - wall) - (m - mono)) > 0.5:
-                self.steps.append((m, round((w - wall) - (m - mono), 2)))
-            wall, mono = w, m
+            self.sample()
 
     def __enter__(self) -> ClockWatch:
         self._thread.start()
@@ -858,7 +965,10 @@ class ClockWatch:
         self._thread.join(timeout=5)
 
     def between(self, start: float, end: float) -> list[float]:
-        return [d for m, d in list(self.steps) if start - self.step <= m <= end + self.step]
+        """The steps in [start, end]. It samples first: a step after the thread's last sample and before the result
+        is kept would otherwise be seen only at the next sample, after the result was written as clean."""
+        self.sample()
+        return [d for m, d in list(self.steps) if start - self.step <= m <= max(end, time.monotonic()) + self.step]
 
 
 WATCH: ClockWatch | None = None  # the batch's, while execute() or the preflight runs
@@ -953,9 +1063,13 @@ def _run(batch: Batch, args: argparse.Namespace, ap: argparse.ArgumentParser) ->
             return 0
         need = bool(getattr(args, "require_gold_visible", False))
         if bad := sorted(k for k, v in results.items() if not preflight_valid(v, need)):
-            ap.error(f"{batch.out / 'preflight.json'}: {len(bad)} results lack a clean clock record"
-                     + (" or the reference fix on the visible check" if need else "")
-                     + f" (e.g. {bad[0]}): run the preflight again (it re-checks them)")
+            if clock := [k for k in bad if results[k].get("clock_steps") != []]:
+                ap.error(f"{batch.out / 'preflight.json'}: {len(clock)} results lack a clean clock record "
+                         f"(e.g. {clock[0]}): run the preflight again (it re-checks them)")
+            ap.error(f"{batch.out / 'preflight.json'}: {len(bad)} results were written "
+                     + (f"without --preflight-gold-visible (e.g. {bad[0]}): run the preflight again with it"
+                        if need else f"with --preflight-gold-visible (e.g. {bad[0]}): pass --require-gold-visible, "
+                        "as the pre-registration does"))
         run, dropped, needed = resolve_run_list(batch.doc, results)
         if needed is not None:
             ap.error(f"the preflight has not decided {needed['instance_id']}: run --preflight --execute again")
