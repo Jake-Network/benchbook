@@ -39,17 +39,39 @@ Expected, with nothing on stderr at any step (the image sets no `XDG_RUNTIME_DIR
 - `install --no-cli --mcp` exits 0 with one `run yourself (claude not found): claude plugin marketplace add ... &&
   claude plugin install benchbook@benchbook && claude plugin install benchbook-mcp@benchbook` line and `next: cd <your
   repository> && benchbook init`.
-- `init` is the slow step, up to about 20 s, since it creates and starts the embedded Postgres; it prints `checks: unit
+- `init` is the slow step, up to about 20 s, since it creates and starts the embedded Postgres. Its first line says so
+  (`benchbook: creating a local Postgres for the ledger in ... (first run only, a few seconds)`); then `checks: unit
   from pyproject.toml`, writes `cmd = "uv run pytest -q --junitxml={junit}"` to `.benchbook/config.toml` and pins it.
   Later commands take about a second.
 - `check verify` prints `unit ok`, `checks 1/1 passed` and `decision: verified`, and exits 0; `status` shows `pieces
   1 verified`; every `doctor` line is `ok`, `claude code` with "connection checks skipped".
 - A repository with only `requirements.txt` and `tests/test_a.py` gets `checks: unit from requirements.txt` and
-  `python -m pytest -q --junitxml={junit}`. That command needs `python` on PATH, which Debian's `python3` alone does
-  not give.
+  `python3 -m pytest -q --junitxml={junit}`, since the image has `python3` and no `python`.
 
-As a non-root user (`useradd -m dev`, then `su dev` with `UV_TOOL_BIN_DIR` unset, since the image points it at
-`/usr/local/bin`), uv warns that `~/.local/bin` is not on PATH; the rest is the same.
+As a non-root user (`useradd -m dev`, then `su - dev`: a login shell, which leaves `UV_TOOL_BIN_DIR` unset; the image
+points it at `/usr/local/bin`), uv warns that `~/.local/bin` is not on PATH; the rest is the same.
+
+The Quickstart through uvx, as root and as that user:
+
+```bash
+uvx --python 3.13 benchbook install                  # PyPI
+cd your-repo && benchbook init                       # in a new shell
+```
+
+To try a wheel this way, build it with a release version (`SETUPTOOLS_SCM_PRETEND_VERSION=X.Y.Z uv build`) and run
+`UV_FIND_LINKS=/dist uvx --python 3.13 --from /dist/benchbook-X.Y.Z-py3-none-any.whl benchbook install`: install
+installs the CLI again as `benchbook==X.Y.Z`, which only that folder has. A development build has no source to install
+from, so install prints "kept the current benchbook CLI" and leaves none behind. Expected:
+
+- `ran: uv tool install --python /usr/bin/python3.13 benchbook==X.Y.Z`, one `run yourself (claude not found): claude
+  plugin marketplace add Jake-Network/benchbook && claude plugin install benchbook@benchbook` line and `next: cd <your
+  repository> && benchbook init`, exit 0, in about 10 s. uv's `Installed 48 packages` is on stderr.
+- As root `benchbook` is in `/usr/local/bin` at once. As the non-root user install adds `note: benchbook is in
+  /home/dev/.local/bin, which is not on PATH: run uv tool update-shell, then open a new shell`: it is not on PATH in
+  that shell or in a new `bash`, only in a login shell (Debian's `~/.profile` adds the folder when it exists).
+  After `uv tool update-shell` a new interactive shell finds it.
+- The first `benchbook init` in a new shell prints the local Postgres line first and takes 8-15 s, with nothing on
+  stderr; a second one takes about a second.
 
 ## Code-mode session
 
