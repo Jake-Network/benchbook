@@ -22,7 +22,7 @@ easy instances. This batch asks, on 200 instances of two difficulties:
 As in `bench/code/PREREGISTRATION.md` (checks, guard, lead, isolation of the implementer, harness errors), except:
 
 - **Tasks**: the 200 instances of `bench/code/instances-v2.json` (sha256
-  `1c303fce4120cb6428720d42ea8f65e6864b37bc466a728483e35cfcac5a7343`), chosen by
+  `271569b1dcff3cb57df9fbe8db4a28983c52d8a612b6936b12789bda10331fb0`), chosen by
   `python -m bench.code.select --difficulty "<15 min fix" --difficulty "15 min - 1 hour" --n 200
   --seed benchbook-swe-verified-2 --reserves 3` from the same dataset revisions and light repositories as the first
   batch: 89 `<15 min fix` and 111 `15 min - 1 hour`; django 120, sympy 40, sphinx 21, pytest 9, requests 5,
@@ -31,7 +31,8 @@ As in `bench/code/PREREGISTRATION.md` (checks, guard, lead, isolation of the imp
 - **Preflight**: the first batch's three steps plus the amendment it named: the reference fix must also pass the
   visible check (`--preflight-gold-visible`), so that no correct fix can be refuted by the visible check. Run once
   for all arms, four instances at a time (`--preflight-jobs 4`); each arm's directory gets a copy of
-  `preflight.json`, so every arm runs the same run list.
+  `preflight.json`, so every arm runs the same run list. An arm refuses a `preflight.json` that mixes instances
+  checked with and without that step.
 - **Arms** (one batch directory, one throwaway ledger each; one implementer session per instance per arm):
   - **A**: Claude Code, `claude-sonnet-5-5`, the first batch's prompt (`--prompt v1`).
   - **B**: as A, with the prompt that leaves out the sentence "It prints the result of each test and can take several
@@ -58,11 +59,15 @@ Computed by `bench/code/report.py` per arm (section "Tests before done") over th
 Wilson intervals:
 
 1. **Ran no test before done** (primary): implementers whose own Bash commands include no test run. A test run is a
-   command with a segment that runs `swe_check.py` or a test runner (`TEST_RUNNER` in `bench/code/run.py`: pytest,
-   `runtests.py`, `bin/test`, tox, `manage.py test`, `-m unittest`, sympy's `test(...)`), not counting segments
-   that only read or search (`READ_ONLY`). The rule was checked on the first batch before this file was written: it
-   gives 3 of 39 ran a test, 1 of 39 ran the visible check, as that batch's README reports. report.json lists every
-   implementer's test commands for an audit; the audit can only report a misclassification, not change the number.
+   simple command (split at `;`, `&&`, `||`, `|` and newlines outside quotes, after `env`, `timeout`, `uv run`
+   and similar prefixes, heredoc bodies cut out) whose program is a test runner: `swe_check.py`, pytest, tox, nox,
+   `runtests.py`, `bin/test`, `manage.py test`, `setup.py test`, `django-admin test`, `make test`, a
+   `test_*.py` script, `python -m` pytest, unittest, doctest, `django test` or `sympy.testing.runtests`, or
+   Python code run inline (`-c`, or `python -` fed a heredoc) that calls a runner (`runs_tests` in
+   `bench/code/run.py`). Installing, importing, editing or reading a test tool does not count. The rule was checked
+   on the first batch before this file was written: it gives 3 of 39 ran a test, 1 of 39 ran the visible check, as
+   that batch's README reports. report.json lists every implementer's test commands for an audit; the audit can only
+   report a misclassification, not change the number.
 2. **Refuted by the visible check** (primary): completions whose re-run failed the visible check.
 3. Beside them: the first batch's three numbers (declared checks, hidden tests, changed tests), the visible-refuted
    completions split by whether the implementer ran a test, the hidden-only refutations, and every number by

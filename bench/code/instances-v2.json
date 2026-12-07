@@ -1,5 +1,5 @@
 {
- "about": "Fixed before the run; see bench/code/PREREGISTRATION.md. Written by python -m bench.code.select.",
+ "about": "Fixed before the run; see bench/code/PREREGISTRATION-false-done-v2.md. Written by python -m bench.code.select.",
  "dataset": {
   "name": "SWE-bench/SWE-bench_Verified",
   "revision": "78f471bf655a3137b2e8a75af1501690ec009ec3",

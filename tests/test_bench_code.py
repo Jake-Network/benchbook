@@ -254,6 +254,28 @@ def test_prompt_variant_drops_only_the_sentence_about_duration() -> None:
     ("git diff && git commit -m 'fix pytest marker'", False),
     ("python -c 'import django; print(django.VERSION)'", False),
     ("cat tests/test_x.py | head", False),
+    # the review's cases (2026-12-07): installs, imports, edits and heredoc bodies are not test runs ...
+    ("pip install pytest", False),
+    ("pip show pytest", False),
+    ("cat > /tmp/repro.py << 'EOF'\nfrom sympy.testing.pytest import raises\nprint(1)\nEOF\n"
+     "python /tmp/repro.py", False),
+    ("python -c \"import pytest; print(pytest.__version__)\"", False),
+    ("vim tox.ini", False),
+    ("cp tox.ini /tmp/", False),
+    ("nl -ba tests/runtests.py | sed -n 1,20p", False),
+    ("test -f setup.py && echo yes", False),
+    # ... and these ways of running the batch's repositories' tests are
+    ("cd /testbed && python -m sympy.testing.runtests", True),
+    ("python -m django test", True),
+    ("python setup.py test", True),
+    ("django-admin test --settings=test_sqlite", True),
+    ("python - <<'EOF'\nimport unittest\nunittest.main(module='t', exit=False)\nEOF", True),
+    ("cat > /tmp/t.py <<EOF\nx\nEOF\ncd /repo && timeout 600 python -W ignore -m pytest -x tests/ 2>&1 | tail",
+     True),
+    ("DJANGO_SETTINGS_MODULE=x env PYTHONPATH=. python tests/runtests.py queries", True),
+    ("bash -c 'cd /repo && pytest -q'", True),
+    ("python tests/test_basic.py", True),
+    ("python -c \"import unittest\nfrom x import T\nunittest.main(argv=['x'])\"", True),
 ])
 def test_a_test_run_is_a_command_that_runs_tests(command: str, ran: bool) -> None:
     assert code_run.runs_tests(command) is ran
@@ -268,6 +290,25 @@ def test_test_runs_name_the_visible_check_apart() -> None:
         {"type": "tool_use", "name": "Bash", "input": {"command": "pytest -q"}},
         {"type": "tool_use", "name": "Read", "input": {"file_path": "pytest.ini"}}]}})]
     assert code_run.shell_commands(events) == ["pytest -q"]
+
+
+def test_an_unknown_instance_is_a_harness_error_not_a_failure() -> None:
+    assert swe_check.main(["--instance", "nobody__nothing-1", "--mode", "visible", "--backend", "local",
+                           "--empty"]) == 3
+
+
+def test_preflight_results_say_whether_the_reference_fix_passed_visible() -> None:
+    assert code_run.checked_gold_visible({"ok": True, "steps": {"visible_gold": {"exit": 0}}})
+    assert not code_run.checked_gold_visible({"ok": True, "steps": {"hidden_gold": {"exit": 0}}})
+    assert code_run.checked_gold_visible({"ok": False, "steps": {"visible_base": {"exit": 1}}})  # fails either way
+    assert not code_run.checked_gold_visible({"ok": True, "gold_visible": False, "steps": {}})
+
+
+def test_a_real_batch_reads_an_instances_file_swe_check_can_find(tmp_path: Path) -> None:
+    elsewhere = tmp_path / "instances-v9.json"
+    elsewhere.write_text('{"instances": [], "reserve": []}')
+    with pytest.raises(SystemExit, match="swe_check reads"):
+        code_run.main(["--out", str(tmp_path / "batch"), "--instances", str(elsewhere)])
 
 
 def test_contamination_reads_the_implementers_own_tool_calls() -> None:

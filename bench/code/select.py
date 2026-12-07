@@ -310,6 +310,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--seed", default=SEED)
     ap.add_argument("--reserves", type=int, default=RESERVES_PER_REPO)
     ap.add_argument("--pool-only", action="store_true", help="print the eligible pool per repository and stop")
+    ap.add_argument("--preregistration", default="bench/code/PREREGISTRATION.md",
+                    help="the batch's pre-registration, named in the file's 'about'")
     args = ap.parse_args(argv)
     difficulties = tuple(args.difficulty or (DIFFICULTY,))
     harness = download(HARNESS_DATASET, HARNESS_REVISION, args.cache)
@@ -327,7 +329,7 @@ def main(argv: list[str] | None = None) -> None:
         return
     picked = select(rows, n=args.n, seed=args.seed, reserves=args.reserves, difficulties=difficulties)
     doc = {
-        "about": "Fixed before the run; see bench/code/PREREGISTRATION.md. Written by python -m bench.code.select.",
+        "about": f"Fixed before the run; see {args.preregistration}. Written by python -m bench.code.select.",
         "dataset": {"name": HARNESS_DATASET, "revision": HARNESS_REVISION, "file": PARQUET, "sha256": sha256(harness),
                     "rows": len(rows)},
         "labels": {"name": LABEL_DATASET, "revision": LABEL_REVISION, "file": PARQUET, "sha256": sha256(labels),

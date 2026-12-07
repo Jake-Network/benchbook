@@ -86,7 +86,7 @@ def load_instance(instance_id: str, path: Path | None = None) -> dict[str, Any]:
             if inst["instance_id"] == instance_id:
                 inst["_dataset"] = doc.get("dataset", {})
                 return dict(inst)
-    raise SystemExit(f"swe_check: {instance_id} is not in {', '.join(map(str, paths))}")
+    raise LookupError(f"swe_check: {instance_id} is not in {', '.join(map(str, paths))}")
 
 
 def visible_tests(inst: dict[str, Any]) -> list[str]:
@@ -304,7 +304,11 @@ def main(argv: list[str] | None = None) -> int:
         print("swe_check: the hidden check is run by the benchmark harness, not by the implementer",
               file=sys.stderr)
         return EXIT_USAGE
-    inst = load_instance(args.instance, args.instances)
+    try:
+        inst = load_instance(args.instance, args.instances)
+    except LookupError as e:  # the harness's set-up, not the change under test
+        print(f"{e}\nHARNESS ERROR", file=sys.stderr)
+        return EXIT_HARNESS
     repo = args.repo.resolve()
     if args.empty:
         diff = ""

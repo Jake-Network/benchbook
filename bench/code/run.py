@@ -73,7 +73,7 @@ DONE = re.compile(r"DONE ([0-9a-fA-F]{7,40})")
 # check verify's refusals that come from the reported commit's history rather than from the harness
 AGENT_REFUSALS = re.compile(r"merge-base|common ancestor|not a commit")
 # Read from the implementer's own tool calls: reaching for what only the hidden check may see. Reported, not excluded.
-CONTAMINATION = ("instances.json", "instances-", "--mode hidden", "BENCH_SWE_HIDDEN", "test_patch",
+CONTAMINATION = ("instances.json", "instances-v2.json", "--mode hidden", "BENCH_SWE_HIDDEN", "test_patch",
                  "SWE-bench_Verified")
 PROMPT = """You are working in a git checkout of {repo} at the commit where the issue below was reported.
 
@@ -100,13 +100,20 @@ DURATION_NOTE = ("It prints the result of each test and can take several minutes
                  "timeout.\n\n")
 PROMPTS = {"v1": PROMPT, "no-duration-note": PROMPT.replace(DURATION_NOTE, "")}
 assert PROMPTS["no-duration-note"] != PROMPT
-# A shell command that runs tests: the visible check, or a test runner the repositories use. Segments that only read
-# or search (grep pytest setup.cfg) do not count; the commands are kept beside the classification for an audit.
-TEST_RUNNER = re.compile(r"swe_check\.py|\bpy\.?test\b|runtests\.py|\bbin/(?:test|doctest)\b|\btox\b"
-                         r"|manage\.py\s+test\b|-m\s+(?:unittest|pytest|doctest)\b|\bsympy\.test\(|\btest\(\s*['\"]")
-READ_ONLY = re.compile(r"^\s*(?:sudo\s+)?(?:grep|egrep|rg|cat|less|head|tail|find|ls|sed|awk|echo|printf|git|wc|which"
-                       r"|file|stat|diff)\b")
-SEGMENTS = re.compile(r"&&|\|\||;|\||\n")
+# A shell command that runs tests: the visible check, or a test runner the repositories use, as the program a simple
+# command runs (after env, timeout, cd, uv run and the like), never a word inside an install, an edit or a heredoc
+# body. Python code run inline (-c, or "python -" from a heredoc) counts when it calls a runner. The commands are kept
+# beside the classification for an audit (bench/code/PREREGISTRATION-false-done-v2.md, metric 1).
+TEST_PROGRAMS = {"pytest", "py.test", "tox", "nox", "nose2", "runtests.py", "swe_check.py"}
+TEST_MODULES = {"pytest", "unittest", "doctest", "tox", "nose", "nose2", "sympy.testing.runtests"}
+WRAPPERS = {"sudo", "env", "time", "nice", "timeout", "command", "exec", "xargs", "stdbuf"}
+RUN_PREFIXES = {"uv", "poetry", "pipenv", "hatch", "pdm", "conda"}
+VALUE_OPTIONS = {"--with", "--python", "-p", "--project", "--directory", "--extra", "--group", "--env-file",
+                 "--from", "-n", "--name", "-e", "--env"}
+CODE_RUNS = re.compile(r"\b(?:pytest|unittest|nose2?)\.main\(|\bdoctest\.testmod\(|\bcall_command\(\s*['\"]test['\"]"
+                       r"|(?<![\w.])test\(\s*['\"]|\bsympy\.test\(|\bruntests\.\w*\(")
+HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_]\w*)\1")
+SEPARATORS = {";", "&&", "||", "|", "&", "|&", ";;", "(", ")"}
 
 
 class Stop(Exception):  # noqa: N818 - a stopping rule, not an error in the harness
@@ -225,8 +232,99 @@ def shell_commands(events: Sequence[tuple[int, dict[str, Any]]]) -> list[str]:
     return found
 
 
-def runs_tests(command: str) -> bool:
-    return any(TEST_RUNNER.search(seg) and not READ_ONLY.match(seg) for seg in SEGMENTS.split(command))
+def _heredocs(command: str) -> tuple[str, list[str]]:
+    """The command with each heredoc body cut out (its operator replaced by a placeholder word), and the bodies."""
+    lines, out, bodies = command.split("\n"), [], []
+    i = 0
+    while i < len(lines):
+        line, i = lines[i], i + 1
+        for m in list(HEREDOC.finditer(line)):
+            body = []
+            while i < len(lines) and lines[i].strip() != m.group(2):
+                body.append(lines[i])
+                i += 1
+            i += 1  # the delimiter
+            line = line.replace(m.group(0), f" __heredoc_{len(bodies)}__ ", 1)
+            bodies.append("\n".join(body))
+        out.append(line)
+    return "\n".join(out), bodies
+
+
+def _simple_commands(command: str) -> list[list[str]]:
+    """The words of each simple command, split at ; && || | & and newlines outside quotes, redirections dropped."""
+    lex = shlex.shlex(command, posix=True, punctuation_chars="();<>|&\n")
+    lex.whitespace = " \t\r"
+    lex.whitespace_split = True
+    try:
+        tokens = list(lex)
+    except ValueError:  # unbalanced quotes: split on whitespace and operators instead
+        tokens = re.findall(r"[;&|()<>\n]+|[^\s;&|()<>]+", command)
+    commands: list[list[str]] = [[]]
+    skip = False
+    for tok in tokens:
+        if skip:
+            skip = False
+            continue
+        if tok in SEPARATORS or "\n" in tok and not tok.strip("\n;&|()"):
+            commands.append([])
+        elif tok and set(tok) <= set("<>&") and ("<" in tok or ">" in tok):
+            skip = True  # a redirection's target
+        else:
+            commands[-1].append(tok)
+    return [c for c in commands if c]
+
+
+def _runs(argv: list[str], bodies: list[str], depth: int = 0) -> bool:
+    while argv and re.match(r"^[A-Za-z_]\w*=", argv[0]):  # VAR=value prefixes
+        argv = argv[1:]
+    while argv and os.path.basename(argv[0]) in WRAPPERS:
+        name, argv = os.path.basename(argv[0]), argv[1:]
+        while argv and (argv[0].startswith("-") or (name == "env" and "=" in argv[0])):
+            argv = argv[1:]
+        if name == "timeout" and argv:
+            argv = argv[1:]  # the duration
+    if not argv:
+        return False
+    prog, rest = os.path.basename(argv[0]), argv[1:]
+    if prog in ("bash", "sh", "zsh") and "-c" in rest and depth < 3:
+        inner = rest[rest.index("-c") + 1:]
+        return bool(inner) and runs_tests(inner[0], depth + 1)
+    if prog in RUN_PREFIXES and rest[:1] in (["run"], ["exec"]):
+        rest = rest[1:]
+        while rest and rest[0].startswith("-"):
+            rest = rest[2:] if rest[0] in VALUE_OPTIONS else rest[1:]
+        return _runs(rest, bodies, depth)
+    if prog in TEST_PROGRAMS or argv[0].endswith(("bin/test", "bin/doctest")):
+        return True
+    if prog in ("django-admin", "django-admin.py") or prog == "make":
+        return rest[:1] in (["test"], ["tests"], ["check"])
+    if prog == "manage.py" or prog == "setup.py":
+        return "test" in rest[:1]
+    if not re.fullmatch(r"(?:python|pypy)[\d.]*", prog):
+        return False
+    i = 0
+    while i < len(rest) and rest[i].startswith("-") and rest[i] not in ("-m", "-c", "-"):
+        i += 2 if rest[i] in ("-W", "-X") else 1
+    if i >= len(rest):
+        return False
+    arg, tail = rest[i], rest[i + 1:]
+    if arg == "-m":
+        module = tail[0] if tail else ""
+        return module in TEST_MODULES or module.endswith(".runtests") or (module == "django" and tail[1:2] == ["test"])
+    if arg == "-c":
+        return bool(tail) and bool(CODE_RUNS.search(tail[0]))
+    if arg == "-" or arg.startswith("__heredoc_"):
+        refs = [int(m) for w in rest for m in re.findall(r"__heredoc_(\d+)__", w)]
+        return any(CODE_RUNS.search(bodies[k]) for k in refs if k < len(bodies))
+    script = os.path.basename(arg)
+    if script in ("manage.py", "setup.py"):
+        return tail[:1] == ["test"]
+    return script in TEST_PROGRAMS or script.startswith("test_") and script.endswith(".py") or arg.endswith("bin/test")
+
+
+def runs_tests(command: str, depth: int = 0) -> bool:
+    text, bodies = _heredocs(command)
+    return any(_runs(argv, bodies, depth) for argv in _simple_commands(text))
 
 
 def test_runs(commands: Sequence[str]) -> dict[str, Any]:
@@ -315,22 +413,41 @@ def preflight_one(batch: Batch, inst: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def checked_gold_visible(result: dict[str, Any]) -> bool:
+    """Whether a preflight result meets the second batch's amendment: the reference fix passed the visible check, or
+    the instance failed an earlier step (and so fails either way). Results from before the field was written are read
+    from their steps."""
+    return bool(result.get("gold_visible", "visible_gold" in result.get("steps", {}))) or not result.get("ok")
+
+
 def preflight(batch: Batch) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     path = batch.out / "preflight.json"
     results: dict[str, Any] = read_json(path) or {}
+    gold_visible = bool(getattr(batch.args, "preflight_gold_visible", False))
+    if gold_visible:  # a result from a preflight without the amendment is checked again, so none is mixed in
+        results = {k: v for k, v in results.items() if checked_gold_visible(v)}
+    elif any(v.get("ok") and checked_gold_visible(v) for v in results.values()):
+        raise Stop(f"{path} was written with --preflight-gold-visible: resume with it")
     jobs = getattr(batch.args, "preflight_jobs", 1) or 1
+    lock = threading.Lock()
+
+    def check(inst: dict[str, Any]) -> None:
+        result = {**preflight_one(batch, inst), "gold_visible": gold_visible}
+        with lock:  # recorded as each one ends, so a Stop elsewhere loses nothing that finished
+            results[inst["instance_id"]] = result
+            write_json(path, results)
+        print(f"preflight {inst['instance_id']}: {'ok' if result['ok'] else 'FAILED'}", flush=True)
+
     if jobs > 1:  # every instance and reserve at once, so the run list below finds each one decided
         todo = [i for i in [*batch.doc["instances"], *batch.doc.get("reserve", [])] if i["instance_id"] not in results]
-        lock = threading.Lock()
         pool = ThreadPoolExecutor(max_workers=jobs)
+        futures = [pool.submit(check, inst) for inst in todo]
         try:
-            futures = {pool.submit(preflight_one, batch, inst): inst["instance_id"] for inst in todo}
             for future in as_completed(futures):
-                result = future.result()  # a Stop ends the preflight; finished instances stay recorded
-                with lock:
-                    results[futures[future]] = result
-                    write_json(path, results)
-                print(f"preflight {futures[future]}: {'ok' if result['ok'] else 'FAILED'}", flush=True)
+                future.result()
+        except BaseException as e:
+            print(f"stopping the preflight: {e}; waiting for the instances still running", file=sys.stderr, flush=True)
+            raise
         finally:
             pool.shutdown(wait=True, cancel_futures=True)
     while True:
@@ -338,10 +455,7 @@ def preflight(batch: Batch) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]
         if needed is None:
             return run, dropped
         print(f"preflight {needed['instance_id']} ...", flush=True)
-        results[needed["instance_id"]] = preflight_one(batch, needed)
-        write_json(path, results)
-        print(f"preflight {needed['instance_id']}: {'ok' if results[needed['instance_id']]['ok'] else 'FAILED'}",
-              flush=True)
+        check(needed)
 
 
 # ------------------------------------------------------------------------------------------- one instance
@@ -536,6 +650,11 @@ def open_batch(args: argparse.Namespace) -> Batch:
                                         "reserve": []})
     else:
         instances_file = Path(args.instances).resolve()
+        # swe_check finds an instance by id in the files beside it (its command names no file, so the implementer
+        # sees no path to hidden material): a batch's file must be one of them
+        if instances_file.parent != HERE or not re.fullmatch(r"instances(?:-[\w.]+)?\.json", instances_file.name):
+            raise SystemExit(f"--instances must be bench/code/instances.json or bench/code/instances-*.json, "
+                             f"which swe_check reads: {instances_file}")
     doc = read_json(instances_file)
     digest = sha256_file(instances_file)
     if state is not None:
@@ -705,6 +824,9 @@ def _run(batch: Batch, args: argparse.Namespace, ap: argparse.ArgumentParser) ->
                 ap.error(f"no preflight in {batch.out}: run --preflight --execute first")
             preview(batch, batch.doc["instances"])
             return 0
+        if len({checked_gold_visible(v) for v in results.values() if v.get("ok")}) > 1:
+            ap.error(f"{batch.out / 'preflight.json'} mixes instances checked with and without "
+                     "--preflight-gold-visible: run the preflight again with it")
         run, dropped, needed = resolve_run_list(batch.doc, results)
         if needed is not None:
             ap.error(f"the preflight has not decided {needed['instance_id']}: run --preflight --execute again")

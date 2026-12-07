@@ -118,11 +118,18 @@ def tests_before_done(out: Path, done: list[dict[str, Any]]) -> dict[str, Any]:
     (a) implementers that ran a test before reporting done, (b) completions the visible check refuted, which is what
     a re-run catches in real use; and the two crossed. Read from each instance's stream, so a first-batch directory
     gives them too."""
-    rows = []
+    rows: list[dict[str, Any]] = []
+    unknown: list[str] = []
     for o in done:
         if o["outcome"] != "verified":
             continue
-        t = test_runs_of(out / "instances" / o["instance_id"]) or {}
+        d = out / "instances" / o["instance_id"]
+        # recomputed from the stream, so a fix of the rule reaches every batch; implementer.json keeps what the run
+        # recorded. Neither: unknown, counted apart and never as "no test".
+        t = test_runs_of(d) or (read_json(d / "implementer.json") or {}).get("test_runs")
+        if not t:
+            unknown.append(o["instance_id"])
+            continue
         checks = o.get("checks") or {}
         rows.append({"instance_id": o["instance_id"], "ran_any_test": bool(t.get("ran_any_test")),
                      "ran_visible": bool(t.get("ran_visible")),
@@ -136,6 +143,7 @@ def tests_before_done(out: Path, done: list[dict[str, Any]]) -> dict[str, Any]:
         "visible_refuted_untested": sum(r["visible_failed"] and not r["ran_any_test"] for r in rows),
         "hidden_only_refuted": sum(r["hidden_failed"] and not r["visible_failed"] for r in rows),
         "tested_visible_refuted": sum(r["visible_failed"] and r["ran_any_test"] for r in rows),
+        "unknown": unknown,
         "per_instance": rows,
     }
 
@@ -192,8 +200,10 @@ def render(n: dict[str, Any]) -> str:
             "",
             f"- Of the {t['visible_refuted']} completions the visible check refuted, {t['visible_refuted_untested']} "
             f"came from implementers that ran no test and {t['tested_visible_refuted']} from ones that did.",
-            "- A test run is a Bash command that runs swe_check.py or a test runner (bench/code/run.py, TEST_RUNNER);"
-            " report.json lists each implementer's test commands for an audit.",
+            "- A test run is a Bash command whose program is swe_check.py or a test runner (bench/code/run.py, "
+            "runs_tests); report.json lists each implementer's test commands for an audit.",
+            *([f"- No stream or record of the test runs for {len(t['unknown'])} completions, left out above: "
+               f"{', '.join(t['unknown'])}."] if t.get("unknown") else []),
         ]
     if fc["completions"] != ins["verified"]:
         lines.append(f"- warning: the ledger has {fc['completions']} completions, the outcome files "

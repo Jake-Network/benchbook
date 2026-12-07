@@ -66,7 +66,7 @@ def render(arms: list[dict[str, Any]]) -> str:
     for a in arms:
         rows = a["report"]["tests"]["per_instance"]
         for label in sorted({a["difficulty"].get(r["instance_id"], "?") for r in rows}):
-            sub = [r for r in rows if a["difficulty"].get(r["instance_id"]) == label]
+            sub = [r for r in rows if a["difficulty"].get(r["instance_id"], "?") == label]
             out.append(lines_for(f"{a['name']} | {label}", counts(sub)))
         shared = [r for r in rows if r["instance_id"] in a["first"]]
         out.append(lines_for(f"{a['name']} | shared with the first batch", counts(shared)))
