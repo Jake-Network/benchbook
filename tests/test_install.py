@@ -722,7 +722,12 @@ PYTEST = {"unit": "python -m pytest -q --junitxml={junit}"}
 
 @pytest.mark.parametrize(("files", "want", "source"), [
     ({"requirements.txt": "pytest\n", "tests/test_a.py": ""}, PYTEST, "requirements.txt"),
-    ({"setup.py": "from setuptools import setup\nsetup()\n", "tests/conftest.py": ""}, PYTEST, "setup.py"),
+    ({"setup.py": "from setuptools import setup\nsetup()\n", "tests/test_a.py": ""}, PYTEST, "setup.py"),
+    # the review's cases (2026-12-07): pytest would collect nothing and exit 5 on every commit
+    ({"setup.py": "from setuptools import setup\nsetup()\n", "tests/conftest.py": ""}, {}, None),
+    ({"requirements.txt": "", "tests/a.spec.js": ""}, {}, None),
+    ({"requirements.txt": "", "scripts/latest_release.py": "", "tools/run_test_suite.py": ""}, {}, None),
+    ({"pytest.ini": "[pytest]\npython_files = check_*.py\n", "tests/check_a.py": ""}, PYTEST, "pytest.ini"),
     ({"setup.cfg": "[metadata]\nname = x\n", "src/pkg/test_a.py": ""}, PYTEST, "setup.cfg"),
     ({"pkg/tests/test_a.py": ""}, PYTEST, "pkg/tests/"),  # test files alone: their folder
     ({"test_a.py": ""}, PYTEST, "test_a.py"),

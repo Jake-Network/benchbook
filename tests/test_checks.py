@@ -1000,6 +1000,18 @@ def test_a_check_whose_program_is_missing_here_is_the_environment(tmp_path: Path
     assert v.run_status == "error" and rec.relation is None and rec.discarded_id is None
 
 
+@pytest.mark.parametrize("cmd", ["bash scripts/check_feature.sh", "cd sub && ./run.sh", "sh -c ./x",
+                                 "cd . && benchbook-no-such-program -q"])
+def test_a_wrapped_or_compound_missing_program_stays_the_pieces(tmp_path: Path, vtmp: Path, lead_lg: Ledger,
+                                                                cmd: str) -> None:
+    """The review's cases (2026-12-07): bash exists and exits 127 for the script the piece did not add; a compound
+    command can hide which part is missing. The re-run refutes."""
+    repo = make_repo(tmp_path / "repo", MISSING_PROGRAM.replace("benchbook-no-such-program -q", cmd))
+    sha = piece(repo, "good", {"impl.txt": "fixed\n"})
+    v, rec = checks.verify(lead_lg, "media", sha, repo=repo, reported_by="impl")
+    assert v.environment is None and rec.relation == "refutes"
+
+
 def test_a_missing_program_named_by_a_path_stays_the_pieces(tmp_path: Path, vtmp: Path, lead_lg: Ledger) -> None:
     """./scripts/test.sh may be what the piece was to add: exit 127 there still refutes."""
     repo = make_repo(tmp_path / "repo", MISSING_PROGRAM.replace("benchbook-no-such-program", "./scripts/test.sh"))

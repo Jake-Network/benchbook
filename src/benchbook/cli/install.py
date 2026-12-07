@@ -144,8 +144,11 @@ def _path_note(plan: Plan) -> None:
     shell finds no benchbook (uvx benchbook install, in a container's non-root user)."""
     p = subprocess.run(["uv", "tool", "dir", "--bin"], capture_output=True, text=True)
     bin_dir = p.stdout.strip()
-    on_path = {os.path.normpath(d) for d in os.environ.get("PATH", "").split(os.pathsep) if d}
-    if p.returncode == 0 and bin_dir and os.path.normpath(bin_dir) not in on_path:
+    def same(d: str) -> str:  # case (Windows), symlinks and ~ do not make another folder
+        return os.path.normcase(os.path.realpath(os.path.expanduser(d)))
+
+    on_path = {same(d) for d in os.environ.get("PATH", "").split(os.pathsep) if d}
+    if p.returncode == 0 and bin_dir and same(bin_dir) not in on_path:
         plan.done.append(f"note: benchbook is in {bin_dir}, which is not on PATH: run uv tool update-shell, then open "
                          "a new shell")
 

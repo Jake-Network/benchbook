@@ -73,7 +73,8 @@ def test_the_embedded_server_loads_without_a_warning_when_xdg_runtime_dir_is_uns
         return subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True,
                               timeout=60).stderr
 
-    assert "RuntimeDirWarning" in stderr("import pixeltable_pgserver.postgres_server")
+    if sys.platform == "linux":  # only platformdirs' XDG code warns; macOS has its own runtime folder
+        assert "RuntimeDirWarning" in stderr("import pixeltable_pgserver.postgres_server")
     assert stderr("from benchbook.db import conn; conn._import_pgserver()") == ""
 
 
