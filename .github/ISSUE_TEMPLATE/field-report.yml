@@ -31,4 +31,4 @@ body:
     attributes:
       label: May we quote this (anonymised) in the README?
       options:
-        - label: Yes
+        - label: "Yes"

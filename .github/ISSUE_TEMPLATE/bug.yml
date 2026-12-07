@@ -20,7 +20,7 @@ body:
     id: version
     attributes:
       label: benchbook version
-      description: `benchbook --version`
+      description: "`benchbook --version`"
     validations:
       required: true
   - type: dropdown
