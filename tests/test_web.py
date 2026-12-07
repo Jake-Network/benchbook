@@ -60,21 +60,28 @@ def test_code_project_overview_shows_pieces_as_status_does(db_url: str) -> None:
     sha = "7e3e2268" + "0" * 32
     done = impl.propose_claim("completion", f"feature is complete at {sha[:12]}",
                               payload={"piece": "feature", "commit": sha}, tags=["piece:feature", f"commit:{sha}"])
-    run = attempt(lead, "feature", sha=sha, failed=[["tests/test_calc.py::test_mul_zero", "AssertionError"]])
-    lead.link(run.experiment_id, "refutes", done.id)
+    signature = "unit:tests.test_calc::test_mul_zero:AssertionError"
+    run = lead.record_experiment(  # as check verify records its re-run (checks/verify.py Verification.metrics)
+        {"piece": "feature", "checks": ["unit"]},
+        {"checks_passed": 0, "checks_total": 1, "checks": {"unit": "fail"}, "checks_declared": ["unit"],
+         "failure_signature": signature, "guard_touched": False, "checks_changed": False, "guard_weakened": False},
+        code_ref=sha, notes="check verify: base main")
+    lead.link(run.id, "refutes", done.id)
+    # a newer pass in the implementer's own checkout decides nothing and does not hide the refuting re-run
+    attempt(impl, "feature", status="ok", sha=sha)
     _verify(db_url, name, "other", "1" * 40)
     impl.propose_claim("completion", "untested is complete", payload={"piece": "untested", "commit": "2" * 40})
-    [row] = lead.sql_internal("SELECT outcome, metrics FROM benchbook.experiments WHERE id = %s", (run.experiment_id,))
+    [row] = lead.sql_internal("SELECT outcome FROM benchbook.experiments WHERE id = %s", (run.id,))
     assert row["outcome"] == "improved"  # what the page must not repeat
-    signature = row["metrics"]["failure_signature"]
-    assert signature and "test_mul_zero" in signature
     assert code_status.counts(lead) == {"verified": 1, "rerun_undecided": 0, "reported_only": 1, "rerun_mismatch": 1,
                                         "open_findings": 0}
 
     with TestClient(create_app(name, with_mcp=False), base_url="http://127.0.0.1:7466") as client:
         page = client.get("/").text
         runs = client.get("/experiments").text
-        record = client.get(f"/r/e:{str(run.experiment_id)[:8]}").text
+        record = client.get(f"/r/e:{str(run.id)[:8]}").text
+        assert client.get("/lineage").status_code == 404
+        filtered = client.get("/experiments?outcome=improved").text
     for label, n in (("verified", 1), ("re-run not decided", 0), ("reported only", 1), ("rerun mismatch", 1)):
         assert f'<div class="k">{label}</div><div class="v">{n}</div>' in page
     for experiment_only in ("improved", "GPU", "replication", "best-so-far", "Lineage", "Knobs"):
@@ -83,10 +90,12 @@ def test_code_project_overview_shows_pieces_as_status_does(db_url: str) -> None:
     assert rows.index("<td>feature</td>") < rows.index("<td>untested</td>") < rows.index("<td>other</td>")
     feature = rows.split("<td>feature</td>")[1].split("</tr>")[0]
     assert "rerun mismatch" in feature and 'class="v-fail">fail</a> 0/1 checks' in feature and signature in feature
+    assert "pass" not in feature
     assert "not run at this commit" in rows.split("<td>untested</td>")[1].split("</tr>")[0]
     assert f"check run of feature at {sha[:12]}: fail 0/1 checks: {signature}" in page  # the activity line
-    assert "improved" not in runs and "<td>fail</td>" in runs
-    assert "check run: fail 0/1 checks" in record
+    assert "improved" not in runs and "<td>fail</td>" in runs and "<td>pass</td>" in runs
+    assert "<td>fail</td>" in filtered and "<td>pass</td>" in filtered  # the outcome filter is not applied
+    assert f"check run: fail 0/1 checks: {signature}" in record and "improved" not in record
 
 
 def test_host_header_is_checked(lead: Ledger) -> None:

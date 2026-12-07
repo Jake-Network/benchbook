@@ -181,7 +181,14 @@ class Viewer:
         return JSONResponse({"kind": "partition", "t": xs, "verified": step, "candidate": [cmap.get(x) for x in xs],
                              "refuted": [rmap.get(x) for x in xs]})
 
+    def _not_for_code(self) -> Response | None:
+        if self.code:
+            return PlainTextResponse("not a page of a code project: its overview lists the pieces", status_code=404)
+        return None
+
     async def lineage(self, request: Request) -> Response:
+        if (missing := self._not_for_code()) is not None:
+            return missing
         parts = await anyio.to_thread.run_sync(self._partition_list)
         cur = self._cur(request, parts)
         pid = self.lg.project_id
@@ -213,6 +220,8 @@ class Viewer:
                            best=best[0] if best else None)
 
     async def knobs(self, request: Request) -> Response:
+        if (missing := self._not_for_code()) is not None:
+            return missing
         parts = await anyio.to_thread.run_sync(self._partition_list)
         cur = self._cur(request, parts)
         rows = await self.q("SELECT * FROM benchbook.v_knob_history WHERE project_id=%s AND partition=%s"
@@ -255,12 +264,14 @@ class Viewer:
     async def code_overview(self, request: Request) -> Response:
         from ..code import status as code_status
 
-        current = await anyio.to_thread.run_sync(code_status.counts, self.lg)
         rows = await anyio.to_thread.run_sync(code_status.pieces, self.lg)
+        findings = (await anyio.to_thread.run_sync(code_status.counts, self.lg))["open_findings"]
+        # the cards count the same rows as the list (one statement), every piece even past the list's limit
+        counts = {k: rows[0][f"n_{k}"] if rows else 0 for k in code_status.STATE_LABELS}
         now = (await self.q("SELECT now() AS t"))[0]["t"]
         activity = await self._activity()
-        return self.render("code_overview.html", request, counts=current, pieces=rows, activity=activity, now=now,
-                           age=_age)
+        return self.render("code_overview.html", request, counts=counts, findings=findings, pieces=rows,
+                           total=rows[0]["total"] if rows else 0, activity=activity, now=now, age=_age)
 
     async def _activity(self) -> list[dict[str, Any]]:
         """The overview's recent activity. In a code project an experiment is a check run: its line says what the
@@ -273,7 +284,7 @@ class Viewer:
 
             found = {str(r["id"]): r for r in await self.q(
                 "SELECT id, config ->> 'piece' AS piece, code_ref, run_status, metrics FROM benchbook.experiments"
-                " WHERE project_id=%s AND id::text = ANY(%s)", (self.lg.project_id, runs))}
+                " WHERE project_id=%s AND id = ANY(%s::uuid[])", (self.lg.project_id, runs))}
             for r in rows:
                 e = found.get(r["id"]) if r["kind"] == "experiment" else None
                 if e is not None:
@@ -302,6 +313,8 @@ class Viewer:
     async def experiments(self, request: Request) -> Response:
         qp = request.query_params
         author, outcome, tag = qp.get("author") or None, qp.get("outcome") or None, qp.get("tag") or None
+        if self.code:
+            outcome = None  # a check run is pass, fail or error, not an outcome against a best value
         rows = await self.q(
             "SELECT e.*, (inv.target_id IS NOT NULL) AS invalidated, t.tags FROM benchbook.experiments e"
             " LEFT JOIN (SELECT DISTINCT target_id FROM benchbook.decisions WHERE new_status='invalidated') inv"
@@ -347,6 +360,7 @@ class Viewer:
             from ..code.status import run_line
 
             verdict = run_line(rec["record"]["run_status"], rec["record"]["metrics"])
+            rec["record"].pop("outcome", None)  # computed against a best value, which a check run does not have
         return self.render("record.html", request, r=rec, diff=diff, verdict=verdict)
 
     # ------------------------------------------------------------------ live updates

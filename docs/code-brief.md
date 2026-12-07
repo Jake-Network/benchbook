@@ -10,8 +10,9 @@ the `benchbook hook replay` command. The spool and the cached `benchbook statusl
 database and writer.
 
 `benchbook serve` (http://127.0.0.1:7466) shows the same piece counts and open findings, then each piece with its
-latest report and the latest check run of that report's commit (check verify, the hook's re-run or the implementer's
-own run): pass, fail or error, checks passed, and the failure signature. Rerun mismatches come first. A check run
+latest report and the latest re-run of that report's commit (check verify or the hook's re-run; the implementer's own
+run, marked as such, when there is none): pass, fail or error, checks passed, and the failure signature. Rerun
+mismatches come first. A check run
 is pass, fail or error on every page of a code project's viewer, never an experiment's outcome, and the viewer has
 no lineage, knob or GPU-time pages for it.
 

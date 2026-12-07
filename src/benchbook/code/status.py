@@ -6,7 +6,6 @@ import os
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from uuid import UUID
 
 if TYPE_CHECKING:
     from ..core.ledger import Ledger
@@ -47,17 +46,23 @@ SELECT count(*) FILTER (WHERE state = 'verified') AS verified,
           AND status IN ('proposed', 'inconclusive')) AS open_findings
 FROM pieces
 """
-# Each counted piece with its latest report and the latest finished check run of that report's commit (check verify,
-# the hook's re-run or the implementer's own check run): its verdict and failure signature. Mismatches come first.
+# Each counted piece with its latest report and the latest check run of that report's commit: its verdict and failure
+# signature. A re-run (check verify, the hook's re-run in a clean worktree) comes before a newer run in the
+# implementer's own checkout (metrics.via), whose pass decides nothing. The state counts are window functions over the
+# same rows, so the cards above the list are of the same snapshot and count past the LIMIT. Mismatches come first.
 PIECES = PIECE_STATES + """
 SELECT p.piece, p.state, l.commit, l.id AS completion, l.author AS reported_by, l.created_at AS reported_at,
-       r.id AS run, r.author AS run_by, r.created_at AS run_at, r.run_status, r.metrics, r.notes
+       r.id AS run, r.author AS run_by, r.created_at AS run_at, r.run_status, r.metrics,
+       count(*) FILTER (WHERE p.state = 'verified') OVER () AS n_verified,
+       count(*) FILTER (WHERE p.state = 'rerun_undecided') OVER () AS n_rerun_undecided,
+       count(*) FILTER (WHERE p.state = 'reported_only') OVER () AS n_reported_only,
+       count(*) FILTER (WHERE p.state = 'rerun_mismatch') OVER () AS n_rerun_mismatch,
+       count(*) OVER () AS total
 FROM pieces p JOIN latest l USING (piece)
 LEFT JOIN LATERAL (
-  SELECT e.id, e.author, e.created_at, e.run_status, e.metrics, e.notes FROM benchbook.experiments_valid e
+  SELECT e.id, e.author, e.created_at, e.run_status, e.metrics FROM benchbook.experiments_valid e
   WHERE e.project_id = %(project)s AND e.config ->> 'piece' = p.piece AND e.code_ref = l.commit
-    AND e.run_status IN ('ok', 'error')
-  ORDER BY e.created_at DESC, e.id DESC LIMIT 1
+  ORDER BY e.metrics ->> 'via' IS NULL DESC, e.created_at DESC, e.id DESC LIMIT 1
 ) r ON true
 ORDER BY array_position(ARRAY['rerun_mismatch', 'rerun_undecided', 'reported_only', 'verified'], p.state),
          l.created_at DESC, p.piece
@@ -74,39 +79,44 @@ def counts(lg: Ledger) -> dict[str, int]:
     return result
 
 
-def run_verdict(run_status: str | None, metrics: dict[str, Any] | None) -> str | None:
+def run_verdict(run_status: str | None, metrics: Any) -> str | None:
     """A finished check run as the all_pass rule reads it (attempt_summary): pass, fail, or error when it could not
-    judge the commit (an environment failure, an interrupted run). None for no run."""
-    from ..core.ledger import attempt_summary
-
-    if run_status is None:
-        return None
-    if run_status != "ok":
-        return "error"
-    return "pass" if attempt_summary(UUID(int=0), "", metrics or {})["passed"] else "fail"
+    judge the commit (an environment failure, a timeout, an interrupted run). None for no run."""
+    return run_fields(run_status, metrics)["verdict"]
 
 
 def run_fields(run_status: str | None, metrics: Any) -> dict[str, str | None]:
-    """A check run's verdict, its checks passed (`1/2`) and, unless it passed, its failure signature."""
+    """A check run's verdict, its checks passed (`1/2`), what kind of run decides nothing (the implementer's own
+    run, a pass of some of the declared checks) and, unless it passed, its failure signature."""
+    from uuid import UUID
+
+    from ..core.ledger import attempt_summary
+
+    if run_status is None:
+        return {"verdict": None, "checks": None, "note": None, "signature": None}
     m = metrics if isinstance(metrics, dict) else {}
-    verdict = run_verdict(run_status, m)
+    a = attempt_summary(UUID(int=0), "", m)
+    verdict = "error" if run_status != "ok" else "pass" if a["passed"] else "fail"
     passed, total = m.get("checks_passed"), m.get("checks_total")
     sig = m.get("failure_signature")
+    note = ("implementer's own run" if a["via"] is not None
+            else "some of the declared checks" if verdict == "pass" and not a["complete"] else None)
     return {"verdict": verdict,
             "checks": f"{passed}/{total}" if isinstance(passed, int) and isinstance(total, int) else None,
-            "signature": sig if verdict != "pass" and isinstance(sig, str) and sig else None}
+            "note": note, "signature": sig if verdict != "pass" and isinstance(sig, str) and sig else None}
 
 
 def run_line(run_status: str | None, metrics: Any) -> str:
-    """One check run in a line: its verdict, how many checks passed, and the failure signature."""
+    """One check run in a line: its verdict, how many checks passed, which kind of run, and the failure signature."""
     f = run_fields(run_status, metrics)
     return (f"{f['verdict'] or 'no run'}" + (f" {f['checks']} checks" if f["checks"] else "")
-            + (f": {f['signature']}" if f["signature"] else ""))
+            + (f" ({f['note']})" if f["note"] else "") + (f": {f['signature']}" if f["signature"] else ""))
 
 
 def pieces(lg: Ledger, limit: int = 200) -> list[dict[str, Any]]:
     """The pieces benchbook status counts, each with its state, latest report and latest check run of that report's
-    commit (verdict and failure signature)."""
+    commit (verdict and failure signature); every row carries the counts of all pieces by state (n_<state>) and
+    their total."""
     with lg._conn() as conn:
         rows: list[dict[str, Any]] = conn.execute(PIECES, {"project": lg.project_id, "n": limit}).fetchall()
     for r in rows:

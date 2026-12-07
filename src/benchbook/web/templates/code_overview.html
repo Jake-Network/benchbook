@@ -9,16 +9,16 @@
     <div class="muted">DONE reported, never re-run</div></div>
   <div class="card{{ ' bad' if counts.rerun_mismatch }}"><div class="k">rerun mismatch</div><div class="v">{{ counts.rerun_mismatch }}</div>
     <div class="muted">a re-run failed or disagreed with the report</div></div>
-  <div class="card"><div class="k">open findings</div><div class="v">{{ counts.open_findings }}</div>
+  <div class="card"><div class="k">open findings</div><div class="v">{{ findings }}</div>
     <div class="muted">out-of-scope, not decided</div></div>
 </section>
-<h3>pieces</h3>
+<h3>pieces{% if total > pieces|length %} <span class="muted">{{ pieces|length }} of {{ total }} shown</span>{% endif %}</h3>
 <table class="t pieces"><thead><tr><th>piece</th><th>state</th><th>reported</th><th>latest check run</th><th>failure signature</th></tr></thead><tbody>
 {% for p in pieces %}<tr class="st-{{ p.state }}" onclick="location='/r/{{ short('claim', p.completion) }}'">
 <td>{{ p.piece }}</td><td>{{ p.label }}</td>
 <td><a href="/r/{{ short('claim', p.completion) }}">{{ short('claim', p.completion) }}</a> <span class="cfg">{{ p.commit[:12] }}</span>
   <span class="muted">{{ p.reported_by }} · {{ age(p.reported_at, now) }}</span></td>
-<td>{% if p.run %}<a href="/r/{{ short('experiment', p.run) }}" class="v-{{ p.verdict }}">{{ p.verdict }}</a>{% if p.checks %} {{ p.checks }} checks{% endif %}
+<td>{% if p.run %}<a href="/r/{{ short('experiment', p.run) }}" class="v-{{ p.verdict }}">{{ p.verdict }}</a>{% if p.checks %} {{ p.checks }} checks{% endif %}{% if p.note %} ({{ p.note }}){% endif %}
   <span class="muted">{{ p.run_by }} · {{ age(p.run_at, now) }}</span>{% else %}<span class="muted">not run at this commit</span>{% endif %}</td>
 <td class="cfg">{{ p.signature or '' }}</td></tr>
 {% else %}<tr><td class="muted" colspan="5">No completions yet. An implementer ends its report with DONE &lt;sha&gt;, and benchbook check verify re-runs the declared checks on that commit.</td></tr>{% endfor %}
