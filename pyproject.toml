@@ -1,7 +1,7 @@
 [project]
 name = "benchbook"
 dynamic = ["version"]
-description = "Don't build on a DONE nobody tested: re-runs your tests on the commit a coding subagent reports as done, before the lead builds on it. Claude Code hooks, a Postgres ledger, Codex, Cursor and Gemini CLI too."
+description = "Don't build on a DONE nobody tested: re-runs your tests on the commit a coding subagent reports as done and gives the lead the verdict. Claude Code hooks, a Postgres ledger, Codex, Cursor and Gemini CLI too."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"

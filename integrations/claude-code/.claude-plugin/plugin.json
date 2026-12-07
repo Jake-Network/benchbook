@@ -1,7 +1,7 @@
 {
   "name": "benchbook",
   "version": "0.2.11",
-  "description": "Don't build on a DONE nobody tested: when a subagent reports DONE <sha>, re-runs your declared checks on that commit in a clean worktree and tells the lead before it builds on it. Records check runs and reports in a Postgres ledger. Hooks only: no tools added to the agent's context. The MCP server is the separate benchbook-mcp plugin.",
+  "description": "Don't build on a DONE nobody tested: when a subagent reports DONE <sha>, re-runs your declared checks on that commit in a clean worktree, in the background, and gives the lead the verdict with its next prompt or tool result; the lead's git merge or cherry-pick of that commit waits for it. Records check runs and reports in a Postgres ledger. Hooks only: no tools added to the agent's context. The MCP server is the separate benchbook-mcp plugin.",
   "license": "Apache-2.0",
   "keywords": [
     "claude-code",

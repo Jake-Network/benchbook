@@ -3,7 +3,7 @@
 <!-- mcp-name: io.github.Jake-Network/benchbook -->
 
 **Don't build on a DONE nobody tested.** benchbook re-runs your tests on the commit a coding subagent reports as
-done, before your lead agent builds on it.
+done and gives your lead agent the verdict.
 
 [![PyPI](https://img.shields.io/pypi/v/benchbook)](https://pypi.org/project/benchbook/)
 [![Python](https://img.shields.io/pypi/pyversions/benchbook)](https://pypi.org/project/benchbook/)
@@ -15,7 +15,9 @@ Coding agents report work as done without checking it. On SWE-bench Verified, 36
 reported done without running a single test, although their prompt gave them the test command
 ([how it was measured](https://github.com/Jake-Network/benchbook/blob/main/bench/results/2026-11-23-swe-verified/README.md)). benchbook catches what your own
 checks can catch: when a subagent ends its report with `DONE <sha>`, it re-runs the checks your project declares on
-that commit, in a clean worktree, and tells the lead the verdict before its next step.
+that commit, in a clean worktree and in the background. The verdict reaches the lead with its next prompt or tool
+result once the re-run ends, and with the Claude Code plugin the lead's `git merge` or `git cherry-pick` of that
+commit waits for it.
 
 ## Start
 
@@ -40,6 +42,10 @@ OpenCode and Pi the lead runs the re-run itself, `benchbook check verify <piece>
 - `benchbook status` shows what was verified and whether the hooks ran.
 
 </details>
+
+Did benchbook catch a DONE that did not hold, or miss one? A
+[field report](https://github.com/Jake-Network/benchbook/issues/new?template=field-report.yml) decides what gets built
+next; [CONTRIBUTING.md](https://github.com/Jake-Network/benchbook/blob/main/CONTRIBUTING.md) covers bugs and pull requests.
 
 ## What you get
 

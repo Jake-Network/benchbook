@@ -2,8 +2,8 @@
 
 <!-- mcp-name: io.github.Jake-Network/benchbook -->
 
-**아무도 테스트하지 않은 DONE 위에 쌓지 마세요.** benchbook은 코딩 subagent가 done이라고 보고한 커밋에서, 리드
-에이전트가 그 위에 다음 일을 쌓기 전에 테스트를 다시 돌린다.
+**아무도 테스트하지 않은 DONE 위에 쌓지 마세요.** benchbook은 코딩 subagent가 done이라고 보고한 커밋에서 테스트를
+다시 돌리고, 그 판정을 리드 에이전트에게 전달한다.
 
 [![PyPI](https://img.shields.io/pypi/v/benchbook)](https://pypi.org/project/benchbook/)
 [![Python](https://img.shields.io/pypi/pyversions/benchbook)](https://pypi.org/project/benchbook/)
@@ -14,8 +14,9 @@
 코딩 에이전트는 확인하지 않은 일을 끝났다고 보고한다. SWE-bench Verified에서 Claude Code 구현자 39명 중 36명이
 테스트를 한 번도 돌리지 않고 done이라고 보고했다. 프롬프트에 테스트 명령까지 적어 줬는데도 그랬다
 ([측정 방법](https://github.com/Jake-Network/benchbook/blob/main/bench/results/2026-11-23-swe-verified/README.md)). benchbook은 프로젝트의 검사가 잡을 수 있는 것을
-잡는다. subagent가 보고 끝에 `DONE <sha>`를 쓰면, 프로젝트가 선언한 검사를 그 커밋에서 깨끗한 worktree로 다시
-돌리고, 리드가 다음 단계로 가기 전에 결과를 알려 준다.
+잡는다. subagent가 보고 끝에 `DONE <sha>`를 쓰면, 프로젝트가 선언한 검사를 그 커밋에서 깨끗한 worktree로, 백그라운드에서
+다시 돌린다. 판정은 재실행이 끝난 뒤 리드의 다음 프롬프트나 도구 결과와 함께 전달되고, Claude Code plugin에서는 리드가
+그 커밋을 `git merge`나 `git cherry-pick`하면 판정을 기다린다.
 
 ## 시작
 
@@ -40,6 +41,10 @@ OpenCode, Pi에서는 리드가 직접 `benchbook check verify <piece> <sha>`로
 - `benchbook status`가 무엇이 검증됐는지와 hook이 돌았는지 보여 준다.
 
 </details>
+
+benchbook이 틀린 DONE을 잡았거나 놓쳤다면
+[field report](https://github.com/Jake-Network/benchbook/issues/new?template=field-report.yml)로 알려 달라. 이 보고가 다음에
+만들 것을 정한다. 버그와 pull request는 [CONTRIBUTING.md](https://github.com/Jake-Network/benchbook/blob/main/CONTRIBUTING.md)에 적었다.
 
 ## 얻는 것
 
