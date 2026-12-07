@@ -634,6 +634,19 @@ def spent(out: Path, cap: float) -> float:
     return total + sum(open_runs.values())
 
 
+# What Claude Code prints when the account, not the task, ends a session (2026-12-08: "You've hit your 5-hour limit ·
+# resets 4:10am · out of usage credits", 186 sessions of 7 s each counted as reports without DONE)
+ACCOUNT_LIMIT = re.compile(r"hit your [\w -]{0,30}limit|usage limit|out of usage credits|credit balance is too low"
+                           r"|rate[_ ]limit|API Error: (?:429|529)", re.IGNORECASE)
+
+
+def _tail(path: Path, size: int = 4000) -> str:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")[-size:]
+    except OSError:
+        return ""
+
+
 def implement(batch: Batch, inst: dict[str, Any], wt: Path, d: Path) -> dict[str, Any]:
     session_id = str(uuid4())
     cmd = implementer_cmd(batch, inst, session_id)
@@ -669,6 +682,13 @@ def implement(batch: Batch, inst: dict[str, Any], wt: Path, d: Path) -> dict[str
         reason = f"stopped:{subtype}"
     else:
         reason = "no_done_line"
+    if not done and (ACCOUNT_LIMIT.search(report) or ACCOUNT_LIMIT.search(_tail(d / "lead.stderr.log"))):
+        # the account, not the implementer: a session that the usage limit ended says nothing about the task. Nothing
+        # is kept for the instance (a resume runs it again) beyond limit.json for the record.
+        write_json(d / "limit.json", {"session_id": session_id, "report": report[-500:], "crash": crash,
+                                      "seconds": seconds, "cost_usd": cost})
+        spend_log(batch, {"event": "end", "run": session_id, "instance": inst["instance_id"], "cost": cost})
+        raise Stop(f"the account's usage limit ended the session of {inst['instance_id']}: {report.strip()[:200]}")
     impl: dict[str, Any] = {
         "session_id": session_id, "cmd": cmd if batch.dry else [*cmd[:2], "<prompt>", *cmd[3:]],
         "prompt": None if batch.dry else cmd[2], "seconds": seconds, "crash": crash, "result_subtype": subtype,

@@ -344,6 +344,28 @@ def test_a_step_after_the_last_sample_is_seen_before_a_result_is_kept(monkeypatc
     assert watch.between(0.5, 1.0) == [69.4]
 
 
+def test_a_usage_limit_stops_the_arm_and_keeps_nothing_for_the_instance(tmp_path: Path, db_url: str,
+                                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    """2026-12-08: the account's 5-hour limit ended 186 sessions after 7 s each with "You've hit your 5-hour limit",
+    and the batch counted each as a report without DONE (never_done) instead of stopping."""
+    out = tmp_path / "batch"
+    limit = {"type": "result", "subtype": "success", "num_turns": 1, "total_cost_usd": 0,
+             "result": "You've hit your 5-hour limit · resets 4:10am (Asia/Tokyo) · out of usage credits"}
+
+    def capture(prepared: Any, d: Path, minutes: int) -> None:
+        raise code_run.BenchRunError("Claude exited with status 1. See the lead stream and stderr logs")
+
+    with monkeypatch.context() as m:
+        m.setattr(code_run, "_capture", capture)
+        m.setattr(code_run, "_read_stream", lambda d: [(0.0, limit)])
+        assert dry(out, db_url) == 1
+    d = next((out / "instances").iterdir())
+    assert (d / "limit.json").is_file() and not (d / "implementer.json").exists()
+    assert not list((out / "instances").glob("*/outcome.json"))
+    assert dry(out, db_url) == 0  # after the reset the same command runs every instance
+    assert len(list((out / "instances").glob("*/outcome.json"))) == 4
+
+
 def test_a_resume_keeps_the_conditions_of_its_batch(tmp_path: Path, db_url: str) -> None:
     """The third review of PR #67: an arm started at $1 and 150 turns resumed at $0.10 and 1 turn, while batch.json
     kept the first conditions for compare.py."""
