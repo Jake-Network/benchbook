@@ -1,0 +1,11 @@
+# The build context of demo.Dockerfile: only what installing benchbook needs.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!LICENSE
+!src
+!integrations/codex/hooks.json
+!integrations/cursor/hooks.json
+!integrations/gemini/hooks.json
+**/__pycache__
