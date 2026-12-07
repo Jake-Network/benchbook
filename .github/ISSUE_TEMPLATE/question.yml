@@ -1,0 +1,15 @@
+name: Question
+description: Ask how to use benchbook, or how it behaves
+labels: [question]
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: Your question
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: What have you tried?
+      description: Commands and their output, the harness you use, links to the docs you read.
