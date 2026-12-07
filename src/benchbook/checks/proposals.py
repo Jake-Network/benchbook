@@ -139,10 +139,11 @@ def _python_cmd() -> str:
 
 
 def _python_test_files(root: Path) -> list[str]:
-    """The test files in the repository, as pytest names them by default."""
+    """The test files in the repository, as pytest names them by default: the file name is test_*.py or *_test.py
+    (the pathspecs also match scripts/latest_release.py, which pytest does not collect)."""
     p = subprocess.run(["git", "-C", str(root), "ls-files", "--cached", "--others", "--exclude-standard", "--",
                         "*test_*.py", "*_test.py"], capture_output=True, text=True)
-    return p.stdout.splitlines()
+    return [f for f in p.stdout.splitlines() if re.fullmatch(r"test_.*\.py|.*_test\.py", f.rsplit("/", 1)[-1])]
 
 
 def _has_python_tests(root: Path) -> bool:
@@ -155,14 +156,17 @@ PYTHON_PROJECT_FILES = ("setup.py", "setup.cfg", "requirements.txt", "tox.ini", 
 
 
 def _python_without_pyproject(root: Path, prop: Proposal) -> None:
-    """A repository without a pyproject.toml (setup.py, setup.cfg or requirements.txt, or test files alone) that has
-    Python tests: pytest, named after the file that says so. It comes after the other languages' files, which say more
-    about how the tests run: a Node repository with a Python script named test_*.py keeps its npm test."""
+    """A repository without a pyproject.toml (setup.py, setup.cfg, requirements.txt, tox.ini or a pytest config, or
+    test files alone) that has Python tests: pytest, named after the file that says so. It comes after the other
+    languages' files, which say more about how the tests run: a Node repository with a Python script named test_*.py
+    keeps its npm test."""
     if "unit" in prop.checks or _read(root / "pyproject.toml"):
         return
     files = _python_test_files(root)
     project = next((name for name in PYTHON_PROJECT_FILES if (root / name).is_file()), None)
-    if project and (files or (root / "tests").is_dir()):
+    # a tests folder alone counts only beside a pytest config, which can name other files (python_files); otherwise
+    # pytest would collect nothing and exit 5 on every commit
+    if project and (files or (project in PYTEST_CONFIGS and (root / "tests").is_dir())):
         source = project
     elif files:  # the folder of the first test file, or the file itself at the root
         source = f"{Path(files[0]).parent.as_posix()}/" if "/" in files[0] else files[0]

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import functools
 import json
+import os
 import posixpath
 import re
 import shlex
+import shutil
 import threading
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
@@ -262,18 +264,19 @@ def lacks_only_declarations(r: CheckResult, cmd: str, own: Collection[str], trac
     return True
 
 
-def missing_program(r: CheckResult, cmd: str) -> bool:
-    """The check's own program was not found or not runnable (exit 127 or 126) and is looked up on PATH, not a file of
-    the repository: the machine lacks it (python where only python3 is installed), whatever the piece did. A program
-    named by a path (./scripts/test.sh) may be the piece's to add, so it is not this."""
-    if r.exit_code not in (126, 127):
+def missing_program(r: CheckResult, cmd: str, path: str | None = None) -> bool:
+    """The check is one simple command whose program is not on PATH (exit 127 or 126, and shutil.which finds nothing):
+    the machine lacks it (python where only python3 is installed), whatever the piece did. Not this: a program named by
+    a path (./scripts/test.sh), a program that exists and exits 127 itself (bash scripts/new.sh, npm test calling a
+    missing binary), or a compound command (cd sub && ./run.sh): the missing part may be the piece's to add."""
+    if r.exit_code not in (126, 127) or re.search(r"&&|\|\||[;|&`<>]|\$\(", cmd):
         return False
     try:
         words = shlex.split(cmd)
     except ValueError:
         return False
     words = [w for i, w in enumerate(words) if not all(re.match(r"[A-Za-z_]\w*=", x) for x in words[:i + 1])]
-    return bool(words) and "/" not in words[0]
+    return bool(words) and "/" not in words[0] and shutil.which(words[0], path=path) is None
 
 
 def classify_environment(repo: Path, b: Base, results: list[CheckResult], env: dict[str, str] | None,
@@ -287,7 +290,8 @@ def classify_environment(repo: Path, b: Base, results: list[CheckResult], env: d
     in, and stays the piece's failure. Returns (the reason when every failing check is an environment failure, the
     merge-base's signature of those checks, an interruption of the baseline run)."""
     failing = [r for r in results if r.status in ("fail", "timeout")]
-    missing = {r.name for r in failing if r.name in b.checks and missing_program(r, b.checks[r.name].cmd)}
+    path = (env or {}).get("PATH", os.environ.get("PATH"))
+    missing = {r.name for r in failing if r.name in b.checks and missing_program(r, b.checks[r.name].cmd, path)}
     undeclared = [r for r in failing if r.name not in elsewhere and r.name not in missing]
     if not failing or not all(r.tsc_output for r in undeclared):
         return None, None, None
@@ -308,12 +312,11 @@ def classify_environment(repo: Path, b: Base, results: list[CheckResult], env: d
         return None, None, interrupted
     names = ", ".join(r.name for r in failing)
     sig = signature.combine((r.name, runs[r.name].signature) for r in failing)
-    why = (f" ({', '.join(r.name for r in undeclared)}: image or CSS module imports without type declarations, in "
-           "files the piece did not change; have [verify] copy or prepare provide the .d.ts, such as Next.js's "
-           "next-env.d.ts)"
-           if undeclared else
-           f" ({', '.join(sorted(missing))}: the check's program is not on this machine's PATH; install it or change "
-           "the check's cmd in .benchbook/config.toml)"
-           if missing else "")
+    parts = ([f"{', '.join(r.name for r in undeclared)}: image or CSS module imports without type declarations, in "
+              "files the piece did not change; have [verify] copy or prepare provide the .d.ts, such as Next.js's "
+              "next-env.d.ts"] if undeclared else [])
+    parts += ([f"{', '.join(sorted(missing))}: the check's program is not on this machine's PATH; install it or "
+               "change the check's cmd in .benchbook/config.toml"] if missing else [])
+    why = f" ({'; '.join(parts)})" if parts else ""
     return (f"{names} {'fails' if len(failing) == 1 else 'fail'} the same way at the merge-base "
             f"{b.merge_base[:12]}{why}", sig, None)

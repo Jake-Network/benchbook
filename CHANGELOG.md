@@ -19,13 +19,14 @@
 ### Code pack: verified completion
 
 - `benchbook init` proposes `python -m pytest -q --junitxml={junit}` in a Python repository without a pyproject.toml
-  that has tests (`setup.py`, `setup.cfg` or `requirements.txt` with a `tests` folder or `test_*.py` files), named
-  after the file that triggered it; before, it proposed nothing there.
+  that has files pytest collects by default (`test_*.py`, `*_test.py`), beside `setup.py`, `setup.cfg`,
+  `requirements.txt`, `tox.ini` or a pytest config, or alone; a `tests` folder without such files counts only beside
+  a pytest config. The proposal is named after the file that triggered it; before, there was none.
 - A pytest check `init` proposes without uv or poetry names `python3` when `python` is not on PATH (Debian, Ubuntu,
   macOS): `python -m pytest` exited 127 there and the re-run refuted the commit.
-- A check that exits 127 or 126 because its program is not on PATH, and fails the same way at the merge-base, is an
-  environment failure ("not counted against the piece") instead of a refutation; a program named by a path still
-  refutes.
+- A check that is one simple command whose program is not on PATH (exit 127 or 126), failing the same way at the
+  merge-base, is an environment failure ("not counted against the piece") instead of a refutation. A program named by
+  a path, one that exists and exits 127 itself (`bash scripts/new.sh`) and a compound command still refute.
 
 ## 0.1.1 - 2026-12-05
 
