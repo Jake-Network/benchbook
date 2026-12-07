@@ -164,6 +164,8 @@ def init(
     from ..packs import load_pack
 
     defaults = load_pack(pack).project_defaults  # e.g. code: checks_passed (max), partitioned by piece
+    if not STATE["json"] and (notice := first_run_notice()):
+        print(notice, flush=True)
     if metric is None and direction is None:
         metric, direction = defaults.get("metric"), defaults.get("direction")
     p, created = Ledger.init_project(pid, title=title, goal=goal or "", metric=metric, direction=direction,
@@ -184,6 +186,16 @@ def init(
               f"  goal:   {p.goal}\n  metric: {p.primary_metric or '(none)'} {p.metric_direction or ''}\n"
               f"  config: {cfg}\nagents: lead (orchestrator), human (human), hook (harness)\n{extra}"
               f"next: {nxt}")
+
+
+def first_run_notice() -> str | None:
+    """The line init prints before it creates the embedded Postgres, which takes seconds with no other output. init
+    only: hooks and the MCP server create it without a word."""
+    from ..db.conn import data_dir, is_cluster
+
+    if env("DATABASE_URL") or is_cluster(d := data_dir()):
+        return None
+    return f"benchbook: creating a local Postgres for the ledger in {d} (first run only, a few seconds)"
 
 
 def _init_code(root: Path, project: str, out: dict[str, Any], yes: bool = False) -> str:

@@ -11,6 +11,8 @@
 
 - `benchbook install` without Claude Code on PATH prints one line with every plugin command to run; it printed the
   first command alone and then all of them again.
+- `benchbook init` prints one line before it creates the embedded Postgres (first run only), which took 4-16 s with no
+  output.
 
 ### Code pack: verified completion
 
