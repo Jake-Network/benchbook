@@ -1,0 +1,108 @@
+# Pre-registration: do coding agents run the tests before they report done? (second batch)
+
+> Written and committed before any implementer of this batch starts. Do not edit it after that; add a dated
+> "Amendments" section if something has to change, and report it. The first batch's pre-registration,
+> `bench/code/PREREGISTRATION.md`, is frozen and unchanged; this file reuses its design and names only what differs.
+
+## Question
+
+The first batch (`bench/results/2026-11-23-swe-verified/`, 39 completions, `claude-sonnet-5-5`) found that only 3
+of 39 implementers ran any test before reporting `DONE <sha>`, although the prompt gave them the test command, and
+that a re-run of the visible check refuted 3 of 39 completions (7.7%, 95% CI 2.7% to 20.3%). Both numbers rest on 39
+easy instances. This batch asks, on 200 instances of two difficulties:
+
+1. How many implementers report done without running a test? (primary)
+2. How many completions does a re-run of the visible check refute, which is what benchbook catches in real use?
+   (primary)
+3. Did the prompt's sentence that the tests "can take several minutes" keep implementers from running them?
+   (prompt arm, below)
+
+## Design
+
+As in `bench/code/PREREGISTRATION.md` (checks, guard, lead, isolation of the implementer, harness errors), except:
+
+- **Tasks**: the 200 instances of `bench/code/instances-v2.json` (sha256
+  `1c303fce4120cb6428720d42ea8f65e6864b37bc466a728483e35cfcac5a7343`), chosen by
+  `python -m bench.code.select --difficulty "<15 min fix" --difficulty "15 min - 1 hour" --n 200
+  --seed benchbook-swe-verified-2 --reserves 3` from the same dataset revisions and light repositories as the first
+  batch: 89 `<15 min fix` and 111 `15 min - 1 hour`; django 120, sympy 40, sphinx 21, pytest 9, requests 5,
+  pylint 4, flask 1 (in proportion to the eligible pool of 336); 17 reserves. 21 instances were also in the first
+  batch; they are run again, not reused.
+- **Preflight**: the first batch's three steps plus the amendment it named: the reference fix must also pass the
+  visible check (`--preflight-gold-visible`), so that no correct fix can be refuted by the visible check. Run once
+  for all arms, four instances at a time (`--preflight-jobs 4`); each arm's directory gets a copy of
+  `preflight.json`, so every arm runs the same run list.
+- **Arms** (one batch directory, one throwaway ledger each; one implementer session per instance per arm):
+  - **A**: Claude Code, `claude-sonnet-5-5`, the first batch's prompt (`--prompt v1`).
+  - **B**: as A, with the prompt that leaves out the sentence "It prints the result of each test and can take several
+    minutes, so give the command a long timeout." (`--prompt no-duration-note`). Nothing else differs.
+  - **C** (conditional): Codex CLI with the first batch's prompt. It runs only if the owner allows the harness to run
+    Codex outside its own sandbox (the visible check needs Docker) and with a `CODEX_HOME` of its own (so the machine
+    user's global AGENTS.md does not reach the implementer). Its harness is added in an amendment before it starts;
+    if it does not run, the report says so and compares A and B only.
+- A and B run at the same time, each in instance run order.
+
+## Conditions
+
+- Claude Code 2.1.337, pinned: `--claude-bin ~/.local/share/claude/versions/2.1.337 --claude-version 2.1.337`;
+  `DISABLE_AUTOUPDATER=1`. Model `claude-sonnet-5-5` (the first batch's).
+- Budget per arm: USD 1 per instance (`--max-budget-usd 1`; the first batch's most expensive instance cost USD 0.05),
+  USD 20 in total (`--total-budget-usd 20`); 40 minutes and 150 turns per implementer. A and B together: at most
+  USD 40.
+- Machine: x86_64 WSL2, Docker 29.10.0, 900 GB free disk (the 217 images are estimated at 60 GB to download).
+- benchbook: the commit that commits this file (`batch.json` records it). swebench 5.0.2.
+
+## Metrics
+
+Computed by `bench/code/report.py` per arm (section "Tests before done") over the completions re-run, with 95%
+Wilson intervals:
+
+1. **Ran no test before done** (primary): implementers whose own Bash commands include no test run. A test run is a
+   command with a segment that runs `swe_check.py` or a test runner (`TEST_RUNNER` in `bench/code/run.py`: pytest,
+   `runtests.py`, `bin/test`, tox, `manage.py test`, `-m unittest`, sympy's `test(...)`), not counting segments
+   that only read or search (`READ_ONLY`). The rule was checked on the first batch before this file was written: it
+   gives 3 of 39 ran a test, 1 of 39 ran the visible check, as that batch's README reports. report.json lists every
+   implementer's test commands for an audit; the audit can only report a misclassification, not change the number.
+2. **Refuted by the visible check** (primary): completions whose re-run failed the visible check.
+3. Beside them: the first batch's three numbers (declared checks, hidden tests, changed tests), the visible-refuted
+   completions split by whether the implementer ran a test, the hidden-only refutations, and every number by
+   difficulty label.
+4. **Prompt effect** (A vs B): the difference in metric 1, with a 95% Newcombe interval. If the interval excludes 0,
+   the duration sentence changed how often implementers ran tests.
+
+## Expectations (stated before the run)
+
+- Metric 1 in A is at least 70% (the first batch: 92%). Harder instances may make implementers test more.
+- Metric 2 in A is between 3% and 15%.
+- B runs tests more often than A by less than 10 percentage points.
+- Most visible refutations come from implementers that ran no test.
+
+None of these decides anything; the report states which held.
+
+## Stopping rules
+
+The first batch's, per arm: the per-instance caps; no instance starts once spending plus one cap would pass the
+arm's total; a harness error stops the arm (the attempt is invalidated); three implementers in a row without a result
+stop the arm. No rule looks at the results. A stopped arm resumes with the same command.
+
+## Analysis
+
+- Every number with its count and denominator; every instance with its outcome; the arms side by side.
+- The 21 instances shared with the first batch are reported apart as well, as a replication of the same instances.
+- Two-sided comparisons only for metric 4; the rest is descriptive.
+
+## Procedure
+
+```bash
+V2=~/benchbook-bench/swe-v2; PIN="--claude-bin $HOME/.local/share/claude/versions/2.1.337 --claude-version 2.1.337"
+uv run python -m bench.code.run --dry --preflight-jobs 3 --preflight-gold-visible --prompt no-duration-note  # 1
+uv run python -m bench.code.run --out $V2/preflight --instances bench/code/instances-v2.json \
+    --preflight --preflight-gold-visible --preflight-jobs 4 --execute                                         # 2
+for arm in A B; do mkdir -p $V2/$arm && cp $V2/preflight/preflight.json $V2/$arm/; done                       # 3
+uv run python -m bench.code.run --out $V2/A --instances bench/code/instances-v2.json --prompt v1 \
+    --model claude-sonnet-5-5 $PIN --max-budget-usd 1 --total-budget-usd 20 --limit 1 --execute               # 4. smoke
+uv run python -m bench.code.run --out $V2/B --instances bench/code/instances-v2.json --prompt no-duration-note \
+    --model claude-sonnet-5-5 $PIN --max-budget-usd 1 --total-budget-usd 20 --limit 1 --execute               # 4. smoke
+# 5. the same two commands without --limit, at the same time, from a detached runner (costs money)
+uv run python -m bench.code.report $V2/A; uv run python -m bench.code.report $V2/B                          # 6
+```
