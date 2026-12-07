@@ -3,6 +3,21 @@
 What has been measured, with links to the runs. Every number here was produced by the harnesses under `bench/`;
 `python -m bench.run --dry` reproduces the pipeline without model calls.
 
+## Current numbers
+
+The numbers the README quotes, each with its conditions. All were measured before 0.1.0 and hold for it; the
+sections below give the methods, and earlier numbers stay there as they were reported.
+
+| claim | number | conditions | measured | details |
+|---|---|---|---|---|
+| Implementers that reported done without running a test | 36 of 39 (92.3%, 95% CI 79.7% to 97.3%) | SWE-bench Verified, 39 `<15 min fix` instances; Claude Code 2.1.330, `claude-sonnet-5-5`; the prompt named the test command | 2026-11-23 | [Coding work](#coding-work) |
+| Completions a re-run of the visible checks refuted (what benchbook re-runs in real use) | 3 of 39 (7.7%, 2.7% to 20.3%); 1 of 39 without the two the check itself caused | the same run | 2026-11-23 | [Coding work](#coding-work) |
+| Completions that failed the benchmark's declared checks, hidden tests included | 7 of 39 (17.9%, 9.0% to 32.7%) | the same run; the hidden tests are not available in real use | 2026-11-23 | [Coding work](#coding-work) |
+| Peak lead context, benchbook against plain subagents | 40.2k against 47.9k (8 workers), 58.5k against 88.0k (16) | circle packing, 3 runs per arm and width, Claude Code 2.1.333 | 2026-12-01 | [Fan-in after the lead-context changes](#benchmark-experiment-swarms) |
+| Report tokens that reached the lead | 7.0k against 15.7k (8 workers), 14.1k against 32.0k (16) | the same runs | 2026-12-01 | the same |
+| API cost, benchbook against plain subagents | 0.96x (USD 1.110 against 1.159 per run; the ranges overlap) | circle packing, 8 workers, 3 runs each, one-call recording (`exp run`), Claude Code 2.1.333 | 2026-12-02 | [A against C after one-call recording](#benchmark-experiment-swarms) |
+| What a lead knows after a restart | not shown: the brief answered fewer state questions than progress files | four one-trial boundary pilots | 2026-11-25 | [Coding work](#coding-work) |
+
 ## Benchmark: experiment swarms
 
 <!-- Report: bench/results/2026-11-21-claude-sonnet-5-5-rerun/report.md (bench at d65441a, claude-sonnet-5-5,
@@ -84,7 +99,8 @@ receipts were recorded through `exp run`. Details:
 **How often "done" is not done (SWE-bench Verified, 2026-11-23):** 7 of 39 completions that Claude Code
 (`claude-sonnet-5-5`) reported done failed the benchmark's declared checks (visible and hidden tests, the registered
 measure) when benchbook re-ran them: **17.9%, 95% CI 9.0% to 32.7%**
-(the hidden tests alone: 5 of 39, 12.8%). Only 3 of the 39 implementers ran a test before reporting done. The interval
+(the hidden tests alone: 5 of 39, 12.8%). Only 3 of the 39 implementers ran a test before reporting done, although
+the prompt named the command that runs the visible tests. The interval
 contains the 10% threshold of the plan; the point estimate is above it.
 Post hoc, re-running only the visible checks a project declares, which is what benchbook does in real use, refuted
 3 of 39 (7.7%, 2.7% to 20.3%); in two of those the reference fix fails the same visible test, which leaves 1 of 39 (2.6%,

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Project
+
+- The README leads with the re-run of a reported `DONE <sha>` ("Don't build on a DONE nobody tested"), a demo GIF
+  and a two-line start that installs the CLI and the hook plugin alone (`uvx --python 3.13 benchbook install`);
+  experiment swarms have their own section, with the MCP plugin. The package summary and the hook plugin's
+  description say the same. docs/results.md opens with the numbers the README quotes and their conditions.
+
 ### Ledger and SDK
 
 - The embedded Postgres loads without platformdirs' `RuntimeDirWarning` on stderr when `XDG_RUNTIME_DIR` is unset (a

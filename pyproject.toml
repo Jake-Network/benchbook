@@ -1,7 +1,7 @@
 [project]
 name = "benchbook"
 dynamic = ["version"]
-description = "Shared ledger for Claude Code subagents and agent swarms: results go to Postgres instead of the lead's context, and a subagent's \"done\" is re-run before it counts."
+description = "Don't build on a DONE nobody tested: re-runs your tests on the commit a coding subagent reports as done, before the lead builds on it. Claude Code hooks, a Postgres ledger, Codex, Cursor and Gemini CLI too."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"

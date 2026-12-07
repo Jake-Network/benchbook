@@ -7,7 +7,7 @@
     {
       "name": "benchbook",
       "source": "./integrations/claude-code",
-      "description": "Re-runs a subagent's reported \"done\" before it counts, and records check runs and subagent reports in a Postgres ledger, with a brief at session start and compaction. Hooks only: no tools added to the agent's context."
+      "description": "Don't build on a DONE nobody tested: when a subagent reports DONE <sha>, re-runs your declared checks on that commit in a clean worktree and tells the lead before it builds on it. Records check runs and reports in a Postgres ledger. Hooks only: no tools added to the agent's context."
     },
     {
       "name": "benchbook-mcp",

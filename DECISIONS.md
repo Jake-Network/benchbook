@@ -7,21 +7,29 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
 
 ## Positioning
 
-- **A ledger for agent swarms, opened by the two problems people search for.** The README's title presents benchbook
-  as a Postgres ledger for agent swarms. The package summary, the GitHub description and the plugin descriptions lead
-  with who it is for (Claude Code subagents, agent swarms) and both problems: results go to the ledger instead of the
-  lead's context, and a subagent's "done" is re-run before it counts. Why: the name can be read as a benchmark tool,
-  and someone or some agent searching for a multi-agent setup uses those words, not "Postgres ledger"; the package
-  keywords and the GitHub topics carry the same search terms. The README opens with that sentence and the strongest
-  measurement (17.9% of reported completions failed a re-run, SWE-bench Verified), then a bold lede that names the
-  limits: the re-run happens on its own only with the Claude Code plugin, by `check verify` in other harnesses. A
-  lede that promises more than a harness does is the first claim a user tests. The README states H5 as measured:
-  report tokens to the lead fell by more than half and peak lead context fell at 8 and 16 workers; wider swarms are
-  not measured like for like. The README's scope section is "Works with": it names what benchbook sits beside (your
-  orchestrator, your tests and reviewers, agent memory and tracing) instead of a list of what it is not. Why: a
-  list of negatives reads as a list of shortcomings, while the same facts said as how it fits keep the scope and
-  the names people and agents compare it with (mem0, Letta, orchestrators). The limits stay where they apply: a
-  re-run checks only the declared checks, and the guarantees catch mistakes (concepts.md, "Honest limits").
+- **The pitch is the re-run of a reported DONE; the ledger is how it works.** The README opens with "Don't build on a
+  DONE nobody tested", a demo of a false DONE caught by a re-run, the finding that 36 of 39 Claude Code implementers on
+  SWE-bench Verified reported done without running a test although the prompt named the test command, and a two-line
+  start. The package summary and the hook plugin's description lead with the same claim. Why: the re-run is what a new
+  user can try in a minute and see work, and most users run one to three subagents, not a swarm; "a Postgres ledger
+  for agent swarms", the title until 0.1.1, names the implementation rather than a value. Experiment swarms (the
+  ledger, refused duplicates, replication, lead context, cost) have their own section below the coding part, and
+  their numbers sit there. Numbers are quoted under the conditions the product works in: a re-run catches what the
+  declared checks catch, so the visible-check refutations (3 of 39, two of them caused by the check) are reported
+  apart from the benchmark's failures with hidden tests (7 of 39, 17.9%), and 17.9% is never presented as what
+  benchbook catches. The search terms people and agents use (agent swarms, multi-agent, subagents) stay in the
+  package keywords and the GitHub topics. The README's scope section is "Works with": it names what benchbook sits
+  beside (your orchestrator, your tests and reviewers, agent memory and tracing) instead of a list of what it is not,
+  because a list of negatives reads as a list of shortcomings. The limits stay where they apply: a re-run checks only
+  the declared checks, and the guarantees catch mistakes (concepts.md, "Honest limits").
+- **The first install is the hook plugin alone.** The README's start is `uvx --python 3.13 benchbook install` (the
+  CLI and the `benchbook@benchbook` hook plugin) and `benchbook init`; the `benchbook-mcp` plugin is named in the
+  experiment swarm's start only. Why: the re-run of a reported `DONE <sha>` needs only the hooks (SubagentStop and
+  PostToolUse on Agent queue it, the lead's next prompt or tool result delivers the verdict), the CLI and the ledger
+  `init` starts; the MCP server, the worker agent and the lead skill serve experiment swarms, and their tool
+  definitions are in every prompt. A separate `--light` install was not added: without `--mcp` the install already
+  is the light one, and a third plugin with a subset of the hooks would double-fire next to the full one. Postgres
+  stays: the verdict is an experiment and a claim, and the merge gate reads them.
 
 ## Name
 
