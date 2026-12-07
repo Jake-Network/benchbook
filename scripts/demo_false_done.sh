@@ -3,7 +3,7 @@
 # check on the reported commit. Offline and reproducible: no model calls, a throwaway repository and ledger.
 #
 #   scripts/demo_false_done.sh                    # benchbook and a python with pytest on PATH
-#   BENCHBOOK="uv run benchbook" scripts/demo_false_done.sh
+#   BENCHBOOK="uv run benchbook" scripts/demo_false_done.sh     # from the checkout: its benchbook and pytest
 #
 # By default everything lives in a new temporary directory, removed at the end with its Postgres stopped.
 # DEMO_DIR=<dir> uses <dir> and keeps it, Postgres included; with --warm the script only starts that Postgres, so
@@ -11,6 +11,13 @@
 set -euo pipefail
 
 read -r -a BB <<< "${BENCHBOOK:-benchbook}"
+# The script works in a new repository, so the command is pinned to this folder first: `uv run` finds its project
+# from the folder it starts in (the demo's own pyproject.toml otherwise), and a relative path would point nowhere.
+if [[ "${BB[0]}" == uv && "${BB[1]:-}" == run ]]; then
+  BB=(uv run --project "$PWD" "${BB[@]:2}")
+elif [[ "${BB[0]}" == */* ]]; then
+  BB[0]="$(cd "$(dirname "${BB[0]}")" && pwd)/$(basename "${BB[0]}")"
+fi
 bb() { "${BB[@]}" "$@"; }
 
 # the demo's own ledger: nothing inherited from the user's benchbook (or pre-rename assay) environment

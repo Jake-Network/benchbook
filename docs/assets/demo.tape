@@ -22,7 +22,8 @@ Set WaitTimeout 60s
 
 # start the throwaway ledger's Postgres off camera, so the recording does not show its first start
 Hide
-Type "export PS1='$ ' DEMO_DIR=$(mktemp -d) DEMO_PAUSE=2.2 && scripts/demo_false_done.sh --warm && clear"
+# (chmod: the visible line below needs the executable bit, which a checkout on a Windows host loses)
+Type "export PS1='$ ' DEMO_DIR=$(mktemp -d) DEMO_PAUSE=2.2 && chmod +x scripts/demo_false_done.sh && bash scripts/demo_false_done.sh --warm && clear"
 Enter
 Wait /^\$$/
 Show
