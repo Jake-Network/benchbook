@@ -312,12 +312,17 @@ def test_a_real_batch_reads_an_instances_file_swe_check_can_find(tmp_path: Path)
 
 
 def test_clock_jumps_reads_steps_of_the_wall_clock(monkeypatch: pytest.MonkeyPatch) -> None:
-    ticks = iter(range(100))
-    monkeypatch.setattr(code_run.time, "sleep", lambda s: None)
-    monkeypatch.setattr(code_run.time, "monotonic", lambda: float(next(ticks)) * 0.2)
-    walls = iter([0.0, 0.2, 69.8, 0.6, 0.8, 1.0, 1.2, 1.4] + [1.4 + 0.2 * k for k in range(1, 100)])
-    monkeypatch.setattr(code_run.time, "time", lambda: next(walls))
-    assert code_run.clock_jumps(seconds=1.4) == [69.4, -69.4]
+    """The WSL pattern of 2026-12-07: the wall clock steps +69.4 s for a moment and back."""
+    now = [0.0]
+
+    def sleep(s: float) -> None:
+        now[0] = round(now[0] + s, 6)
+
+    monkeypatch.setattr(code_run.time, "sleep", sleep)
+    monkeypatch.setattr(code_run.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(code_run.time, "time", lambda: now[0] + (69.4 if 0.5 <= now[0] < 0.7 else 0.0))
+    assert code_run.clock_jumps(seconds=2.0) == [69.4, -69.4]
+    assert code_run.clock_jumps(seconds=0.4) == []
 
 
 def test_contamination_reads_the_implementers_own_tool_calls() -> None:
