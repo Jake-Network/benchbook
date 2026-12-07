@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import re
 import shlex
+import shutil
 import subprocess
 import tomllib
 from collections.abc import Collection
@@ -130,6 +131,13 @@ def _missing_testpaths(root: Path, data: dict[str, Any]) -> list[str]:
     return [] if found else paths
 
 
+def _python_cmd() -> str:
+    """The interpreter of a pytest check with no runner (uv, poetry): python where it is on PATH now, else python3,
+    which is all Debian, Ubuntu and macOS have outside a virtual environment. A check that cannot start fails with
+    exit 127, and the re-run refutes the commit for it."""
+    return "python3" if shutil.which("python") is None and shutil.which("python3") is not None else "python"
+
+
 def _python_test_files(root: Path) -> list[str]:
     """The test files in the repository, as pytest names them by default."""
     p = subprocess.run(["git", "-C", str(root), "ls-files", "--cached", "--others", "--exclude-standard", "--",
@@ -160,7 +168,7 @@ def _python_without_pyproject(root: Path, prop: Proposal) -> None:
         source = f"{Path(files[0]).parent.as_posix()}/" if "/" in files[0] else files[0]
     else:
         return
-    prop.add("unit", "python -m pytest -q --junitxml={junit}", source)
+    prop.add("unit", f"{_python_cmd()} -m pytest -q --junitxml={{junit}}", source)
     prop.guard(*PYTHON_TESTS)
 
 
@@ -182,7 +190,7 @@ def _python(root: Path, prop: Proposal) -> None:
         prop.no_tests = (f"no unit check proposed: pytest's testpaths in pyproject.toml ({', '.join(missing)}) does "
                          "not exist here, and there is no other test file")
     elif "pytest" in text or ("pytest" in data.get("tool", {})) or has_tests:
-        prop.add("unit", f"{run or 'python -m '}pytest -q --junitxml={{junit}}", "pyproject.toml")
+        prop.add("unit", f"{run or _python_cmd() + ' -m '}pytest -q --junitxml={{junit}}", "pyproject.toml")
         prop.guard(*PYTHON_TESTS)
     if "ruff" in text:
         prop.add("lint", _ruff(data) if uv else f"{run}ruff check", "pyproject.toml")

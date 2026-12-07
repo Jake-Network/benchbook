@@ -730,6 +730,25 @@ def test_python_tests_without_a_pyproject_get_pytest(tmp_path: Path, files: dict
     assert ("**/tests/**" in prop.guard_paths) is (want == PYTEST)
 
 
+@pytest.mark.parametrize(("on_path", "python"), [
+    ({"python", "python3"}, "python"), ({"python3"}, "python3"), ({"python"}, "python"), (set(), "python")])
+@pytest.mark.parametrize("files", [{"pyproject.toml": "[project]\nname = 'x'\n", "tests/test_a.py": ""},
+                                   {"requirements.txt": "", "tests/test_a.py": ""}])
+def test_a_pytest_check_without_a_runner_names_the_python_on_path(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, files: dict[str, str], on_path: set[str], python: str) -> None:
+    """In a clean Debian container python -m pytest exited 127 (Debian has python3 only), and check verify refuted
+    the commit for it."""
+    for name, text in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text)
+    git(tmp_path, "init", "-q", "-b", "main")
+    monkeypatch.setattr(proposals.shutil, "which", lambda name: f"/usr/bin/{name}" if name in on_path else None)
+    assert proposals.propose(tmp_path).checks == {"unit": f"{python} -m pytest -q --junitxml={{junit}}"}
+    if "pyproject.toml" in files:  # a runner's form stays as it is
+        (tmp_path / "uv.lock").write_text("")
+        assert proposals.propose(tmp_path).checks == {"unit": "uv run pytest -q --junitxml={junit}"}
+
+
 def test_init_names_the_file_its_pytest_check_comes_from(tmp_path: Path, db_url: str) -> None:
     import uuid
 

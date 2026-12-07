@@ -17,6 +17,8 @@
 - `benchbook init` proposes `python -m pytest -q --junitxml={junit}` in a Python repository without a pyproject.toml
   that has tests (`setup.py`, `setup.cfg` or `requirements.txt` with a `tests` folder or `test_*.py` files), named
   after the file that triggered it; before, it proposed nothing there.
+- A pytest check `init` proposes without uv or poetry names `python3` when `python` is not on PATH (Debian, Ubuntu,
+  macOS): `python -m pytest` exited 127 there and the re-run refuted the commit.
 
 ## 0.1.1 - 2026-12-05
 

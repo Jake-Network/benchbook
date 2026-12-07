@@ -302,7 +302,9 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   Python tests without a pyproject.toml (beside `setup.py`, `setup.cfg` or `requirements.txt`, or alone) get
   `python -m pytest`, since a repository with tests and no check gets nothing verified. It is looked for last: a
   Makefile, a package.json test script, go.mod or Cargo.toml says more about how the suite runs, and a Node repository
-  with a Python script named `test_*.py` keeps `npm test`.
+  with a Python script named `test_*.py` keeps `npm test`. Without a runner the command names `python`, or `python3`
+  when only that is on PATH at init: in a clean Debian container `python -m pytest` exited 127, and the re-run refuted
+  the commit for its environment, the false "not done" this product must not produce.
 - **Worktrees.** With no `.benchbook/config.toml` upward, the main worktree's copy is used
   (`git rev-parse --git-common-dir`). A `[verify] copy` file that a linked worktree lacks is taken from the main worktree
   too: an ignored `.env` exists only there, and a subagent's report is re-run from the subagent's worktree. The linked
