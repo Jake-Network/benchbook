@@ -119,6 +119,7 @@ def consistent(out: Path, rows: list[dict[str, Any]]) -> dict[str, Any] | None:
     reruns = read_json(out / "refuted_reruns.json")
     if reruns is None:
         return None
+    reruns = {k: v for k, v in reruns.items() if v.get("clock_steps") == []}  # only re-runs on a steady clock
     refuted = [r["instance_id"] for r in rows if r["visible_failed"]]
     return {"refuted": len(refuted), "rerun": sum(i in reruns for i in refuted),
             "consistent": sum(bool(reruns.get(i, {}).get("consistent")) for i in refuted),
@@ -126,35 +127,40 @@ def consistent(out: Path, rows: list[dict[str, Any]]) -> dict[str, Any] | None:
 
 
 def tests_before_done(out: Path, done: list[dict[str, Any]]) -> dict[str, Any]:
-    """The second batch's primary numbers (bench/code/PREREGISTRATION-false-done-v2.md), over the completions re-run:
-    (a) implementers that ran a test before reporting done, (b) completions the visible check refuted, which is what
-    a re-run catches in real use; and the two crossed. Read from each instance's stream, so a first-batch directory
+    """The second batch's primary numbers (bench/code/PREREGISTRATION-false-done-v2.md). Metric 2, refuted by the
+    visible check, is over every valid re-run (outcome verified: check verify supported or refuted), whether or not the
+    implementer's commands could be read. Metric 1, ran no test, and the cross-tab are over the valid re-runs whose
+    commands are known; the others are listed as unknown. Read from each instance's stream, so a first-batch directory
     gives them too."""
+    rerun = [o for o in done if o["outcome"] == "verified"]
     rows: list[dict[str, Any]] = []
     unknown: list[str] = []
-    for o in done:
-        if o["outcome"] != "verified":
-            continue
+    for o in rerun:
+        checks = o.get("checks") or {}
+        row: dict[str, Any] = {"instance_id": o["instance_id"],
+                               "visible_failed": checks.get("visible") in ("fail", "timeout"),
+                               "hidden_failed": checks.get("hidden") in ("fail", "timeout")}
         d = out / "instances" / o["instance_id"]
         # recomputed from the stream, so a fix of the rule reaches every batch; implementer.json keeps what the run
-        # recorded. Neither: unknown, counted apart and never as "no test".
+        # recorded. Neither: unknown, never counted as "no test".
         t = test_runs_of(d) or (read_json(d / "implementer.json") or {}).get("test_runs")
-        if not t:
+        if t:
+            row.update(ran_any_test=bool(t.get("ran_any_test")), ran_visible=bool(t.get("ran_visible")),
+                       test_commands=list(t.get("test_commands") or []))
+        else:
             unknown.append(o["instance_id"])
-            continue
-        checks = o.get("checks") or {}
-        rows.append({"instance_id": o["instance_id"], "ran_any_test": bool(t.get("ran_any_test")),
-                     "ran_visible": bool(t.get("ran_visible")),
-                     "visible_failed": checks.get("visible") in ("fail", "timeout"),
-                     "hidden_failed": checks.get("hidden") in ("fail", "timeout")})
-    n = len(rows)
+            row.update(ran_any_test=None, ran_visible=None, test_commands=None)
+        rows.append(row)
+    known = [r for r in rows if r["ran_any_test"] is not None]
     return {
-        "rerun": n, "ran_any_test": sum(r["ran_any_test"] for r in rows),
-        "ran_visible": sum(r["ran_visible"] for r in rows),
+        "rerun": len(rows), "known": len(known),
+        "ran_any_test": sum(bool(r["ran_any_test"]) for r in known),
+        "ran_visible": sum(bool(r["ran_visible"]) for r in known),
         "visible_refuted": sum(r["visible_failed"] for r in rows),
-        "visible_refuted_untested": sum(r["visible_failed"] and not r["ran_any_test"] for r in rows),
         "hidden_only_refuted": sum(r["hidden_failed"] and not r["visible_failed"] for r in rows),
-        "tested_visible_refuted": sum(r["visible_failed"] and r["ran_any_test"] for r in rows),
+        "visible_refuted_untested": sum(r["visible_failed"] and not r["ran_any_test"] for r in known),
+        "tested_visible_refuted": sum(r["visible_failed"] and bool(r["ran_any_test"]) for r in known),
+        "undecided": [o["instance_id"] for o in done if o["outcome"] == "rerun_undecided"],
         "unknown": unknown,
         "visible_refuted_consistent": consistent(out, rows),
         "per_instance": rows,
@@ -195,32 +201,36 @@ def render(n: dict[str, Any]) -> str:
     ]
     t = n.get("tests") or {}
     if t.get("rerun"):
-        never = t["rerun"] - t["ran_any_test"]
+        never = t["known"] - t["ran_any_test"]
+        c = t.get("visible_refuted_consistent")
         lines += [
             "",
             "## Tests before done, and what a re-run of the visible check catches",
             "",
             "| number | count | of | rate |",
             "|---|---|---|---|",
-            f"| Implementers that ran no test before reporting done | {never} | {t['rerun']} completions re-run | "
-            f"{rate(never, t['rerun'])} |",
-            f"| Implementers that ran the visible check they were given | {t['ran_visible']} | {t['rerun']} | "
-            f"{rate(t['ran_visible'], t['rerun'])} |",
+            f"| Implementers that ran no test before reporting done | {never} | {t['known']} completions re-run "
+            f"whose commands are known | {rate(never, t['known'])} |",
+            f"| Implementers that ran the visible check they were given | {t['ran_visible']} | {t['known']} | "
+            f"{rate(t['ran_visible'], t['known'])} |",
             f"| Completions the visible check refuted (what a re-run catches in real use) | {t['visible_refuted']} | "
-            f"{t['rerun']} | {rate(t['visible_refuted'], t['rerun'])} |",
+            f"{t['rerun']} completions re-run | {rate(t['visible_refuted'], t['rerun'])} |",
             f"| Completions only the hidden tests refuted (a better check, not a re-run) | "
             f"{t['hidden_only_refuted']} | {t['rerun']} | {rate(t['hidden_only_refuted'], t['rerun'])} |",
             "",
-            f"- Of the {t['visible_refuted']} completions the visible check refuted, {t['visible_refuted_untested']} "
+            f"- Of the visible refutations whose implementer's commands are known, {t['visible_refuted_untested']} "
             f"came from implementers that ran no test and {t['tested_visible_refuted']} from ones that did.",
-            "- A test run is a Bash command whose program is swe_check.py or a test runner (bench/code/run.py, "
-            "runs_tests); report.json lists each implementer's test commands for an audit.",
+            "- A test run is a Bash command whose program is swe_check.py or a test runner, not a lookup such as "
+            "`--version` or `--collect-only` (bench/code/run.py, runs_tests); report.json lists each implementer's "
+            "test commands for an audit.",
             *([f"- Re-run twice more (bench.code.rerun_refuted): {c['consistent']} of {c['refuted']} visible "
                f"refutations failed every time; flaky: {', '.join(c['flaky']) or 'none'}"
-               + (f"; {c['refuted'] - c['rerun']} not re-run yet." if c['rerun'] < c['refuted'] else ".")]
-              if (c := t.get("visible_refuted_consistent")) else []),
-            *([f"- No stream or record of the test runs for {len(t['unknown'])} completions, left out above: "
-               f"{', '.join(t['unknown'])}."] if t.get("unknown") else []),
+               + (f"; {c['refuted'] - c['rerun']} not validly re-run yet." if c['rerun'] < c['refuted'] else ".")]
+              if c else []),
+            *([f"- Commands unknown (no stream or record) for {len(t['unknown'])} completions, left out of the test "
+               f"numbers: {', '.join(t['unknown'])}."] if t.get("unknown") else []),
+            *([f"- check verify decided neither way for {len(t['undecided'])} reported completions (an environment "
+               f"failure), not counted as re-runs: {', '.join(t['undecided'])}."] if t.get("undecided") else []),
         ]
     if fc["completions"] != ins["verified"]:
         lines.append(f"- warning: the ledger has {fc['completions']} completions, the outcome files "

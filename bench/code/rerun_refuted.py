@@ -11,10 +11,11 @@ import argparse
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
-from .run import CHECK_TIMEOUT, HARNESS_MARGIN, SWE_CHECK, SWEBENCH, clock_jumps, git, read_json, write_json
+from .run import CHECK_TIMEOUT, HARNESS_MARGIN, SWE_CHECK, SWEBENCH, ClockWatch, git, read_json, write_json
 
 
 def visible_refuted(out: Path) -> list[dict[str, Any]]:
@@ -53,15 +54,20 @@ def main(argv: list[str] | None = None) -> int:
     out = args.out.resolve()
     path = out / "refuted_reruns.json"
     done: dict[str, Any] = read_json(path) or {}
-    for o in visible_refuted(out):
-        if o["instance_id"] in done:
-            continue
-        jumps = clock_jumps(6.0)
-        codes = rerun(out, o, args.times)
-        done[o["instance_id"]] = {"commit": o["commit"], "exit_codes": codes, "clock_jumps": jumps,
-                                  "consistent": all(c == 1 for c in codes)}
-        write_json(path, done)
-        print(f"{o['instance_id']}: {codes}", flush=True)
+    with ClockWatch() as watch:
+        for o in visible_refuted(out):
+            if done.get(o["instance_id"], {}).get("clock_steps") == []:
+                continue  # a re-run from a stepping clock, or from before this record, is done again
+            started = time.monotonic()
+            codes = rerun(out, o, args.times)
+            if steps := watch.between(started, time.monotonic()):
+                print(f"stopped: the wall clock stepped {steps} s while {o['instance_id']} was re-run; nothing was "
+                      "recorded for it. Fix the time sync and run again.", file=sys.stderr)
+                return 1
+            done[o["instance_id"]] = {"commit": o["commit"], "exit_codes": codes, "clock_steps": [],
+                                      "consistent": all(c == 1 for c in codes)}
+            write_json(path, done)
+            print(f"{o['instance_id']}: {codes}", flush=True)
     return 0
 
 

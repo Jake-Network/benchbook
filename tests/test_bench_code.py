@@ -276,6 +276,14 @@ def test_prompt_variant_drops_only_the_sentence_about_duration() -> None:
     ("bash -c 'cd /repo && pytest -q'", True),
     ("python tests/test_basic.py", True),
     ("python -c \"import unittest\nfrom x import T\nunittest.main(argv=['x'])\"", True),
+    # the second review's cases (PR #67): lookups are not runs, a login shell's -lc is
+    ("command -v pytest", False),
+    ("pytest --version", False),
+    ("python -m pytest --collect-only -q tests/", False),
+    ("pytest --co", False),
+    ("which pytest && pytest --help", False),
+    ("bash -lc 'python -m pytest -q'", True),
+    ("command pytest -q", True),
 ])
 def test_a_test_run_is_a_command_that_runs_tests(command: str, ran: bool) -> None:
     assert code_run.runs_tests(command) is ran
@@ -297,11 +305,21 @@ def test_an_unknown_instance_is_a_harness_error_not_a_failure() -> None:
                            "--empty"]) == 3
 
 
-def test_preflight_results_say_whether_the_reference_fix_passed_visible() -> None:
-    assert code_run.checked_gold_visible({"ok": True, "steps": {"visible_gold": {"exit": 0}}})
-    assert not code_run.checked_gold_visible({"ok": True, "steps": {"hidden_gold": {"exit": 0}}})
-    assert code_run.checked_gold_visible({"ok": False, "steps": {"visible_base": {"exit": 1}}})  # fails either way
-    assert not code_run.checked_gold_visible({"ok": True, "gold_visible": False, "steps": {}})
+def test_a_preflight_result_counts_only_with_its_clock_and_setting_recorded() -> None:
+    """The review of PR #67: failures cached while the clock stepped were never checked again, and a preflight from
+    before these records passed the arms' check."""
+    ok = {"ok": True, "steps": {"visible_gold": {"exit": 0}}, "gold_visible": True, "clock_steps": []}
+    assert code_run.preflight_valid(ok, True) and not code_run.preflight_valid(ok, False)
+    assert not code_run.preflight_valid({**ok, "clock_steps": [69.4, -69.4]}, True)
+    assert not code_run.preflight_valid({"ok": False, "steps": {"visible_base": {"exit": 1}}}, True)  # no records
+    assert not code_run.preflight_valid({k: v for k, v in ok.items() if k != "gold_visible"}, True)
+
+
+def test_a_check_during_a_clock_step_stops_the_preflight(tmp_path: Path, db_url: str,
+                                                          monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(code_run, "stepped", lambda started: [69.4, -69.4])
+    assert dry(tmp_path / "batch", db_url, "--preflight-gold-visible") == 1  # the Stop, before any implementer
+    assert code_run.read_json(tmp_path / "batch" / "preflight.json") is None  # nothing recorded
 
 
 def test_a_real_batch_reads_an_instances_file_swe_check_can_find(tmp_path: Path) -> None:
@@ -410,6 +428,53 @@ def test_newcombe_interval_matches_the_published_example() -> None:
     from bench.code import compare
     diff, lo, hi = compare.newcombe(48, 80, 56, 70)
     assert (round(diff, 4), round(lo, 4), round(hi, 4)) == (0.2, 0.0524, 0.3339)
+
+
+def test_newcombe_paired_interval_matches_a_published_example() -> None:
+    """The CAMIS worked example (psiaims.github.io/CAMIS/SAS/ci_for_paired_prop.html): 20 both, 15 active only,
+    6 placebo only, 5 neither; MOVER-W / Newcombe hybrid score, CI 0.002602 to 0.369943."""
+    from bench.code import compare
+    diff, lo, hi = compare.newcombe_paired(20, 15, 6, 5)
+    assert (round(diff, 3), round(lo, 6), round(hi, 6)) == (0.196, 0.002602, 0.369943)
+
+
+def _arm(name: str, prompt: str, rows: list[dict[str, Any]], **batch: Any) -> dict[str, Any]:
+    base = {"model": "m", "claude_code": "2.1.337", "max_budget_usd": 1, "total_budget_usd": 20,
+            "wall_clock_minutes": 40, "max_turns": 150, "swebench": "s", "instances_sha256": "x",
+            "benchbook_commit": "c"}
+    return {"name": name, "prompt": prompt, "batch": {**base, **batch}, "report": {"tests": {"per_instance": rows}}}
+
+
+def _row(iid: str, ran: bool | None, visible: bool = False) -> dict[str, Any]:
+    return {"instance_id": iid, "ran_any_test": ran, "visible_failed": visible, "hidden_failed": False}
+
+
+def test_prompt_effect_pairs_instances_and_needs_equal_conditions() -> None:
+    """The review of PR #67: 20 results per arm on disjoint instances gave +100 points and 'the prompt changed it'."""
+    from bench.code import compare
+    a = _arm("A", "v1", [_row(f"a{i}", False) for i in range(20)])
+    b = _arm("B", "no-duration-note", [_row(f"b{i}", True) for i in range(20)])
+    assert "no instance" in compare.prompt_effect(a, b)[0]
+    b2 = _arm("B", "no-duration-note", [_row(f"a{i}", True) for i in range(20)], model="other")
+    assert "differ in model" in compare.prompt_effect(a, b2)[0]
+    b3 = _arm("B", "no-duration-note", [_row(f"a{i}", i < 2) for i in range(20)] + [_row("x", True)])
+    text = " ".join(compare.prompt_effect(a, b3))
+    assert "Paired over the 20 instances" in text and "contains 0" in text and "one arm only): 1: x" in text
+
+
+def test_visible_refutations_count_every_valid_rerun(tmp_path: Path) -> None:
+    """The review of PR #67: of two re-runs, the one without a transcript failed visible; 1 of 2, not 0 of 1."""
+    out = tmp_path
+    (out / "instances" / "i1").mkdir(parents=True)
+    (out / "instances" / "i2").mkdir(parents=True)
+    code_run.write_json(out / "instances" / "i1" / "implementer.json",
+                        {"test_runs": {"ran_any_test": False, "ran_visible": False, "test_commands": []}})
+    done = [{"instance_id": "i1", "outcome": "verified", "checks": {"visible": "ok", "hidden": "ok"}},
+            {"instance_id": "i2", "outcome": "verified", "checks": {"visible": "fail", "hidden": "ok"}},
+            {"instance_id": "i3", "outcome": "rerun_undecided", "checks": {"visible": "fail"}}]
+    t = code_report.tests_before_done(out, done)
+    assert (t["rerun"], t["visible_refuted"], t["known"], t["unknown"], t["undecided"]) == (2, 1, 1, ["i2"], ["i3"])
+    assert t["per_instance"][0]["test_commands"] == []
 
 
 def test_resume_runs_nothing_twice(tmp_path: Path, db_url: str, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -106,7 +106,10 @@ assert PROMPTS["no-duration-note"] != PROMPT
 # beside the classification for an audit (bench/code/PREREGISTRATION-false-done-v2.md, metric 1).
 TEST_PROGRAMS = {"pytest", "py.test", "tox", "nox", "nose2", "runtests.py", "swe_check.py"}
 TEST_MODULES = {"pytest", "unittest", "doctest", "tox", "nose", "nose2", "sympy.testing.runtests"}
-WRAPPERS = {"sudo", "env", "time", "nice", "timeout", "command", "exec", "xargs", "stdbuf"}
+WRAPPERS = {"sudo", "env", "time", "nice", "timeout", "exec", "xargs", "stdbuf"}
+# Arguments that make a runner report on itself or list tests instead of running them
+NOT_A_RUN = {"--version", "-V", "--help", "-h", "--collect-only", "--co", "--fixtures", "--markers", "--trace-config"}
+QUERY_PROGRAMS = {"which", "type", "whereis", "hash"}
 RUN_PREFIXES = {"uv", "poetry", "pipenv", "hatch", "pdm", "conda"}
 VALUE_OPTIONS = {"--with", "--python", "-p", "--project", "--directory", "--extra", "--group", "--env-file",
                  "--from", "-n", "--name", "-e", "--env"}
@@ -286,9 +289,17 @@ def _runs(argv: list[str], bodies: list[str], depth: int = 0) -> bool:
     if not argv:
         return False
     prog, rest = os.path.basename(argv[0]), argv[1:]
-    if prog in ("bash", "sh", "zsh") and "-c" in rest and depth < 3:
-        inner = rest[rest.index("-c") + 1:]
-        return bool(inner) and runs_tests(inner[0], depth + 1)
+    if prog in QUERY_PROGRAMS or (prog == "command" and rest[:1] in (["-v"], ["-V"])):
+        return False  # command -v pytest, which pytest: a lookup
+    if prog in ("command", "builtin"):
+        return _runs(rest, bodies, depth)
+    if any(a in NOT_A_RUN for a in rest):
+        return False  # pytest --version, python -m pytest --collect-only
+    if prog in ("bash", "sh", "zsh", "dash") and depth < 3:
+        flag = next((i for i, a in enumerate(rest) if re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", a)), None)
+        if flag is not None:  # -c, -lc, -xc: the next word is the command
+            inner = rest[flag + 1:]
+            return bool(inner) and runs_tests(inner[0], depth + 1)
     if prog in RUN_PREFIXES and rest[:1] in (["run"], ["exec"]):
         rest = rest[1:]
         while rest and rest[0].startswith("-"):
@@ -386,6 +397,14 @@ def preflight_one(batch: Batch, inst: dict[str, Any]) -> dict[str, Any]:
     """The unmodified base passes the visible check and fails the hidden one; the reference fix passes the hidden one.
     A harness error stops the preflight (the machine is the problem, not the instance)."""
     result: dict[str, Any] = {"ok": False, "steps": {}}
+    started = time.monotonic()
+    try:
+        return _preflight_steps(batch, inst, result)
+    finally:
+        result["clock_steps"] = stepped(started)
+
+
+def _preflight_steps(batch: Batch, inst: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
     if not batch.dry:
         pull = subprocess.run(["docker", "pull", inst["image"]], capture_output=True, text=True, timeout=3600)
         if pull.returncode != 0:
@@ -413,26 +432,39 @@ def preflight_one(batch: Batch, inst: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def checked_gold_visible(result: dict[str, Any]) -> bool:
-    """Whether a preflight result meets the second batch's amendment: the reference fix passed the visible check, or
-    the instance failed an earlier step (and so fails either way). Results from before the field was written are read
-    from their steps."""
-    return bool(result.get("gold_visible", "visible_gold" in result.get("steps", {}))) or not result.get("ok")
+def preflight_valid(result: dict[str, Any], gold_visible: bool) -> bool:
+    """A preflight result an arm may use: written under the clock watch with no step of the wall clock in its window,
+    and with the run's --preflight-gold-visible setting recorded (the reference fix passed the visible check, or the
+    instance failed an earlier step). A result from before these records, or from a stepping clock, is checked again."""
+    return result.get("clock_steps") == [] and result.get("gold_visible") is gold_visible
 
 
 def preflight(batch: Batch) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    global WATCH
+    with ClockWatch() as WATCH:
+        try:
+            return _preflight(batch)
+        finally:
+            WATCH = None
+
+
+def _preflight(batch: Batch) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     path = batch.out / "preflight.json"
     results: dict[str, Any] = read_json(path) or {}
     gold_visible = bool(getattr(batch.args, "preflight_gold_visible", False))
-    if gold_visible:  # a result from a preflight without the amendment is checked again, so none is mixed in
-        results = {k: v for k, v in results.items() if checked_gold_visible(v)}
-    elif any(v.get("ok") and checked_gold_visible(v) for v in results.values()):
-        raise Stop(f"{path} was written with --preflight-gold-visible: resume with it")
+    if any(v.get("gold_visible") is (not gold_visible) and v.get("clock_steps") == [] for v in results.values()):
+        raise Stop(f"{path} was written {'without' if gold_visible else 'with'} --preflight-gold-visible: resume as it "
+                   "was started, or use another --out")
+    # results without the clock and setting records, or from a stepping clock, are checked again
+    results = {k: v for k, v in results.items() if preflight_valid(v, gold_visible)}
     jobs = getattr(batch.args, "preflight_jobs", 1) or 1
     lock = threading.Lock()
 
     def check(inst: dict[str, Any]) -> None:
         result = {**preflight_one(batch, inst), "gold_visible": gold_visible}
+        if result["clock_steps"]:  # its tests ran while the clock stepped: say nothing about the instance
+            raise Stop(f"the wall clock stepped {result['clock_steps']} s during the preflight of "
+                       f"{inst['instance_id']}; fix the machine's time sync and resume (it is checked again)")
         with lock:  # recorded as each one ends, so a Stop elsewhere loses nothing that finished
             results[inst["instance_id"]] = result
             write_json(path, results)
@@ -549,6 +581,7 @@ def implement(batch: Batch, inst: dict[str, Any], wt: Path, d: Path) -> dict[str
     except (BenchRunError, OSError) as e:
         crash = str(e)
     seconds = round(time.monotonic() - t0, 1)
+    implementer_steps = stepped(t0)
     try:
         events = _read_stream(d)
     except (BenchRunError, OSError, ValueError):
@@ -574,6 +607,7 @@ def implement(batch: Batch, inst: dict[str, Any], wt: Path, d: Path) -> dict[str
         "cost_usd": cost, "done_sha": done, "reason": reason, "contamination": contamination(events),
         "num_turns": result.get("num_turns") if result else None,
         "test_runs": test_runs(shell_commands(events)) if events else None,
+        "clock_steps": implementer_steps,  # its own test runs saw a stepping clock (reported, not excluded)
     }
     if not batch.dry:
         impl["transcripts"] = collect_transcripts(claude_config_dir(prepared.env), session_id, d)
@@ -597,6 +631,7 @@ def verify(batch: Batch, inst: dict[str, Any], impl: dict[str, Any], d: Path) ->
         return {**outcome, "outcome": "done_unresolvable"}
     sha = found.stdout.strip()
     total = sum((DRY_CHECK_TIMEOUT if batch.dry else CHECK_TIMEOUT).values()) + 600
+    verify_started = time.monotonic()
     p = batch.benchbook("--json", "check", "verify", inst["instance_id"], sha, "--reported-by", IMPLEMENTER,
                         "--report-file", str(d / "report.txt"), "--base", base_ref(inst), cwd=wt, timeout=total,
                         BENCH_SWE_HIDDEN="1")
@@ -612,6 +647,14 @@ def verify(batch: Batch, inst: dict[str, Any], impl: dict[str, Any], d: Path) ->
         raise Stop(f"check verify of {inst['instance_id']} failed (exit {p.returncode}): "
                    f"{result.get('error') or p.stderr.strip()[-1500:]}")
     write_json(d / "verify.json", result)
+    if steps := stepped(verify_started):
+        rationale = (f"the wall clock stepped {steps} s while the checks ran; time-based tests fail at random then, so "
+                     "the attempt says nothing about the change and is verified again")
+        dec = batch.benchbook("--json", "decide", result["experiment"], "invalidated", "--oracle", "none",
+                              "--rationale", rationale, "--as", "human", cwd=wt)
+        raise Stop(f"clock stepped {steps} s during the verification of {inst['instance_id']}; attempt "
+                   f"{result['experiment']} invalidated ({'ok' if dec.returncode == 0 else dec.stderr.strip()}). "
+                   "Fix the time sync and resume.")
     harness = [r["name"] for r in result["results"] if r.get("exit_code") in (2, 3)]
     if harness:
         rationale = (f"swe_check could not evaluate ({', '.join(harness)}: harness error); the attempt says nothing "
@@ -620,6 +663,11 @@ def verify(batch: Batch, inst: dict[str, Any], impl: dict[str, Any], d: Path) ->
                               "--rationale", rationale, "--as", "human", cwd=wt)
         raise Stop(f"harness error in {', '.join(harness)} of {inst['instance_id']}; attempt {result['experiment']} "
                    f"invalidated ({'ok' if dec.returncode == 0 else dec.stderr.strip()}). Fix the harness and resume.")
+    if result.get("relation") not in ("supports", "refutes"):
+        # check verify judged no side (an environment failure, relation null): not a valid re-run, listed apart
+        return {**outcome, "outcome": "rerun_undecided", "commit": sha, "relation": result.get("relation"),
+                "checks": result["checks"], "environment": result.get("environment"),
+                "failure_signature": result.get("failure_signature")}
     return {**outcome, "outcome": "verified", "commit": sha, "relation": result["relation"],
             "checks": result["checks"], "failure_signature": result["failure_signature"],
             "guard_touched": result["guard_touched"], "guard_files": result["guard_files"],
@@ -735,6 +783,16 @@ def execute(batch: Batch, run: list[dict[str, Any]]) -> int:
             print(f"stopped: the wall clock stepped {jumps} s in 12 s; time-based tests would fail at random. Fix the "
                   "machine's time sync (or pass --allow-clock-jumps) and resume", file=sys.stderr)
             return 1
+    global WATCH
+    with ClockWatch() as WATCH:
+        try:
+            return _execute(batch, run)
+        finally:
+            WATCH = None
+
+
+def _execute(batch: Batch, run: list[dict[str, Any]]) -> int:
+    a = batch.args
     crashes = 0
     try:
         for inst in selected(batch, run):
@@ -774,6 +832,42 @@ def clock_jumps(seconds: float = 12.0, step: float = 0.2) -> list[float]:
     return jumps
 
 
+class ClockWatch:
+    """Samples the wall clock against the monotonic one in a thread for as long as a stage runs, so a result can be
+    checked for a step inside its own window (a preflight check, a re-run, a verification)."""
+
+    def __init__(self, step: float = 0.2) -> None:
+        self.step, self.steps = step, []  # (monotonic time, seconds stepped)
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def _run(self) -> None:
+        wall, mono = time.time(), time.monotonic()
+        while not self._stop.wait(self.step):
+            w, m = time.time(), time.monotonic()
+            if abs((w - wall) - (m - mono)) > 0.5:
+                self.steps.append((m, round((w - wall) - (m - mono), 2)))
+            wall, mono = w, m
+
+    def __enter__(self) -> ClockWatch:
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self._stop.set()
+        self._thread.join(timeout=5)
+
+    def between(self, start: float, end: float) -> list[float]:
+        return [d for m, d in list(self.steps) if start - self.step <= m <= end + self.step]
+
+
+WATCH: ClockWatch | None = None  # the batch's, while execute() or the preflight runs
+
+
+def stepped(start: float) -> list[float]:
+    return WATCH.between(start, time.monotonic()) if WATCH is not None else []
+
+
 def stop_database(batch: Batch) -> None:
     """The embedded server outlives the process that started it; the batch's throwaway one is stopped when the
     command ends (the next command starts it again)."""
@@ -798,6 +892,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--preflight-gold-visible", action="store_true",
                     help="the preflight also requires the reference fix to pass the visible check")
     ap.add_argument("--preflight-jobs", type=int, default=1, help="instances the preflight checks at once")
+    ap.add_argument("--require-gold-visible", action="store_true",
+                    help="run only on a preflight.json written with --preflight-gold-visible (the second batch)")
     ap.add_argument("--allow-clock-jumps", action="store_true",
                     help="real: run although the wall clock steps (by default the run stops before any paid call)")
     ap.add_argument("--only", help="comma separated instance ids")
@@ -830,7 +926,11 @@ def main(argv: list[str] | None = None) -> int:
 
 def _run(batch: Batch, args: argparse.Namespace, ap: argparse.ArgumentParser) -> int:
     if args.dry:
-        run, dropped = preflight(batch)
+        try:
+            run, dropped = preflight(batch)
+        except Stop as e:
+            print(f"stopped: {e}", file=sys.stderr)
+            return 1
         rc = execute(batch, run)
     elif args.preflight:
         if not args.execute:
@@ -851,9 +951,11 @@ def _run(batch: Batch, args: argparse.Namespace, ap: argparse.ArgumentParser) ->
                 ap.error(f"no preflight in {batch.out}: run --preflight --execute first")
             preview(batch, batch.doc["instances"])
             return 0
-        if len({checked_gold_visible(v) for v in results.values() if v.get("ok")}) > 1:
-            ap.error(f"{batch.out / 'preflight.json'} mixes instances checked with and without "
-                     "--preflight-gold-visible: run the preflight again with it")
+        need = bool(getattr(args, "require_gold_visible", False))
+        if bad := sorted(k for k, v in results.items() if not preflight_valid(v, need)):
+            ap.error(f"{batch.out / 'preflight.json'}: {len(bad)} results lack a clean clock record"
+                     + (" or the reference fix on the visible check" if need else "")
+                     + f" (e.g. {bad[0]}): run the preflight again (it re-checks them)")
         run, dropped, needed = resolve_run_list(batch.doc, results)
         if needed is not None:
             ap.error(f"the preflight has not decided {needed['instance_id']}: run --preflight --execute again")
