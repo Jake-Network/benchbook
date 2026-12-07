@@ -701,3 +701,44 @@ def test_a_session_that_named_its_project_records_without_the_check(tmp_path: Pa
     # the variable naming the folder's own project is no other project
     monkeypatch.setenv("BENCHBOOK_PROJECT", "the-folders-project")
     assert config.load(repo).toml_project == config.load(repo).project == "the-folders-project"
+
+
+def _transcript(path: Path, edits: list[tuple[str, str, bool]]) -> Path:
+    """A subagent transcript with one tool call per (tool, file, failed)."""
+    start = datetime.now(UTC) - timedelta(minutes=1)
+    rows: list[dict[str, Any]] = []
+    for i, (tool, file, failed) in enumerate(edits):
+        key = "notebook_path" if tool == "NotebookEdit" else "file_path"
+        rows.append({"timestamp": (start + timedelta(seconds=2 * i)).isoformat(), "message": {"content": [
+            {"type": "tool_use", "id": f"t{i}", "name": tool, "input": {key: file}}]}})
+        result: dict[str, Any] = {"type": "tool_result", "tool_use_id": f"t{i}", "content": "ok"}
+        if failed:
+            result["is_error"] = True
+        rows.append({"timestamp": (start + timedelta(seconds=2 * i + 1)).isoformat(),
+                     "message": {"content": [result]}})
+    path.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize(("edits", "recorded"), [
+    ([("Edit", "{repo}/README.md", False)], True),  # an edit names the file it changed: a bare name counts
+    ([("Write", "{wt}/notes/new.md", False)], True),  # a new file in a linked worktree
+    ([("NotebookEdit", "{repo}/nb/a.ipynb", False)], True),
+    ([("Edit", "{repo}/README.md", True)], False),  # a failed edit changed nothing
+    ([("Edit", "{book}/parts/ch05.html", False)], False),  # another folder
+    ([("Edit", "{repo}/.git/config", False)], False),
+    ([("Read", "{repo}/README.md", False)], False),  # reading is not working here
+])
+def test_a_run_that_edited_a_file_of_the_repository_is_recorded(tmp_path: Path, code_project: str, lead: Ledger,
+                                                                 state: Path, edits: list[tuple[str, str, bool]],
+                                                                 recorded: bool) -> None:
+    """(i): the transcript's successful edits tell where the subagent worked, whatever its report names."""
+    repo = _git_repo(tmp_path / "repo", code_project)
+    wt = tmp_path / "repo-w5"
+    _git(repo, "worktree", "add", "-q", "-b", "w5", str(wt))
+    names = {"repo": str(repo), "wt": str(wt), "book": str(tmp_path / "book")}
+    transcript = _transcript(tmp_path / "agent.jsonl", [(t, f.format(**names), e) for t, f, e in edits])
+    data = {**_event("subagent_stop_one_line.json", repo), "last_assistant_message": ELSEWHERE,
+            "agent_transcript_path": str(transcript)}
+    assert process("subagent-stop", data, accepted=True, findings_only=True) == "findings-only"
+    assert len(_findings(lead)) == (2 if recorded else 0)

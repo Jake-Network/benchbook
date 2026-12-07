@@ -35,7 +35,7 @@ from typing import Any
 from .. import config
 from ..config import env
 from . import spooler
-from .citations import CITABLE, _cites_own_record, _run_receipts, extract_text
+from .citations import CITABLE, _cites_own_record, _run_receipts, extract_text, scan_transcript
 
 MAX_INPUT = 2_000_000
 STATEMENT_HEAD = 300
@@ -321,7 +321,8 @@ def _capture_findings(lg: Any, event: str, text: str, heading: str, data: dict[s
 
     The project is the one of the session's folder, which need not be what the subagent worked on: a session started
     in one repository can delegate work elsewhere. So a report's findings are recorded only when the report is about
-    this repository: it has a piece, or a finding names a file of the repository (findings.names_repo_file).
+    this repository: it has a piece, the run edited a file of the repository (its transcript), or a finding names a
+    file of the repository (findings.names_repo_file).
     any_repo: BENCHBOOK_PROJECT chose the project, so the folder says nothing about the work."""
     from ..checks.run import find_repo, worktree_roots
     from ..code import findings
@@ -334,8 +335,9 @@ def _capture_findings(lg: Any, event: str, text: str, heading: str, data: dict[s
     found = findings.parse(text, heading, roots)
     if not found:
         return  # no section, or nothing in it: no transcript read, no writes
-    piece = _run_piece(lg, data, fired_at) or _reported_piece(repo, text)
-    if not (any_repo or piece or findings.names_repo_file(found)):
+    _, receipts, edited = scan_transcript(data, fired_at)
+    piece = _run_piece(lg, receipts) or _reported_piece(repo, text)
+    if not (any_repo or piece or findings.edits_repo_file(edited, roots) or findings.names_repo_file(found)):
         where = str(repo) if repo is not None else f"no git repository at {cwd}"
         spooler.log(f"{event}: out-of-scope findings: not captured: report names no piece or file of {where} "
                     f"(project {lg.project_id}, agent_type {data.get('agent_type')}, session {data.get('session_id')}, "
@@ -354,12 +356,11 @@ def _reported_piece(repo: Path | None, text: str) -> str | None:
     return target[1] if target is not None else None
 
 
-def _run_piece(lg: Any, data: dict[str, Any], fired_at: datetime) -> str | None:
+def _run_piece(lg: Any, receipts: dict[str, str | None]) -> str | None:
     """The piece this run worked on, when the ledger knows it: config.piece of the attempts this subagent recorded
     (write receipts in its own transcript), if they name exactly one piece."""
     from ..errors import BenchbookError
 
-    _, receipts = _run_receipts(data, fired_at)
     ids = []
     for ref in receipts:
         if ref.startswith("e:"):

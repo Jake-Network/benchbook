@@ -20,6 +20,7 @@ anything. Empty items and items that only say there is nothing ("none", "없음"
 from __future__ import annotations
 
 import hashlib
+import posixpath
 import re
 import unicodedata
 from collections.abc import Iterable, Sequence
@@ -281,6 +282,17 @@ def names_repo_file(found: Iterable[Finding]) -> bool:
     of a report without a piece only then (docs/code-findings.md, "Which reports are recorded")."""
     return any(where and "/" in rel and not rel.endswith("/") and Path(where).is_file()
                for f in found for rel, where in zip(f.paths, f.located, strict=False))
+
+
+def edits_repo_file(paths: Iterable[str], roots: Sequence[str]) -> bool:
+    """Whether the run changed a file of the repository: an absolute path a successful edit named (the transcript's
+    Edit, Write or NotebookEdit) inside one of its working trees, not in .git. Any file counts, a bare name too: an
+    edit names the file it changed, so no other repository's file of the same name is meant."""
+    for p in paths:
+        inside = under_roots(posixpath.normpath(p), roots) if p.startswith("/") else None
+        if inside is not None and inside[0].split("/", 1)[0] != ".git":
+            return True
+    return False
 
 
 @dataclass
