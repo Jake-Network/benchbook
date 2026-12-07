@@ -48,8 +48,10 @@ FROM pieces
 """
 # Each counted piece with its latest report and the latest check run of that report's commit: its verdict and failure
 # signature. A re-run (check verify, the hook's re-run in a clean worktree) comes before a newer run in the
-# implementer's own checkout (metrics.via), whose pass decides nothing. The state counts are window functions over the
-# same rows, so the cards above the list are of the same snapshot and count past the LIMIT. Mismatches come first.
+# implementer's own checkout (metrics.via), whose pass decides nothing. A run in a checkout with uncommitted changes
+# (metrics.worktree_dirty) tested something other than the commit and is left out. The state counts are window
+# functions over the same rows, so the cards above the list are of the same snapshot and count past the LIMIT.
+# Mismatches come first.
 PIECES = PIECE_STATES + """
 SELECT p.piece, p.state, l.commit, l.id AS completion, l.author AS reported_by, l.created_at AS reported_at,
        r.id AS run, r.author AS run_by, r.created_at AS run_at, r.run_status, r.metrics,
@@ -62,6 +64,7 @@ FROM pieces p JOIN latest l USING (piece)
 LEFT JOIN LATERAL (
   SELECT e.id, e.author, e.created_at, e.run_status, e.metrics FROM benchbook.experiments_valid e
   WHERE e.project_id = %(project)s AND e.config ->> 'piece' = p.piece AND e.code_ref = l.commit
+    AND e.metrics -> 'worktree_dirty' IS DISTINCT FROM 'true'::jsonb
   ORDER BY e.metrics ->> 'via' IS NULL DESC, e.created_at DESC, e.id DESC LIMIT 1
 ) r ON true
 ORDER BY array_position(ARRAY['rerun_mismatch', 'rerun_undecided', 'reported_only', 'verified'], p.state),

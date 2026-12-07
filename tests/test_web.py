@@ -98,6 +98,33 @@ def test_code_project_overview_shows_pieces_as_status_does(db_url: str) -> None:
     assert f"check run: fail 0/1 checks: {signature}" in record and "improved" not in record
 
 
+def test_a_pass_in_a_dirty_checkout_is_not_shown_beside_the_reported_commit(db_url: str) -> None:
+    """Review of PR #67: a test passed only in the implementer's checkout with uncommitted changes, never at the
+    reported SHA, and the overview showed "pass 1/1" beside that SHA. A dirty run tested something else."""
+    from benchbook.code import status as code_status
+    from benchbook.packs import load_pack
+
+    defaults = load_pack("code").project_defaults
+    name = make_project(db_url, metric=defaults["metric"], direction=defaults["direction"], pack="code",
+                        settings=dict(defaults["settings"]))
+    impl = agent(db_url, name, "impl-1")
+    dirty_only, mixed = "a" * 40, "b" * 40
+    for piece, sha in (("dirty-only", dirty_only), ("mixed", mixed)):
+        impl.propose_claim("completion", f"{piece} is complete at {sha[:12]}", payload={"piece": piece, "commit": sha})
+    attempt(impl, "dirty-only", status="ok", sha=dirty_only, dirty=True)
+    clean = attempt(impl, "mixed", status="fail", sha=mixed)
+    attempt(impl, "mixed", status="ok", sha=mixed, dirty=True)  # newer, and decides nothing
+    rows = {r["piece"]: r for r in code_status.pieces(impl)}
+    assert rows["dirty-only"]["run"] is None and rows["dirty-only"]["verdict"] is None
+    assert rows["mixed"]["run"] == clean.experiment_id and rows["mixed"]["verdict"] == "fail"
+    with TestClient(create_app(name, with_mcp=False), base_url="http://127.0.0.1:7466") as client:
+        page = client.get("/").text
+    pieces = page.split("<h3>pieces</h3>")[1].split("<h3>recent activity</h3>")[0]
+    dirty_row = pieces.split("<td>dirty-only</td>")[1].split("</tr>")[0]
+    assert "not run at this commit" in dirty_row and "pass" not in dirty_row
+    assert "pass" not in pieces.split("<td>mixed</td>")[1].split("</tr>")[0]
+
+
 def test_host_header_is_checked(lead: Ledger) -> None:
     app = create_app(lead.project_id, with_mcp=True)
     with TestClient(app, base_url="http://localhost:7466") as client:

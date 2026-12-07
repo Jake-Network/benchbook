@@ -42,7 +42,8 @@
 
 - In a code project the overview of `benchbook serve` shows the piece counts of `benchbook status` (verified, re-run
   not decided, reported only, rerun mismatch) and each piece with its latest report and the verdict and failure
-  signature of the latest check run at that commit. It showed the experiment dashboard (replication counts, GPU
+  signature of the latest check run at that commit (never a run in a checkout with uncommitted changes, which
+  tested something else). It showed the experiment dashboard (replication counts, GPU
   minutes saved), so a DONE that a failing re-run refuted looked fine, and a check run is now pass, fail or error
   wherever the viewer showed an experiment's outcome ("improved" for a first failing run).
 
