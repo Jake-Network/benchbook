@@ -135,8 +135,8 @@ def _missing_testpaths(root: Path, data: dict[str, Any]) -> list[str]:
 
 def _python_cmd() -> str:
     """The interpreter of a pytest check with no runner (uv, poetry): python where it is on PATH now, else python3,
-    which is all Debian, Ubuntu and macOS have outside a virtual environment. A check that cannot start fails with
-    exit 127, and the re-run refutes the commit for it."""
+    which is all Debian, Ubuntu and macOS have outside a virtual environment. A check that cannot start (exit 127, or
+    no pytest module for that python) is only ever an environment failure of the re-run, never a verified piece."""
     return "python3" if shutil.which("python") is None and shutil.which("python3") is not None else "python"
 
 
@@ -154,7 +154,8 @@ def _pytest_options(root: Path) -> dict[str, list[str]]:
                 table = data.get("tool", {}).get("pytest") if name == "pyproject.toml" else data.get("pytest", {})
                 if not isinstance(table, dict):
                     continue
-                table = {**table, **table.get("ini_options", {})}
+                ini_options = table.get("ini_options", {})
+                table = {**table, **(ini_options if isinstance(ini_options, dict) else {})}
             else:
                 ini = configparser.ConfigParser(interpolation=None)
                 ini.read_string(text)
@@ -193,9 +194,14 @@ def _python_test_files(root: Path) -> list[str]:
 
 
 def _python_guard(root: Path) -> list[str]:
-    """The guard paths of Python tests: the usual ones and the pytest config's own python_files patterns."""
-    extra = [f"**/{pat}" for pat in _pytest_options(root).get("python_files", []) if "/" not in pat]
-    return list(dict.fromkeys([*PYTHON_TESTS, *extra]))
+    """The guard paths of Python tests: the usual ones, the python_files patterns _python_test_files collects by
+    (pytest's default test_*.py and *_test.py, or the config's own), and the config's testpaths folders, whose
+    fixtures and helpers are test material too."""
+    options = _pytest_options(root)
+    files = [f"**/{pat}" for pat in options.get("python_files") or ["test_*.py", "*_test.py"] if "/" not in pat]
+    tops = [f"{t.strip('/')}/**" for t in options.get("testpaths", [])
+            if t.strip("/") not in ("", ".") and not any(c in t for c in "*?[") and (root / t).is_dir()]
+    return list(dict.fromkeys([*PYTHON_TESTS, *files, *tops]))
 
 
 def _has_python_tests(root: Path) -> bool:
@@ -216,9 +222,9 @@ def _python_without_pyproject(root: Path, prop: Proposal) -> None:
         return
     files = _python_test_files(root)
     project = next((name for name in PYTHON_PROJECT_FILES if (root / name).is_file()), None)
-    # a tests folder alone counts only beside a pytest config, which can name other files (python_files); otherwise
-    # pytest would collect nothing and exit 5 on every commit
-    if project and (files or (project in PYTEST_CONFIGS and (root / "tests").is_dir())):
+    # only files pytest collects count: a tests folder it does not collect from (outside testpaths, or of other
+    # names than python_files) would make it collect nothing and exit 5 on every commit
+    if project and files:
         source = project
     elif files:  # the folder of the first test file, or the file itself at the root
         source = f"{Path(files[0]).parent.as_posix()}/" if "/" in files[0] else files[0]

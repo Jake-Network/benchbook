@@ -268,17 +268,31 @@ def missing_program(r: CheckResult, cmd: str, path: str | None = None) -> bool:
     """The check is one simple command whose program is not on PATH, and the shell said so: exit 127, shutil.which
     finds nothing, and a line of the output is the shell's "<program>: not found" (dash) or "<program>: command not
     found" (bash) for the command's first word. The machine lacks it (python where only python3 is installed),
-    whatever the piece did. Not this: a program named by a path (./scripts/test.sh), a program that exists and exits
-    127 itself (bash scripts/new.sh, npm test calling a missing binary), a builtin or keyword in front of the program
-    (command bash scripts/new.sh, whose first word is not on PATH either, but the shell's message names the script),
-    or a compound command (cd sub && ./run.sh): the missing part may be the piece's to add."""
-    if r.exit_code != 127 or re.search(r"&&|\|\||[;|&`<>]|\$\(", cmd):
+    whatever the piece did. Or the command is `python -m <module>` (python3, python3.12 too), it exited 1, and
+    Python's own "<python>: No module named <module>" is a line of the output: that python has no pytest, which is
+    the machine's too. Not this, since the missing part may be the piece's to add: a program named by a path
+    (./scripts/test.sh), a program that exists and exits 127 itself (bash scripts/new.sh, npm test calling a missing
+    binary), a builtin or keyword in front of the program (command bash scripts/new.sh, whose first word is not on
+    PATH either, but the shell's message names the script), a compound command (cd sub && ./run.sh), and a PATH the
+    command sets or a relative entry of the run's PATH (PATH=./bin cmd), which look in the repository."""
+    if r.exit_code not in (1, 127) or re.search(r"&&|\|\||[;|&`<>]|\$\(", cmd):
         return False
     try:
         words = shlex.split(cmd)
     except ValueError:
         return False
-    words = [w for i, w in enumerate(words) if not all(re.match(r"[A-Za-z_]\w*=", x) for x in words[:i + 1])]
+    assigned = [w for i, w in enumerate(words) if all(re.match(r"[A-Za-z_]\w*=", x) for x in words[:i + 1])]
+    words = words[len(assigned):]
+    # a PATH the command sets (PATH=./bin cmd) or a relative entry of the run's PATH looks in the repository, where
+    # the missing program may be the piece's to add
+    if any(a.startswith("PATH=") for a in assigned) or any(
+            not os.path.isabs(d) for d in (path if path is not None else os.environ.get("PATH", "")).split(os.pathsep)):
+        return False
+    if r.exit_code == 1:
+        if len(words) < 3 or not re.fullmatch(r"python(?:\d+(?:\.\d+)?)?", words[0]) or words[1] != "-m":
+            return False
+        no_module = re.compile(rf"^\S*{re.escape(words[0])}: No module named {re.escape(words[2])}$")
+        return any(no_module.search(line.rstrip()) for line in r.tail.splitlines())
     if not words or "/" in words[0] or shutil.which(words[0], path=path) is not None:
         return False
     said = re.compile(rf"(?:^|: ){re.escape(words[0])}: (?:command )?not found$")
@@ -321,8 +335,9 @@ def classify_environment(repo: Path, b: Base, results: list[CheckResult], env: d
     parts = ([f"{', '.join(r.name for r in undeclared)}: image or CSS module imports without type declarations, in "
               "files the piece did not change; have [verify] copy or prepare provide the .d.ts, such as Next.js's "
               "next-env.d.ts"] if undeclared else [])
-    parts += ([f"{', '.join(sorted(missing))}: the check's program is not on this machine's PATH; install it or "
-               "change the check's cmd in .benchbook/config.toml"] if missing else [])
+    parts += ([f"{', '.join(sorted(missing))}: the check's program is not on this machine's PATH, or its python "
+               "lacks the module it runs; install it or change the check's cmd in .benchbook/config.toml"]
+              if missing else [])
     why = f" ({'; '.join(parts)})" if parts else ""
     return (f"{names} {'fails' if len(failing) == 1 else 'fail'} the same way at the merge-base "
             f"{b.merge_base[:12]}{why}", sig, None)

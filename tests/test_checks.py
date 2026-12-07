@@ -1000,12 +1000,25 @@ def test_a_check_whose_program_is_missing_here_is_the_environment(tmp_path: Path
     assert v.run_status == "error" and rec.relation is None and rec.discarded_id is None
 
 
+def test_a_python_without_the_module_it_runs_is_the_environment(tmp_path: Path, vtmp: Path, lead_lg: Ledger) -> None:
+    """/code-review of PR #67: init proposes python3 -m pytest without a pyproject.toml, and where that python has no
+    pytest every re-run exited 1 with "No module named pytest" and refuted a correct commit."""
+    repo = make_repo(tmp_path / "repo", MISSING_PROGRAM.replace("benchbook-no-such-program -q",
+                                                                "python3 -m benchbook_no_such_module -q"))
+    sha = piece(repo, "good", {"impl.txt": "fixed\n"})
+    v, rec = checks.verify(lead_lg, "media", sha, repo=repo, reported_by="impl")
+    assert v.environment is not None and "lacks the module it runs" in v.environment
+    assert v.run_status == "error" and rec.relation is None
+
+
 @pytest.mark.parametrize("cmd", ["bash scripts/check_feature.sh", "cd sub && ./run.sh", "sh -c ./x",
                                  "cd . && benchbook-no-such-program -q", "command bash scripts/check_feature.sh",
                                  "exec bash scripts/check_feature.sh", "eval bash scripts/check_feature.sh",
                                  ". scripts/check_feature.sh", "time bash scripts/check_feature.sh",
                                  "command benchbook-no-such-program -q", "exec benchbook-no-such-program -q",
-                                 "FOO=1 command bash scripts/check_feature.sh"])
+                                 "FOO=1 command bash scripts/check_feature.sh",
+                                 # the third review of PR #67: a PATH the command sets looks in the repository
+                                 "PATH=./bin benchbook-no-such-program -q"])
 def test_a_wrapped_or_compound_missing_program_stays_the_pieces(tmp_path: Path, vtmp: Path, lead_lg: Ledger,
                                                                 cmd: str) -> None:
     """The review's cases (2026-12-07): bash exists and exits 127 for the script the piece did not add; a compound

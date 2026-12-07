@@ -45,7 +45,7 @@ else a local `main` or `master`:
   with exit 127, which the re-run can only report as an environment failure (docs/code-verify.md).
 - A Python repository without a pyproject.toml gets `python -m pytest -q --junitxml={junit}` when it has tests: a
   `setup.py`, `setup.cfg`, `requirements.txt`, `tox.ini` or pytest config with files pytest collects (init names
-  that file as the source), a pytest config with a `tests` folder, or test files alone (init names their folder).
+  that file as the source), or test files alone (init names their folder).
   The files pytest collects are those its config's `python_files` names (`test_*.py` and `*_test.py` by default),
   under one of its `testpaths` when one of them exists, read from the config pytest itself reads (`pytest.toml`,
   `.pytest.toml`, `pytest.ini`, `.pytest.ini`, `pyproject.toml`, `tox.ini`'s `[pytest]`, `setup.cfg`'s

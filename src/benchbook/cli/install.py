@@ -228,13 +228,17 @@ def install(harness: str = "claude-code", *, dry_run: bool = False, mcp: bool = 
                              f"--from {GIT_SOURCE} benchbook, or pass --no-cli")
     if harness == "claude-code":
         plugins = [PLUGINS[0], *([PLUGINS[1]] if mcp else [])]
+        commands = " && ".join([f"claude plugin marketplace add {MARKETPLACE}",
+                                *(f"claude plugin install {n}" for n in plugins)])
         if dry_run or shutil.which("claude") is not None:
-            if plan.run(["claude", "plugin", "marketplace", "add", MARKETPLACE]):
-                for name in plugins:
-                    plan.run(["claude", "plugin", "install", name])
+            try:
+                if plan.run(["claude", "plugin", "marketplace", "add", MARKETPLACE]):
+                    for name in plugins:
+                        plan.run(["claude", "plugin", "install", name])
+            except BenchbookError as e:  # offline, or not logged in: the rest of the commands, not only the failure
+                raise BenchbookError(f"{e}\nonce that works, run yourself: {commands}") from e
         else:  # one line with every command, not the first one alone and then all of them
-            plan.done.append("run yourself (claude not found): " + " && ".join(
-                [f"claude plugin marketplace add {MARKETPLACE}", *(f"claude plugin install {n}" for n in plugins)]))
+            plan.done.append(f"run yourself (claude not found): {commands}")
     else:
         target = manifest_target(harness)
         current = json.loads(target.read_text(encoding="utf-8")) if target.is_file() else {}

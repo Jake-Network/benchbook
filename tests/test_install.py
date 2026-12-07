@@ -227,6 +227,18 @@ def test_without_claude_every_plugin_command_is_printed(tmp_path: Path, monkeypa
                     "plugin install benchbook@benchbook && claude plugin install benchbook-mcp@benchbook")
 
 
+def test_a_failed_marketplace_add_names_every_plugin_command(path_with_fakes: Path,
+                                                             monkeypatch: pytest.MonkeyPatch) -> None:
+    """/code-review of PR #67: offline, install said only that the marketplace add failed."""
+    from benchbook.errors import BenchbookError
+
+    bin_claude = path_with_fakes.parent / "bin" / "claude"
+    bin_claude.write_text("#!/bin/sh\necho offline >&2\nexit 1\n")
+    with pytest.raises(BenchbookError, match="run yourself: claude plugin marketplace add .* && claude plugin "
+                                             "install benchbook@benchbook"):
+        install.install(cli=False)
+
+
 def test_the_hook_cli_check_asks_for_an_install_only_when_benchbook_is_missing(
         path_with_fakes: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from benchbook.config import state_dir
@@ -562,7 +574,8 @@ FIELD = {
                                "packages/a/tests\n\tuv run pytest packages/b/tests\n\tuv run pytest tests\n\n"
                                "lint:\n\tuv run ruff check .\n\tuv run ruff format --check .\n"},
                   {"checks": {"unit": {"cmd": "make test"}, "lint": {"cmd": "make lint"}},
-                   "guard": ["Makefile", "**/tests/**", "**/conftest.py", "**/test_*.py", ".benchbook/config.toml"]}),
+                   "guard": ["Makefile", "**/tests/**", "**/conftest.py", "**/test_*.py", "**/*_test.py",
+                             ".benchbook/config.toml"]}),
     # a release tree without its tests, with ruff pinned outside what uv run installs
     "release tree": ({"pyproject.toml": "[project]\nname = 'x'\n[tool.pytest.ini_options]\ntestpaths = ['tests']\n"
                                         "[tool.ruff]\nrequired-version = '==0.6.9'\n", "uv.lock": ""},
@@ -743,6 +756,8 @@ PYTEST = {"unit": "python -m pytest -q --junitxml={junit}"}
     ({"pytest.ini": "[pytest]\ntestpaths = qa\n", "qa/helpers.py": "", "tools/test_gen.py": ""}, {}, None),
     ({"requirements.txt": "", "setup.cfg": "[tool:pytest]\npython_files = spec_*.py\n", "pkg/test_a.py": ""}, {},
      None),
+    # the third review's case (PR #67): testpaths has no test, and pytest does not look in tests/ outside it
+    ({"pytest.ini": "[pytest]\ntestpaths = qa\n", "qa/README": "", "tests/test_a.py": ""}, {}, None),
     ({"test_a.py": ""}, PYTEST, "test_a.py"),
     ({"requirements.txt": "", "pyproject.toml": "", "tests/test_a.py": ""}, PYTEST, "requirements.txt"),
     ({"requirements.txt": "requests\n"}, {}, None),  # no tests
@@ -763,6 +778,23 @@ def test_python_tests_without_a_pyproject_get_pytest(tmp_path: Path, files: dict
     prop = proposals.propose(tmp_path)
     assert (prop.checks, prop.found_in) == (want, [source] if source else [])
     assert ("**/tests/**" in prop.guard_paths) is (want == PYTEST)
+
+
+def test_the_guard_covers_what_pytest_collects_by_default_and_its_testpaths(tmp_path: Path) -> None:
+    """The third review of PR #67: pytest collects qa/math_test.py (*_test.py is a default pattern), and the guard
+    left it out."""
+    (tmp_path / "pytest.ini").write_text("[pytest]\ntestpaths = qa\n")
+    (tmp_path / "qa").mkdir()
+    (tmp_path / "qa" / "math_test.py").write_text("")
+    git(tmp_path, "init", "-q", "-b", "main")
+    prop = proposals.propose(tmp_path)
+    assert prop.checks == PYTEST and {"**/*_test.py", "qa/**"} <= set(prop.guard_paths)
+
+
+def test_a_scalar_ini_options_is_no_pytest_config(tmp_path: Path) -> None:
+    """/code-review of PR #67: init stopped with a TypeError."""
+    (tmp_path / "pyproject.toml").write_text('[tool.pytest]\nini_options = "x"\n')
+    assert proposals._pytest_options(tmp_path) == {}
 
 
 def test_the_guard_covers_the_test_files_the_pytest_config_names(tmp_path: Path) -> None:

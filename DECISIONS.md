@@ -455,7 +455,10 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   (`bash scripts/new.sh`, which a first version of this rule excused), and compound commands. The shell's message is
   required, not a list of builtins to skip: `command bash scripts/new.sh` passed a rule that looked the first word up
   on PATH (`command` is a builtin, so not found there) and lost a real refutation; a list of wrappers is never
-  complete, while the message names the word that did not start.
+  complete, while the message names the word that did not start. A PATH the command sets or a relative PATH entry
+  (`PATH=./bin cmd`) is left out too: it looks in the repository. `python -m <module>` exiting 1 with Python's own
+  "No module named <module>" counts the same: init proposes `python3 -m pytest` without a pyproject.toml, and a
+  machine whose python has no pytest would otherwise refute every correct commit.
 - **An environment failure needs a pass elsewhere, or only missing type declarations.** A goal check fails at the
   merge-base by design, so "fails the same way at the merge-base" alone would never refute a commit that leaves it
   failing. Either the implementer's own clean run of the commit passed it (passing there and failing in the clean

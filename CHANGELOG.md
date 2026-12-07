@@ -19,7 +19,8 @@
 ### Command line
 
 - `benchbook install` without Claude Code on PATH prints one line with every plugin command to run; it printed the
-  first command alone and then all of them again.
+  first command alone and then all of them again. When `claude plugin marketplace add` fails (offline, not logged
+  in), the error names every plugin command to run once it works.
 - `benchbook install` says when uv's tool folder is not on PATH and names `uv tool update-shell`; uv's own warning
   stayed in the output install captures, so after `uvx benchbook install` the next shell had no `benchbook`.
 - `benchbook init` prints one line before it creates the embedded Postgres (first run only), which took 4-16 s with no
@@ -30,15 +31,17 @@
 - `benchbook init` proposes `python -m pytest -q --junitxml={junit}` in a Python repository without a pyproject.toml
   that has files pytest collects (the pytest config's `python_files` under its `testpaths`; `test_*.py` and
   `*_test.py` by default; non-ASCII paths included), beside `setup.py`, `setup.cfg`, `requirements.txt`, `tox.ini`
-  or a pytest config, or alone; a `tests` folder without such files counts only beside a pytest config. The proposal
-  is named after the file that triggered it; before, there was none. The `python_files` patterns join the guard
-  paths.
+  or a pytest config, or alone; a `tests` folder pytest would not collect from does not count. The proposal is named
+  after the file that triggered it; before, there was none. The guard paths cover what pytest collects:
+  `**/*_test.py` and the config's `python_files` patterns and `testpaths` folders.
 - A pytest check `init` proposes without uv or poetry names `python3` when `python` is not on PATH (Debian, Ubuntu,
   macOS): `python -m pytest` exited 127 there and the re-run refuted the commit.
 - A check that is one simple command whose program is not on PATH (exit 127, with the shell's "not found" for that
-  program in the output), failing the same way at the merge-base, is an environment failure ("not counted against the
+  program in the output) or whose python lacks the module it runs (`python -m pytest` exiting 1 with Python's own
+  "No module named pytest"), failing the same way at the merge-base, is an environment failure ("not counted against the
   piece") instead of a refutation. A program named by a path, one that exists and exits 127 itself (`bash
-  scripts/new.sh`), a builtin in front of it (`command bash scripts/new.sh`) and a compound command still refute.
+  scripts/new.sh`), a builtin in front of it (`command bash scripts/new.sh`), a compound command and a PATH that
+  looks in the repository (`PATH=./bin cmd`, or a relative PATH entry) still refute.
 
 ### Brief and status
 
