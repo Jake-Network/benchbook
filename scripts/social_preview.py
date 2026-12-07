@@ -31,7 +31,7 @@ def main() -> None:
     d.text((x + d.textlength("DONE ", font=sans_b), y), "nobody tested.", font=sans_b, fill=FG)
     y += 100
     d.text((x, y), "Re-runs your tests on the commit a coding subagent", font=sans, fill=DIM)
-    d.text((x, y + 40), "reports as done, before your lead agent builds on it.", font=sans, fill=DIM)
+    d.text((x, y + 40), "reports as done, and tells your lead agent the verdict.", font=sans, fill=DIM)
     bx, by = x, y + 110
     d.rounded_rectangle([bx, by, W - x, by + 132], radius=14, fill=(24, 24, 37), outline=(69, 71, 90), width=2)
     rows = [[("subagent> ", DIM), ("DONE 6c2fe28", FG)],
