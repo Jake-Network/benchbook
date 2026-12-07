@@ -34,6 +34,9 @@ from .writer import as_writer, issue
 FX = Path(__file__).parent / "fixtures" / "hooks" / "findings"
 DOC = Path(__file__).resolve().parent.parent / "docs" / "code-findings.md"
 THUMB = "src/app/modules/media/thumbnail.py"
+# the repository files the fixture reports name (a report counts only when it names a file of the repository)
+REPORTED = (THUMB, "src/app/modules/media/cdn.py", "src/app/modules/publish/client.py",
+            "src/app/modules/export/csv.py", "docs/decisions.md", "src/app.py", "README.md")
 
 
 def _event(name: str, cwd: Path) -> dict[str, Any]:
@@ -45,6 +48,25 @@ def _repo(path: Path, project: str, heading: str | None) -> Path:
     if heading is not None:
         with (path / ".benchbook" / "config.toml").open("a", encoding="utf-8") as f:
             f.write(f'\n[report]\nout_of_scope_heading = "{heading}"\n')
+    return path
+
+
+def _git(repo: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def _git_repo(path: Path, project: str, heading: str | None = "범위 밖") -> Path:
+    """A git repository with one commit, the benchbook config and the files the fixture reports name."""
+    path.mkdir(parents=True, exist_ok=True)
+    _git(path, "init", "-q", "-b", "main")
+    for k, v in (("user.email", "t@example.com"), ("user.name", "t"), ("commit.gpgsign", "false")):
+        _git(path, "config", k, v)
+    _repo(path, project, heading)
+    for rel in REPORTED:
+        (path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (path / rel).write_text("x\n", encoding="utf-8")
+    _git(path, "add", "-A")
+    _git(path, "commit", "-qm", "base")
     return path
 
 
@@ -131,8 +153,14 @@ def test_section_rules() -> None:
 
 def test_paths(tmp_path: Path) -> None:
     root = str(tmp_path)
-    [f] = parse(f"## X\n- {root}/src/a.py:12 and ./lib/b.ts#L3 and /etc/passwd and ../up.py\n", "X", root)
-    assert f.paths == ("src/a.py", "lib/b.ts")
+    [f] = parse(f"## X\n- {root}/src/a.py:12 and ./lib/b.ts#L3 and /etc/passwd and ../up.py\n", "X", (root,))
+    assert f.paths == ("src/a.py", "lib/b.ts") and f.located == (f"{root}/src/a.py", f"{root}/lib/b.ts")
+    # the longest root wins: a worktree inside the main checkout is its own root
+    wt = f"{root}/.claude/worktrees/w5"
+    [f] = parse(f"## X\n- {wt}/docs/decisions.md:52 and {root}/../elsewhere/x.py\n", "X", (root, wt))
+    assert f.paths == ("docs/decisions.md",) and f.located == (f"{wt}/docs/decisions.md",)
+    [f] = parse(f"## X\n- {root}/src/a.py and src/b.py\n", "X")  # no root: relative paths only, located nowhere
+    assert f.paths == ("src/b.py",) and f.located == ("",)
     [f] = parse("## X\n- see hooks.py, config.toml, `src/media` and src/app/modules/media/\n", "X")
     assert f.paths == ("src/media", "hooks.py", "config.toml", "src/app/modules/media/")
     [f] = parse("## X\n- 설정은 config.py에서 읽고 https://example.com/a/b.py 는 링크입니다\n", "X")
@@ -520,3 +548,53 @@ def test_the_hook_spools_a_listed_agents_report_as_findings_only(ko_repo: Path, 
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({**data, "agent_id": "other"})))
     hooks._main("subagent-stop", None)
     assert not [p for p in (tmp_path / "state").rglob("*.json") if "other" in p.read_text()]
+
+
+# ---------------------------------------------------------------------- paths relative to the repository root
+
+
+def _findings_only(cwd: Path, report: str) -> str:
+    data = {**_event("subagent_stop_one_line.json", cwd), "last_assistant_message": report}
+    return process("subagent-stop", data, accepted=True, findings_only=True)
+
+
+def test_worktree_roots(tmp_path: Path, code_project: str) -> None:
+    from benchbook.checks.run import worktree_roots
+
+    repo = _git_repo(tmp_path / "repo", code_project)
+    _git(repo, "worktree", "add", "-q", "-b", "w5", str(tmp_path / "repo-w5"))
+    _git(repo, "worktree", "add", "-q", "-b", "w6", str(repo / ".claude" / "worktrees" / "w6"))
+    roots = worktree_roots(repo)
+    assert roots[0] == repo and {tmp_path / "repo-w5", repo / ".claude" / "worktrees" / "w6"} <= set(roots)
+    from_wt = worktree_roots(tmp_path / "repo-w5")
+    assert from_wt[0] == tmp_path / "repo-w5" and repo in from_wt
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    (plain / ".git").mkdir()
+    assert worktree_roots(plain) == (plain,)
+
+
+def test_a_linked_worktree_path_is_relative_to_that_worktree(tmp_path: Path, code_project: str,
+                                                             lead: Ledger) -> None:
+    """(e): the session runs in the main checkout, the piece worked in a linked worktree of the same repository."""
+    repo = _git_repo(tmp_path / "repo", code_project)
+    wt = tmp_path / "repo-s1-w5"
+    _git(repo, "worktree", "add", "-q", "-b", "w5", str(wt))
+    inner = repo / ".claude" / "worktrees" / "w6"
+    _git(repo, "worktree", "add", "-q", "-b", "w6", str(inner))
+    assert _findings_only(repo, f"## 범위 밖\n- {wt}/docs/decisions.md:52의 결정 3이 코드와 다릅니다.\n"
+                                f"- {inner}/src/app.py:3의 import가 순환합니다.\n") == "findings-only"
+    rows = _findings(lead)
+    assert [[t for t in r["tags"] if t.startswith("file:")] for r in rows] == [["file:docs/decisions.md"],
+                                                                                 ["file:src/app.py"]]
+
+
+def test_an_absolute_path_is_relative_to_the_repository_root(tmp_path: Path, code_project: str,
+                                                             lead: Ledger) -> None:
+    """(f): the session starts in a subfolder of the repository."""
+    repo = _git_repo(tmp_path / "repo", code_project)
+    sub = repo / "src" / "app"
+    sub.mkdir(parents=True, exist_ok=True)
+    assert _findings_only(sub, f"## 범위 밖\n- {repo}/src/app.py:3의 import가 순환합니다.\n") == "findings-only"
+    [row] = _findings(lead)
+    assert "file:src/app.py" in row["tags"]

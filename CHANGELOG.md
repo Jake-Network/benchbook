@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Hooks and plugins
+
+- Out-of-scope finding paths are relative to the repository root, not to the folder the session started in, and an
+  absolute path in a linked worktree of the same repository (a piece's worktree, also one under
+  `.claude/worktrees/`) is tagged relative to that worktree instead of being dropped.
+
 ## 0.1.1 - 2026-12-05
 
 ### Project

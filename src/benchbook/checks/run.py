@@ -19,6 +19,7 @@ typer or the checks module at import time: the time it adds to a check is bounde
 """
 from __future__ import annotations
 
+import os
 import re
 import shlex
 import signal
@@ -58,6 +59,33 @@ def find_repo(start: Path) -> Path | None:
         if (d / ".git").exists():
             return d
     return None
+
+
+def worktree_roots(repo: Path) -> tuple[Path, ...]:
+    """repo first, then the other working trees of the same repository: the main checkout and each linked worktree
+    git lists in <common dir>/worktrees/<name>/gitdir. Read from the file system, without running git, so a report
+    that names a path in another worktree of this repository is read once per report, not once per path."""
+    roots = [repo]
+    gd = git_dir(repo)
+    if gd is None:
+        return (repo,)
+    try:
+        pointer = gd / "commondir"
+        common = (gd / pointer.read_text(encoding="utf-8").strip()).resolve() if pointer.is_file() else gd
+        entries = sorted((common / "worktrees").iterdir()) if (common / "worktrees").is_dir() else []
+    except OSError:
+        return (repo,)
+    if common.name == ".git":
+        roots.append(common.parent)
+    for d in entries:
+        try:
+            line = (d / "gitdir").read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        if line:  # git writes the worktree's .git file here, absolute or (worktree.useRelativePaths) relative to d
+            dot = Path(os.path.normpath(line if os.path.isabs(line) else d / line))
+            roots += [dot.parent, dot.parent.resolve()]
+    return tuple(dict.fromkeys(roots))
 
 
 def git_dir(repo: Path) -> Path | None:

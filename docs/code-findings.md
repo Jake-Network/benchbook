@@ -58,8 +58,11 @@ above when config.toml has none yet.
 - **Paths**: a token of ASCII letters, digits and `_ . - /` counts as a file path when it has a `/` and either sits
   in backticks, ends in `/` or ends in an extension (`src/app/x.py`, `src/app/modules/media/`); without a `/` only
   when it ends in a common source or config extension (`hooks.py`, `config.toml`, but not `os.path` or
-  `hooks.process`). A `:12`, `:12:5` or `#L12` suffix and a leading `./` are dropped. An absolute path counts only
-  inside the subagent's working directory, and is made relative to it; a path with `..` never counts. Paths come
+  `hooks.process`). A `:12`, `:12:5` or `#L12` suffix and a leading `./` are dropped. A relative path is read as
+  relative to the repository root (the working tree holding the session's directory). An absolute path counts only
+  inside a working tree of that repository (that one, the main checkout or a linked worktree, found from the
+  `.git` files without running git) and is made relative to it, the innermost one when worktrees nest
+  (`.claude/worktrees/<name>`); outside a git repository no absolute path counts. A path with `..` never counts. Paths come
   from the item's own text, or from its details when the text names none.
 
 ### What is recorded

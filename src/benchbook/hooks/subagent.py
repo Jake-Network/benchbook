@@ -313,24 +313,27 @@ def _capture_findings(lg: Any, event: str, text: str, heading: str, data: dict[s
                       source: dict[str, Any]) -> None:
     """The out-of-scope section of the report as finding claims (code/findings.py). The claims are written by whoever
     the hook writes as (the token's agent under a token); source names the subagent that reported them."""
+    from ..checks.run import find_repo, worktree_roots
     from ..code import findings
 
-    if not findings.parse(text, heading):
-        return  # no section, or nothing in it: no transcript read, no writes
     cwd = data.get("cwd")
-    r = findings.capture(lg, text, heading, source=source,
-                         piece=_run_piece(lg, data, fired_at) or _reported_piece(cwd, text),
-                         root=str(cwd) if cwd else None)
+    # Paths are relative to the repository root, not to the folder the session started in, and an absolute path in
+    # another worktree of the same repository (a piece's linked worktree) is relative to that worktree.
+    repo = find_repo(Path(cwd)) if cwd else None
+    roots = tuple(str(r) for r in worktree_roots(repo)) if repo is not None else ()
+    found = findings.parse(text, heading, roots)
+    if not found:
+        return  # no section, or nothing in it: no transcript read, no writes
+    r = findings.record(lg, found, text, heading, source=source,
+                        piece=_run_piece(lg, data, fired_at) or _reported_piece(repo, text))
     spooler.log(f"{event}: out-of-scope findings: {r.findings} ({r.new} new) {' '.join(r.claims)}")
 
 
-def _reported_piece(cwd: str | None, text: str) -> str | None:
+def _reported_piece(repo: Path | None, text: str) -> str | None:
     """The piece the report's own commit names (verify_requests.reported_target), for a subagent that recorded no
     attempt: the same piece the automatic re-run of this report verifies."""
-    from ..checks.run import find_repo
     from ..checks.verify_requests import reported_target
 
-    repo = find_repo(Path(cwd)) if cwd else None
     target = reported_target(repo, text) if repo is not None else None
     return target[1] if target is not None else None
 
