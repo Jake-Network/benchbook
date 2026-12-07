@@ -14,6 +14,11 @@
 - A report item that is a label followed by nothing (`CSS와 shell 요청: 없습니다.`, `src/a.py:12: none`) is no longer
   recorded as an out-of-scope finding; `benchbook finding add` drops it too.
 
+### Brief and status
+
+- Each line of the code brief's "Open out-of-scope findings" starts with where the finding came from: the reporting
+  piece (`[w5-review-fix]`), `[lead]` for `benchbook finding add`, or `[no piece]`.
+
 ## 0.1.1 - 2026-12-05
 
 ### Project

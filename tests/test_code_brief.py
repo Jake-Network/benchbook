@@ -228,7 +228,7 @@ Scope: mod:media
 {s['e_hash']} · ×2, last just now
 
 ## Open out-of-scope findings (1 of 1)
-- {s['f_media']} "The retry loop ignores the timeout. mod:media" (src/app/modules/media/upload.py)
+- {s['f_media']} [no piece] "The retry loop ignores the timeout. mod:media" (src/app/modules/media/upload.py)
 
 ## Occupied paths (1 of 1 live pieces)
 - {s['piece_media']} media-upload by impl-a, Nm left [mod:media]: src/app/modules/media/upload.py
@@ -245,6 +245,27 @@ check run <check> --approach NAME, or BENCHBOOK_APPROACH): a failure seen before
     auth = compile_brief(lg, None, 2000, now=now, log=False, tags=["mod:auth"])
     assert s["d_auth"] in auth and s["f_auth"] in auth and "auth-refresh at ffffffffffff" in auth
     assert s["d_hash"] not in auth and "media-upload" not in auth
+
+
+def test_a_finding_line_names_where_it_came_from(db_url: str, code: str) -> None:
+    """The piece that reported it, the lead's `finding add`, or neither: a lead reading the brief tells this
+    project's work from a report the hook took without a piece."""
+    from benchbook.code import findings
+
+    lg = agent(db_url, code, "lead", "orchestrator")
+    report = "## Out of scope\n- The export writes dates in local time.\n"
+    long_piece = "w5-review-fix-" + "x" * 60
+    findings.capture(lg, report, "Out of scope", source={"agent_type": "implementer"}, piece=long_piece)
+    findings.record_noted(lg, "The retry loop ignores the timeout.", ["src/app/upload.py"])
+    findings.record_noted(lg, "The cache keeps stale entries.", [], piece="pb")
+    _finding(lg, "Logout races with token refresh.", [])
+    out = compile_brief(lg, None, 2000, log=False)
+    lines = out.split("## Open out-of-scope findings", 1)[1].split("\n## ", 1)[0].splitlines()[1:]
+    by_text = {line.split('"')[1]: line.split(" ", 2)[2].split(' "')[0] for line in lines}
+    assert by_text == {"The export writes dates in local time.": f"[{long_piece[:59]}…]",
+                       "The retry loop ignores the timeout.": "[lead]",
+                       "The cache keeps stale entries.": "[pb]",  # a piece given to finding add wins
+                       "Logout races with token refresh.": "[no piece]"}
 
 
 def test_without_tags_the_whole_project_and_an_unknown_tag_shows_none(db_url: str, code: str,
