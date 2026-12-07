@@ -58,10 +58,24 @@ def _shell_safe(p: Path) -> bool:
     return not any(c.isspace() or c in "'\"\\" for c in str(p))
 
 
+def _import_pgserver() -> None:
+    """Import the embedded server's package before any `from pixeltable_pgserver import ...`. Its import asks
+    platformdirs for the runtime directory, which warns on stderr when XDG_RUNTIME_DIR is unset (a container, ssh,
+    cron): the package falls back to the temp directory by itself, and a hook must not write to stderr."""
+    import warnings
+
+    import platformdirs
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", getattr(platformdirs, "RuntimeDirWarning", UserWarning))
+        import pixeltable_pgserver.postgres_server  # noqa: F401
+
+
 def _install_socket_dir_guard() -> None:
     """The embedded server passes its socket directory unquoted inside pg_ctl's `-o` string, so a data dir with a
     space (macOS: ~/Library/Application Support) splits the argument and postgres refuses to start. Keep the socket
     in a directory without spaces; the data itself stays where it is."""
+    _import_pgserver()
     from pixeltable_pgserver import postgres_server, utils
 
     original = utils.find_suitable_socket_dir
@@ -103,9 +117,10 @@ def _embedded_server_uri(pgdata: Path) -> str:
     # Imported lazily: team mode never needs the embedded binaries.
     import subprocess
 
-    from pixeltable_pgserver.postgres_server import get_server
-
     from ..errors import BenchbookError
+
+    _import_pgserver()
+    from pixeltable_pgserver.postgres_server import get_server
 
     pgdata.parent.mkdir(parents=True, exist_ok=True)
     if platform.system() != "Windows":
@@ -170,9 +185,10 @@ def stop_embedded(d: Path | None = None) -> bool:
     pg_ctl status does not confirm afterwards that no server runs there (a failed stop, an unreadable directory)."""
     import subprocess
 
-    from pixeltable_pgserver.postgres_server import get_server
-
     from ..errors import BenchbookError
+
+    _import_pgserver()
+    from pixeltable_pgserver.postgres_server import get_server
 
     d = d or data_dir()
     if not is_cluster(d):

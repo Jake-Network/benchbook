@@ -8,6 +8,11 @@
   that has tests (`setup.py`, `setup.cfg` or `requirements.txt` with a `tests` folder or `test_*.py` files), named
   after the file that triggered it; before, it proposed nothing there.
 
+### Ledger and SDK
+
+- The embedded Postgres loads without platformdirs' `RuntimeDirWarning` on stderr when `XDG_RUNTIME_DIR` is unset (a
+  container, ssh or cron session): every command printed it, hooks included.
+
 ## 0.1.1 - 2026-12-05
 
 ### Project
