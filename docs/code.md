@@ -42,10 +42,11 @@ else a local `main` or `master`:
   files of other names (`python_files`, `--doctest-modules`) keep the proposal.
 - A pytest check without a runner (no `uv.lock` or `poetry.lock`) names `python`, or `python3` when only that is on
   PATH where init runs (Debian, Ubuntu and macOS outside a virtual environment): a check that cannot start fails
-  with exit 127, and the re-run refutes the commit for it.
+  with exit 127, which the re-run can only report as an environment failure (docs/code-verify.md).
 - A Python repository without a pyproject.toml gets `python -m pytest -q --junitxml={junit}` when it has tests: a
-  `setup.py`, `setup.cfg`, `requirements.txt`, `tox.ini` or pytest config with a `tests` folder or `test_*.py`
-  files (init names that file as the source), or test files alone (init names their folder). It comes after the other
+  `setup.py`, `setup.cfg`, `requirements.txt`, `tox.ini` or pytest config with files pytest collects by default
+  (`test_*.py`, `*_test.py`; init names that file as the source), a pytest config with a `tests` folder, or test
+  files alone (init names their folder). It comes after the other
   files: a Makefile `test` target, a package.json test script, `go.mod` or `Cargo.toml` keep the unit check.
 - In a Node repository the tracked lockfile names the package manager of the checks and of `[verify] prepare`, its install
   command ([the worktree](code-verify.md#the-verification-worktree)). An untracked lockfile counts only when there is no
