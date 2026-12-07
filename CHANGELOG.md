@@ -11,6 +11,8 @@
   has a piece, its transcript shows a successful edit of a file of the repository, or a finding names a file of the
   repository (a path with a directory part that is a file in the working tree). Other reports leave a `not captured` line in hook.log. A session whose `BENCHBOOK_PROJECT` names another
   project than config.toml is not checked, so other work can run from the same folder.
+- A report item that is a label followed by nothing (`CSS와 shell 요청: 없습니다.`, `src/a.py:12: none`) is no longer
+  recorded as an out-of-scope finding; `benchbook finding add` drops it too.
 
 ## 0.1.1 - 2026-12-05
 

@@ -742,3 +742,27 @@ def test_a_run_that_edited_a_file_of_the_repository_is_recorded(tmp_path: Path, 
             "agent_transcript_path": str(transcript)}
     assert process("subagent-stop", data, accepted=True, findings_only=True) == "findings-only"
     assert len(_findings(lead)) == (2 if recorded else 0)
+
+
+# ---------------------------------------------------------------------- items that only say there is nothing
+
+
+@pytest.mark.parametrize(("item", "n"), [
+    ("CSS와 shell 요청: 없습니다.", 0),
+    ("CSS나 shell 변경 요청: 없음.", 0),
+    ("다른 파일 변경 요청: 해당 없음", 0),
+    ("추가로 확인할 것: none.", 0),
+    ("`src/a.py:12`: 없음", 0),
+    ("src/a.py:12: 없음", 0),
+    ("CSS 요청：없습니다", 0),  # a full-width colon
+    ("없음: 테스트가 깨진다", 1),
+    ("A: 캐시가 만료되지 않습니다. B: 없음", 1),  # the label holds a finding
+    ("Cache: none of the keys expire", 1),
+])
+def test_a_label_followed_by_nothing_is_not_a_finding(item: str, n: int) -> None:
+    assert len(parse(f"## 범위 밖\n- {item}\n", "범위 밖")) == n
+
+
+def test_finding_add_drops_a_label_followed_by_nothing(lead: Ledger) -> None:
+    assert findings.record_noted(lead, "CSS와 shell 요청: 없습니다.", []).claims == ()
+    assert findings.record_noted(lead, "없음: 테스트가 깨진다", []).new == 1

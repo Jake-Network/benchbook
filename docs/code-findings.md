@@ -87,7 +87,9 @@ the other work's own folder avoids all of this.
 - **The items**: each top-level list item (`-`, `*`, `+`, `1.`, `1)`; a `[ ]` checkbox is dropped) is one finding.
   Its first paragraph, wrapped lines included, is the finding's text. Nested items and indented paragraphs are its
   details. Paragraphs between the items, and lines in fenced code blocks, are never findings. An item whose text is
-  empty or only says there is nothing (`none`, `n/a`, `없음`, `해당 없음`, ...) is not a finding. At most 100 per
+  empty or only says there is nothing (`none`, `n/a`, `없음`, `해당 없음`, ...) is not a finding, nor is a label
+  followed by nothing (`CSS와 shell 요청: 없습니다.`, `src/a.py:12: none`): the text after the last colon (`:` or
+  `：`) only says there is nothing and the label holds no sentence end. `없음: 테스트가 깨진다` is a finding. At most 100 per
   report.
 - **Paths**: a token of ASCII letters, digits and `_ . - /` counts as a file path when it has a `/` and either sits
   in backticks, ends in `/` or ends in an extension (`src/app/x.py`, `src/app/modules/media/`); without a `/` only
