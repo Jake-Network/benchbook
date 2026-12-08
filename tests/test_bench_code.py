@@ -357,13 +357,40 @@ def test_a_step_after_the_last_sample_is_seen_before_a_result_is_kept(monkeypatc
     assert watch.between(0.5, 1.0) == [69.4]
 
 
+# The terminal event of a session the 5-hour limit ended (2026-12-07, A/limit-hit/django__django-10914), trimmed
+LIMIT_TEXT = "You've hit your 5-hour limit · resets 4:10am (Asia/Tokyo) · out of usage credits"
+LIMIT_RESULT = {"type": "result", "subtype": "success", "is_error": True, "num_turns": 1, "total_cost_usd": 0,
+                "terminal_reason": "api_error", "api_error_status": 429, "api_error_type": "rate_limit_error",
+                "api_error": "usage_limit_reached", "result": LIMIT_TEXT}
+
+
+def test_the_account_limit_is_read_from_the_sessions_error_not_the_report() -> None:
+    """The external review of PR #67: a normal report without DONE that mentions rate_limit stopped the arm, and a
+    limit message only in the result's errors[] was counted as never_done."""
+    def ev(*events: dict[str, Any]) -> list[tuple[int, dict[str, Any]]]:
+        return list(enumerate(events))
+
+    normal = {"type": "result", "subtype": "success", "is_error": False,
+              "result": "The rate_limit decorator's usage limit check is still wrong; I could not fix it."}
+    assert code_run.account_limit(ev(normal), "") is None
+    assert code_run.account_limit(ev(normal), "API Error: 429") is None  # a retried error before a normal end
+    assert code_run.account_limit(ev(LIMIT_RESULT), "") == LIMIT_TEXT
+    errors = {"type": "result", "subtype": "error_during_execution", "is_error": True, "errors": [LIMIT_TEXT]}
+    assert code_run.account_limit(ev(errors), "") == LIMIT_TEXT
+    other = {"type": "result", "subtype": "error_during_execution", "is_error": True, "errors": ["ENOSPC"]}
+    assert code_run.account_limit(ev(other), "") is None
+    synthetic = {"type": "assistant", "is_api_error_message": True, "error": "rate_limit",
+                 "message": {"content": [{"type": "text", "text": LIMIT_TEXT}]}}
+    assert code_run.account_limit(ev(synthetic), "") == LIMIT_TEXT  # no result event: the session crashed after it
+    assert code_run.account_limit([], "API Error: 529 overloaded") == "API Error: 529"
+
+
 def test_a_usage_limit_stops_the_arm_and_keeps_nothing_for_the_instance(tmp_path: Path, db_url: str,
                                                                         monkeypatch: pytest.MonkeyPatch) -> None:
     """2026-12-08: the account's 5-hour limit ended 186 sessions after 7 s each with "You've hit your 5-hour limit",
     and the batch counted each as a report without DONE (never_done) instead of stopping."""
     out = tmp_path / "batch"
-    limit = {"type": "result", "subtype": "success", "num_turns": 1, "total_cost_usd": 0,
-             "result": "You've hit your 5-hour limit · resets 4:10am (Asia/Tokyo) · out of usage credits"}
+    limit = LIMIT_RESULT
 
     def capture(prepared: Any, d: Path, minutes: int) -> None:
         raise code_run.BenchRunError("Claude exited with status 1. See the lead stream and stderr logs")
@@ -377,6 +404,19 @@ def test_a_usage_limit_stops_the_arm_and_keeps_nothing_for_the_instance(tmp_path
     assert not list((out / "instances").glob("*/outcome.json"))
     assert dry(out, db_url) == 0  # after the reset the same command runs every instance
     assert len(list((out / "instances").glob("*/outcome.json"))) == 4
+
+
+def test_a_report_about_rate_limits_is_a_report(tmp_path: Path, db_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The external review of PR #67: a normal report without DONE that names the task's rate_limit stopped the arm
+    and the instance ran again."""
+    out = tmp_path / "batch"
+    report = {"type": "result", "subtype": "success", "is_error": False, "num_turns": 9, "total_cost_usd": 0.1,
+              "result": "The rate_limit middleware hits the usage limit before the view runs; I could not fix it."}
+    monkeypatch.setattr(code_run, "_capture", lambda prepared, d, minutes: None)
+    monkeypatch.setattr(code_run, "_read_stream", lambda d: [(0.0, report)])
+    assert dry(out, db_url, "--limit", "1") == 0
+    [d] = [p.parent for p in (out / "instances").glob("*/outcome.json")]
+    assert json.loads((d / "outcome.json").read_text())["reason"] == "no_done_line" and not (d / "limit.json").exists()
 
 
 def test_a_resume_keeps_the_conditions_of_its_batch(tmp_path: Path, db_url: str) -> None:

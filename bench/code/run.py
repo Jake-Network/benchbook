@@ -716,10 +716,17 @@ def spent(out: Path, cap: float) -> float:
     return total + sum(open_runs.values())
 
 
-# What Claude Code prints when the account, not the task, ends a session (2026-12-08: "You've hit your 5-hour limit ·
-# resets 4:10am · out of usage credits", 186 sessions of 7 s each counted as reports without DONE)
-ACCOUNT_LIMIT = re.compile(r"hit your [\w -]{0,30}limit|usage limit|out of usage credits|credit balance is too low"
-                           r"|rate[_ ]limit|API Error: (?:429|529)", re.IGNORECASE)
+# When the account or the API, not the task, ends a session (2026-12-08: "You've hit your 5-hour limit · resets 4:10am ·
+# out of usage credits", 186 sessions of 7 s each counted as reports without DONE). Claude Code marks it on the
+# terminal result event (is_error, api_error_status 429, api_error_type rate_limit_error, api_error
+# usage_limit_reached) and on the synthetic assistant message before it (is_api_error_message, error rate_limit).
+LIMIT_STATUS = {429, 529}
+LIMIT_TYPES = {"rate_limit_error", "overloaded_error"}
+LIMIT_ERRORS = {"usage_limit_reached", "rate_limit"}
+# The messages themselves, read only where the session's own error is (never the implementer's report: an issue about
+# rate limits is a task)
+ACCOUNT_LIMIT = re.compile(r"You've hit your [\w -]{0,30}limit|out of usage credits|credit balance is too low"
+                           r"|API Error: (?:429|529)\b", re.IGNORECASE)
 
 
 def _tail(path: Path, size: int = 4000) -> str:
@@ -727,6 +734,39 @@ def _tail(path: Path, size: int = 4000) -> str:
         return path.read_text(encoding="utf-8", errors="replace")[-size:]
     except OSError:
         return ""
+
+
+def _limit_fields(e: dict[str, Any]) -> bool:
+    return (e.get("api_error_status") in LIMIT_STATUS or e.get("api_error_type") in LIMIT_TYPES
+            or e.get("api_error") in LIMIT_ERRORS or e.get("error") in LIMIT_ERRORS)
+
+
+def account_limit(events: Sequence[tuple[Any, dict[str, Any]]], stderr: str) -> str | None:
+    """What says the account or the API ended the session, or None: the structured error of the terminal result
+    event (or, with no result, of the last assistant message, an API error message), else a confirmed limit message in
+    the error the session ended with (the result text of an is_error result, its errors[]) or, when the session ended
+    in error or without a result, in stderr. A report the implementer wrote is never read: a session that ended
+    normally ended for the task."""
+    result = next((e for _, e in reversed(events) if e.get("type") == "result"), None)
+    if result is not None:
+        errored = bool(result.get("is_error")) or result.get("subtype") != "success"
+        texts = [x if isinstance(x, str) else json.dumps(x) for x in result.get("errors") or []]
+        if result.get("is_error") and isinstance(result.get("result"), str):
+            texts.append(result["result"])
+        if result.get("is_error") and _limit_fields(result):
+            return (texts or [f"{result.get('api_error_status')} {result.get('api_error_type') or ''}"])[-1]
+    else:
+        last = next((e for _, e in reversed(events) if e.get("type") == "assistant"), None)
+        errored, texts = True, []
+        if last is not None and last.get("is_api_error_message"):
+            content = (last.get("message") or {}).get("content") or []
+            texts = [b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text"]
+            if _limit_fields(last):
+                return " ".join(texts) or str(last.get("error"))
+    if found := next((t for t in texts if ACCOUNT_LIMIT.search(t)), None):
+        return found
+    m = ACCOUNT_LIMIT.search(stderr) if errored else None
+    return m.group(0) if m else None
 
 
 def implement(batch: Batch, inst: dict[str, Any], wt: Path, d: Path) -> dict[str, Any]:
@@ -764,13 +804,13 @@ def implement(batch: Batch, inst: dict[str, Any], wt: Path, d: Path) -> dict[str
         reason = f"stopped:{subtype}"
     else:
         reason = "no_done_line"
-    if not done and (ACCOUNT_LIMIT.search(report) or ACCOUNT_LIMIT.search(_tail(d / "lead.stderr.log"))):
+    if not done and (limit := account_limit(events, _tail(d / "lead.stderr.log"))):
         # the account, not the implementer: a session that the usage limit ended says nothing about the task. Nothing
         # is kept for the instance (a resume runs it again) beyond limit.json for the record.
-        write_json(d / "limit.json", {"session_id": session_id, "report": report[-500:], "crash": crash,
-                                      "seconds": seconds, "cost_usd": cost})
+        write_json(d / "limit.json", {"session_id": session_id, "report": report[-500:], "limit": limit[-500:],
+                                      "crash": crash, "seconds": seconds, "cost_usd": cost})
         spend_log(batch, {"event": "end", "run": session_id, "instance": inst["instance_id"], "cost": cost})
-        raise Stop(f"the account's usage limit ended the session of {inst['instance_id']}: {report.strip()[:200]}")
+        raise Stop(f"the account's usage limit ended the session of {inst['instance_id']}: {limit.strip()[:200]}")
     impl: dict[str, Any] = {
         "session_id": session_id, "cmd": cmd if batch.dry else [*cmd[:2], "<prompt>", *cmd[3:]],
         "prompt": None if batch.dry else cmd[2], "seconds": seconds, "crash": crash, "result_subtype": subtype,
