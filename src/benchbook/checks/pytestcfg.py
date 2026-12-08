@@ -187,12 +187,38 @@ def testpaths_found(root: Path, cfg: Config) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+def ignore_options(cfg: Config) -> tuple[list[str], list[str]]:
+    """(the --ignore paths, the --ignore-glob patterns) of the config's addopts, as written."""
+    paths: list[str] = []
+    globs: list[str] = []
+    args = cfg.args("addopts") or []
+    for i, a in enumerate(args):
+        for opt, into in (("--ignore", paths), ("--ignore-glob", globs)):
+            if a == opt and i + 1 < len(args):
+                into.append(args[i + 1])
+            elif a.startswith(opt + "="):
+                into.append(a[len(opt) + 1:])
+    return paths, globs
+
+
 def collected(root: Path, files: Iterable[str], cfg: Config) -> list[str]:
     """The .py files among files (repository paths, '/'-separated) that pytest collects at root without arguments: a
     file named in testpaths whatever its name; under a folder of testpaths (or root), a file whose name or path
     matches python_files (fnmatch_ex), in no folder below it that is __pycache__, a virtual environment (pyvenv.cfg,
-    conda-meta/history) or matches norecursedirs. What a conftest.py adds (collect_ignore, hooks) is not seen."""
+    conda-meta/history) or matches norecursedirs, and neither it nor such a folder left out by the --ignore (the
+    path) or --ignore-glob (fnmatch on the absolute path) options in addopts, which pytest does not apply to a
+    testpaths entry itself (main.pytest_ignore_collect). [] when pytest cannot read the config. What a
+    conftest.py adds (collect_ignore, hooks) is not seen."""
+    if cfg.unreadable:
+        return []
     root = root.absolute()
+    ignore_paths, ignore_globs = ignore_options(cfg)
+    ignore_set = {os.path.abspath(root / p) for p in ignore_paths}
+    ignore_pats = [os.path.abspath(root / g) for g in ignore_globs]
+
+    def left_out(p: Path) -> bool:
+        return str(p) in ignore_set or any(fnmatch.fnmatch(str(p), g) for g in ignore_pats)
+
     patterns = cfg.args("python_files")
     patterns = list(DEFAULT_PYTHON_FILES) if patterns is None else patterns
     norecurse = cfg.args("norecursedirs")
@@ -203,7 +229,7 @@ def collected(root: Path, files: Iterable[str], cfg: Config) -> list[str]:
     def ignore(folder: str) -> bool:
         if folder not in ignored:
             p = root / folder
-            ignored[folder] = (p.name == "__pycache__" or (p / "pyvenv.cfg").is_file()
+            ignored[folder] = (p.name == "__pycache__" or left_out(p) or (p / "pyvenv.cfg").is_file()
                                or (p / "conda-meta" / "history").is_file()
                                or any(_fnmatch_ex(pat, p) for pat in norecurse))
         return ignored[folder]
@@ -221,7 +247,7 @@ def collected(root: Path, files: Iterable[str], cfg: Config) -> list[str]:
             below = f.split("/")[:-1][0 if start == "." else start.count("/") + 1:]
             base = "" if start == "." else start + "/"
             if (not any(ignore(base + "/".join(below[:i + 1])) for i in range(len(below)))
-                    and any(_fnmatch_ex(pat, root / f) for pat in patterns)):
+                    and any(_fnmatch_ex(pat, root / f) for pat in patterns) and not left_out(root / f)):
                 out.append(f)
                 break
     return out

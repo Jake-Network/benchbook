@@ -143,14 +143,40 @@ def _python_cmd() -> str:
     return "python3" if shutil.which("python") is None and shutil.which("python3") is not None else "python"
 
 
-def _python_test_files(root: Path) -> list[str]:
-    """The test files pytest collects in the repository (pytestcfg.collected) among those git lists: tracked and
-    untracked ones it does not ignore, read with -z since git quotes a path with non-ASCII characters
-    (tests/한글/test_smoke.py) in its plain output."""
+def _python_files(root: Path) -> list[str]:
+    """The .py files git lists: tracked and untracked ones it does not ignore, read with -z since git quotes a path
+    with non-ASCII characters (tests/한글/test_smoke.py) in its plain output."""
     p = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--",
                         "*.py"], capture_output=True, text=True, encoding="utf-8", errors="surrogateescape")
-    files = [f for f in dict.fromkeys(p.stdout.split("\0")) if f]
-    return pytestcfg.collected(root, files, pytestcfg.find_on_disk(root))
+    return [f for f in dict.fromkeys(p.stdout.split("\0")) if f]
+
+
+def _python_test_files(root: Path) -> list[str]:
+    """The test files pytest collects in the repository (pytestcfg.collected) among those git lists."""
+    return pytestcfg.collected(root, _python_files(root), pytestcfg.find_on_disk(root))
+
+
+def _pytest_runs_nothing(root: Path) -> str | None:
+    """init's note when pytest would run no test here though the repository has test files: the config pytest reads
+    does not parse (pytest stops on it), or the --ignore and --ignore-glob options of its addopts leave out every file
+    it would collect without them (pytest collects nothing and exits 5). A check proposed then would fail on every
+    commit."""
+    cfg = pytestcfg.find_on_disk(root)
+    paths, globs = pytestcfg.ignore_options(cfg)
+    if not cfg.unreadable and not paths and not globs:
+        return None
+    files = _python_files(root)
+    if cfg.unreadable:
+        if pytestcfg.collected(root, files, pytestcfg.Config()):
+            return f"no unit check proposed: pytest cannot read {cfg.name} and stops there; fix it and run init again"
+        return None
+    if pytestcfg.collected(root, files, cfg):
+        return None
+    plain = pytestcfg.Config(cfg.name, {k: v for k, v in cfg.options.items() if k != "addopts"})
+    if not pytestcfg.collected(root, files, plain):
+        return None
+    opts = " ".join([*(f"--ignore={p}" for p in paths), *(f"--ignore-glob={g}" for g in globs)])
+    return f"no unit check proposed: the addopts of {cfg.name} ({opts}) leave out every test file pytest would collect"
 
 
 def _python_guard(root: Path) -> list[str]:
@@ -211,6 +237,9 @@ def _python_without_pyproject(root: Path, prop: Proposal) -> None:
     keeps its npm test."""
     if "unit" in prop.checks or _read(root / "pyproject.toml"):
         return
+    if why := _pytest_runs_nothing(root):
+        prop.no_tests = why
+        return
     files = _python_test_files(root)
     project = next((name for name in PYTHON_PROJECT_FILES if (root / name).is_file()), None)
     # only files pytest collects count: a tests folder it does not collect from (outside testpaths, or of other
@@ -232,12 +261,15 @@ def _python(root: Path, prop: Proposal) -> None:
     try:
         data: dict[str, Any] = tomllib.loads(text)
     except tomllib.TOMLDecodeError:  # pytest stops on it too
+        prop.no_tests = "no unit or lint check proposed from pyproject.toml: it does not parse as TOML"
         return
     uv = (root / "uv.lock").is_file()
     run = "uv run " if uv else "poetry run " if (root / "poetry.lock").is_file() else ""
     own_config = any((root / name).is_file() for name in PYTEST_CONFIGS)
     has_tests = own_config or (root / "tests").is_dir() or any(root.glob("test_*.py"))
-    if not own_config and (missing := _missing_testpaths(root)) and not _has_python_tests(root):
+    if why := _pytest_runs_nothing(root):
+        prop.no_tests = why
+    elif not own_config and (missing := _missing_testpaths(root)) and not _has_python_tests(root):
         prop.no_tests = (f"no unit check proposed: pytest's testpaths ({missing}) does "
                          "not exist here, and there is no other test file")
     elif "pytest" in text or ("pytest" in data.get("tool", {})) or has_tests:

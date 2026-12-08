@@ -321,9 +321,9 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   when only that is on PATH at init: in a clean Debian container `python -m pytest` exited 127, and the re-run refuted
   the commit for its environment, the false "not done" this product must not produce. Which files pytest collects is
   read from its config by one module that follows pytest's own code (`checks/pytestcfg.py`: the config file's order,
-  `testpaths` globbed, `python_files`, `norecursedirs`, a file named in `testpaths`), and its tests compare it with
-  pytest's own `--collect-only` on each layout: three review rounds found a rule written from pytest's documentation
-  missing one more case each time. init itself never runs pytest: collection imports the project's test modules and
+  `testpaths` globbed, `python_files`, `norecursedirs`, `--ignore` and `--ignore-glob` in `addopts`, a file named in
+  `testpaths`), and its tests compare it with pytest's own `--collect-only` on each layout: three review rounds found
+  a rule written from pytest's documentation missing one more case each time. init itself never runs pytest: collection imports the project's test modules and
   conftest files, which is running its code.
 - **Worktrees.** With no `.benchbook/config.toml` upward, the main worktree's copy is used
   (`git rev-parse --git-common-dir`). A `[verify] copy` file that a linked worktree lacks is taken from the main worktree
@@ -392,7 +392,9 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   `pyproject.toml`, `tox.ini` and `setup.cfg` always and for another name when it mentions pytest. Every option can
   drop or pass tests without touching one (`testpaths`, `addopts` with `-k` or `--ignore`), and a test count does
   not see a failing test swapped for a passing one. The cost is a review for a config pytest does not read (a
-  sub-project's `pyproject.toml` with its own pytest table). Not followed: a module `-p` loads, which is code like a
+  sub-project's `pyproject.toml` with its own pytest table). The comparison holds whatever the declared checks run:
+  a `make test`, tox or a script runs pytest without naming it, so leaving out a check that does not name pytest
+  (`test -f impl.txt`) could miss one that runs it. Not followed: a module `-p` loads, which is code like a
   conftest.py and is found through `sys.path`, and options a script or Makefile passes to pytest without a file.
   Not chosen: guarding the files by name only, since `pyproject.toml` is also the manifest and a dependency bump
   would go to a person. init still guards the test files the config names (`python_files` anywhere, `testpaths`

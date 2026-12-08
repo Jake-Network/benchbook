@@ -879,12 +879,12 @@ def test_python_guard_covers_tests_folders_below_the_root(tmp_path: Path) -> Non
 T = "def test_x():\n    pass\n"
 
 
-def pytest_collects(root: Path) -> set[str]:
+def pytest_collects(root: Path, ok: tuple[int, ...] = (0, 5)) -> set[str]:
     """The files pytest itself collects at root without arguments (run in this test only: init runs nothing)."""
     env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTEST_", "PYTHON"))}
     p = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider"], cwd=root,
                        env={**env, "PYTHONDONTWRITEBYTECODE": "1"}, capture_output=True, text=True)
-    assert p.returncode in (0, 5), p.stdout
+    assert p.returncode in ok, p.stdout
     return {line.split("::")[0] for line in p.stdout.splitlines() if "::" in line}
 
 
@@ -912,6 +912,15 @@ def pytest_collects(root: Path) -> set[str]:
      "qa/test_a.py": T, "tests/test_b.py": T},
     {"pyproject.toml": "[project]\nname = 'x'\n", "tox.ini": "[pytest]\ntestpaths = tests\n",
      "qa/test_a.py": T, "tests/test_b.py": T},
+    # the fourth review: --ignore in addopts leaving out the only tests (pytest collects nothing), the forms of
+    # --ignore and --ignore-glob, which pytest does not apply to a testpaths entry, and a pytest.ini with a BOM
+    {"pytest.ini": "[pytest]\naddopts = --ignore=qa\n", "qa/test_a.py": T},
+    {"pytest.ini": "[pytest]\naddopts = --ignore qa/test_a.py --ignore=./other/\n", "qa/test_a.py": T,
+     "other/test_b.py": T, "tests/test_c.py": T},
+    {"pytest.ini": "[pytest]\naddopts = --ignore-glob=qa* --ignore-glob=*_c.py\n", "qa/test_a.py": T,
+     "tests/test_b.py": T, "tests/test_c.py": T},
+    {"pytest.ini": "[pytest]\ntestpaths = qa\naddopts = --ignore=qa\n", "qa/test_a.py": T},
+    {"pytest.ini": "\ufeff[pytest]\npython_files = check_*.py\n", "qa/check_a.py": T, "qa/test_b.py": T},
 ])
 def test_init_finds_the_test_files_pytest_collects(tmp_path: Path, files: dict[str, str]) -> None:
     """init's reading of the pytest config against pytest's own collection of the same repository."""
@@ -923,6 +932,27 @@ def test_init_finds_the_test_files_pytest_collects(tmp_path: Path, files: dict[s
     assert found == pytest_collects(tmp_path)
     if "pyproject.toml" not in files:
         assert ("unit" in proposals.propose(tmp_path).checks) is bool(found)
+
+
+@pytest.mark.parametrize(("files", "note"), [
+    # the fourth review of PR #67: init proposed pytest for a config pytest stops on, and for addopts that leave out
+    # every test file (pytest collects nothing and exits 5)
+    ({"pytest.ini": b"[pytest\ntestpaths = tests\n"}, "pytest cannot read pytest.ini"),
+    ({"pytest.ini": b"[pytest]\ntestpaths = \xff\n", "requirements.txt": b""}, "pytest cannot read pytest.ini"),
+    ({"pyproject.toml": b"[project]\nname = 'x'\n", "tox.ini": b"[pytest\n"}, "pytest cannot read tox.ini"),
+    ({"pytest.ini": b"[pytest]\naddopts = --ignore=tests\n"},
+     "the addopts of pytest.ini (--ignore=tests) leave out every test file"),
+    ({"pyproject.toml": b"[tool.pytest.ini_options]\naddopts = '--ignore-glob=*/test_*'\n"},
+     "the addopts of pyproject.toml (--ignore-glob=*/test_*) leave out every test file"),
+])
+def test_init_proposes_no_pytest_check_that_cannot_run(tmp_path: Path, files: dict[str, bytes], note: str) -> None:
+    for name, data in {**files, "tests/test_a.py": T.encode()}.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_bytes(data)
+    git(tmp_path, "init", "-q", "-b", "main")
+    assert pytest_collects(tmp_path, ok=(0, 1, 4, 5)) == set()
+    prop = proposals.propose(tmp_path)
+    assert "unit" not in prop.checks and any(note in n for n in prop.notes), prop.notes
 
 
 @pytest.mark.parametrize(("folder", "files"), [

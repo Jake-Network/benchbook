@@ -42,6 +42,9 @@ else a local `main` or `master`:
 - When none of the `testpaths` of the pytest config in pyproject.toml (or `tox.ini`, `setup.cfg`) exists, nor any other test file, no unit check is proposed and init says
   so. A `pytest.toml`, `.pytest.toml`, `pytest.ini` or `.pytest.ini`, which pytest reads instead, or options that collect
   files of other names in that same config (`python_files`, `--doctest-modules` in `addopts`) keep the proposal.
+- No pytest check is proposed, and init says why, when the config pytest reads does not parse (pytest stops on it)
+  or the `--ignore` and `--ignore-glob` options of its `addopts` leave out every test file (pytest collects nothing):
+  such a check would fail on every commit.
 - A pytest check without a runner (no `uv.lock` or `poetry.lock`) names `python`, or `python3` when only that is on
   PATH where init runs (Debian, Ubuntu and macOS outside a virtual environment): a check that cannot start fails
   with exit 127, which the re-run can only report as an environment failure (docs/code-verify.md).
@@ -53,9 +56,10 @@ else a local `main` or `master`:
   `tox.ini`'s `[pytest]`, `setup.cfg`'s `[tool:pytest]`), with values split as pytest splits them (quotes included):
   under the `testpaths` entries, globbed, or the whole repository when none matches, a file whose name or path
   matches `python_files` (`test_*.py` and `*_test.py` when it is not set; set empty, none), outside folders that match
-  `norecursedirs` (by default `.*`, `build`, `dist`, `node_modules`, `venv`, `*.egg`, `_darcs`, `CVS`, `{arch}`) and
-  virtual environments; a file named in `testpaths` counts whatever its name. init reads files only: what a
-  `conftest.py` adds or leaves out (`collect_ignore`, hooks) is not seen. It comes after the other
+  `norecursedirs` (by default `.*`, `build`, `dist`, `node_modules`, `venv`, `*.egg`, `_darcs`, `CVS`, `{arch}`),
+  virtual environments and what the `--ignore` and `--ignore-glob` options of its `addopts` leave out; a file named in
+  `testpaths` counts whatever its name. init reads files only: what a `conftest.py` adds or leaves out
+  (`collect_ignore`, hooks) is not seen. It comes after the other
   files: a Makefile `test` target, a package.json test script, `go.mod` or `Cargo.toml` keep the unit check.
 - In a Node repository the tracked lockfile names the package manager of the checks and of `[verify] prepare`, its install
   command ([the worktree](code-verify.md#the-verification-worktree)). An untracked lockfile counts only when there is no
