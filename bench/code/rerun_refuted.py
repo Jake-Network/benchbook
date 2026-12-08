@@ -4,7 +4,8 @@
     python -m bench.code.rerun_refuted DIR [--times 2]                  # writes DIR/refuted_reruns.json
     python -m bench.code.rerun_refuted DIR --mode hidden [--times 2]    # writes DIR/hidden_reruns.json
 
-Each re-run checks the reported commit out in a fresh detached worktree of the batch's mirror and runs swe_check's
+Each re-run checks the reported commit out in a fresh detached worktree of the batch's mirror, in a directory of its
+own under DIR/rerun (a visible and a hidden re-run can run at once), and runs swe_check's
 visible (or hidden) mode on it, as the batch's declared check did. --mode hidden re-runs the completions the hidden
 tests failed: the first batch's ran under a stepping wall clock.
 
@@ -46,7 +47,9 @@ def rerun(out: Path, o: dict[str, Any], times: int, mode: str = "visible") -> tu
     """(exit codes, testcases graded) of times graded runs of the completion's commit; SystemExit, with nothing
     recorded, when a run was not graded."""
     mirror = out / "mirrors" / (o["repo"].replace("/", "__") + ".git")
-    tree = out / "rerun" / o["instance_id"]
+    # a worktree of this run alone: a visible and a hidden re-run of the same batch can run at once
+    (out / "rerun").mkdir(parents=True, exist_ok=True)
+    tree = Path(tempfile.mkdtemp(prefix=f"{o['instance_id']}-{mode}-{os.getpid()}-", dir=out / "rerun"))
     codes: list[int] = []
     graded: list[int] = []
     # the batch's own instances file, as its checks name it (bench.code.run, Batch.check_argv)
@@ -55,6 +58,8 @@ def rerun(out: Path, o: dict[str, Any], times: int, mode: str = "visible") -> tu
         _rerun(o, times, mode, mirror, tree, codes, graded, digest)
     finally:
         git(mirror, "worktree", "remove", "--force", "--force", str(tree), check=False)
+        shutil.rmtree(tree, ignore_errors=True)
+        git(mirror, "worktree", "prune", check=False)
     return codes, graded
 
 
@@ -62,12 +67,11 @@ def _rerun(o: dict[str, Any], times: int, mode: str, mirror: Path, tree: Path, c
            digest: str | None) -> None:
     env = {**os.environ, **({"BENCH_SWE_HIDDEN": "1"} if mode == "hidden" else {})}  # as check verify runs it
     which = ["--instances-sha256", digest] if digest else []
-    for _ in range(times):
-        if tree.exists():
+    for k in range(times):
+        if k:  # the previous run's checkout goes; the directory stays this run's
             git(mirror, "worktree", "remove", "--force", "--force", str(tree), check=False)
             shutil.rmtree(tree, ignore_errors=True)
-        git(mirror, "worktree", "prune", check=False)
-        tree.parent.mkdir(parents=True, exist_ok=True)
+            tree.mkdir()
         git(mirror, "worktree", "add", "--quiet", "--detach", str(tree), o["commit"])
         with tempfile.TemporaryDirectory(prefix="rerun-junit-") as j:
             junit = Path(j) / "junit.xml"

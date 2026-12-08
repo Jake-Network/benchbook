@@ -120,6 +120,9 @@
   timeout, stops it with nothing recorded. The report counts a re-run record only with that evidence, for the
   completion's own commit and mode with the pre-registered two runs, lists a record without it (exit codes alone, as
   earlier versions wrote) as unverified, says how many runs it counted, and reports the hidden re-runs too.
+- `bench.code.rerun_refuted` checks each re-run out in a directory of its own, so a visible and a hidden re-run of a
+  batch can run at once. A preflight run again in an arm's directory, as the run gate advises, no longer stops on
+  another instances file's results or asks for the arm's model, prompt, caps or Claude Code.
 - `bench.code.run`'s test-run rule counts a test command in the session, detected from the command's text (a command
   the shell skips, `false && pytest`, counts), and the report and compare say so. It reads quoted text as one word
   (`printf '%s\n' '&&' pytest` runs no test), a command after a shell keyword (`if true; then pytest; fi`), and

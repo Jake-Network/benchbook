@@ -877,7 +877,11 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   run list is parsed from them) and swe_check hashes and parses one read too, so a file edited after the batch opened
   is found by no check and stops it as a harness error. The first binding hashed the file again at each use, so an
   edit after the preflight gave the old run list with the new file's hash: a hash names bytes only when it is taken
-  from the bytes used. A resume refuses another swebench version (the evaluator), and each instance records the
+  from the bytes used. Each check of a resume applies to what it is about: a preflight result's
+  `--preflight-gold-visible` setting conflicts only with results of the same file, and a preflight (Docker alone) in
+  an arm's directory is held to the batch's file, swebench and database, not to the implementer's model, prompt, caps
+  or Claude Code. Twice the run gate's advice, run the preflight again, ended in a stop, because a check applied to
+  every record or every command. A resume refuses another swebench version (the evaluator), and each instance records the
   benchbook commit it ran and was verified under and whether that checkout had uncommitted changes, since a resume may
   run a later one (the second batch resumed under the usage-limit stop). compare pairs an instance only when both arms
   ran each phase under the same commit and swebench, and makes no comparison when either arm ran from a modified

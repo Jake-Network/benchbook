@@ -653,11 +653,13 @@ def _preflight(batch: Batch) -> tuple[list[dict[str, Any]], list[dict[str, Any]]
     path = batch.out / "preflight.json"
     results: dict[str, Any] = read_json(path) or {}
     gold_visible = bool(getattr(batch.args, "preflight_gold_visible", False))
-    if any(v.get("gold_visible") is (not gold_visible) and v.get("clock_steps") == [] for v in results.values()):
+    digest = batch.instances_sha256
+    # only this instances file's results can conflict: another file's are checked again whatever their setting
+    if any(v.get("gold_visible") is (not gold_visible) and v.get("clock_steps") == []
+           and v.get("instances_sha256") == digest for v in results.values()):
         raise Stop(f"{path} was written {'without' if gold_visible else 'with'} --preflight-gold-visible: resume as it "
                    "was started, or use another --out")
     # results without the clock and setting records, or from a stepping clock, are checked again
-    digest = batch.instances_sha256
     results = {k: v for k, v in results.items() if preflight_valid(v, gold_visible, digest)}
     jobs = getattr(batch.args, "preflight_jobs", 1) or 1
     lock = threading.Lock()
@@ -1025,18 +1027,21 @@ def open_batch(args: argparse.Namespace) -> Batch:
         if state["dry"] != args.dry or state["instances_sha256"] != digest:
             raise SystemExit(f"{out} holds a different batch (dry={state['dry']}, instances "
                              f"{state['instances_sha256'][:12]}); use another --out")
-        if not args.dry and state.get("model") and args.model != state["model"]:
+        # the implementer's conditions bind a run, not a preflight, which runs Docker alone (and needs no claude)
+        implementers = args.dry or not getattr(args, "preflight", False)
+        if implementers and not args.dry and state.get("model") and args.model != state["model"]:
             raise SystemExit(f"{out} was run with --model {state['model']}")
-        if state.get("prompt", "v1") != args.prompt:
+        if implementers and state.get("prompt", "v1") != args.prompt:
             raise SystemExit(f"{out} was run with --prompt {state.get('prompt', 'v1')}")
         # the conditions compare.py requires equal between arms: batch.json keeps the first command's, so a resume
         # under others would run instances the record does not describe
         # (--total-budget-usd is a stopping rule, raised to go on; no instance runs under another one)
         fixed = {"max_budget_usd": ("--max-budget-usd", args.max_budget_usd),
                  "wall_clock_minutes": ("--wall-clock", args.wall_clock), "max_turns": ("--max-turns", args.max_turns)}
-        if differ := [f"{flag} {state[k]}" for k, (flag, v) in fixed.items() if k in state and state[k] != v]:
+        differ = [f"{flag} {state[k]}" for k, (flag, v) in fixed.items() if k in state and state[k] != v]
+        if implementers and differ:
             raise SystemExit(f"{out} was run with {', '.join(differ)}: resume with the same flags")
-        if not args.dry and state.get("claude_code") and getattr(args, "execute", False):
+        if implementers and not args.dry and state.get("claude_code") and getattr(args, "execute", False):
             try:
                 now = subprocess.run([claude_bin(args), "--version"], capture_output=True, text=True,
                                      timeout=60).stdout.strip()

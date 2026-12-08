@@ -579,6 +579,35 @@ def test_the_run_gate_names_the_flag_a_preflight_was_written_with(tmp_path: Path
     assert "are not of instances-v2.json" in capsys.readouterr().err
 
 
+def test_the_preflight_recovers_as_its_guidance_says(tmp_path: Path) -> None:
+    """The second external review of PR #67: following "run the preflight again" for results of another instances
+    file stopped on those results' --preflight-gold-visible setting, and a preflight (Docker only) in an arm's
+    directory asked for the arm's model, prompt and caps and ran claude --version."""
+    v2 = code_run.HERE / "instances-v2.json"
+    out = tmp_path / "arm"
+    out.mkdir()
+    digest = code_run.sha256_file(v2)
+    (out / "batch.json").write_text(json.dumps({
+        "project_id": "p", "dry": False, "instances_sha256": digest, "model": "claude-other", "prompt":
+        "no-duration-note", "max_budget_usd": 1.0, "wall_clock_minutes": 40, "max_turns": 150,
+        "claude_code": "2.1.337 (Claude Code)", "swebench": code_run.SWEBENCH, "database_url": False}))
+    args = argparse.Namespace(
+        out=str(out), dry=False, instances=str(v2), model="claude-sonnet-5-5", prompt="v1", max_budget_usd=3.0,
+        wall_clock=40, max_turns=150, execute=True, preflight=True, database_url=None,
+        claude_bin=str(tmp_path / "no-claude"), preflight_gold_visible=True)
+    batch = code_run.open_batch(args)  # no claude, no model or prompt asked
+    other = {"ok": True, "steps": {}, "gold_visible": False, "clock_steps": [], "instances_sha256": "0" * 64}
+    (out / "preflight.json").write_text(json.dumps({"x": other}))
+    batch.doc = {"instances": [], "reserve": []}
+    assert code_run._preflight(batch) == ([], [])  # another file's result: checked again, not a conflict
+    (out / "preflight.json").write_text(json.dumps({"x": {**other, "instances_sha256": digest}}))
+    with pytest.raises(code_run.Stop, match="without --preflight-gold-visible"):
+        code_run._preflight(batch)
+    with pytest.raises(SystemExit, match="claude is not on PATH"):  # a run still checks the arm's Claude Code
+        code_run.open_batch(argparse.Namespace(**{**vars(args), "preflight": False, "model": "claude-other",
+                                                  "prompt": "no-duration-note", "max_budget_usd": 1.0}))
+
+
 def test_a_batchs_checks_read_its_own_instances_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The external review of PR #67: with two instances files defining one id differently, the batch's checks read
     the first file swe_check found, not the batch's."""
@@ -653,12 +682,52 @@ def test_a_hung_rerun_records_nothing_and_leaves_no_worktree(tmp_path: Path, mon
     monkeypatch.setattr(rr.subprocess, "run", hang)
     with pytest.raises(SystemExit, match="graded nothing"):
         rr.rerun(tmp_path, {"repo": "o/r", "instance_id": "i", "commit": "c"}, 2)
-    assert calls[-1][:2] == ("worktree", "remove")
+    assert [c[:2] for c in calls[-2:]] == [("worktree", "remove"), ("worktree", "prune")]
+    assert list((tmp_path / "rerun").iterdir()) == []
     o = {"instance_id": "i", "commit": "c", "repo": "o/r", "outcome": "verified", "checks": {"hidden": "fail"}}
     monkeypatch.setattr(rr, "refuted", lambda out, mode: [dict(o)])
     with pytest.raises(SystemExit, match="graded nothing"):
         rr.main([str(tmp_path), "--mode", "hidden"])
     assert code_run.read_json(tmp_path / "hidden_reruns.json") is None
+
+
+def test_a_visible_and_a_hidden_rerun_run_at_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The second external review of PR #67: run at once, the visible and the hidden re-run shared DIR/rerun/<id>,
+    and one removed the other's active worktree."""
+    from bench.code import rerun_refuted as rr
+
+    src = tmp_path / "src"
+    src.mkdir()
+    subprocess.run(["git", "init", "-q", str(src)], check=True)
+    (src / "f.py").write_text("x = 1\n")
+    subprocess.run(["git", "-C", str(src), *code_run.IDENTITY, "add", "f.py"], check=True)
+    subprocess.run(["git", "-C", str(src), *code_run.IDENTITY, "commit", "-qm", "c"], check=True)
+    commit = subprocess.run(["git", "-C", str(src), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    out = tmp_path / "batch"
+    subprocess.run(["git", "clone", "-q", "--bare", str(src), str(out / "mirrors" / "o__r.git")], check=True)
+    o = {"instance_id": "o__r-1", "repo": "o/r", "commit": commit}
+    real_run = subprocess.run
+    seen: list[tuple[str, bool]] = []
+
+    def run(argv: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        if argv[0] == "git":
+            return real_run(argv, **kw)
+        tree = Path(argv[argv.index("--repo") + 1])
+        mode = argv[argv.index("--mode") + 1]
+        if mode == "visible" and not seen:
+            assert rr.rerun(out, o, 1, "hidden")[0] == [1]  # the hidden re-run starts and ends meanwhile
+        seen.append((mode, (tree / "f.py").is_file()))
+        Path(argv[argv.index("--junit") + 1]).write_text(
+            '<testsuite><testcase classname="PASS_TO_PASS" name="t"/></testsuite>')
+        return subprocess.CompletedProcess(argv, 1, "FAIL", "")
+
+    monkeypatch.setattr(rr.subprocess, "run", run)
+    assert rr.rerun(out, o, 2, "visible") == ([1, 1], [1, 1])
+    assert seen == [("hidden", True), ("visible", True), ("visible", True)]  # each run's checkout still there
+    assert list((out / "rerun").iterdir()) == []
+    worktrees = real_run(["git", "-C", str(out / "mirrors" / "o__r.git"), "worktree", "list"], capture_output=True,
+                         text=True).stdout
+    assert len(worktrees.strip().splitlines()) == 1  # the bare mirror alone
 
 
 def test_a_kept_rerun_is_of_the_same_commit_and_count(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
