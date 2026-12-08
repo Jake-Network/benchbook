@@ -781,14 +781,18 @@ LIMIT_ERRORS = {"usage_limit_reached", "rate_limit"}
 # The messages themselves, read only where the session's own error is (never inside the implementer's report: an issue
 # about rate limits is a task). Older and other wordings too: "Claude AI usage limit reached|<epoch>", a typographic
 # apostrophe in "You’ve".
-LIMIT_PHRASE = r"You[’']ve hit your (?:[\w-]+ ){0,2}limit\b"  # "your limit", "your 5-hour limit", "your weekly limit"
+# "your limit", "your 5-hour limit", "your Opus 4.5 weekly limit", "your usage limit for Opus": up to four words of
+# letters, digits, dots and hyphens before "limit", so "You've hit your requested fallback: ..." is no limit
+LIMIT_PHRASE = r"You[’']ve hit your (?:[\w.-]+ ){0,4}limit\b(?: for [\w .-]{1,40}?)?"
 ACCOUNT_LIMIT = re.compile(LIMIT_PHRASE + r"|usage limit reached|rate limit reached"
                            r"|rate_limit_error|out of usage credits|credit balance is too low|API Error: (?:429|529)\b",
                            re.IGNORECASE)
 # A final message that is nothing but such a message, whole (older versions end the session with it as a normal
-# result): the known phrase and what Claude Code appends to it after " · ", or the API error with its JSON body
+# result): the known phrase, ended or followed after a separator (" · resets 4:10am", ". Resets 5pm", " - try again")
+# by what Claude Code appends, or the API error with its JSON body
 LIMIT_MESSAGE = re.compile(r"Claude AI usage limit reached(?:\|\d+)?"
-                           r"|(?:" + LIMIT_PHRASE + r"|Credit balance is too low)(?: · [^\n]{0,200})?"
+                           r"|(?:" + LIMIT_PHRASE + r"|Credit balance is too low)"
+                           r"[.!]?(?:\s*[·.,;:(—–-]\s*[^\n]{0,200})?"
                            r"|API Error: (?:429|529)(?: \{[^\n]*\})?")
 
 

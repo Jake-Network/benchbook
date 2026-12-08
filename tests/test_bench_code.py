@@ -434,8 +434,17 @@ def test_the_account_limit_is_the_whole_phrase_the_last_error_event_and_any_erro
                  "Credit balance is too low errors come from billing/models.py; not fixed."):
         assert code_run.account_limit(ev({"type": "result", "subtype": "success", "is_error": False,
                                           "result": text}), "") is None, text
-    assert code_run.account_limit(ev({"type": "result", "subtype": "success", "is_error": False,
-                                      "result": "You've hit your weekly limit · resets Mon 9am"}), "")
+    # /code-review of the fixes: the qualifier and what follows the phrase vary
+    for text in ("You've hit your weekly limit · resets Mon 9am", "You've hit your Opus 4 weekly limit",
+                 "You've hit your Claude Opus 4.5 weekly limit · resets Mon 9am", "You've hit your limit. Resets 5pm",
+                 "You’ve hit your limit.", "You've hit your usage limit for Opus 4 - try again at 5pm",
+                 "You've hit your 5-hour limit (resets 4:10am)"):
+        final = {"type": "result", "subtype": "success", "is_error": False, "result": text}
+        assert code_run.account_limit(ev(final), "") == text, text
+    for text in ("You've hit your requested fallback for the cache backend; I could not fix it.",
+                 "You've hit your requested fallback…", "You've hit your limit check in views.py too often"):
+        assert code_run.account_limit(ev({"type": "result", "subtype": "success", "is_error": False,
+                                          "result": text}), "") is None, text
     synthetic = {"type": "assistant", "is_api_error_message": True, "error": "rate_limit",
                  "message": {"content": [{"type": "text", "text": LIMIT_TEXT}]}}
     generic = {"type": "result", "subtype": "error_during_execution", "is_error": True, "errors": ["Request failed"]}
