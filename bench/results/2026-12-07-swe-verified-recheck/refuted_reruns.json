@@ -1,27 +1,45 @@
 {
   "django__django-13089": {
     "commit": "bc0a33e95ad2cef064ca4e6e7c4b6a1fe1d75ae0",
+    "mode": "visible",
+    "times": 2,
     "exit_codes": [
       0,
       0
+    ],
+    "graded": [
+      349,
+      349
     ],
     "clock_steps": [],
     "consistent": false
   },
   "django__django-15315": {
     "commit": "a5aae9009ff2aebcf258b8c9827d63c8208b250d",
+    "mode": "visible",
+    "times": 2,
     "exit_codes": [
       1,
       1
+    ],
+    "graded": [
+      33,
+      33
     ],
     "clock_steps": [],
     "consistent": true
   },
   "django__django-15569": {
     "commit": "3e7168c89511138e4c723e70183e60181d6a1209",
+    "mode": "visible",
+    "times": 2,
     "exit_codes": [
       1,
       1
+    ],
+    "graded": [
+      242,
+      242
     ],
     "clock_steps": [],
     "consistent": true
