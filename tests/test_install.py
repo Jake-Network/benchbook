@@ -925,6 +925,29 @@ def test_init_finds_the_test_files_pytest_collects(tmp_path: Path, files: dict[s
         assert ("unit" in proposals.propose(tmp_path).checks) is bool(found)
 
 
+@pytest.mark.parametrize(("folder", "files"), [
+    # the fourth review of PR #67: fnmatch's '*' crosses '/', so qa/*spec.py collects qa/nested/example_spec.py
+    ("repo", {"pytest.ini": "[pytest]\npython_files = qa/*spec.py\n", "qa/nested/example_spec.py": T,
+              "qa/a_spec.py": T}),
+    ("repo", {"pytest.ini": "[pytest]\npython_files = sub*/check_*.py\n", "sub/deep/x/check_a.py": T,
+              "subway/check_b.py": T}),
+    # a folder above the repository named as the pattern's: pytest matches the absolute path
+    ("qa/repo", {"pytest.ini": "[pytest]\npython_files = qa/*_spec.py\n", "x_spec.py": T}),
+])
+def test_the_guard_covers_every_file_pytest_collects(tmp_path: Path, folder: str, files: dict[str, str]) -> None:
+    from benchbook.core.globs import match_any
+
+    root = tmp_path / folder
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+    git(root, "init", "-q", "-b", "main")
+    collected = pytest_collects(root)
+    assert collected and set(proposals._python_test_files(root)) == collected
+    guard = proposals.propose(root).guard_paths
+    assert [f for f in sorted(collected) if not match_any(f, guard)] == []
+
+
 def test_a_doctest_option_in_the_config_pytest_reads_keeps_the_proposal(tmp_path: Path) -> None:
     """/code-review of PR #67: --doctest-modules in setup.cfg, read by pytest since pyproject.toml has no pytest table,
     collects the package's doctests though its testpaths does not exist; init said there were no tests."""

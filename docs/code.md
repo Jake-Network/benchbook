@@ -27,8 +27,9 @@ The pack's defaults also set `partition_key = "piece"`, so best results and outc
 `benchbook init` proposes the checks it finds (a `Makefile`, `pyproject.toml`, `package.json`, `go.mod`,
 `Cargo.toml`) and writes them to `.benchbook/config.toml` when you confirm (`--yes` writes them without asking),
 with guard paths for the language (Python `**/tests/**`, `**/conftest.py`, `**/test_*.py`, the pytest config's
-`python_files` patterns anywhere (`qa/spec_*.py` as `**/qa/spec_*.py`) and its `testpaths`, a folder whole and wildcards
-included; Node `**/*.test.*`, `**/*.spec.*`, `**/__tests__/**`, the `tests`, `test` and `e2e` folders and the
+`python_files` patterns anywhere, as pytest matches them (`qa/*spec.py` as `**/qa/*spec.py` and, since pytest's `*`
+crosses folders there, `**/qa/*/**/*spec.py`), any other file pytest collects now by its path, and its `testpaths`,
+a folder whole and wildcards included; Node `**/*.test.*`, `**/*.spec.*`, `**/__tests__/**`, the `tests`, `test` and `e2e` folders and the
 Vitest, Jest and Playwright config files that exist; Go `**/*_test.go`; Rust `tests/**`; always `.benchbook/config.toml`) and `base` from `origin/HEAD`,
 else a local `main` or `master`:
 

@@ -5,6 +5,7 @@ pyproject.toml), with the guard paths of those languages, the base branch and wh
 from __future__ import annotations
 
 import glob
+import itertools
 import json
 import os
 import re
@@ -17,6 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ..core.globs import escape, matching
 from . import pytestcfg
 
 NPM_DEFAULT_TEST = "no test specified"
@@ -153,14 +155,15 @@ def _python_test_files(root: Path) -> list[str]:
 
 def _python_guard(root: Path) -> list[str]:
     """The guard paths of Python tests: the usual ones, the python_files patterns of the pytest config (its default
-    test_*.py and *_test.py otherwise) anywhere, as pytest matches them (a pattern with a folder, qa/spec_*.py, too),
-    and the config's testpaths, wildcards included: a folder whole, since its fixtures and helpers are test material
-    too, and a file as itself. The pytest config itself needs no guard path: check verify compares every
-    file pytest may read as its config (guard.pytest_config_changed)."""
+    test_*.py and *_test.py otherwise) anywhere, as pytest matches them (_python_files_globs), and the config's
+    testpaths, wildcards included: a folder whole, since its fixtures and helpers are test material too, and a file as
+    itself. A file pytest collects now that none of those matches is added by its path (pytest matches a pattern with
+    a folder against the absolute path, so a folder above the repository can match). The pytest config itself needs no
+    guard path: check verify compares every file pytest may read as its config (guard.pytest_config_changed)."""
     cfg = pytestcfg.find_on_disk(root)
     patterns = cfg.args("python_files")
-    files = [f"**/{pat}" for pat in (pytestcfg.DEFAULT_PYTHON_FILES if patterns is None else patterns)
-             if pat and not pat.startswith("/")]
+    files = [g for pat in (pytestcfg.DEFAULT_PYTHON_FILES if patterns is None else patterns)
+             if pat and not pat.startswith("/") for g in _python_files_globs(pat)]
     tops = []
     for t in cfg.args("testpaths") or []:
         path = t.removeprefix("./").strip("/")
@@ -171,7 +174,25 @@ def _python_guard(root: Path) -> list[str]:
             tops.append(path)
         if not found or any(p.is_dir() for p in found):
             tops.append(f"{path}/**")
-    return list(dict.fromkeys([*PYTHON_TESTS, *files, *tops]))
+    out = list(dict.fromkeys([*PYTHON_TESTS, *files, *tops]))
+    collected = _python_test_files(root)
+    covered = set(matching(collected, out))
+    return out + [escape(f) for f in collected if f not in covered]
+
+
+def _python_files_globs(pattern: str) -> list[str]:
+    """Guard globs that match every repository path pytest matches with a python_files pattern (fnmatch_ex): one
+    without a '/' against the file name, anywhere; one with a '/' against the path's end, where fnmatch's '*' and '?'
+    also cross '/', so a segment holding one can stand for several: qa/*spec.py matches qa/nested/example_spec.py.
+    Each such segment is taken as it is or opened to head*/**/*tail (what comes before its first wildcard and after
+    its last), which matches more than pytest does, never less."""
+    if "/" not in pattern:
+        return [f"**/{pattern}"]
+    options = []
+    for seg in (s for s in pattern.split("/") if s):
+        wild = [i for i, c in enumerate(seg) if c in "*?"]
+        options.append([seg, f"{seg[:wild[0]]}*/**/*{seg[wild[-1] + 1:]}"] if wild else [seg])
+    return ["**/" + "/".join(c) for c in itertools.product(*options)]
 
 
 def _has_python_tests(root: Path) -> bool:

@@ -50,8 +50,8 @@
   non-ASCII paths included), beside `setup.py`, `setup.cfg`, `requirements.txt`, `tox.ini`
   or a pytest config, or alone; a `tests` folder pytest would not collect from does not count. The proposal is named
   after the file that triggered it; before, there was none. The guard paths cover what pytest collects:
-  `**/*_test.py`, the config's `python_files` patterns (`qa/spec_*.py` too) and its `testpaths` (wildcards and
-  files too).
+  `**/*_test.py`, the config's `python_files` patterns (`qa/*spec.py` also in folders below `qa`, as pytest's `*`
+  crosses them) and its `testpaths` (wildcards and files too), and any other file pytest collects by its path.
 - `check verify` counts a change to any file pytest may read as its config, in any folder and for any pytest
   version, as a weakened guarded file whatever the guard paths say: `pytest.toml`, `.pytest.toml`, `pytest.ini`,
   `.pytest.ini` and a file a check passes with `-c`, `--config-file` or `@` by any change; another `.toml`,

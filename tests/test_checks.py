@@ -1612,7 +1612,9 @@ def init_repo(root: Path, files: dict[str, str]) -> Path:
      {"qa/spec_impl.py": "def test_spec():\n    assert True\n"}),
     ({"pytest.ini": "[pytest]\ntestpaths = qa\n", "qa/test_impl.py": SPEC,
       "other/test_ok.py": "def test_ok():\n    pass\n"}, {"pytest.ini": "[pytest]\ntestpaths = other\n"}),
-    # the fourth review: the same with a UTF-8 BOM in pytest.ini
+    # the fourth review: a file a python_files pattern with a folder collects below it, and a BOM in pytest.ini
+    ({"pytest.ini": "[pytest]\npython_files = qa/*spec.py\n", "qa/nested/example_spec.py": SPEC},
+     {"qa/nested/example_spec.py": "def test_spec():\n    assert True\n"}),
     ({"pytest.ini": "\ufeff[pytest]\ntestpaths = qa\n", "qa/test_impl.py": SPEC,
       "other/test_ok.py": "def test_ok():\n    pass\n"}, {"pytest.ini": "\ufeff[pytest]\ntestpaths = other\n"}),
     # a helper beside the tests of a wildcard testpaths
