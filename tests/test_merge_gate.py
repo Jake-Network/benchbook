@@ -281,3 +281,19 @@ def test_the_hook_entry_answers_in_json(setup: dict[str, Any], monkeypatch: pyte
     assert check_hooks.main("bash-start") == 0
     out, err = capsys.readouterr()
     assert json.loads(out)["hookSpecificOutput"]["permissionDecision"] == "deny" and err == ""
+
+
+@pytest.mark.parametrize("result", [
+    "re-run failed (2 checks, 0.4s)",
+    "re-run failed, and again on a retry (2 checks, 0.4s)",
+    "re-run failed, and again on a retry with a different failure (2 checks, 0.4s)",
+    "re-run failed (tests/test_a.py::test_x), then passed on a retry (2 checks, 0.4s)",
+])
+def test_an_already_verified_claim_is_retracted_whatever_the_re_run_said(result: str) -> None:
+    """/code-review: verified is final, so the invalidate-and-re-run and verified|refuted advice of a failed re-run
+    cannot work for a claim that is already verified."""
+    line = (f"benchbook: media-upload 1a2b3c4: {result}, tests not weakened; the commit is no new work of this report "
+            "(...); the claim was already verified; needs review, checked: re-run (c:1a2b3c4d; runs e:11111111, "
+            "e:22222222; failed run e:11111111)")
+    step = merge_gate.next_step(line, "media-upload", "1a2b3c4" + "0" * 33, {"reporter": "impl"})
+    assert "retracted --oracle human" in step and "invalidated" not in step and "verified|refuted" not in step, step
