@@ -98,6 +98,10 @@
   file it was made from. A resume refuses another swebench version, and each instance records the benchbook commit it
   ran and was verified under; the report lists them when they differ and compare treats a difference as a condition
   that differs.
+- `bench.code.compare` finds an arm's instances file under bench/code by the sha256 its batch.json records, so a fresh
+  checkout reads the difficulty labels of a published batch (the recorded path was the author's), and adds the
+  pre-registration's numbers by difficulty: refuted by a declared check, by the hidden tests, changed tests, and the
+  visible refutations split by whether the implementer ran a test.
 - `bench.code.rerun_refuted` records a re-run only when swe_check graded it (wrote its JUnit report); a resolver or
   environment failure stops it with nothing recorded. The report counts a re-run record only for the completion's own
   commit and mode with the pre-registered two runs, and reports the hidden re-runs too. The second batch's re-runs

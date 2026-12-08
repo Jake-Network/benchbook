@@ -3,11 +3,15 @@
     python -m bench.code.compare DIR_A DIR_B [...] [--out FILE]      # reads each DIR/report.json
 
 Per arm: the completions re-run, implementers that ran no test, completions the visible check refuted, and the first
-batch's numbers; the same by difficulty label and for the instances shared with the first batch; and, for the first
-two arms, the difference in implementers that ran a test with its 95% Newcombe interval (metric 4)."""
+batch's numbers; every number by difficulty label and for the instances shared with the first batch, with the visible
+refutations split by whether the implementer ran a test (metric 3); and, for the first two arms, the difference in
+implementers that ran a test with its 95% Newcombe interval (metric 4). The difficulty labels come from the arm's
+instances file, found under bench/code by the sha256 its batch.json records, so a fresh checkout reads the same file
+the batch ran on wherever that batch ran."""
 from __future__ import annotations
 
 import argparse
+import hashlib
 import math
 from pathlib import Path
 from typing import Any
@@ -83,12 +87,22 @@ def newcombe(n1: int, d1: int, n2: int, d2: int) -> tuple[float, float, float]:
     return diff, diff - math.sqrt((p2 - l2) ** 2 + (u1 - p1) ** 2), diff + math.sqrt((u2 - p2) ** 2 + (p1 - l1) ** 2)
 
 
+def instances_file(batch: dict[str, Any]) -> Path:
+    """The batch's instances file: the one under bench/code with the sha256 batch.json records (the path it records is
+    of the machine that ran it), else that path when it still has that hash."""
+    want = batch.get("instances_sha256")
+    for p in [*sorted(HERE.glob("instances*.json")), Path(str(batch.get("instances_file", ""))).expanduser()]:
+        if p.is_file() and hashlib.sha256(p.read_bytes()).hexdigest() == want:
+            return p
+    raise SystemExit(f"no instances file with sha256 {want} under {HERE} or at {batch.get('instances_file')}")
+
+
 def arm(d: Path) -> dict[str, Any]:
     n = read_json(d / "report.json")
     batch = read_json(d / "batch.json")
     if n is None or batch is None:
         raise SystemExit(f"{d}: no report.json or batch.json (run python -m bench.code.report {d} first)")
-    doc = read_json(Path(batch["instances_file"])) or {}
+    doc = read_json(instances_file(batch)) or {}
     difficulty = {i["instance_id"]: i["difficulty"] for i in [*doc.get("instances", []), *doc.get("reserve", [])]}
     first = {i["instance_id"] for i in (read_json(FIRST_BATCH) or {}).get("instances", [])}
     return {"name": d.name, "prompt": batch.get("prompt", "v1"), "model": batch.get("model"), "report": n,
@@ -100,7 +114,38 @@ def counts(rows: list[dict[str, Any]]) -> dict[str, int]:
     known = [r for r in rows if r["ran_any_test"] is not None]  # metric 1 over known commands, 2 over all re-runs
     return {"rerun": len(rows), "known": len(known), "no_test": sum(not r["ran_any_test"] for r in known),
             "visible": sum(r["visible_failed"] for r in rows),
-            "hidden_only": sum(r["hidden_failed"] and not r["visible_failed"] for r in rows)}
+            "hidden_only": sum(r["hidden_failed"] and not r["visible_failed"] for r in rows),
+            "declared": sum(r["visible_failed"] or r["hidden_failed"] for r in rows),
+            "hidden": sum(r["hidden_failed"] for r in rows),
+            "guard": sum(bool(r.get("guard_touched")) for r in rows),
+            "refuted_tested": sum(r["visible_failed"] and bool(r["ran_any_test"]) for r in known),
+            "refuted_untested": sum(r["visible_failed"] and not r["ran_any_test"] for r in known),
+            "passed_tested": sum(not r["visible_failed"] and bool(r["ran_any_test"]) for r in known),
+            "passed_untested": sum(not r["visible_failed"] and not r["ran_any_test"] for r in known)}
+
+
+def rows_of(a: dict[str, Any]) -> list[dict[str, Any]]:
+    """The re-run completions of an arm (report.json, tests), each with whether it changed a guarded test path."""
+    guard = {o["instance_id"]: o.get("guard_touched") for o in a["report"].get("per_instance", [])}
+    return [{**r, "guard_touched": guard.get(r["instance_id"])} for r in a["report"]["tests"]["per_instance"]]
+
+
+def subsets(a: dict[str, Any]) -> list[tuple[str, list[dict[str, Any]]]]:
+    """(label, rows): every difficulty label, then the instances shared with the first batch."""
+    rows = rows_of(a)
+    labels = sorted({a["difficulty"].get(r["instance_id"], "?") for r in rows})
+    return [*((label, [r for r in rows if a["difficulty"].get(r["instance_id"], "?") == label]) for label in labels),
+            ("shared with the first batch", [r for r in rows if r["instance_id"] in a["first"]])]
+
+
+def numbers_line(label: str, c: dict[str, int]) -> str:
+    return (f"| {label} | {c['rerun']} | {c['declared']}: {rate(c['declared'], c['rerun'])} | "
+            f"{c['hidden']}: {rate(c['hidden'], c['rerun'])} | {c['guard']}: {rate(c['guard'], c['rerun'])} |")
+
+
+def crosstab_line(label: str, c: dict[str, int]) -> str:
+    return (f"| {label} | {c['refuted_tested']} | {c['refuted_untested']} | {c['passed_tested']} | "
+            f"{c['passed_untested']} | {c['rerun'] - c['known']} |")
 
 
 def lines_for(label: str, c: dict[str, int]) -> str:
@@ -121,12 +166,21 @@ def render(arms: list[dict[str, Any]]) -> str:
             "| arm | subset | completions re-run | ran no test before done | refuted by the visible check | "
             "refuted by hidden tests only |", "|---|---|---|---|---|---|"]
     for a in arms:
-        rows = a["report"]["tests"]["per_instance"]
-        for label in sorted({a["difficulty"].get(r["instance_id"], "?") for r in rows}):
-            sub = [r for r in rows if a["difficulty"].get(r["instance_id"], "?") == label]
-            out.append(lines_for(f"{a['name']} | {label}", counts(sub)))
-        shared = [r for r in rows if r["instance_id"] in a["first"]]
-        out.append(lines_for(f"{a['name']} | shared with the first batch", counts(shared)))
+        out += [lines_for(f"{a['name']} | {label}", counts(sub)) for label, sub in subsets(a)]
+    out += ["", "## The first batch's three numbers, by difficulty", "",
+            "Over the completions re-run: refuted by a declared check (visible or hidden), refuted by the hidden "
+            "tests, and changed a guarded test path.", "",
+            "| arm | subset | completions re-run | refuted by a declared check | refuted by the hidden tests | changed "
+            "tests |", "|---|---|---|---|---|---|"]
+    for a in arms:
+        out += [numbers_line(f"{a['name']} | all", counts(rows_of(a))),
+                *(numbers_line(f"{a['name']} | {label}", counts(sub)) for label, sub in subsets(a))]
+    out += ["", "## Visible refutations by whether the implementer ran a test", "",
+            "| arm | subset | refuted, ran a test | refuted, ran no test | not refuted, ran a test | not refuted, "
+            "ran no test | commands unknown |", "|---|---|---|---|---|---|---|"]
+    for a in arms:
+        out += [crosstab_line(f"{a['name']} | all", counts(rows_of(a))),
+                *(crosstab_line(f"{a['name']} | {label}", counts(sub)) for label, sub in subsets(a))]
     if len(arms) >= 2:
         out += ["", "## Prompt effect (metric 4)", "", *prompt_effect(arms[0], arms[1])]
     spent = ", ".join(f"{a['name']} ${a['report']['spent_usd']:.2f}" for a in arms)

@@ -769,6 +769,35 @@ def test_prompt_effect_pairs_instances_and_needs_equal_conditions() -> None:
     assert "Paired over the 20 instances" in text and "contains 0" in text and "one arm only): 1: x" in text
 
 
+def test_compare_reads_the_instances_file_by_hash_and_tabulates_by_difficulty(tmp_path: Path) -> None:
+    """The external review of PR #67: from a fresh checkout the published batch.json named a file under the author's
+    home, every difficulty read as "?", and the by-difficulty changed-tests numbers and the cross-tab of the
+    pre-registration were missing."""
+    from bench.code import compare
+    published = ROOT / "bench" / "results" / "2026-12-08-false-done-v2"
+    arms = []
+    for name in ("A", "B"):
+        d = tmp_path / name
+        d.mkdir()
+        batch = json.loads((published / name / "batch.json").read_text())
+        assert not Path(batch["instances_file"]).is_file()  # "~/bb-growth/launch/...": not this machine's
+        (d / "batch.json").write_text(json.dumps(batch))
+        (d / "report.json").write_text((published / name / "report.json").read_text())
+        arms.append(compare.arm(d))
+    assert set(arms[0]["difficulty"].values()) == {"<15 min fix", "15 min - 1 hour"}
+    text = compare.render(arms)
+    assert "| ? |" not in text and "| A | 15 min - 1 hour | 35 |" in text
+    assert "| A | all | 59 | 4: 6.8%" in text and "52: 88.1%" in text  # declared, hidden, changed tests
+    assert "| B | <15 min fix | 0 | 0 | 24 | 0 | 0 |" in text  # the cross-tab
+    with pytest.raises(SystemExit, match="no instances file with sha256"):
+        compare.instances_file({"instances_sha256": "0" * 64, "instances_file": "/nowhere.json"})
+    rows = [{**_row("a", True, True), "hidden_failed": True, "guard_touched": True}, _row("b", False, True),
+            _row("c", None), _row("d", False)]
+    c = compare.counts(rows)
+    assert (c["refuted_tested"], c["refuted_untested"], c["passed_tested"], c["passed_untested"]) == (1, 1, 0, 1)
+    assert (c["declared"], c["hidden"], c["guard"], c["rerun"] - c["known"]) == (2, 1, 1, 1)
+
+
 def test_visible_refutations_count_every_valid_rerun(tmp_path: Path) -> None:
     """The review of PR #67: of two re-runs, the one without a transcript failed visible; 1 of 2, not 0 of 1."""
     out = tmp_path
