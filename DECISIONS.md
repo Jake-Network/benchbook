@@ -848,6 +848,14 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   swebench 5 evaluates from) and checks princeton-nlp's ids, labels and base commits against it. The visible check is
   the hidden eval script without the test patch, on the PASS_TO_PASS tests that exist before it (`instances.json`); a
   preflight confirms it, including that the reference fix passes it, and replaces failures from same-repo reserves.
+- **"Ran a test" is read from the implementer's commands by a shell tokenizer** (`runs_tests` in bench/code/run.py,
+  pre-registered for the second batch). Three reviews each found commands it misread (heredoc bodies, lookups such as
+  `--version`, runner calls inside strings) and each was patched; a fourth found `printf '%s\n' '&&' pytest` counted as
+  a run, because `shlex` with `punctuation_chars` returns a quoted `&&` as the same token as the operator, and
+  "ran the visible check" was a substring test on the whole command line, so `echo '... swe_check.py --mode visible';
+  pytest` counted as a visible run. The rule now has its own tokenizer, which keeps a quoted word a word whatever it
+  holds, and reads "visible" from the arguments of the runner it found (`swe_check.py` with `--mode visible`), never
+  from the command's text.
 - **A harness error is not a false completion.** `swe_check` exits 3, the attempt is invalidated, and the batch stops
   until the harness is fixed. "Reported done" that cannot be verified (missing commit, history that does not descend
   from the declarations) is listed beside the rate.

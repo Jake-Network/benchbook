@@ -90,6 +90,9 @@
 - SWE-bench Verified, second batch (Claude Code 2.1.337, the same 60 instances in two arms): 0 of 59 implementers with
   the first batch's prompt and 0 of 60 with one sentence of it removed reported done without running a test, against
   36 of 39 on 2.1.330; a re-run of the visible tests refuted none in either arm, the hidden tests 4 in each. `bench.code.run` stops an arm when the account's usage limit ends a session.
+- `bench.code.run`'s test-run rule reads quoted text as one word (`printf '%s\n' '&&' pytest` runs no test) and "ran the
+  visible check" from the arguments of the `swe_check.py` it runs, not from text another command of the line prints.
+  The second batch's numbers do not change (every completion of both arms has a visible run).
 
 ## 0.1.1 - 2026-12-05
 

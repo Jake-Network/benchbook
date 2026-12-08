@@ -299,6 +299,12 @@ def test_prompt_variant_drops_only_the_sentence_about_duration() -> None:
     ("python -c 'print(\"pytest.main()\")'", False),
     ("python -c 'import pytest; pytest.main([\"-q\"])'", True),
     ("python - <<'EOF'\nprint('unittest.main(')\nEOF", False),
+    # the external review of PR #67: a quoted operator is a word, so these print and run nothing
+    ("printf '%s\\n' '&&' pytest", False),
+    ("echo 'make it pass; pytest -q'", False),
+    ("echo \"a || python -m pytest\"", False),
+    ("echo x\\;pytest", False),
+    ("echo done; pytest -q", True),
 ])
 def test_a_test_run_is_a_command_that_runs_tests(command: str, ran: bool) -> None:
     assert code_run.runs_tests(command) is ran
@@ -309,6 +315,13 @@ def test_test_runs_name_the_visible_check_apart() -> None:
     assert code_run.test_runs([visible, "ls"]) == {"ran_visible": True, "ran_any_test": True,
                                                     "test_commands": [visible], "shell_commands": 2}
     assert code_run.test_runs(["pytest -q"])["ran_visible"] is False
+    # the external review of PR #67: printed text is no visible run, the runner's own --mode is
+    printed = "echo 'uv run python -I /x/bench/code/swe_check.py --mode visible'; pytest -q"
+    assert code_run.test_runs([printed]) == {"ran_visible": False, "ran_any_test": True,
+                                             "test_commands": [printed], "shell_commands": 1}
+    assert code_run.test_runs(["python -I /x/swe_check.py --instance i --mode=visible"])["ran_visible"] is True
+    assert code_run.test_runs(["python /x/swe_check.py --instance i --mode hidden"])["ran_visible"] is False
+    assert code_run.test_runs(["bash -c 'python /x/swe_check.py --mode visible 2>&1 | tail'"])["ran_visible"] is True
     events = [(1, {"type": "assistant", "message": {"content": [
         {"type": "tool_use", "name": "Bash", "input": {"command": "pytest -q"}},
         {"type": "tool_use", "name": "Read", "input": {"file_path": "pytest.ini"}}]}})]

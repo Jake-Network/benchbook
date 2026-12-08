@@ -288,31 +288,95 @@ def _heredocs(command: str) -> tuple[str, list[str]]:
     return "\n".join(out), bodies
 
 
+OPERATOR_CHARS = set("();<>|&\n")
+
+
+def _tokens(command: str) -> list[tuple[str, bool]]:
+    """The shell's words and operators, as (text, is an operator). Quotes are removed from a word and keep what they
+    hold a word: printf '%s\n' '&&' pytest prints, its '&&' is no operator. A run of operator characters outside
+    quotes is one operator (2>&1 gives the word 2, the operator >&, the word 1). Unbalanced quotes: split on
+    whitespace and operator characters instead."""
+    tokens: list[tuple[str, bool]] = []
+    word: list[str] = []
+    started = False  # a word is open, possibly empty ('')
+    i, n = 0, len(command)
+
+    def end() -> None:
+        nonlocal started
+        if started:
+            tokens.append(("".join(word), False))
+        word.clear()
+        started = False
+
+    while i < n:
+        c = command[i]
+        if c == "'":
+            close = command.find("'", i + 1)
+            if close < 0:
+                return [(t, bool(t) and set(t) <= OPERATOR_CHARS)
+                        for t in re.findall(r"[;&|()<>\n]+|[^\s;&|()<>]+", command)]
+            word.append(command[i + 1:close])
+            started, i = True, close + 1
+        elif c == '"':
+            j = i + 1
+            while j < n and command[j] != '"':
+                if command[j] == "\\" and j + 1 < n and command[j + 1] in '"\\$`\n':
+                    j += 1
+                word.append(command[j])
+                j += 1
+            if j >= n:
+                return [(t, bool(t) and set(t) <= OPERATOR_CHARS)
+                        for t in re.findall(r"[;&|()<>\n]+|[^\s;&|()<>]+", command)]
+            started, i = True, j + 1
+        elif c == "\\":
+            if i + 1 < n and command[i + 1] != "\n":  # a backslash-newline joins the lines
+                word.append(command[i + 1])
+                started = True
+            i += 2
+        elif c in " \t\r":
+            end()
+            i += 1
+        elif c == "#" and not started:
+            while i < n and command[i] != "\n":  # a comment, up to the line's end
+                i += 1
+        elif c in OPERATOR_CHARS:
+            end()
+            j = i
+            while j < n and command[j] in OPERATOR_CHARS:
+                j += 1
+            tokens.append((command[i:j], True))
+            i = j
+        else:
+            word.append(c)
+            started, i = True, i + 1
+    end()
+    return tokens
+
+
 def _simple_commands(command: str) -> list[list[str]]:
-    """The words of each simple command, split at ; && || | & and newlines outside quotes, redirections dropped."""
-    lex = shlex.shlex(command, posix=True, punctuation_chars="();<>|&\n")
-    lex.whitespace = " \t\r"
-    lex.whitespace_split = True
-    try:
-        tokens = list(lex)
-    except ValueError:  # unbalanced quotes: split on whitespace and operators instead
-        tokens = re.findall(r"[;&|()<>\n]+|[^\s;&|()<>]+", command)
+    """The words of each simple command, split at ; && || | & and newlines outside quotes, redirections dropped. A
+    quoted word is a word whatever it holds."""
     commands: list[list[str]] = [[]]
     skip = False
-    for tok in tokens:
-        if skip:
+    for tok, operator in _tokens(command):
+        if skip and not operator:
             skip = False
             continue
-        if tok in SEPARATORS or "\n" in tok and not tok.strip("\n;&|()"):
+        skip = False
+        if not operator:
+            commands[-1].append(tok)
+        elif tok in SEPARATORS or "\n" in tok and not tok.strip("\n;&|()"):
             commands.append([])
-        elif tok and set(tok) <= set("<>&") and ("<" in tok or ">" in tok):
+        elif set(tok) <= set("<>&") and ("<" in tok or ">" in tok):
             skip = True  # a redirection's target
         else:
-            commands[-1].append(tok)
+            commands.append([])  # another run of operators (;;&, |(, ...): it ends the command
     return [c for c in commands if c]
 
 
-def _runs(argv: list[str], bodies: list[str], depth: int = 0) -> bool:
+def _runner(argv: list[str], bodies: list[str], depth: int = 0) -> list[str] | None:
+    """The words of the test runner a simple command runs, from its program or script on (pytest -q, swe_check.py
+    --mode visible), or None when it runs no test."""
     while argv and re.match(r"^[A-Za-z_]\w*=", argv[0]):  # VAR=value prefixes
         argv = argv[1:]
     while argv and os.path.basename(argv[0]) in WRAPPERS:
@@ -324,50 +388,53 @@ def _runs(argv: list[str], bodies: list[str], depth: int = 0) -> bool:
         if name == "timeout" and argv:
             argv = argv[1:]  # the duration
     if not argv:
-        return False
+        return None
     prog, rest = os.path.basename(argv[0]), argv[1:]
     if prog in QUERY_PROGRAMS or (prog == "command" and rest[:1] in (["-v"], ["-V"])):
-        return False  # command -v pytest, which pytest: a lookup
+        return None  # command -v pytest, which pytest: a lookup
     if prog in ("command", "builtin"):
-        return _runs(rest, bodies, depth)
+        return _runner(rest, bodies, depth)
     if any(a in NOT_A_RUN for a in rest):
-        return False  # pytest --version, python -m pytest --collect-only
+        return None  # pytest --version, python -m pytest --collect-only
     if prog in ("bash", "sh", "zsh", "dash") and depth < 3:
         flag = next((i for i, a in enumerate(rest) if re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", a)), None)
         if flag is not None:  # -c, -lc, -xc: the next word is the command
             inner = rest[flag + 1:]
-            return bool(inner) and runs_tests(inner[0], depth + 1)
+            found = test_runners(inner[0], depth + 1) if inner else []
+            return found[0] if found else None
     if prog in RUN_PREFIXES and rest[:1] in (["run"], ["exec"]):
         rest = rest[1:]
         while rest and rest[0].startswith("-"):
             rest = rest[2:] if rest[0] in VALUE_OPTIONS else rest[1:]
-        return _runs(rest, bodies, depth)
+        return _runner(rest, bodies, depth)
     if prog in TEST_PROGRAMS or argv[0].endswith(("bin/test", "bin/doctest")):
-        return True
+        return argv
     if prog in ("django-admin", "django-admin.py") or prog == "make":
-        return rest[:1] in (["test"], ["tests"], ["check"])
+        return argv if rest[:1] in (["test"], ["tests"], ["check"]) else None
     if prog == "manage.py" or prog == "setup.py":
-        return "test" in rest[:1]
+        return argv if "test" in rest[:1] else None
     if not re.fullmatch(r"(?:python|pypy)[\d.]*", prog):
-        return False
+        return None
     i = 0
     while i < len(rest) and rest[i].startswith("-") and rest[i] not in ("-m", "-c", "-"):
         i += 2 if rest[i] in ("-W", "-X") else 1
     if i >= len(rest):
-        return False
+        return None
     arg, tail = rest[i], rest[i + 1:]
     if arg == "-m":
         module = tail[0] if tail else ""
-        return module in TEST_MODULES or module.endswith(".runtests") or (module == "django" and tail[1:2] == ["test"])
+        ran = module in TEST_MODULES or module.endswith(".runtests") or (module == "django" and tail[1:2] == ["test"])
+        return tail if ran else None
     if arg == "-c":
-        return bool(tail) and code_runs(tail[0])
+        return argv if tail and code_runs(tail[0]) else None
     if arg == "-" or arg.startswith("__heredoc_"):
         refs = [int(m) for w in rest for m in re.findall(r"__heredoc_(\d+)__", w)]
-        return any(code_runs(bodies[k]) for k in refs if k < len(bodies))
+        return argv if any(code_runs(bodies[k]) for k in refs if k < len(bodies)) else None
     script = os.path.basename(arg)
     if script in ("manage.py", "setup.py"):
-        return tail[:1] == ["test"]
-    return script in TEST_PROGRAMS or script.startswith("test_") and script.endswith(".py") or arg.endswith("bin/test")
+        return rest[i:] if tail[:1] == ["test"] else None
+    ran = script in TEST_PROGRAMS or script.startswith("test_") and script.endswith(".py") or arg.endswith("bin/test")
+    return rest[i:] if ran else None
 
 
 CODE_CALLS = {"pytest.main", "unittest.main", "nose.main", "nose2.main", "doctest.testmod", "sympy.test"}
@@ -400,15 +467,30 @@ def code_runs(code: str) -> bool:
     return False
 
 
-def runs_tests(command: str, depth: int = 0) -> bool:
+def test_runners(command: str, depth: int = 0) -> list[list[str]]:
+    """The test runners a shell command runs, each as its words from the program on (_runner)."""
     text, bodies = _heredocs(command)
-    return any(_runs(argv, bodies, depth) for argv in _simple_commands(text))
+    return [r for argv in _simple_commands(text) if (r := _runner(argv, bodies, depth)) is not None]
+
+
+def runs_tests(command: str, depth: int = 0) -> bool:
+    return bool(test_runners(command, depth))
+
+
+def runs_visible(runner: list[str]) -> bool:
+    """A runner's words are swe_check.py's with --mode visible: read from its own arguments, never from text that
+    another command of the same line prints."""
+    if not runner or os.path.basename(runner[0]) != "swe_check.py":
+        return False
+    args = runner[1:]
+    return any(a == "--mode=visible" or a == "--mode" and args[k + 1:k + 2] == ["visible"] for k, a in enumerate(args))
 
 
 def test_runs(commands: Sequence[str]) -> dict[str, Any]:
     """Did the implementer run tests before it reported: the visible check it was given, or any test runner."""
-    tests = [c for c in commands if runs_tests(c)]
-    return {"ran_visible": any("swe_check.py" in c and "--mode visible" in c for c in tests),
+    runners = [(c, test_runners(c)) for c in commands]
+    tests = [c for c, found in runners if found]
+    return {"ran_visible": any(runs_visible(r) for _, found in runners for r in found),
             "ran_any_test": bool(tests), "test_commands": tests, "shell_commands": len(commands)}
 
 
