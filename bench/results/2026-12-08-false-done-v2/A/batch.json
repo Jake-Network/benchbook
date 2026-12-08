@@ -1,0 +1,17 @@
+{
+  "project_id": "swe-230b41dca76a",
+  "dry": false,
+  "instances_file": "~/bb-growth/launch/bench/code/instances-v2.json",
+  "instances_sha256": "271569b1dcff3cb57df9fbe8db4a28983c52d8a612b6936b12789bda10331fb0",
+  "model": "claude-sonnet-5-5",
+  "max_budget_usd": 1.0,
+  "total_budget_usd": 20.0,
+  "wall_clock_minutes": 40,
+  "max_turns": 150,
+  "swebench": "swebench==5.0.2",
+  "benchbook_commit": "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+  "claude_code": "2.1.337 (Claude Code)",
+  "database_url": false,
+  "prompt": "v1",
+  "created_at": "2026-12-08T00:58:24+0900"
+}

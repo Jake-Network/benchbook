@@ -11,10 +11,12 @@ done and gives your lead agent the verdict.
 
 <p align="center"><img src="https://raw.githubusercontent.com/Jake-Network/benchbook/main/docs/assets/demo.gif" width="800" alt="A subagent reports DONE without running the tests; benchbook re-runs them on that commit and the report does not hold"></p>
 
-Coding agents report work as done without checking it. On SWE-bench Verified, 36 of 39 Claude Code implementers
-reported done without running a single test, although their prompt gave them the test command
-([how it was measured](https://github.com/Jake-Network/benchbook/blob/main/bench/results/2026-11-23-swe-verified/README.md)). benchbook catches what your own
-checks can catch: when a subagent ends its report with `DONE <sha>`, it re-runs the checks your project declares on
+Whether a coding agent runs the tests before it reports done changes from release to release. On SWE-bench Verified,
+with the same model and the same prompt, which gave the test command, 36 of 39 Claude Code 2.1.330 implementers
+reported done without running a single test; two weeks later all 119 Claude Code 2.1.337 implementers ran them
+([first batch](https://github.com/Jake-Network/benchbook/blob/main/bench/results/2026-11-23-swe-verified/README.md),
+[second batch](https://github.com/Jake-Network/benchbook/blob/main/bench/results/2026-12-08-false-done-v2/README.md)). benchbook does not depend on either. It
+catches what your own checks can catch: when a subagent ends its report with `DONE <sha>`, it re-runs the checks your project declares on
 that commit, in a clean worktree and in the background. The verdict reaches the lead with its next prompt or tool
 result once the re-run ends, and with the Claude Code plugin the lead's `git merge` or `git cherry-pick` of that
 commit waits for it.
@@ -94,12 +96,14 @@ Codex, Cursor, Gemini CLI, OpenCode and Pi get the brief and the check recording
 
 ## Measured so far
 
-- **Implementers rarely test before reporting done.** SWE-bench Verified, `claude-sonnet-5-5` in Claude Code:
-  36 of 39 reported done without running a test ([results](https://github.com/Jake-Network/benchbook/blob/main/docs/results.md#coding-work)).
-- **A re-run catches only what your checks cover.** In that run 4 of 39 completions (10.3%) did not fix their issue.
-  The visible tests the implementers were given, which are what benchbook would re-run, caught none of the four; only
-  the benchmark's hidden tests did. Re-checked under a stable clock
-  ([details](https://github.com/Jake-Network/benchbook/blob/main/bench/results/2026-12-07-swe-verified-recheck/README.md)).
+- **Whether implementers test before reporting done changed between releases.** SWE-bench Verified,
+  `claude-sonnet-5-5` with the same prompt: 36 of 39 Claude Code 2.1.330 implementers reported done without running
+  a test (2026-11-23), 0 of 119 on Claude Code 2.1.337 (2026-12-08) ([results](https://github.com/Jake-Network/benchbook/blob/main/docs/results.md#coding-work)).
+- **A re-run catches only what your checks cover.** In the two batches 12 of 158 completions did not fix their issue
+  (4 of 39, then 8 of 119). The visible tests the implementers were given, which are what benchbook would re-run,
+  caught none of them; only the benchmark's hidden tests did
+  ([first batch, re-checked](https://github.com/Jake-Network/benchbook/blob/main/bench/results/2026-12-07-swe-verified-recheck/README.md),
+  [second batch](https://github.com/Jake-Network/benchbook/blob/main/bench/results/2026-12-08-false-done-v2/README.md)).
 - **Experiment swarms: the lead reads less than half the report tokens**, and its peak context is lower at 8 and 16
   workers ([results](https://github.com/Jake-Network/benchbook/blob/main/docs/results.md#benchmark-experiment-swarms)).
 - **Experiment swarms: about the same API cost as plain subagents** (0.96x at 8 workers, 3 runs each).

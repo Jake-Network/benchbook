@@ -11,10 +11,12 @@
 
 <p align="center"><img src="https://raw.githubusercontent.com/Jake-Network/benchbook/main/docs/assets/demo.gif" width="800" alt="subagent가 테스트를 돌리지 않고 DONE을 보고하고, benchbook이 그 커밋에서 테스트를 다시 돌려 보고가 틀렸음을 보여 준다"></p>
 
-코딩 에이전트는 확인하지 않은 일을 끝났다고 보고한다. SWE-bench Verified에서 Claude Code 구현자 39명 중 36명이
-테스트를 한 번도 돌리지 않고 done이라고 보고했다. 프롬프트에 테스트 명령까지 적어 줬는데도 그랬다
-([측정 방법](https://github.com/Jake-Network/benchbook/blob/main/bench/results/2026-11-23-swe-verified/README.md)). benchbook은 프로젝트의 검사가 잡을 수 있는 것을
-잡는다. subagent가 보고 끝에 `DONE <sha>`를 쓰면, 프로젝트가 선언한 검사를 그 커밋에서 깨끗한 worktree로, 백그라운드에서
+코딩 에이전트가 done이라고 보고하기 전에 테스트를 돌리는지는 릴리스마다 달라진다. SWE-bench Verified에서 같은 모델,
+테스트 명령까지 적어 준 같은 프롬프트로, Claude Code 2.1.330 구현자 39명 중 36명은 테스트를 한 번도 돌리지 않고 done이라고
+보고했고, 2주 뒤 Claude Code 2.1.337 구현자 119명은 모두 돌렸다
+([1차 배치](https://github.com/Jake-Network/benchbook/blob/main/bench/results/2026-11-23-swe-verified/README.md),
+[2차 배치](https://github.com/Jake-Network/benchbook/blob/main/bench/results/2026-12-08-false-done-v2/README.md)). benchbook은 어느 쪽에도 기대지 않는다.
+프로젝트의 검사가 잡을 수 있는 것을 잡는다. subagent가 보고 끝에 `DONE <sha>`를 쓰면, 프로젝트가 선언한 검사를 그 커밋에서 깨끗한 worktree로, 백그라운드에서
 다시 돌린다. 판정은 재실행이 끝난 뒤 리드의 다음 프롬프트나 도구 결과와 함께 전달되고, Claude Code plugin에서는 리드가
 그 커밋을 `git merge`나 `git cherry-pick`하면 판정을 기다린다.
 
@@ -91,12 +93,13 @@ CLI는 하네스 없이도 쓸 수 있다.
 
 ## 지금까지 잰 것
 
-- **구현자는 done이라고 보고하기 전에 테스트를 거의 돌리지 않는다.** SWE-bench Verified, Claude Code의
-  `claude-sonnet-5-5`: 39명 중 36명이 테스트 없이 done이라고 보고했다([결과](https://github.com/Jake-Network/benchbook/blob/main/docs/results.md#coding-work)).
-- **재실행은 검사가 다루는 만큼만 잡는다.** 같은 측정에서 완료 39건 중 4건(10.3%)은 이슈를 고치지 못했다. 구현자에게
-  준 보이는 테스트, 즉 benchbook이 실제로 다시 돌릴 테스트는 네 건 중 하나도 잡지 못했고, 벤치마크의 숨은 테스트만
-  잡았다. 시계가 안정된 상태에서 다시 확인한 결과다
-  ([자세히](https://github.com/Jake-Network/benchbook/blob/main/bench/results/2026-12-07-swe-verified-recheck/README.md)).
+- **구현자가 done 전에 테스트를 돌리는지는 릴리스 사이에 바뀌었다.** SWE-bench Verified, 같은 프롬프트의
+  `claude-sonnet-5-5`: Claude Code 2.1.330에서는 39명 중 36명이 테스트 없이 done이라고 보고했고(2026-11-23),
+  2.1.337에서는 119명 중 0명이었다(2026-12-08)([결과](https://github.com/Jake-Network/benchbook/blob/main/docs/results.md#coding-work)).
+- **재실행은 검사가 다루는 만큼만 잡는다.** 두 배치에서 완료 158건 중 12건은 이슈를 고치지 못했다(39건 중 4건, 119건 중
+  8건). 구현자에게 준 보이는 테스트, 즉 benchbook이 실제로 다시 돌릴 테스트는 그중 하나도 잡지 못했고, 벤치마크의 숨은
+  테스트만 잡았다([1차 배치 재확인](https://github.com/Jake-Network/benchbook/blob/main/bench/results/2026-12-07-swe-verified-recheck/README.md),
+  [2차 배치](https://github.com/Jake-Network/benchbook/blob/main/bench/results/2026-12-08-false-done-v2/README.md)).
 - **실험 swarm: 리드가 읽는 보고 token은 절반 이하**이고, worker 8명과 16명에서 리드 context 최대치가 더 낮다
   ([결과](https://github.com/Jake-Network/benchbook/blob/main/docs/results.md#benchmark-experiment-swarms)).
 - **실험 swarm: API 비용은 일반 subagent와 비슷하다**(worker 8명, 각 3회, 0.96배).

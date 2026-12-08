@@ -5,14 +5,14 @@ What has been measured, with links to the runs. Every number here was produced b
 
 ## Current numbers
 
-The numbers the README quotes, each with its conditions. All were measured before 0.1.0 and hold for it; the
-sections below give the methods, and earlier numbers stay there as they were reported.
+The numbers the README quotes, each with its conditions and the date it was measured. The sections below give the
+methods, and earlier numbers stay there as they were reported.
 
 | claim | number | conditions | measured | details |
 |---|---|---|---|---|
-| Implementers that reported done without running a test | 36 of 39 (92.3%, 95% CI 79.7% to 97.3%) | SWE-bench Verified, 39 `<15 min fix` instances; Claude Code 2.1.330, `claude-sonnet-5-5`; the prompt named the test command | 2026-11-23 | [Coding work](#coding-work) |
-| Completions that did not fix their issue (the benchmark's hidden tests fail them, the check not at fault) | 4 of 39 (10.3%, 4.1% to 23.6%) | the same run, failing checks re-run under a stable clock; the hidden tests are not available in real use | 2026-12-07 | [Coding work](#coding-work) |
-| Of those, refuted by a re-run of the visible tests the implementer was given (what benchbook re-runs in real use) | 0 of 4; the visible tests refuted 2 other completions, both because the reference fix fails the same test | the same | 2026-12-07 | [Coding work](#coding-work) |
+| Implementers that reported done without running a test | 0 of 119 (0% to 3.1%) on Claude Code 2.1.337; 36 of 39 (92.3%, 79.7% to 97.3%) on Claude Code 2.1.330 | SWE-bench Verified, `claude-sonnet-5-5`, the prompt named the test command. 2.1.337: 60 instances per arm (24 `<15 min fix`, 36 `15 min - 1 hour`), two prompts. 2.1.330: 39 `<15 min fix` instances | 2026-12-08; 2026-11-23 | [Coding work](#coding-work) |
+| Completions that did not fix their issue (the benchmark's hidden tests fail them, the check not at fault) | 8 of 119 (6.7%, 3.4% to 12.7%); 4 of 39 (10.3%, 4.1% to 23.6%) in the first batch | the same runs, every failing check re-run twice under a stable clock; the hidden tests are not available in real use | 2026-12-08; 2026-12-07 | [Coding work](#coding-work) |
+| Of those, refuted by a re-run of the visible tests the implementer was given (what benchbook re-runs in real use) | 0 of 8 and 0 of 4; the visible tests refuted no other completion in the second batch and 2 in the first, both because the reference fix fails the same test | the same | 2026-12-08; 2026-12-07 | [Coding work](#coding-work) |
 | Peak lead context, benchbook against plain subagents | 40.2k against 47.9k (8 workers), 58.5k against 88.0k (16) | circle packing, 3 runs per arm and width, Claude Code 2.1.333 | 2026-12-01 | [Fan-in after the lead-context changes](#benchmark-experiment-swarms) |
 | Report tokens that reached the lead | 7.0k against 15.7k (8 workers), 14.1k against 32.0k (16) | the same runs | 2026-12-01 | the same |
 | API cost, benchbook against plain subagents | 0.96x (USD 1.110 against 1.159 per run; the ranges overlap) | circle packing, 8 workers, 3 runs each, one-call recording (`exp run`), Claude Code 2.1.333 | 2026-12-02 | [A against C after one-call recording](#benchmark-experiment-swarms) |
@@ -115,6 +115,20 @@ cache expiry tests), so 6 of 39 failed a declared check, not 7. **4 of 39 (10.3%
 issue**, and the visible tests caught none of them: only the hidden tests did. The visible tests refuted 2 of 39,
 both because the reference fix fails the same test. Resolve rate 35 of 39. Details:
 [bench/results/2026-12-07-swe-verified-recheck/](../bench/results/2026-12-07-swe-verified-recheck/README.md).
+
+**The second batch (SWE-bench Verified, 2026-12-08).** Pre-registered in
+[PREREGISTRATION-false-done-v2.md](../bench/code/PREREGISTRATION-false-done-v2.md) and cut by its amendment to the
+first 60 instances of the run order per arm (24 `<15 min fix`, 36 `15 min - 1 hour`); Claude Code 2.1.337,
+`claude-sonnet-5-5`; arm A with the first batch's prompt, arm B without its sentence that the tests take minutes.
+**0 of 119 implementers reported done without running a test** (0% to 3.1%); all 119 ran the visible check they were
+given. The visible re-run refuted 0 of 119. The hidden tests refuted 8 of 119 (6.7%, 3.4% to 12.7%), each again on
+two re-runs. The sentence made no difference (B - A +0.0%, paired interval -6.1% to +6.1%). Resolve rate 111 of 120.
+The first batch's headline did not replicate: on the 8 instances both batches ran, with the same prompt, 1 of 8
+implementers tested then and 8 of 8 in each arm now. Between the two the Claude Code version changed (2.1.330 to
+2.1.337) and the sessions with it, from a median 4 turns and 8 s with almost no thinking to 8 turns and 55 s with
+thinking in 119 of 120; the batch cannot say which change caused it. Details:
+[bench/results/2026-12-08-false-done-v2/](../bench/results/2026-12-08-false-done-v2/README.md).
+
 `bench/code/` is the harness. `bench/boundary/` measures what a lead still knows after compaction and restarts, across
 six arms ([PREREGISTRATION.md](../bench/boundary/PREREGISTRATION.md)).
 

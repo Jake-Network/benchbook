@@ -52,6 +52,12 @@
   minutes saved), so a DONE that a failing re-run refuted looked fine, and a check run is now pass, fail or error
   wherever the viewer showed an experiment's outcome ("improved" for a first failing run).
 
+### Benchmarks and measurements
+
+- SWE-bench Verified, second batch (Claude Code 2.1.337, 60 instances per arm, two prompts): 0 of 119 implementers
+  reported done without running a test, against 36 of 39 on 2.1.330; a re-run of the visible tests refuted 0 of 119 and
+  the hidden tests 8 of 119. `bench.code.run` stops an arm when the account's usage limit ends a session.
+
 ## 0.1.1 - 2026-12-05
 
 ### Project

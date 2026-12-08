@@ -8,16 +8,16 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
 ## Positioning
 
 - **The pitch is the re-run of a reported DONE; the ledger is how it works.** The README opens with "Don't build on a
-  DONE nobody tested", a demo of a false DONE caught by a re-run, the finding that 36 of 39 Claude Code implementers on
-  SWE-bench Verified reported done without running a test although the prompt named the test command, and a two-line
-  start. The package summary and the hook plugin's description lead with the same claim. Why: the re-run is what a new
+  DONE nobody tested", a demo of a false DONE caught by a re-run, the SWE-bench Verified finding that whether Claude Code
+  implementers test before reporting done changed between releases (36 of 39 ran no test on 2.1.330, 0 of 119 on
+  2.1.337, the same model and prompt), and a two-line start. The package summary and the hook plugin's description lead with the same claim. Why: the re-run is what a new
   user can try in a minute and see work, and most users run one to three subagents, not a swarm; "a Postgres ledger
   for agent swarms", the title until 0.1.1, names the implementation rather than a value. Experiment swarms (the
   ledger, refused duplicates, replication, lead context, cost) have their own section below the coding part, and
   their numbers sit there. Numbers are quoted under the conditions the product works in: a re-run catches what the
-  declared checks catch, so the visible-check refutations (2 of 39 under a stable clock, both caused by the check) are
-  reported apart from the completions that did not fix their issue (4 of 39, caught only by the benchmark's hidden
-  tests), and a hidden-test rate is never presented as what benchbook catches. The search terms people and agents use (agent swarms, multi-agent, subagents) stay in the
+  declared checks catch, so the visible-check refutations (2 of 39 under a stable clock, both caused by the check; 0 of
+  119 in the second batch) are reported apart from the completions that did not fix their issue (4 of 39 and 8 of 119,
+  caught only by the benchmark's hidden tests), and a hidden-test rate is never presented as what benchbook catches. The search terms people and agents use (agent swarms, multi-agent, subagents) stay in the
   package keywords and the GitHub topics. The README's scope section is "Works with": it names what benchbook sits
   beside (your orchestrator, your tests and reviewers, agent memory and tracing) instead of a list of what it is not,
   because a list of negatives reads as a list of shortcomings. The limits stay where they apply: a re-run checks only
