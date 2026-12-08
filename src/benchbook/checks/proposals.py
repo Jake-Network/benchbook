@@ -155,8 +155,8 @@ def _python_guard(root: Path) -> list[str]:
     """The guard paths of Python tests: the usual ones, the python_files patterns of the pytest config (its default
     test_*.py and *_test.py otherwise) anywhere, as pytest matches them (a pattern with a folder, qa/spec_*.py, too),
     and the config's testpaths, wildcards included: a folder whole, since its fixtures and helpers are test material
-    too, and a file as itself. The pytest config itself needs no guard path: check verify compares it parsed
-    (guard.pytest_config_changed)."""
+    too, and a file as itself. The pytest config itself needs no guard path: check verify compares every
+    file pytest may read as its config (guard.pytest_config_changed)."""
     cfg = pytestcfg.find_on_disk(root)
     patterns = cfg.args("python_files")
     files = [f"**/{pat}" for pat in (pytestcfg.DEFAULT_PYTHON_FILES if patterns is None else patterns)

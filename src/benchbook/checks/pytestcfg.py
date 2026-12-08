@@ -1,15 +1,17 @@
 """What pytest reads at the root of a repository: the config file it chooses, found the way pytest 9 finds it, and the
 test files it collects when it runs there without arguments. Standard library only: files are read, nothing is run.
 
-init proposes and guards a pytest check from this (proposals.py), and check verify compares the config at the
-merge-base and the commit (guard.py). pytest's own rules are followed where a file can decide them; what only running
-code can decide (a conftest.py's collect_ignore or hooks, options on the command line) is left out."""
+init proposes and guards a pytest check from this (proposals.py). pytest's own rules are followed where a file can
+decide them; what only running code can decide (a conftest.py's collect_ignore or hooks, options on the command line)
+is left out. check verify does not emulate which config pytest picks (guard.pytest_config_changed): it compares the
+pytest part (pytest_part) of every file that could be a config, and the files a check names (files_named)."""
 from __future__ import annotations
 
 import configparser
 import fnmatch
 import glob
 import os
+import re
 import shlex
 import tomllib
 from collections.abc import Callable, Iterable
@@ -23,6 +25,9 @@ CONFIG_NAMES = ("pytest.toml", ".pytest.toml", "pytest.ini", ".pytest.ini", "pyp
 DEDICATED = CONFIG_NAMES[:4]
 DEFAULT_PYTHON_FILES = ("test_*.py", "*_test.py")
 DEFAULT_NORECURSEDIRS = ("*.egg", ".*", "_darcs", "build", "CVS", "dist", "node_modules", "venv", "{arch}")
+# pytest reads a file of any other name passed with -c by its suffix (_pytest.config.findpaths.CONFIG_LOADERS_BY_SUFFIX)
+SUFFIXES = (".toml", ".ini", ".cfg")
+BOM = "\ufeff"  # iniconfig, pytest's ini reader, drops it
 
 
 @dataclass(frozen=True)
@@ -48,8 +53,53 @@ class Config:
 def _ini(text: str, section: str) -> dict[str, Any] | None:
     ini = configparser.ConfigParser(interpolation=None, strict=False, default_section="\0")
     ini.optionxform = str  # type: ignore[assignment,method-assign]  # pytest's names are case-sensitive
-    ini.read_string(text)
+    ini.read_string(text.removeprefix(BOM))
     return dict(ini[section]) if ini.has_section(section) else None
+
+
+def pytest_part(name: str, text: str) -> Any:
+    """What pytest can take from a file of this name, wherever it is and whichever pytest reads it: the [pytest] and
+    [tool.pytest] tables of a .toml, the [pytest] and [tool:pytest] sections of a .ini or .cfg (which of them counts
+    depends on the file's name and pytest's version, so both); None for another suffix. Raises ValueError
+    (UnicodeDecodeError, a TOML error) or configparser.Error when the file does not parse."""
+    suffix = Path(name).suffix
+    if suffix == ".toml":
+        data = tomllib.loads(text)
+        tool = data.get("tool")
+        return tool.get("pytest") if isinstance(tool, dict) else None, data.get("pytest")
+    if suffix in (".ini", ".cfg"):
+        return _ini(text, "pytest"), _ini(text, "tool:pytest")
+    return None
+
+
+def files_named(cmd: str) -> list[str]:
+    """The files a check command hands pytest to read: a config with -c or --config-file, an arguments file with @
+    (pytest 8.2), in the command, a script quoted in it (sh -c '...') or a variable it sets (PYTEST_ADDOPTS), as
+    written (relative to where the command runs).
+    Which program a word belongs to is not decided: a path given to another program is only compared for nothing."""
+    def split(text: str) -> list[str]:
+        try:
+            return shlex.split(text)
+        except ValueError:
+            return text.split()
+
+    words = split(cmd)
+    for w in list(words):  # a quoted script (sh -c '...') or a variable's value (PYTEST_ADDOPTS='-c x.ini')
+        if re.fullmatch(r"[A-Za-z_]\w*=.*\s.*", w, re.DOTALL):
+            words += split(w.partition("=")[2])
+        elif any(c.isspace() for c in w):
+            words += split(w)
+    out = []
+    for i, w in enumerate(words):
+        if w in ("-c", "--config-file"):
+            out.append(words[i + 1] if i + 1 < len(words) else "")
+        elif w.startswith("--config-file="):
+            out.append(w.partition("=")[2])
+        elif w.startswith("-c") and not w.startswith("--"):
+            out.append(w[2:])
+        elif w.startswith("@"):
+            out.append(w[1:])
+    return list(dict.fromkeys(n for p in out if (n := p.removeprefix("./").strip("/")) and not os.path.isabs(p)))
 
 
 def _pyproject(data: dict[str, Any]) -> dict[str, Any] | None:

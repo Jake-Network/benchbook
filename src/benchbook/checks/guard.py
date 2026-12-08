@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import codecs
+import configparser
 import re
 import subprocess
 import unicodedata
@@ -64,12 +65,13 @@ class Integrity:
 
 def integrity(repo: Path, base: Base, commit: str, pin_moved: bool = False) -> Integrity:
     """Step 2. pin_moved: the pinned checks changed under the work (pin_changed), which counts as a [checks] change.
-    A change to the pytest config at the root is a weakened guarded file whatever the guard paths say
+    A change to what pytest may read as its config is a weakened guarded file whatever the guard paths say
     (pytest_config_changed)."""
     changed = changed_paths(repo, base.merge_base, commit)
     guard_files = _guarded(changed, base.guard_paths)
     added, appended, weakened = classify_guard(repo, base.merge_base, commit, guard_files)
-    for f in pytest_config_changed(repo, base.merge_base, commit, changed):
+    named = [n for spec in base.checks.values() for n in pytestcfg.files_named(spec.cmd)]
+    for f in pytest_config_changed(repo, base.merge_base, commit, changed, named):
         guard_files += [f] if f not in guard_files else []
         added, appended = [x for x in added if x != f], [x for x in appended if x != f]
         weakened += [f] if f not in weakened else []
@@ -84,26 +86,46 @@ def integrity(repo: Path, base: Base, commit: str, pin_moved: bool = False) -> I
     return Integrity(guard_files, old != new or pin_moved, added, appended, weakened, config_changed=old != new)
 
 
-def pytest_config_changed(repo: Path, merge_base: str, commit: str, changed: Sequence[str]) -> list[str]:
-    """The root files of the pytest config (pytestcfg.CONFIG_NAMES) the commit changed, when the config pytest reads
-    there differs from the merge-base's: another file chosen, or other options in it (compared parsed, so a comment
-    or a dependency in pyproject.toml is no change). Every option can drop or pass tests without touching one
-    (testpaths, python_files, addopts with -k or -p), and a test count does not see a failing test swapped for a
-    passing one."""
-    names = [n for n in pytestcfg.CONFIG_NAMES if n in changed]
-    if not names:
-        return []
+def pytest_config_changed(repo: Path, merge_base: str, commit: str, changed: Sequence[str],
+                          named: Sequence[str] = ()) -> list[str]:
+    """The changed files pytest may read as its config, in any folder and whichever pytest version runs: every option
+    can drop or pass tests without touching one (testpaths, python_files, addopts with -k or --ignore), and a test
+    count does not see a failing test swapped for a passing one. Which file a run picks is not decided, since it
+    depends on where the check runs (cd pkg && pytest), what it passes (-c) and the pytest version (pytest 8 does not
+    read pytest.toml).
 
-    def at(sha: str) -> pytestcfg.Config:
-        def read(name: str) -> str | None:
-            p = _git(repo, "show", f"{sha}:{name}", check=False)
-            return p.stdout if p.returncode == 0 else None
-        return pytestcfg.find(read)
+    - pytest.toml, .pytest.toml, pytest.ini, .pytest.ini (pytestcfg.DEDICATED), and a file a check names to pytest
+      (pytestcfg.files_named, matched as a path or a path's end: -c configs/custom.ini, @args.txt): any change.
+    - any other .toml, .ini or .cfg (pyproject.toml, tox.ini, setup.cfg, a config passed with -c): when its pytest
+      tables or sections differ (pytestcfg.pytest_part), so a dependency in pyproject.toml is no change. When either
+      side does not parse, any change to the bytes counts for pyproject.toml, tox.ini and setup.cfg, and for another
+      name when either side mentions pytest."""
+    out = []
+    for path in changed:
+        name = PurePosixPath(path).name
+        if name in pytestcfg.DEDICATED or any(path == n or path.endswith("/" + n) for n in named):
+            out.append(path)
+            continue
+        if PurePosixPath(path).suffix not in pytestcfg.SUFFIXES:
+            continue
+        old, new = _blob(repo, merge_base, path), _blob(repo, commit, path)
+        if old == new:  # a mode change
+            continue
+        try:
+            # a missing file is an empty one: a new pyproject.toml without a pytest table is no change
+            parts = [pytestcfg.pytest_part(name, (b or b"").decode("utf-8")) for b in (old, new)]
+            differs = parts[0] != parts[1]
+        except (ValueError, configparser.Error):  # UnicodeDecodeError and a TOML error included
+            differs = name in pytestcfg.CONFIG_NAMES or any(b is not None and b"pytest" in b for b in (old, new))
+        if differs:
+            out.append(path)
+    return out
 
-    before, after = at(merge_base), at(commit)
-    if before == after:
-        return []
-    return [n for n in names if n in (before.name, after.name)] or names
+
+def _blob(repo: Path, sha: str, path: str) -> bytes | None:
+    p = subprocess.run(["git", "-C", str(repo), "cat-file", "blob", f"{sha}:{path}"], capture_output=True,
+                       stdin=subprocess.DEVNULL)
+    return p.stdout if p.returncode == 0 else None
 
 
 def _guarded(paths: Sequence[str], globs: Sequence[str]) -> list[str]:

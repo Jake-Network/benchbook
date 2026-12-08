@@ -374,16 +374,29 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   is missing or at or past the commit under test is skipped, as it would fail every run or empty the guard. The record
   is a commit, not a ref resolved at run time, so nobody moves it by moving a branch; the lead records again when the
   piece below moves.
-- **The pytest config is compared parsed, for every guard.** Three reviews of PR #67 found init's guard missing what
-  pytest collects: the `python_files` patterns, then `*_test.py` and the `testpaths` folders, then a pattern with a
-  folder (`qa/spec_*.py`), a wildcard `testpaths` and the config file itself, whose `testpaths` a commit moved off a
-  failing test and was verified. Each fix added paths to a list written once at init, and the config can change
-  under it: a new `pytest.ini` takes over from `pyproject.toml`. So `check verify` reads the config pytest reads at
-  the root at the merge-base and at the commit, with pytest's own order and tables, and counts any difference as a
-  weakened guarded file: every option can drop or pass tests without touching one (`testpaths`, `addopts` with `-k`
-  or `-p`), and a test count does not see a failing test swapped for a passing one. Not chosen: guarding the files by
-  name, since `pyproject.toml` is also the manifest and a dependency bump would go to a person; parsed, it does not.
-  init still guards the test files the config names (`python_files` anywhere, `testpaths` whole).
+- **Every file pytest may read as its config is compared, for every guard.** Three reviews of PR #67 found init's
+  guard missing what pytest collects: the `python_files` patterns, then `*_test.py` and the `testpaths` folders, then
+  a pattern with a folder (`qa/spec_*.py`), a wildcard `testpaths` and the config file itself, whose `testpaths` a
+  commit moved off a failing test and was verified. Each fix added paths to a list written once at init, and the
+  config can change under it, so `check verify` compared the config pytest reads at the root, chosen and parsed as
+  pytest 9 does. A fourth review got past that four ways: a `pytest.ini` with a UTF-8 BOM (the parser failed at both
+  commits, and two failures compared equal), `cd pkg && pytest`, `pytest -c configs/custom.ini`, and pytest 8, which
+  does not read the `pytest.toml` pytest 9 picks first. Emulating which file a run picks needs where the check runs,
+  what it passes and the pytest version, none of which a declaration shows (`make test` hides all three). So nothing
+  is picked: a changed file that any pytest could read as its config, in any folder, is a weakened guarded file when
+  what pytest can take from it differs. `pytest.toml`, `.pytest.toml`, `pytest.ini` and `.pytest.ini` count by
+  their bytes, as does a file a check hands pytest (`-c`, `--config-file`, `@args`, in the command or a
+  `PYTEST_ADDOPTS` it sets); any other `.toml`, `.ini` or `.cfg` (the suffixes pytest reads a `-c` file by) by its
+  `[pytest]` and `[tool.pytest]` tables or `[pytest]` and `[tool:pytest]` sections, parsed, so a dependency bump in
+  `pyproject.toml` stays no change. A file that does not parse on either side counts when its bytes differ, for
+  `pyproject.toml`, `tox.ini` and `setup.cfg` always and for another name when it mentions pytest. Every option can
+  drop or pass tests without touching one (`testpaths`, `addopts` with `-k` or `--ignore`), and a test count does
+  not see a failing test swapped for a passing one. The cost is a review for a config pytest does not read (a
+  sub-project's `pyproject.toml` with its own pytest table). Not followed: a module `-p` loads, which is code like a
+  conftest.py and is found through `sys.path`, and options a script or Makefile passes to pytest without a file.
+  Not chosen: guarding the files by name only, since `pyproject.toml` is also the manifest and a dependency bump
+  would go to a person. init still guards the test files the config names (`python_files` anywhere, `testpaths`
+  whole).
 - **The guard diff uses `--no-renames`,** so a test moved out of a guarded folder shows as the deletion it is.
 - **Added tests are not weakened tests (T04).** A piece usually adds tests, so the guard splits changed guarded files
   into added and weakened (table in docs/code-verify.md, "Added tests and weakened tests"); only a weakening or a

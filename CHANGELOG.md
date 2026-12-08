@@ -52,10 +52,13 @@
   after the file that triggered it; before, there was none. The guard paths cover what pytest collects:
   `**/*_test.py`, the config's `python_files` patterns (`qa/spec_*.py` too) and its `testpaths` (wildcards and
   files too).
-- `check verify` counts a change to the pytest config at the repository root as a weakened guarded file whatever the
-  guard paths say: another file pytest reads (a new `pytest.ini` before `pyproject.toml`), or other options in it,
-  compared parsed (a dependency bump in `pyproject.toml` is no change). A commit that moved `testpaths` off a
-  failing test was verified.
+- `check verify` counts a change to any file pytest may read as its config, in any folder and for any pytest
+  version, as a weakened guarded file whatever the guard paths say: `pytest.toml`, `.pytest.toml`, `pytest.ini`,
+  `.pytest.ini` and a file a check passes with `-c`, `--config-file` or `@` by any change; another `.toml`,
+  `.ini` or `.cfg` when its pytest tables or sections differ (a dependency bump in `pyproject.toml` is no change),
+  or its bytes when it does not parse. A commit that moved `testpaths` off a failing test was verified, and so were
+  the same change in a `pytest.ini` with a BOM, in `pkg/pytest.ini` under `cd pkg && pytest`, in a `-c` file and
+  in the `pytest.ini` pytest 8 reads beside a `pytest.toml`.
 - A pytest check `init` proposes without uv or poetry names `python3` when `python` is not on PATH (Debian, Ubuntu,
   macOS): `python -m pytest` exited 127 there and the re-run refuted the commit.
 - A check that is one simple command whose program is not on PATH (exit 127, with the shell's "not found" for that
