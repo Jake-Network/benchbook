@@ -49,7 +49,12 @@
   `*_test.py` by default; non-ASCII paths included), beside `setup.py`, `setup.cfg`, `requirements.txt`, `tox.ini`
   or a pytest config, or alone; a `tests` folder pytest would not collect from does not count. The proposal is named
   after the file that triggered it; before, there was none. The guard paths cover what pytest collects:
-  `**/*_test.py` and the config's `python_files` patterns and `testpaths` folders.
+  `**/*_test.py`, the config's `python_files` patterns (`qa/spec_*.py` too) and its `testpaths` (wildcards and
+  files too).
+- `check verify` counts a change to the pytest config at the repository root as a weakened guarded file whatever the
+  guard paths say: another file pytest reads (a new `pytest.ini` before `pyproject.toml`), or other options in it,
+  compared parsed (a dependency bump in `pyproject.toml` is no change). A commit that moved `testpaths` off a
+  failing test was verified.
 - A pytest check `init` proposes without uv or poetry names `python3` when `python` is not on PATH (Debian, Ubuntu,
   macOS): `python -m pytest` exited 127 there and the re-run refuted the commit.
 - A check that is one simple command whose program is not on PATH (exit 127, with the shell's "not found" for that

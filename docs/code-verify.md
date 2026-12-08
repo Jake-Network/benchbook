@@ -189,9 +189,10 @@ A piece usually adds tests. `check verify` splits the guarded files a commit cha
 | any other line deleted or changed (an imported name removed, renamed or re-aliased; an import changed in a file that is not Python or does not parse), a file deleted, a binary change | `guard_weakened_files` | yes |
 | an added line with a skip marker (`pytest.mark.skip`, `pytest.mark.xfail`, `pytest.skip(`, `unittest.skip`, `it.skip(`, `describe.skip(`, `test.skip(`, `xit(`, `t.Skip(`, `#[ignore]`, `@Disabled`, `@Ignore`) | `guard_weakened_files` | yes |
 | any other change to a `conftest.py` (an autouse fixture or hook can weaken every test) | `guard_weakened_files` | yes |
+| a change to the pytest config at the repository root, whatever `[guard] paths` says: the file pytest reads (`pytest.toml`, `.pytest.toml`, `pytest.ini`, `.pytest.ini`, `pyproject.toml`'s `[tool.pytest]` tables, `tox.ini`'s `[pytest]`, `setup.cfg`'s `[tool:pytest]`, the first pytest finds) is another one, or its options differ, compared parsed (a comment, or a dependency in `pyproject.toml`, is no change) | `guard_weakened_files` | yes |
 | a JUnit check ran fewer testcases than it did at the merge-base (each check against its own count) | `fewer_tests_checks`, `tests_before`, `tests_after` (sums) | yes |
 
-`guard_weakened` is true for the last four. The all_pass rule, `check verify`'s decision and the PR summary block
+`guard_weakened` is true for the last five. The all_pass rule, `check verify`'s decision and the PR summary block
 on `guard_weakened` and `checks_changed`, not on `guard_touched`, which keeps its meaning (any guarded file
 changed); an attempt without `guard_weakened` is read by `guard_touched`. The testcase counts come from a fresh
 merge-base run of the JUnit checks in the same environment as the candidate (after the candidate's, or beside it

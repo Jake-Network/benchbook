@@ -13,6 +13,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from ..core.globs import matching
+from . import pytestcfg
 from .declarations import Base
 from .gitrepo import _diff_u0, _git, _Unreadable, changed_paths, config_at
 
@@ -62,9 +63,16 @@ class Integrity:
 
 
 def integrity(repo: Path, base: Base, commit: str, pin_moved: bool = False) -> Integrity:
-    """Step 2. pin_moved: the pinned checks changed under the work (pin_changed), which counts as a [checks] change."""
-    guard_files = _guarded(changed_paths(repo, base.merge_base, commit), base.guard_paths)
+    """Step 2. pin_moved: the pinned checks changed under the work (pin_changed), which counts as a [checks] change.
+    A change to the pytest config at the root is a weakened guarded file whatever the guard paths say
+    (pytest_config_changed)."""
+    changed = changed_paths(repo, base.merge_base, commit)
+    guard_files = _guarded(changed, base.guard_paths)
     added, appended, weakened = classify_guard(repo, base.merge_base, commit, guard_files)
+    for f in pytest_config_changed(repo, base.merge_base, commit, changed):
+        guard_files += [f] if f not in guard_files else []
+        added, appended = [x for x in added if x != f], [x for x in appended if x != f]
+        weakened += [f] if f not in weakened else []
     try:
         found = config_at(repo, commit)
     except _Unreadable:
@@ -74,6 +82,28 @@ def integrity(repo: Path, base: Base, commit: str, pin_moved: bool = False) -> I
     new = found[0].get("checks") if found else None
     # parsed tables: comments and layout are no change
     return Integrity(guard_files, old != new or pin_moved, added, appended, weakened, config_changed=old != new)
+
+
+def pytest_config_changed(repo: Path, merge_base: str, commit: str, changed: Sequence[str]) -> list[str]:
+    """The root files of the pytest config (pytestcfg.CONFIG_NAMES) the commit changed, when the config pytest reads
+    there differs from the merge-base's: another file chosen, or other options in it (compared parsed, so a comment
+    or a dependency in pyproject.toml is no change). Every option can drop or pass tests without touching one
+    (testpaths, python_files, addopts with -k or -p), and a test count does not see a failing test swapped for a
+    passing one."""
+    names = [n for n in pytestcfg.CONFIG_NAMES if n in changed]
+    if not names:
+        return []
+
+    def at(sha: str) -> pytestcfg.Config:
+        def read(name: str) -> str | None:
+            p = _git(repo, "show", f"{sha}:{name}", check=False)
+            return p.stdout if p.returncode == 0 else None
+        return pytestcfg.find(read)
+
+    before, after = at(merge_base), at(commit)
+    if before == after:
+        return []
+    return [n for n in names if n in (before.name, after.name)] or names
 
 
 def _guarded(paths: Sequence[str], globs: Sequence[str]) -> list[str]:

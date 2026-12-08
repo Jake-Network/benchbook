@@ -1554,3 +1554,83 @@ def test_check_verify_without_retry_runs_once(tmp_path: Path, vtmp: Path, lead_l
     repo = flaky_repo(tmp_path / "repo", tmp_path / "ran-once")
     v, rec = checks.verify(lead_lg, "p", piece(repo, "p", {"impl.txt": "fixed\n"}), repo=repo, reported_by="impl")
     assert not v.all_passed and v.retry is None and rec.relation == "refutes" and rec.discarded_id is not None
+
+
+# ------------------------------------------------------------------------------------- init's guard of a pytest suite
+
+SPEC = "def test_spec():\n    assert open('impl.txt').read().strip() == 'fixed'\n"
+
+
+def init_repo(root: Path, files: dict[str, str]) -> Path:
+    """A repository with files, whose config.toml is what init proposes for them, the pytest command run by this
+    python."""
+    from benchbook.checks import proposals
+
+    root.mkdir(parents=True)
+    git(root, "init", "-q", "-b", "main")
+    for k, v in (("user.email", "t@example.com"), ("user.name", "t"), ("commit.gpgsign", "false")):
+        git(root, "config", k, v)
+    for path, text in {"impl.txt": "todo\n", **files}.items():
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_text(text)
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "base")
+    prop = proposals.propose(root)
+    prop.checks["unit"] = re.sub(r"^python3? -m pytest", f"{shlex.quote(sys.executable)} -m pytest -p no:cacheprovider",
+                                 prop.checks["unit"])
+    (root / ".benchbook").mkdir()
+    (root / ".benchbook" / "config.toml").write_text('project = "x"\n\n' + prop.toml())
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "init")
+    return root
+
+
+@pytest.mark.parametrize(("files", "change"), [
+    # the review of PR #67: a python_files pattern with a folder, and testpaths moved off the failing test
+    ({"pytest.ini": "[pytest]\npython_files = qa/spec_*.py\n", "qa/spec_impl.py": SPEC},
+     {"qa/spec_impl.py": "def test_spec():\n    assert True\n"}),
+    ({"pytest.ini": "[pytest]\ntestpaths = qa\n", "qa/test_impl.py": SPEC,
+      "other/test_ok.py": "def test_ok():\n    pass\n"}, {"pytest.ini": "[pytest]\ntestpaths = other\n"}),
+    # a helper beside the tests of a wildcard testpaths
+    ({"pytest.ini": "[pytest]\ntestpaths = packages/*/checks\n",
+      "packages/a/checks/helpers.py": "def expected():\n    return 'fixed'\n",
+      "packages/a/checks/test_impl.py": "from helpers import expected\n\n\ndef test_spec():\n"
+                                        "    assert open('impl.txt').read().strip() == expected()\n"},
+     {"packages/a/checks/helpers.py": "def expected():\n    return open('impl.txt').read().strip()\n"}),
+])
+def test_a_weakened_suite_under_inits_guard_is_not_verified(tmp_path: Path, vtmp: Path, lead_lg: Ledger,
+                                                             files: dict[str, str], change: dict[str, str]) -> None:
+    repo = init_repo(tmp_path / "repo", files)
+    sha = piece(repo, "weak", change)
+    v, rec = checks.verify(lead_lg, "media", sha, repo=repo, reported_by="impl")
+    assert v.integrity.guard_weakened_files == [*change]
+    assert rec.outcome is not None and rec.outcome.decision is None and rec.outcome.person
+
+
+PYPROJECT = "[project]\nname = 'x'\ndependencies = ['a==1']\n\n[tool.pytest.ini_options]\ntestpaths = ['tests']\n"
+
+
+@pytest.mark.parametrize(("base", "change", "weakened"), [
+    # parsed: a dependency or a comment is no change to what pytest reads
+    ({"pyproject.toml": PYPROJECT}, {"pyproject.toml": PYPROJECT.replace("a==1", "a==2")}, []),
+    ({"pytest.ini": "[pytest]\ntestpaths = tests\n"}, {"pytest.ini": "# the suite\n[pytest]\ntestpaths = tests\n"}, []),
+    # an option added at the end is a weakening, and so is a config pytest reads before the old one, or a first one
+    ({"pyproject.toml": PYPROJECT}, {"pyproject.toml": PYPROJECT + "addopts = '-p no:warnings'\n"}, ["pyproject.toml"]),
+    ({"pyproject.toml": PYPROJECT}, {"pytest.ini": "[pytest]\n"}, ["pytest.ini"]),
+    ({}, {"pytest.ini": "[pytest]\naddopts = -k 'not fixed'\n"}, ["pytest.ini"]),
+    ({"setup.cfg": "[metadata]\nname = x\n"}, {"setup.cfg": "[metadata]\nname = x\n\n[tool:pytest]\naddopts = -x\n"},
+     ["setup.cfg"]),
+])
+def test_a_change_to_the_pytest_config_is_a_weakening_whatever_the_guard(
+        tmp_path: Path, vtmp: Path, lead_lg: Ledger, base: dict[str, str], change: dict[str, str],
+        weakened: list[str]) -> None:
+    """The review of PR #67: a commit moved pytest.ini's testpaths off the failing test, and the guard init wrote did
+    not name pytest.ini. The config pytest reads at the root is compared parsed, for every guard."""
+    repo = make_repo(tmp_path / "repo")
+    for name, text in base.items():
+        (repo / name).write_text(text)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "config")
+    sha = piece(repo, "p", {"impl.txt": "fixed\n", **change})
+    v, _ = checks.verify(lead_lg, "media", sha, repo=repo, reported_by="impl")
+    assert v.integrity.guard_weakened_files == weakened and v.integrity.guard_files == weakened

@@ -791,6 +791,24 @@ def test_the_guard_covers_what_pytest_collects_by_default_and_its_testpaths(tmp_
     assert prop.checks == PYTEST and {"**/*_test.py", "qa/**"} <= set(prop.guard_paths)
 
 
+@pytest.mark.parametrize(("files", "want"), [
+    # the review of PR #67: a pattern with a folder, and helpers beside the tests of a wildcard testpaths
+    ({"pytest.ini": "[pytest]\npython_files = qa/spec_*.py\n", "qa/spec_a.py": ""}, ["**/qa/spec_*.py"]),
+    ({"pytest.ini": "[pytest]\ntestpaths = packages/*/checks\n", "packages/a/checks/test_a.py": ""},
+     ["packages/*/checks/**"]),
+    ({"pytest.ini": "[pytest]\ntestpaths = qa/check.py\n", "qa/check.py": ""}, ["qa/check.py"]),
+    ({"pytest.ini": '[pytest]\ntestpaths = "my tests" ./qa/\n', "my tests/test_a.py": ""}, ["my tests/**", "qa/**"]),
+    ({"pyproject.toml": "[tool.pytest]\ntestpaths = ['qa']\npython_files = ['check_*.py']\n"},
+     ["qa/**", "**/check_*.py"]),
+])
+def test_the_guard_covers_the_files_the_pytest_config_makes_tests(tmp_path: Path, files: dict[str, str],
+                                                                  want: list[str]) -> None:
+    for name, text in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text)
+    assert set(want) <= set(proposals._python_guard(tmp_path))
+
+
 def test_a_scalar_ini_options_is_no_pytest_config(tmp_path: Path) -> None:
     """/code-review of PR #67: init stopped with a TypeError."""
     (tmp_path / "pyproject.toml").write_text('[tool.pytest]\nini_options = "x"\n')

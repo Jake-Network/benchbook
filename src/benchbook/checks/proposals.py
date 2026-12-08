@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import configparser
 import fnmatch
+import glob
 import json
+import os
 import re
 import shlex
 import shutil
@@ -16,6 +18,8 @@ from collections.abc import Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from . import pytestcfg
 
 NPM_DEFAULT_TEST = "no test specified"
 PYTHON_TESTS = ("**/tests/**", "**/conftest.py", "**/test_*.py")
@@ -194,13 +198,25 @@ def _python_test_files(root: Path) -> list[str]:
 
 
 def _python_guard(root: Path) -> list[str]:
-    """The guard paths of Python tests: the usual ones, the python_files patterns _python_test_files collects by
-    (pytest's default test_*.py and *_test.py, or the config's own), and the config's testpaths folders, whose
-    fixtures and helpers are test material too."""
-    options = _pytest_options(root)
-    files = [f"**/{pat}" for pat in options.get("python_files") or ["test_*.py", "*_test.py"] if "/" not in pat]
-    tops = [f"{t.strip('/')}/**" for t in options.get("testpaths", [])
-            if t.strip("/") not in ("", ".") and not any(c in t for c in "*?[") and (root / t).is_dir()]
+    """The guard paths of Python tests: the usual ones, the python_files patterns of the pytest config (its default
+    test_*.py and *_test.py otherwise) anywhere, as pytest matches them (a pattern with a folder, qa/spec_*.py, too),
+    and the config's testpaths, wildcards included: a folder whole, since its fixtures and helpers are test material
+    too, and a file as itself. The pytest config itself needs no guard path: check verify compares it parsed
+    (guard.pytest_config_changed)."""
+    cfg = pytestcfg.find_on_disk(root)
+    patterns = cfg.args("python_files")
+    files = [f"**/{pat}" for pat in (pytestcfg.DEFAULT_PYTHON_FILES if patterns is None else patterns)
+             if pat and not pat.startswith("/")]
+    tops = []
+    for t in cfg.args("testpaths") or []:
+        path = t.removeprefix("./").strip("/")
+        if path in ("", ".") or os.path.isabs(t) or ".." in path.split("/"):
+            continue
+        found = [root / p for p in glob.glob(t, root_dir=root, recursive=True)]
+        if any(p.is_file() for p in found):
+            tops.append(path)
+        if not found or any(p.is_dir() for p in found):
+            tops.append(f"{path}/**")
     return list(dict.fromkeys([*PYTHON_TESTS, *files, *tops]))
 
 
