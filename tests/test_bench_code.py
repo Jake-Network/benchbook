@@ -747,6 +747,41 @@ def test_a_visible_and_a_hidden_rerun_run_at_once(tmp_path: Path, monkeypatch: p
     assert len(worktrees.strip().splitlines()) == 1  # the bare mirror alone
 
 
+def test_a_failed_worktree_remove_does_not_stop_the_next_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """/code-review of the second external review's fixes: without the prune before each worktree add, a remove that
+    failed left the worktree registered at the path, and the next add failed with "missing but already registered"."""
+    from bench.code import rerun_refuted as rr
+
+    src = tmp_path / "src"
+    src.mkdir()
+    subprocess.run(["git", "init", "-q", str(src)], check=True)
+    (src / "f.py").write_text("x = 1\n")
+    subprocess.run(["git", "-C", str(src), *code_run.IDENTITY, "add", "f.py"], check=True)
+    subprocess.run(["git", "-C", str(src), *code_run.IDENTITY, "commit", "-qm", "c"], check=True)
+    commit = subprocess.run(["git", "-C", str(src), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    out = tmp_path / "batch"
+    subprocess.run(["git", "clone", "-q", "--bare", str(src), str(out / "mirrors" / "o__r.git")], check=True)
+    real_git = rr.git
+
+    def git(repo: Path, *a: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+        if a[:2] == ("worktree", "remove"):
+            return subprocess.CompletedProcess(a, 128, "", "fatal: failed")  # as a locked or busy worktree
+        return real_git(repo, *a, check=check)
+
+    real_run = subprocess.run
+
+    def run(argv: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        if argv[0] == "git":
+            return real_run(argv, **kw)
+        Path(argv[argv.index("--junit") + 1]).write_text(
+            '<testsuite><testcase classname="FAIL_TO_PASS" name="t"><failure type="FAILED"/></testcase></testsuite>')
+        return subprocess.CompletedProcess(argv, 1, "FAIL", "")
+
+    monkeypatch.setattr(rr, "git", git)
+    monkeypatch.setattr(rr.subprocess, "run", run)
+    assert rr.rerun(out, {"instance_id": "o__r-1", "repo": "o/r", "commit": commit}, 2, "hidden") == ([1, 1], [1, 1])
+
+
 def test_a_kept_rerun_is_of_the_same_commit_and_count(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The third review of PR #67: --times 0 kept consistent: true with no run, and a later commit or count reused
     it."""

@@ -87,6 +87,7 @@ def _rerun(o: dict[str, Any], times: int, mode: str, mirror: Path, tree: Path, c
         if k:  # the previous run's checkout goes; the directory stays this run's
             git(mirror, "worktree", "remove", "--force", "--force", str(tree), check=False)
             shutil.rmtree(tree, ignore_errors=True)
+            git(mirror, "worktree", "prune", check=False)  # a remove that failed leaves it registered at this path
             tree.mkdir()
         git(mirror, "worktree", "add", "--quiet", "--detach", str(tree), o["commit"])
         with tempfile.TemporaryDirectory(prefix="rerun-junit-") as j:
