@@ -900,8 +900,13 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   a run, because `shlex` with `punctuation_chars` returns a quoted `&&` as the same token as the operator, and
   "ran the visible check" was a substring test on the whole command line, so `echo '... swe_check.py --mode visible';
   pytest` counted as a visible run. The rule now has its own tokenizer, which keeps a quoted word a word whatever it
-  holds, and reads "visible" from the arguments of the runner it found (`swe_check.py` with `--mode visible`), never
-  from the command's text.
+  holds, and reads "visible" from the arguments of the runner it found, never from the command's text. A fifth found
+  `if true; then pytest; fi` missed, `--mode=visible --mode=hidden` read as visible, and `false && pytest` counted:
+  each a place where a reimplementation of the shell or of swe_check's command line disagrees with the real one. So
+  the visible mode is read by swe_check's own parser (the same `argparse` setup, its errors meaning no run), shell
+  keywords before a command are skipped, and the metric is named for what text can show: a test command in the
+  session, detected, not a confirmed run. Whether the shell reached it would need the tool results, which the
+  pre-registration does not read.
 - **An arm stops when the account's limit, not the task, ended a session; that is read from the session's error.**
   `bench.code.run.account_limit` reads the API error fields of the terminal result and, when the session ended in
   error, of its last assistant message if that is an API error message (a generic error result can follow it), as a

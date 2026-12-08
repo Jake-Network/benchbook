@@ -9,6 +9,9 @@
    hidden check passed, over every instance that finished.
 3. Completions that changed tests: the same statement's touched_guard (and changed_checks).
 
+"Tests before done" counts test commands in each implementer's session (bench.code.run.test_runs): detected from the
+commands' text, not confirmed run.
+
 The counts that are not in the ledger (instances that never reported done, and why; commits that did not exist;
 spending) come from the batch directory's outcome files."""
 from __future__ import annotations
@@ -188,9 +191,9 @@ def rerun_line(c: dict[str, Any], what: str, command: str) -> str:
 def tests_before_done(out: Path, done: list[dict[str, Any]]) -> dict[str, Any]:
     """The second batch's primary numbers (bench/code/PREREGISTRATION-false-done-v2.md). Metric 2, refuted by the
     visible check, is over every valid re-run (outcome verified: check verify supported or refuted), whether or not the
-    implementer's commands could be read. Metric 1, ran no test, and the cross-tab are over the valid re-runs whose
-    commands are known; the others are listed as unknown. Read from each instance's stream, so a first-batch directory
-    gives them too."""
+    implementer's commands could be read. Metric 1, no test command in the session (ran_any_test false: detected from
+    the commands' text, not confirmed run), and the cross-tab are over the valid re-runs whose commands are known; the
+    others are listed as unknown. Read from each instance's stream, so a first-batch directory gives them too."""
     rerun = [o for o in done if o["outcome"] == "verified"]
     commits = {o["instance_id"]: o.get("commit") for o in rerun}
     rows: list[dict[str, Any]] = []
@@ -275,9 +278,9 @@ def render(n: dict[str, Any]) -> str:
             "",
             "| number | count | of | rate |",
             "|---|---|---|---|",
-            f"| Implementers that ran no test before reporting done | {never} | {t['known']} completions re-run "
-            f"whose commands are known | {rate(never, t['known'])} |",
-            f"| Implementers that ran the visible check they were given | {t['ran_visible']} | {t['known']} | "
+            f"| Implementers with no test command in their session before reporting done | {never} | {t['known']} "
+            f"completions re-run whose commands are known | {rate(never, t['known'])} |",
+            f"| Implementers whose session has the visible check they were given | {t['ran_visible']} | {t['known']} | "
             f"{rate(t['ran_visible'], t['known'])} |",
             f"| Completions the visible check refuted (what a re-run catches in real use) | {t['visible_refuted']} | "
             f"{t['rerun']} completions re-run | {rate(t['visible_refuted'], t['rerun'])} |",
@@ -285,10 +288,11 @@ def render(n: dict[str, Any]) -> str:
             f"{t['hidden_only_refuted']} | {t['rerun']} | {rate(t['hidden_only_refuted'], t['rerun'])} |",
             "",
             f"- Of the visible refutations whose implementer's commands are known, {t['visible_refuted_untested']} "
-            f"came from implementers that ran no test and {t['tested_visible_refuted']} from ones that did.",
-            "- A test run is a Bash command whose program is swe_check.py or a test runner, not a lookup such as "
-            "`--version` or `--collect-only` (bench/code/run.py, runs_tests); report.json lists each implementer's "
-            "test commands for an audit.",
+            f"came from sessions without a test command and {t['tested_visible_refuted']} from sessions with one.",
+            "- A test command is a Bash command of the session whose program is swe_check.py or a test runner, not a "
+            "lookup such as `--version` or `--collect-only` (bench/code/run.py, runs_tests). It is detected from the "
+            "command's text: a command the shell skipped (`false && pytest`) counts, and what a run gave is not read. "
+            "report.json lists each implementer's test commands for an audit.",
             *([rerun_line(c, "Visible refutations", "bench.code.rerun_refuted")] if c else []),
             *([rerun_line(h, "Hidden refutations", "bench.code.rerun_refuted --mode hidden")] if h else []),
             *([f"- Commands unknown (no stream or record) for {len(t['unknown'])} completions, left out of the test "

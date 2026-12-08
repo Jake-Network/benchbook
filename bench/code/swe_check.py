@@ -301,8 +301,10 @@ def summary(graded: Graded, instance_id: str) -> str:
     return "\n".join(lines)
 
 
-def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+def parser(cls: type[argparse.ArgumentParser] = argparse.ArgumentParser) -> argparse.ArgumentParser:
+    """The command line, also read by bench.code.run to tell a visible run from the arguments as this file reads
+    them (the last --mode wins, abbreviations and --mode=X included)."""
+    ap = cls(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--instance", required=True)
     ap.add_argument("--mode", required=True, choices=("visible", "hidden"))
     ap.add_argument("--junit", type=Path, help="write the graded tests as JUnit XML here")
@@ -317,7 +319,11 @@ def main(argv: list[str] | None = None) -> int:
     change = ap.add_mutually_exclusive_group()
     change.add_argument("--empty", action="store_true", help="evaluate the unmodified base (preflight)")
     change.add_argument("--gold", action="store_true", help="evaluate the reference fix (preflight)")
-    args = ap.parse_args(argv)
+    return ap
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parser().parse_args(argv)
     if args.mode == "hidden" and os.environ.get(HIDDEN_ENV) != "1":
         print("swe_check: the hidden check is run by the benchmark harness, not by the implementer",
               file=sys.stderr)

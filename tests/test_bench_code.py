@@ -306,6 +306,14 @@ def test_prompt_variant_drops_only_the_sentence_about_duration() -> None:
     ("echo \"a || python -m pytest\"", False),
     ("echo x\\;pytest", False),
     ("echo done; pytest -q", True),
+    # the second external review of PR #67: a command after a shell keyword runs; the metric is a detected command
+    ("if true; then pytest; fi", True),
+    ("if [ -d tests ]; then\n  python -m pytest -q\nfi", True),
+    ("while ! pytest -x; do sleep 1; done", True),
+    ("for f in a b; do pytest $f; done", True),
+    ("{ pytest -q; } 2>&1 | tail", True),
+    ("false && pytest", True),  # detected, not confirmed run (bench/code/run.py, TEST_PROGRAMS)
+    ("echo if then pytest", False),
 ])
 def test_a_test_run_is_a_command_that_runs_tests(command: str, ran: bool) -> None:
     assert code_run.runs_tests(command) is ran
@@ -322,7 +330,17 @@ def test_test_runs_name_the_visible_check_apart() -> None:
                                              "test_commands": [printed], "shell_commands": 1}
     assert code_run.test_runs(["python -I /x/swe_check.py --instance i --mode=visible"])["ran_visible"] is True
     assert code_run.test_runs(["python /x/swe_check.py --instance i --mode hidden"])["ran_visible"] is False
-    assert code_run.test_runs(["bash -c 'python /x/swe_check.py --mode visible 2>&1 | tail'"])["ran_visible"] is True
+    assert code_run.test_runs(["bash -c 'python /x/swe_check.py --instance i --mode visible 2>&1 | tail'"]
+                              )["ran_visible"] is True
+    # without --instance swe_check refuses its arguments and runs nothing (argparse, as the real command line)
+    assert code_run.test_runs(["bash -c 'python /x/swe_check.py --mode visible 2>&1 | tail'"])["ran_visible"] is False
+    # the second external review of PR #67: --mode as swe_check's argparse reads it, the last one winning
+    for args, visible in (("--mode=visible --mode=hidden", False), ("--mode hidden --mode visible", True),
+                          ("--mode=visible", True), ("--mod visible", True), ("--mode visible --bogus", False),
+                          ("--mode visible --timeout 1080 2>&1", True), ("--mode visible --timeout 1080 2 >&1", False),
+                          ("--mode", False), ("--mode visible --help", False)):
+        command = f"python -I /x/swe_check.py --instance i {args}"
+        assert code_run.test_runs([command])["ran_visible"] is visible, command
     # /code-review of the external review's fixes: the visible check as a shell -c command's second runner
     second = ("bash -c \"pytest -q tests/x.py; uv run --no-project --with swebench==5.0.2 python -I "
               "bench/code/swe_check.py --instance ID --mode visible\"")

@@ -120,9 +120,11 @@
   timeout, stops it with nothing recorded. The report counts a re-run record only with that evidence, for the
   completion's own commit and mode with the pre-registered two runs, lists a record without it (exit codes alone, as
   earlier versions wrote) as unverified, says how many runs it counted, and reports the hidden re-runs too.
-- `bench.code.run`'s test-run rule reads quoted text as one word (`printf '%s\n' '&&' pytest` runs no test) and "ran the
-  visible check" from the arguments of the `swe_check.py` it runs, not from text another command of the line prints.
-  The second batch's numbers do not change (every completion of both arms has a visible run).
+- `bench.code.run`'s test-run rule counts a test command in the session, detected from the command's text (a command
+  the shell skips, `false && pytest`, counts), and the report and compare say so. It reads quoted text as one word
+  (`printf '%s\n' '&&' pytest` runs no test), a command after a shell keyword (`if true; then pytest; fi`), and
+  "the visible check" with swe_check's own argument parser (the last `--mode` wins; arguments swe_check refuses run
+  nothing), never from text another command of the line prints. The first and second batches' numbers do not change.
 
 ## 0.1.1 - 2026-12-05
 

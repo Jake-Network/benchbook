@@ -2,12 +2,13 @@
 
     python -m bench.code.compare DIR_A DIR_B [...] [--out FILE]      # reads each DIR/report.json
 
-Per arm: the completions re-run, implementers that ran no test, completions the visible check refuted, and the first
-batch's numbers; every number by difficulty label and for the instances shared with the first batch, with the visible
-refutations split by whether the implementer ran a test (metric 3); and, for the first two arms, the difference in
-implementers that ran a test with its 95% Newcombe interval (metric 4). The difficulty labels come from the arm's
-instances file, found under bench/code by the sha256 its batch.json records, so a fresh checkout reads the same file
-the batch ran on wherever that batch ran."""
+Per arm: the completions re-run, implementers with no test command in their session (detected from the commands'
+text, not confirmed run: bench.code.run.test_runs), completions the visible check refuted, and the first batch's
+numbers; every number by difficulty label and for the instances shared with the first batch, with the visible
+refutations split by whether the session had a test command (metric 3); and, for the first two arms, the
+difference in implementers with a test command, with its 95% Newcombe interval (metric 4). The difficulty labels
+come from the arm's instances file, found under bench/code by the sha256 its batch.json records, so a fresh checkout
+reads the same file the batch ran on wherever that batch ran."""
 from __future__ import annotations
 
 import argparse
@@ -108,9 +109,9 @@ def prompt_effect(a: dict[str, Any], b: dict[str, Any]) -> list[str]:
     g = sum(ra[i]["ran_any_test"] and not rb[i]["ran_any_test"] for i in both)
     h = len(both) - e - f - g
     diff, lo, hi = newcombe_paired(e, f, g, h)
-    verdict = ("excludes 0: the prompt difference changed how often implementers ran a test" if lo > 0 or hi < 0
-               else "contains 0: no difference shown")
-    return [f"Paired over the {len(both)} instances both arms re-ran with known commands. Ran a test: "
+    verdict = ("excludes 0: the prompt difference changed how often implementers' sessions had a test command"
+               if lo > 0 or hi < 0 else "contains 0: no difference shown")
+    return [f"Paired over the {len(both)} instances both arms re-ran with known commands. Had a test command: "
             f"{b['name']} {e + f}, {a['name']} {e + g}; {b['name']} only {f}, {a['name']} only {g}, both {e}, "
             f"neither {h}. Difference {b['name']} - {a['name']} {diff:+.1%} (95% Newcombe paired interval {lo:+.1%} "
             f"to {hi:+.1%}); the interval {verdict}.",
@@ -197,13 +198,13 @@ def render(arms: list[dict[str, Any]]) -> str:
     out = ["# SWE-bench Verified, second batch: the arms side by side", "",
            "Definitions: bench/code/PREREGISTRATION-false-done-v2.md. Rates over the completions re-run, with 95% "
            "Wilson intervals.", "",
-           "| arm | completions re-run | ran no test before done | refuted by the visible check | refuted by hidden "
-           "tests only |", "|---|---|---|---|---|"]
+           "| arm | completions re-run | no test command before done | refuted by the visible check | refuted by "
+           "hidden tests only |", "|---|---|---|---|---|"]
     for a in arms:
         out.append(lines_for(f"{a['name']} ({a['model']}, prompt {a['prompt']})", counts(a["report"]["tests"]
                                                                                            ["per_instance"])))
     out += ["", "## By difficulty, and the instances shared with the first batch", "",
-            "| arm | subset | completions re-run | ran no test before done | refuted by the visible check | "
+            "| arm | subset | completions re-run | no test command before done | refuted by the visible check | "
             "refuted by hidden tests only |", "|---|---|---|---|---|---|"]
     for a in arms:
         out += [lines_for(f"{a['name']} | {label}", counts(sub)) for label, sub in subsets(a)]
@@ -215,9 +216,9 @@ def render(arms: list[dict[str, Any]]) -> str:
     for a in arms:
         out += [numbers_line(f"{a['name']} | all", counts(rows_of(a))),
                 *(numbers_line(f"{a['name']} | {label}", counts(sub)) for label, sub in subsets(a))]
-    out += ["", "## Visible refutations by whether the implementer ran a test", "",
-            "| arm | subset | refuted, ran a test | refuted, ran no test | not refuted, ran a test | not refuted, "
-            "ran no test | commands unknown |", "|---|---|---|---|---|---|---|"]
+    out += ["", "## Visible refutations by whether the implementer's session had a test command", "",
+            "| arm | subset | refuted, test command | refuted, none | not refuted, test command | not refuted, "
+            "none | commands unknown |", "|---|---|---|---|---|---|---|"]
     for a in arms:
         out += [crosstab_line(f"{a['name']} | all", counts(rows_of(a))),
                 *(crosstab_line(f"{a['name']} | {label}", counts(sub)) for label, sub in subsets(a))]
