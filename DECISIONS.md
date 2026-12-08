@@ -427,6 +427,15 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   in a partial run still blocks; a partial pass is not linked and does not make a full failure "disagree".
 - **Integrity flags and failures are sticky per commit.** Any valid finished attempt at the commit that failed, weakened
   tests or changed `[checks]` keeps the rerun oracle out, cited or not; invalidating it is the way back.
+- **A DONE at a commit the report did not make is a person's call.** In the SWE-bench second batch an implementer
+  that found the bug already fixed reported `DONE <HEAD>`; a re-run of the base passed and would have verified work
+  nobody did (the hidden tests showed the bug was not fixed). `check verify` marks the attempt
+  (`commit_not_new`) when the commit changes no file since the merge-base, or was committed before the reporting
+  agent's run started (from the subagent's transcript, or `--started-at`), and the all_pass rule refuses rerun evidence
+  of such a commit, so neither `check verify` nor `decide --oracle rerun` verifies it. The mark is stored on the
+  attempt rather than computed in the rule, since the rule cannot see the reporter's run. Not a refutation: the commit
+  may be right, and the report may say why nothing changed. Committer time, not author time (a rebase or amend by the
+  subagent makes a new one), with 5 s of slack for git's whole seconds.
 - **Disagreement is inconclusive in either direction; a lone failing re-run decides nothing,** because `refuted` is
   final and flakes exist.
 - **A retried verification finishes from the attempt it recorded.** The spool's receipt is the attempt id; when it is

@@ -219,7 +219,10 @@ and no finished attempt of that piece at that commit failed.
 It does not mean the code is correct, that the checks test what the piece promised, or that a reviewer read it.
 An exit code only says a command finished; whether the checks test the claim is decided by the person who declares
 them. A commit that weakened a test ([Added tests and weakened tests](code-verify.md#added-tests-and-weakened-tests)) or changed
-`[checks]` needs a person's judgement, however green its re-run; a commit that only adds tests does not.
+`[checks]` needs a person's judgement, however green its re-run; a commit that only adds tests does not. So does a
+commit that is no new work of the report: one that changes no file since the merge-base (the base itself, a commit
+already in it, an empty commit), or, when the reporting agent's start is known, one committed before its run started.
+A subagent that finds nothing to change and ends with `DONE <its HEAD>` gets a green re-run of code it did not write.
 
 ### The policy
 
@@ -244,7 +247,8 @@ these hold; otherwise it is refused, and the message says why and that a person 
   `guard_touched`);
 - no valid finished attempt of that piece at that commit, cited or not and by anyone, failed a check, weakened a
   test or changed `[checks]`. A clean re-run does not wash out another run's guard flag, and runs that
-  disagree are a person's call. A lead who finds a run was broken (no network, wrong machine) invalidates it
+  disagree are a person's call. Nor did any of them find the commit no new work of the report
+  (`metrics.commit_not_new`, [below](code-verify.md#a-done-at-a-commit-the-report-did-not-make)). A lead who finds a run was broken (no network, wrong machine) invalidates it
   (`benchbook decide <attempt> invalidated --oracle environment ...`) and it stops counting;
 - the deciding agent is not the implementer, whatever the oracle (`human` included).
 

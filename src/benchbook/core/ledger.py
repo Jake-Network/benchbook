@@ -1249,6 +1249,10 @@ class Ledger:
             raise InvalidTransition(f"the commit of {at} {what} (attempt "
                                     f"{', '.join(short('experiment', a['id']) for a in touched)}): a re-run cannot "
                                     f"verify it, however green; {human}")
+        if stale := [a for a in attempts if a["not_new"]]:
+            raise InvalidTransition(f"the commit of {at} is no new work of the report ({stale[0]['not_new']}; attempt "
+                                    f"{', '.join(short('experiment', a['id']) for a in stale)}): a re-run cannot "
+                                    f"show that the reported work was done, however green; {human}")
         if failed := [a for a in attempts if not a["passed"]]:
             raise InvalidTransition(
                 "not every attempt of " + at + " passed: " + ", ".join(
@@ -1703,7 +1707,9 @@ def attempt_summary(id: UUID, author: str, metrics: dict[str, Any]) -> dict[str,
             # set on a run in the implementer's own checkout (check run, the Bash hook), whoever recorded it
             "via": metrics.get("via"),
             "guard_touched": metrics.get("guard_touched"), "checks_changed": metrics.get("checks_changed"),
-            "guard_files": guard_files, "guard_weakened": weakened, "weakened_files": weakened_files}
+            "guard_files": guard_files, "guard_weakened": weakened, "weakened_files": weakened_files,
+            # why check verify found the commit no work of the report (verify._not_new): no rule verifies it
+            "not_new": nn if isinstance(nn := metrics.get("commit_not_new"), str) and nn else None}
 
 
 def partition_text(v: Any) -> str | None:

@@ -721,6 +721,32 @@ def test_enqueue_failure_leaves_an_honest_notice_and_recovers(tmp_path: Path, mo
     assert launches[-1] == (spool, spooler.VERIFY)
 
 
+def test_the_request_carries_when_the_subagents_run_started(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The re-run reads a commit older than the subagent's run as no work of it (checks.verify._not_new): the hook
+    takes the run's start from the first timestamp of the subagent's own transcript."""
+    from benchbook.checks.verify_requests import enqueue
+    from benchbook.hooks import citations, spooler
+
+    monkeypatch.setenv("BENCHBOOK_PROJECT", "review")
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setattr(spooler, "start_processor", lambda path, lane: None)
+    repo = make_repo(tmp_path / "repo")
+    sha = git(repo, "rev-parse", "HEAD")
+    transcript = tmp_path / "agent.jsonl"
+    transcript.write_text("\n".join(json.dumps(r) for r in (
+        {"type": "summary"}, {"type": "user", "timestamp": "2026-12-08T01:02:03.456Z"},
+        {"type": "assistant", "timestamp": "2026-12-08T01:05:00.000Z"})) + "\n")
+    stop = fixture("subagent_stop_background.json", repo)
+    stop["last_assistant_message"] = f"Nothing to change.\npiece: media-upload\nDONE {sha}"
+    stop["agent_transcript_path"] = str(transcript)
+    assert citations.run_start(stop) is not None
+    enqueue(stop)
+    [request] = [json.loads(p.read_text()) for p in spooler._spool_dir().glob("*.json")]
+    assert request["data"]["started_at"] == "2026-12-08T01:02:03.456000+00:00"
+    stop["agent_transcript_path"] = str(tmp_path / "missing.jsonl")
+    assert citations.run_start(stop) is None  # no transcript: no start, and only an unchanged commit is caught
+
+
 @pytest.mark.parametrize("change", ["text", "reporter"])
 def test_pending_notice_does_not_suppress_another_report_for_the_same_commit(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str) -> None:

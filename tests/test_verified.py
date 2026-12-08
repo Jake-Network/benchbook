@@ -688,3 +688,84 @@ def test_an_explicit_base_comes_before_the_recorded_one(repo: Path, vtmp: Path, 
     declarations.record_piece_base(lead, "piece-b", "piece-a", a)
     v, _ = checks.verify(lead, "piece-b", b, repo=repo, base="main", reported_by="impl")
     assert v.metrics()["guard_base_source"] == "cli" and v.base.ref == "main" and v.integrity.guard_weakened
+
+
+# ------------------------------------------------------------------- a DONE that names no work of its own
+
+def _empty_commit(repo: Path) -> str:
+    git(repo, "checkout", "-q", "-b", "empty", "main")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "nothing")
+    sha = git(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "main")
+    return sha
+
+
+@pytest.mark.parametrize("where", ["base", "empty"])
+def test_a_done_at_a_commit_with_no_change_is_not_verified(repo: Path, vtmp: Path, db_url: str, code_project: str,
+                                                          where: str) -> None:
+    """SWE-bench, second batch, django-13513: the implementer found the bug already fixed and reported DONE at its
+    checkout's HEAD, a commit it did not make. A green re-run of it says nothing about the reported work."""
+    from benchbook.checks.verify_requests import _result_line
+    from benchbook.hooks.merge_gate import _CLEAN_VERDICT
+
+    (repo / "impl.txt").write_text("fixed\n")  # the fix is on main already: the base passes every check
+    git(repo, "commit", "-q", "-am", "fix on main")
+    sha = git(repo, "rev-parse", "main") if where == "base" else _empty_commit(repo)
+    lead = open_as(db_url, code_project, "lead")
+    v, rec = checks.verify(lead, "head", sha, repo=repo, reported_by="impl")
+    assert v.all_passed and v.not_new is not None
+    assert ("is the merge-base" if where == "base" else "changes no file since the merge-base") in v.not_new
+    assert rec.outcome is not None and rec.outcome.decision is None and rec.outcome.person
+    assert "no new work" in rec.outcome.reason and "benchbook decide" in rec.outcome.reason
+    assert rec.claim_id is not None and lead.claim_status(rec.claim_id) == "proposed"
+    metrics = lead.sql_internal("SELECT metrics FROM benchbook.experiments WHERE id = %s", (rec.experiment_id,))
+    assert metrics[0]["metrics"]["commit_not_new"] == v.not_new
+    line = _result_line(v, rec)  # the lead's line: no clean verdict, so a merge of it waits for a person
+    assert "the commit is no new work" in line and "needs review" in line and not _CLEAN_VERDICT.fullmatch(line)
+    # the ledger's rule refuses it on any route; a person can still decide
+    with pytest.raises(InvalidTransition, match="no new work"):
+        lead.check_rerun(rec.claim_id, [rec.experiment_id])
+    # a nameless re-run is not handed the lead's command, which could not decide either
+    harness = open_as(db_url, code_project, "verifier@test", "harness")
+    _, rec2 = checks.verify(harness, "head", sha, repo=repo, reported_by="impl-2")
+    assert rec2.outcome is not None and "A person decides it" in rec2.outcome.reason
+
+
+def test_a_commit_older_than_the_reporting_run_is_no_work_of_it(repo: Path, vtmp: Path, db_url: str,
+                                                               code_project: str) -> None:
+    """A subagent working in the lead's checkout reports DONE at HEAD after changing nothing: the commit has a diff
+    from the base, but it was committed before the subagent's run started."""
+    from datetime import timedelta
+
+    from benchbook.checks.gitrepo import commit_time
+
+    old = piece(repo, "older", {"impl.txt": "fixed\n"})
+    at = commit_time(repo, old)
+    assert at is not None
+    lead = open_as(db_url, code_project, "lead")
+    v, rec = checks.verify(lead, "older", old, repo=repo, reported_by="impl", started_at=at + timedelta(minutes=3))
+    assert v.all_passed and v.not_new is not None and "before the reporting agent's run started" in v.not_new
+    assert rec.outcome is not None and rec.outcome.decision is None and rec.outcome.person
+    assert rec.claim_id is not None and lead.claim_status(rec.claim_id) == "proposed"
+    # committed after the run started (within git's whole seconds): its own work, verified as before
+    new = piece(repo, "newer", {"impl.txt": "fixed\n"})
+    at = commit_time(repo, new)
+    assert at is not None
+    v, rec = checks.verify(lead, "newer", new, repo=repo, reported_by="impl", started_at=at + timedelta(seconds=2))
+    assert v.not_new is None and rec.outcome is not None and rec.outcome.decision == "verified"
+
+
+def test_cli_verify_takes_the_reporting_runs_start(repo: Path, vtmp: Path, db_url: str, code_project: str) -> None:
+    env = {**os.environ, "BENCHBOOK_DATABASE_URL": db_url, "TMPDIR": str(vtmp)}
+    for k in ("BENCHBOOK_PROJECT", "ASSAY_PROJECT", "BENCHBOOK_AGENT", "ASSAY_AGENT", "BENCHBOOK_TOKEN",
+              "ASSAY_TOKEN"):
+        env.pop(k, None)
+    good = piece(repo, "good", {"impl.txt": "fixed\n"})
+    base = ["--project", code_project, "--agent", "lead", "check", "verify", "media", good, "--reported-by", "impl"]
+    p = run_cli(repo, env, *base, "--started-at", "yesterday")
+    assert p.returncode != 0 and "--started-at: not an ISO 8601 time" in p.stderr
+    p = run_cli(repo, env, *base, "--started-at", "2999-01-01T00:00:00", "--json")
+    assert p.returncode == 0, p.stderr
+    out = json.loads(p.stdout)
+    assert out["decision"] is None and out["needs_person"] is True
+    assert "before the reporting agent's run started" in out["commit_not_new"]

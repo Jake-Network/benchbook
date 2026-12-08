@@ -41,6 +41,9 @@ def verify(
     no_decide: Annotated[bool, typer.Option(
         "--no-decide", help="Record only: decide nothing, even with lead authority (what CI does by default)")]
     = False,
+    started_at: Annotated[str | None, typer.Option(
+        "--started-at", help="When the reporting agent's run started (ISO 8601). A commit committed before it is no "
+                             "work of the report, and a re-run of it does not verify the completion")] = None,
 ) -> None:
     """Re-run the declared checks on COMMIT in a clean worktree and record them against PIECE's completion.
 
@@ -57,6 +60,15 @@ def verify(
     from .main import STATE, csv, die, emit, load_json
 
     trace = load_json(trace_ref, "--trace-ref")
+    since = None
+    if started_at is not None:
+        from datetime import UTC, datetime
+
+        try:
+            since = datetime.fromisoformat(started_at)
+        except ValueError:
+            die(f"--started-at: not an ISO 8601 time: {started_at}")
+        since = since if since.tzinfo else since.replace(tzinfo=UTC)
     if trace is not None and not isinstance(trace, dict):
         die("--trace-ref: must be a JSON object")
     name = STATE["agent"] or env("AGENT")
@@ -72,7 +84,7 @@ def verify(
     try:
         v, rec = run_verify(lg, piece, commit, repo=Path.cwd(), base=base, only=csv(checks) or None,
                             reported_by=reported_by, report_file=report_file, trace_ref=trace,
-                            decide=not no_decide, claim=claim)
+                            decide=not no_decide, claim=claim, started_at=since)
     except (Interrupted, KeyboardInterrupt) as e:
         signum = e.signum if isinstance(e, Interrupted) else int(signal.SIGINT)
         print(f"interrupted ({signal.Signals(signum).name}): the worktree was removed and the attempt recorded "
@@ -188,6 +200,8 @@ def render(v: Verification, rec: Recorded) -> str:
         lines.append(f"checks_changed: the commit adds or changes .benchbook/config.toml [checks] (pin {pin} ran)")
     elif v.integrity.checks_changed and not v.pin_stale:
         lines.append(f"checks_changed: pin {pin} is not the pin the piece's first attempt ran under")
+    if v.not_new:
+        lines.append(f"not new work: {v.not_new}")
     rel = ""
     if rec.claim_id is not None:
         rel = (f" {rec.relation or 'recorded beside'} {short('claim', rec.claim_id)} "

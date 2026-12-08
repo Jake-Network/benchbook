@@ -29,6 +29,7 @@ import socket
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4, uuid5
@@ -51,7 +52,16 @@ from .declarations import (
     read_base,
     stored_guard_base,
 )
-from .gitrepo import changed_paths, merged_from, path_prefixes, paths_of, resolve_commit, toplevel, trailer_pieces
+from .gitrepo import (
+    changed_paths,
+    commit_time,
+    merged_from,
+    path_prefixes,
+    paths_of,
+    resolve_commit,
+    toplevel,
+    trailer_pieces,
+)
 from .guard import MAX_GUARD_FILES, Integrity, integrity
 from .rerun import STATUSES, CheckResult, Prepared, _signals_held, check_env, failure_signature
 
@@ -59,6 +69,9 @@ if TYPE_CHECKING:
     from ..core.ledger import Ledger
 
 MAX_REPORT_BYTES = 10_000_000
+# A commit committed more than this before the reporting agent's run started is not its work (not_new): git keeps
+# whole seconds, and the two clocks are the same machine's.
+COMMIT_SLACK = timedelta(seconds=5)
 
 
 @dataclass
@@ -102,6 +115,10 @@ class Verification:
     # The checks ran from a pin taken from config.toml, and the working tree's config.toml has changed since
     # (metrics.checks_pin_stale): the run used the old declarations, so its failure is no discarded approach.
     pin_stale: bool = False
+    # Why the reported commit is no work of the report (metrics.commit_not_new): it changes nothing since the
+    # merge-base, or it was committed before the reporting agent's run started. A green re-run of it says nothing about
+    # the reported work, so it never verifies the completion: a person decides.
+    not_new: str | None = None
 
     def signature(self) -> str | None:
         return self.recorded_signature if self.recorded_signature is not None else failure_signature(self.results)
@@ -186,6 +203,7 @@ class Verification:
             **({"retry": self.retry} if self.retry else {}),
             **({"retry_of": str(self.retry_of)} if self.retry_of else {}),
             **({"first_signature": self.first_signature} if self.first_signature else {}),
+            **({"commit_not_new": self.not_new} if self.not_new else {}),
         }
 
     def notes(self) -> str:
@@ -206,6 +224,8 @@ class Verification:
             n += f"; environment: {self.environment}; not counted against the piece"
         if self.retry:
             n += f"; {self.retry}"
+        if self.not_new:
+            n += f"; not new work: {self.not_new}"
         return n
 
 
@@ -268,6 +288,20 @@ def own_files(lg: Ledger, repo: Path, piece: str, merge_base: str, sha: str) -> 
         owners.setdefault(row["commit"], set()).add(row["piece"])
     theirs = {c for c, names in owners.items() if names and piece not in names}
     return paths_of(repo, merge_base, sha, theirs)
+def _not_new(repo: Path, sha: str, b: Base, changed: list[str], started_at: datetime | None) -> str | None:
+    """Why SHA is no work of the report, or None: it changes no file since the merge-base (the base itself, a commit
+    already in it, an empty commit), or it was committed before the reporting agent's run started (its HEAD when it
+    began, or any older commit). A subagent that finds nothing to change and reports the checkout's HEAD gets a green
+    re-run of code it did not write (SWE-bench, second batch: django-13513)."""
+    if not changed:
+        what = "is the merge-base" if sha == b.merge_base else "changes no file since the merge-base"
+        return f"{sha[:12]} {what} {b.merge_base[:12]} of {b.ref}"
+    if started_at is not None and (at := commit_time(repo, sha)) is not None and at < started_at - COMMIT_SLACK:
+        return (f"{sha[:12]} was committed at {at:%Y-%m-%d %H:%M:%S} UTC, before the reporting agent's run started "
+                f"({started_at.astimezone(at.tzinfo):%Y-%m-%d %H:%M:%S} UTC)")
+    return None
+
+
 # metrics.retry (verify(retry=True)): RETRYING on the failed first run, recorded before its retry runs; one of the
 # others on the retry, which carries metrics.retry_of (the first run) and metrics.first_signature
 RETRYING = "failed; retried"
@@ -319,7 +353,8 @@ def verify(lg: Ledger, piece: str, commit: str, *, repo: Path, base: str | None 
            only: Sequence[str] | None = None, reported_by: str | None = None,
            report_file: Path | None = None, trace_ref: dict[str, Any] | None = None,
            decide: bool = True, claim: str | None = None,
-           receipt_id: UUID | None = None, retry: bool = False) -> tuple[Verification, Recorded]:
+           receipt_id: UUID | None = None, retry: bool = False,
+           started_at: datetime | None = None) -> tuple[Verification, Recorded]:
     """Steps 1 to 4 (the CLI prints step 5). `lg` acts as the verifier. Raises the interruption, after cleaning up
     and recording, when the run was interrupted. trace_ref is stored on the attempt as given (a CI run's URL, say);
     decide=False records without deciding, even with lead authority. claim: the completion claim the run is evidence
@@ -329,7 +364,10 @@ def verify(lg: Ledger, piece: str, commit: str, *, repo: Path, base: str | None 
     retry: when every declared check ran and one failed (no environment failure, no weakened test), record that run
     without a discarded approach and run them all once more in a fresh worktree (_retry). The hook's automatic re-run
     retries (verify_requests.process); in the third boundary pilot two of its four re-runs failed once on socket
-    timing tests outside the pieces, which became refutations and discarded approaches."""
+    timing tests outside the pieces, which became refutations and discarded approaches.
+
+    started_at: when the reporting agent's run started (the hook reads it from the subagent's transcript). A commit
+    committed before it, or one that changes nothing since the merge-base, is no work of the report (not_new)."""
     if not PIECE.fullmatch(piece):
         raise BenchbookError("piece: 1-100 characters without spaces")
     if "completion" not in lg.pack.claim_kinds:
@@ -379,6 +417,7 @@ def verify(lg: Ledger, piece: str, commit: str, *, repo: Path, base: str | None 
     scope = path_prefixes(changed)
     own = own_files(lg, repo, piece, b.merge_base, sha) or changed
     files = own if len(own) <= MAX_FILES else []
+    not_new = _not_new(repo, sha, b, changed, started_at)
     found = None if given is None else given[0]
     first_id = uuid5(receipt_id, "first run") if receipt_id is not None else None
     record_id = receipt_id
@@ -399,6 +438,7 @@ def verify(lg: Ledger, piece: str, commit: str, *, repo: Path, base: str | None 
             else:
                 v = _from_stored(first, piece, sha, b, scope)
                 v.files = files
+                v.not_new = v.not_new or not_new
                 return _retry(lg, v, repo, check_env(), reported_by, report, trace_ref, found,
                               first_id, receipt_id, decide)
     if stored is not None:
@@ -407,6 +447,7 @@ def verify(lg: Ledger, piece: str, commit: str, *, repo: Path, base: str | None 
         # disagree with what is stored.
         v = _from_stored(stored, piece, sha, b, scope)
         v.files = files
+        v.not_new = v.not_new or not_new
         sig = v.signature()
         seen = [p for p in failures.earlier(lg, piece, sig) if p.id != record_id] if sig else []
         rec = _record(lg, v, reported_by, report, trace_ref, found, receipt_id=record_id,
@@ -442,7 +483,7 @@ def verify(lg: Ledger, piece: str, commit: str, *, repo: Path, base: str | None 
             signal.signal(signum, handler)
     v = Verification(piece, sha, b, integ, results, int((time.monotonic() - t0) * 1000), _signal_name(interrupted),
                      declared=list(b.checks), environment=environment, prepared=prepared, baseline_signature=base_sig,
-                     paths=scope, files=files, pin_stale=stale)
+                     paths=scope, files=files, pin_stale=stale, not_new=not_new)
     sig = failure_signature(results) if interrupted is None else None
     seen = failures.earlier(lg, piece, sig) if sig else []  # before recording: this run is not its own match
     if (retry and interrupted is None and v.run_status == "ok" and v.complete and not v.all_passed
@@ -490,7 +531,7 @@ def _retry(lg: Ledger, v: Verification, repo: Path, env: dict[str, str], reporte
     sig = v.signature()
     v2 = Verification(v.piece, v.commit, v.base, integ, again, int((time.monotonic() - t0) * 1000), None,
                       declared=list(v.declared), paths=v.paths, files=v.files, prepared=prep,
-                      retry_of=first.experiment_id, first_signature=sig)
+                      retry_of=first.experiment_id, first_signature=sig, not_new=v.not_new)
     no_decision = Outcome(None, "recorded without a decision (--no-decide)")
     if unavailable:
         v2.environment = prep.error or "retry did not run every declared check"
@@ -573,7 +614,8 @@ def _from_stored(row: dict[str, Any], piece: str, commit: str, b: Base, scope: l
                         retry=m.get("retry") if isinstance(m.get("retry"), str) else None,
                         retry_of=_uuid(m.get("retry_of")),
                         first_signature=m.get("first_signature") if isinstance(m.get("first_signature"), str) else None,
-                        pin_stale=m.get("checks_pin_stale") is True)
+                        pin_stale=m.get("checks_pin_stale") is True,
+                        not_new=m.get("commit_not_new") if isinstance(m.get("commit_not_new"), str) else None)
 
 
 def _uuid(value: Any) -> UUID | None:
@@ -735,8 +777,8 @@ def _next_step(lg: Ledger, v: Verification, rec: Recorded, info: dict[str, Any],
     if lg.role != "harness" or lg.token is not None or not rec.reported_by:
         return ""  # only the nameless verifier@<host>: a worker is not shown how to decide a piece as the lead
     attempts = info["attempts"]
-    if any(a["guard_weakened"] is True or a["checks_changed"] is True for a in attempts) \
-            or "lead" in info["implementers"]:
+    if any(a["guard_weakened"] is True or a["checks_changed"] is True or a["not_new"] for a in attempts) \
+            or "lead" in info["implementers"] or v.not_new:
         return f". A person decides it: {human}"
     mine = next((a for a in attempts if a["id"] == rec.experiment_id), None)
     if (mine is None or not mine["complete"] or info["status"] not in ("proposed", "supported")
@@ -801,6 +843,9 @@ def _decide(lg: Ledger, v: Verification, rec: Recorded) -> Outcome:
         return Outcome(None, "no decision: a check failed, and the refutes link records it (refuted is final, so a "
                              "person decides it; or the implementer reports a fixed commit)", [rec.experiment_id])
     evidence = [rec.experiment_id, *(a["id"] for a in others)]
+    if why_not := v.not_new or next((a["not_new"] for a in attempts if a["not_new"]), None):
+        return Outcome(None, f"no decision: the reported commit is no new work ({why_not}), so a re-run cannot show "
+                             f"that the reported work was done; a person decides ({human})", evidence, person=True)
     if status == "verified":
         return Outcome(None, "already verified; this re-run agrees", evidence)
     if status not in ("proposed", "inconclusive", "supported"):

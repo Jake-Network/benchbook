@@ -108,6 +108,8 @@ def enqueue(data: dict[str, Any]) -> str:
                 target_spool.mkdir(parents=True, exist_ok=True, mode=0o700)
                 request = {"piece": piece, "commit": commit, "agent_type": reporter, "session_id": session,
                            "repo": str(where.repo), "report_sha256": report_hash}
+                if (started := citations.run_start(data)) is not None:  # a commit older than this is not its work
+                    request["started_at"] = started.isoformat()
                 spooler._write_spool(target_spool, {"event": "verify-request", "project": where.project,
                                                     "accepted": True, "data": request})
                 spool = target_spool
@@ -159,6 +161,8 @@ def _result_line(run: Verification, record: Recorded, oracle: str | None = None,
         result = "re-run passed" if run.all_passed and run.complete else "re-run failed"
     guard = ("tests weakened or check declarations changed; needs review"
              if run.integrity.guard_weakened or run.integrity.checks_changed else "tests not weakened")
+    if run.not_new:  # never "tests not weakened, checked", which clears a merge
+        guard += f"; the commit is no new work ({run.not_new})"
     if run.pin_stale:  # named beside a weakened test or the commit's own [checks] change, which need their own step
         from .declarations import pin_command
 
@@ -228,7 +232,8 @@ def process(data: dict[str, Any], project: str, receipt: UUID, spool: Path) -> s
     if line is None:
         run, record = checks.verify(lg, piece, commit, repo=Path(data["repo"]), reported_by=reporter,
                                     trace_ref={"source": "agent-result", "report_sha256": data["report_sha256"]},
-                                    receipt_id=receipt, retry=True)
+                                    receipt_id=receipt, retry=True,
+                                    started_at=citations._ts(data.get("started_at")))
         oracle = None
         if record.claim_id is not None:
             rows = lg.sql_internal(

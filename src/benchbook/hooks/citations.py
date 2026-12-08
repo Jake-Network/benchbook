@@ -205,14 +205,8 @@ def scan_transcript(data: dict[str, Any], fired_at: datetime) -> tuple[
     """One read of this subagent's own transcript: the run start and the receipts of its successful benchbook writes
     (_run_receipts), and the files its successful Edit and Write calls changed, which tell
     where the subagent worked (hooks.subagent._capture_findings)."""
-    candidates: list[Path] = []
     edited: dict[str, None] = {}
-    if data.get("agent_transcript_path"):
-        candidates.append(Path(str(data["agent_transcript_path"])))
-    if data.get("transcript_path") and data.get("agent_id"):
-        tp = Path(str(data["transcript_path"]))
-        candidates.append(tp.with_suffix("") / "subagents" / f"agent-{data['agent_id']}.jsonl")
-    for path in candidates:
+    for path in _agent_transcripts(data):
         start: datetime | None = None
         calls: dict[str, tuple[str, str | None, bool]] = {}
         edits: dict[str, str] = {}
@@ -242,6 +236,28 @@ def scan_transcript(data: dict[str, Any], fired_at: datetime) -> tuple[
         if receipts:
             return start, receipts, tuple(edited)
     return None, {}, tuple(edited)
+
+
+def _agent_transcripts(data: dict[str, Any]) -> list[Path]:
+    """Where this subagent's own transcript can be: SubagentStop's agent_transcript_path, or the lead transcript's
+    subagents folder by agent_id."""
+    candidates: list[Path] = []
+    if data.get("agent_transcript_path"):
+        candidates.append(Path(str(data["agent_transcript_path"])))
+    if data.get("transcript_path") and data.get("agent_id"):
+        tp = Path(str(data["transcript_path"]))
+        candidates.append(tp.with_suffix("") / "subagents" / f"agent-{data['agent_id']}.jsonl")
+    return candidates
+
+
+def run_start(data: dict[str, Any]) -> datetime | None:
+    """When this subagent's run started: the first timestamp of its transcript (rows are appended in order), None
+    without a readable one. A commit older than that is no work of this run (checks.verify._not_new)."""
+    for path in _agent_transcripts(data):
+        for row in _transcript_lines(path):
+            if (t := _ts(row.get("timestamp"))) is not None:
+                return t
+    return None
 
 
 def _cites_own_record(lg: Any, text: str, data: dict[str, Any], fired_at: datetime) -> bool:

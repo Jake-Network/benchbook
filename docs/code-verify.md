@@ -282,6 +282,25 @@ it was recorded with: if it counted the pieces below as weakened, a person decid
 below moves (review commits, a rebase) and the piece is moved onto it, record the base again: the record is a commit,
 so the changes the piece below made since count as the piece's own until then.
 
+### A DONE at a commit the report did not make
+
+A re-run checks the commit it is given. When that commit holds none of the reported work, a green re-run verifies
+code someone else wrote: a subagent that finds the bug already fixed, or changes nothing, and ends with
+`DONE <HEAD>`. `check verify` records the attempt as usual and adds `metrics.commit_not_new`, the reason, when:
+
+- the commit changes no file since the merge-base: it is the merge-base, a commit already in the base, or an empty
+  commit ("a1b2c3d4e5f6 is the merge-base a1b2c3d4e5f6 of main"); or
+- the reporting agent's run started more than 5 s after the commit's committer time ("... was committed at ..., before
+  the reporting agent's run started"). The hook's automatic re-run takes the start from the first timestamp of the
+  subagent's own transcript; `check verify --started-at <ISO 8601>` gives it by hand. Without a start only the
+  first case is caught: a subagent working in the lead's checkout that reports the lead's HEAD needs the transcript.
+
+Such a completion is not verified by any re-run: `check verify` decides nothing and names `decide --as human`, the
+all_pass rule refuses `decide --oracle rerun`, and the lead's line reads `..., tests not weakened; the commit is no
+new work (...); needs review`, so a merge of it waits as for a weakened test. A failing re-run of it still refutes.
+Verifying a commit after it was merged into the base gives the same mark; verify it against the base it branched from
+(`--base`).
+
 ## The implementer's runs: `benchbook check run`
 
 Verification above is the lead's. The implementer's own runs of the declared checks are recorded as well, without
