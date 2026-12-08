@@ -38,7 +38,7 @@ else a local `main` or `master`:
 - A package.json `typecheck` script is joined to the `lint` script, or is its own check when lint comes from elsewhere.
 - ruff runs through `uv run` when the project's dependencies or uv's default groups have it, else through `uvx` at the
   version pyproject.toml names.
-- When none of the `testpaths` in pyproject.toml exists, nor any other test file, no unit check is proposed and init says
+- When none of the `testpaths` of the pytest config in pyproject.toml (or `tox.ini`, `setup.cfg`) exists, nor any other test file, no unit check is proposed and init says
   so. A `pytest.toml`, `.pytest.toml`, `pytest.ini` or `.pytest.ini`, which pytest reads instead, or options that collect
   files of other names (`python_files`, `--doctest-modules`) keep the proposal.
 - A pytest check without a runner (no `uv.lock` or `poetry.lock`) names `python`, or `python3` when only that is on
@@ -47,10 +47,14 @@ else a local `main` or `master`:
 - A Python repository without a pyproject.toml gets `python -m pytest -q --junitxml={junit}` when it has tests: a
   `setup.py`, `setup.cfg`, `requirements.txt`, `tox.ini` or pytest config with files pytest collects (init names
   that file as the source), or test files alone (init names their folder).
-  The files pytest collects are those its config's `python_files` names (`test_*.py` and `*_test.py` by default),
-  under one of its `testpaths` when one of them exists, read from the config pytest itself reads (`pytest.toml`,
-  `.pytest.toml`, `pytest.ini`, `.pytest.ini`, `pyproject.toml`, `tox.ini`'s `[pytest]`, `setup.cfg`'s
-  `[tool:pytest]`); their patterns join the guard paths. It comes after the other
+  The files pytest collects are found as pytest finds them, from the config it reads (the first of `pytest.toml`,
+  `.pytest.toml`, `pytest.ini`, `.pytest.ini`, `pyproject.toml`'s `[tool.pytest]` or `[tool.pytest.ini_options]`,
+  `tox.ini`'s `[pytest]`, `setup.cfg`'s `[tool:pytest]`), with values split as pytest splits them (quotes included):
+  under the `testpaths` entries, globbed, or the whole repository when none matches, a file whose name or path
+  matches `python_files` (`test_*.py` and `*_test.py` when it is not set; set empty, none), outside folders that match
+  `norecursedirs` (by default `.*`, `build`, `dist`, `node_modules`, `venv`, `*.egg`, `_darcs`, `CVS`, `{arch}`) and
+  virtual environments; a file named in `testpaths` counts whatever its name. init reads files only: what a
+  `conftest.py` adds or leaves out (`collect_ignore`, hooks) is not seen. It comes after the other
   files: a Makefile `test` target, a package.json test script, `go.mod` or `Cargo.toml` keep the unit check.
 - In a Node repository the tracked lockfile names the package manager of the checks and of `[verify] prepare`, its install
   command ([the worktree](code-verify.md#the-verification-worktree)). An untracked lockfile counts only when there is no

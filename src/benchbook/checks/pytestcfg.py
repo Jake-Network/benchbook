@@ -7,9 +7,12 @@ code can decide (a conftest.py's collect_ignore or hooks, options on the command
 from __future__ import annotations
 
 import configparser
+import fnmatch
+import glob
+import os
 import shlex
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -109,3 +112,68 @@ def find_on_disk(root: Path) -> Config:
             return ""  # there, but not text pytest can read: it stops on it
 
     return find(read)
+
+
+def _fnmatch_ex(pattern: str, path: Path) -> bool:
+    """pytest's _pytest.pathlib.fnmatch_ex: a pattern without a '/' against the file name, one with a '/' against the
+    whole absolute path, after a leading '*/' (fnmatch's '*' crosses '/')."""
+    if "/" not in pattern:
+        return fnmatch.fnmatch(path.name, pattern)
+    return fnmatch.fnmatch(str(path), pattern if os.path.isabs(pattern) else f"*/{pattern}")
+
+
+def initial_paths(root: Path, cfg: Config) -> list[str]:
+    """What pytest collects from when it runs at root without arguments ('.' for root itself), as
+    Config._decide_args does: each testpaths entry globbed (recursive, from root), else root."""
+    return testpaths_found(root, cfg) or ["."]
+
+
+def testpaths_found(root: Path, cfg: Config) -> list[str]:
+    """The paths in the repository the testpaths entries glob to, '/'-separated from root; [] when none does."""
+    found = []
+    for t in cfg.args("testpaths") or []:
+        for p in sorted(glob.glob(t, root_dir=root, recursive=True)):
+            rel = os.path.relpath(root / p, root).replace(os.sep, "/")
+            if rel != ".." and not rel.startswith("../"):
+                found.append(rel)
+    return list(dict.fromkeys(found))
+
+
+def collected(root: Path, files: Iterable[str], cfg: Config) -> list[str]:
+    """The .py files among files (repository paths, '/'-separated) that pytest collects at root without arguments: a
+    file named in testpaths whatever its name; under a folder of testpaths (or root), a file whose name or path
+    matches python_files (fnmatch_ex), in no folder below it that is __pycache__, a virtual environment (pyvenv.cfg,
+    conda-meta/history) or matches norecursedirs. What a conftest.py adds (collect_ignore, hooks) is not seen."""
+    root = root.absolute()
+    patterns = cfg.args("python_files")
+    patterns = list(DEFAULT_PYTHON_FILES) if patterns is None else patterns
+    norecurse = cfg.args("norecursedirs")
+    norecurse = list(DEFAULT_NORECURSEDIRS) if norecurse is None else norecurse
+    starts = initial_paths(root, cfg)
+    ignored: dict[str, bool] = {}
+
+    def ignore(folder: str) -> bool:
+        if folder not in ignored:
+            p = root / folder
+            ignored[folder] = (p.name == "__pycache__" or (p / "pyvenv.cfg").is_file()
+                               or (p / "conda-meta" / "history").is_file()
+                               or any(_fnmatch_ex(pat, p) for pat in norecurse))
+        return ignored[folder]
+
+    out = []
+    for f in files:
+        if not f.endswith(".py"):
+            continue
+        for start in starts:
+            if f == start:
+                out.append(f)
+                break
+            if start != "." and not f.startswith(start + "/"):
+                continue
+            below = f.split("/")[:-1][0 if start == "." else start.count("/") + 1:]
+            base = "" if start == "." else start + "/"
+            if (not any(ignore(base + "/".join(below[:i + 1])) for i in range(len(below)))
+                    and any(_fnmatch_ex(pat, root / f) for pat in patterns)):
+                out.append(f)
+                break
+    return out

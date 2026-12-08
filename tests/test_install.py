@@ -812,7 +812,8 @@ def test_the_guard_covers_the_files_the_pytest_config_makes_tests(tmp_path: Path
 def test_a_scalar_ini_options_is_no_pytest_config(tmp_path: Path) -> None:
     """/code-review of PR #67: init stopped with a TypeError."""
     (tmp_path / "pyproject.toml").write_text('[tool.pytest]\nini_options = "x"\n')
-    assert proposals._pytest_options(tmp_path) == {}
+    git(tmp_path, "init", "-q", "-b", "main")
+    assert "unit" in proposals.propose(tmp_path).checks
 
 
 def test_the_guard_covers_the_test_files_the_pytest_config_names(tmp_path: Path) -> None:
@@ -873,3 +874,52 @@ def test_python_guard_covers_tests_folders_below_the_root(tmp_path: Path) -> Non
     for guarded in ("src/pkg/tests/fixtures/case.json", "src/pkg/tests/helpers.py", "tests/data.json"):
         assert match_any(guarded, paths), guarded
     assert not match_any("src/pkg/core.py", paths)
+
+
+T = "def test_x():\n    pass\n"
+
+
+def pytest_collects(root: Path) -> set[str]:
+    """The files pytest itself collects at root without arguments (run in this test only: init runs nothing)."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTEST_", "PYTHON"))}
+    p = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider"], cwd=root,
+                       env={**env, "PYTHONDONTWRITEBYTECODE": "1"}, capture_output=True, text=True)
+    assert p.returncode in (0, 5), p.stdout
+    return {line.split("::")[0] for line in p.stdout.splitlines() if "::" in line}
+
+
+@pytest.mark.parametrize("files", [
+    # the review of PR #67: a folder norecursedirs leaves out, an empty python_files, a file in testpaths
+    {"pytest.ini": "[pytest]\nnorecursedirs = tests\n", "tests/test_a.py": T},
+    {"pytest.ini": "[pytest]\npython_files =\n", "tests/test_a.py": T},
+    {"pytest.ini": "[pytest]\ntestpaths = qa/check.py\n", "qa/check.py": T, "tests/test_b.py": T},
+    # a quoted path, a set but empty config and none, pytest's default norecursedirs and a virtual environment
+    {"pytest.ini": '[pytest]\ntestpaths = "my tests"\n', "my tests/test_a.py": T, "other/test_b.py": T},
+    {"pytest.ini": "[pytest]\n", "tests/test_a.py": T, "x_test.py": T},
+    {"tests/test_a.py": T, "build/test_b.py": T, ".hidden/test_c.py": T, "node_modules/p/test_d.py": T,
+     "env/pyvenv.cfg": "", "env/test_e.py": T},
+    # testpaths a norecursedirs folder (only folders below it are left out), a wildcard, a recursive glob, none found
+    {"pytest.ini": "[pytest]\ntestpaths = build\n", "build/test_a.py": T, "build/dist/test_b.py": T},
+    {"pytest.ini": "[pytest]\ntestpaths = packages/*/checks\n", "packages/a/checks/test_a.py": T, "tests/test_b.py": T},
+    {"pytest.ini": "[pytest]\ntestpaths = src/**/tests\n", "src/a/b/tests/test_a.py": T, "tests/test_b.py": T},
+    {"pytest.ini": "[pytest]\ntestpaths = nothere\n", "tests/test_a.py": T},
+    # python_files with a folder, and the config file pytest picks
+    {"pytest.ini": "[pytest]\npython_files = qa/spec_*.py\n", "qa/spec_a.py": T, "sub/qa/spec_b.py": T,
+     "spec_c.py": T, "qa/test_d.py": T},
+    {"tox.ini": "[pytest]\npython_files = check_*.py\n", "setup.cfg": "[tool:pytest]\ntestpaths = nothere\n",
+     "qa/check_a.py": T, "tests/test_b.py": T},
+    {"pyproject.toml": "[tool.pytest]\ntestpaths = ['qa']\n", "tox.ini": "[pytest]\ntestpaths = tests\n",
+     "qa/test_a.py": T, "tests/test_b.py": T},
+    {"pyproject.toml": "[project]\nname = 'x'\n", "tox.ini": "[pytest]\ntestpaths = tests\n",
+     "qa/test_a.py": T, "tests/test_b.py": T},
+])
+def test_init_finds_the_test_files_pytest_collects(tmp_path: Path, files: dict[str, str]) -> None:
+    """init's reading of the pytest config against pytest's own collection of the same repository."""
+    for name, text in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text)
+    git(tmp_path, "init", "-q", "-b", "main")
+    found = set(proposals._python_test_files(tmp_path))
+    assert found == pytest_collects(tmp_path)
+    if "pyproject.toml" not in files:
+        assert ("unit" in proposals.propose(tmp_path).checks) is bool(found)

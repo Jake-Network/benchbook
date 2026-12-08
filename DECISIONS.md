@@ -319,7 +319,12 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   Makefile, a package.json test script, go.mod or Cargo.toml says more about how the suite runs, and a Node repository
   with a Python script named `test_*.py` keeps `npm test`. Without a runner the command names `python`, or `python3`
   when only that is on PATH at init: in a clean Debian container `python -m pytest` exited 127, and the re-run refuted
-  the commit for its environment, the false "not done" this product must not produce.
+  the commit for its environment, the false "not done" this product must not produce. Which files pytest collects is
+  read from its config by one module that follows pytest's own code (`checks/pytestcfg.py`: the config file's order,
+  `testpaths` globbed, `python_files`, `norecursedirs`, a file named in `testpaths`), and its tests compare it with
+  pytest's own `--collect-only` on each layout: three review rounds found a rule written from pytest's documentation
+  missing one more case each time. init itself never runs pytest: collection imports the project's test modules and
+  conftest files, which is running its code.
 - **Worktrees.** With no `.benchbook/config.toml` upward, the main worktree's copy is used
   (`git rev-parse --git-common-dir`). A `[verify] copy` file that a linked worktree lacks is taken from the main worktree
   too: an ignored `.env` exists only there, and a subagent's report is re-run from the subagent's worktree. The linked

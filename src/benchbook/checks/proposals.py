@@ -4,8 +4,6 @@ pyproject.toml), with the guard paths of those languages, the base branch and wh
 ([verify]). Standard library only; nothing is run."""
 from __future__ import annotations
 
-import configparser
-import fnmatch
 import glob
 import json
 import os
@@ -124,17 +122,11 @@ def _ruff(data: dict[str, Any]) -> str:
 PYTEST_CONFIGS = ("pytest.toml", ".pytest.toml", "pytest.ini", ".pytest.ini")
 
 
-def _missing_testpaths(root: Path, data: dict[str, Any]) -> list[str]:
-    """pytest's testpaths in pyproject.toml when none of them exists (a release tree without its tests)."""
-    table = data.get("tool", {}).get("pytest", {})
-    options = {**table, **table.get("ini_options", {})} if isinstance(table, dict) else {}
-    paths = options.get("testpaths") or []
-    paths = paths.split() if isinstance(paths, str) else [str(p) for p in paths]
-    try:  # Path.glob fails on "." before Python 3.13
-        found = any((root / p).exists() or ("*" in p or "?" in p or "[" in p) and any(root.glob(p)) for p in paths)
-    except (ValueError, NotImplementedError):  # not a relative pattern
-        return []
-    return [] if found else paths
+def _missing_testpaths(root: Path) -> str | None:
+    """The testpaths of the pytest config and its file when none of them exists (a release tree without its tests)."""
+    cfg = pytestcfg.find_on_disk(root)
+    paths = cfg.args("testpaths") or []
+    return f"{', '.join(paths)} in {cfg.name}" if paths and not pytestcfg.testpaths_found(root, cfg) else None
 
 
 def _python_cmd() -> str:
@@ -144,57 +136,14 @@ def _python_cmd() -> str:
     return "python3" if shutil.which("python") is None and shutil.which("python3") is not None else "python"
 
 
-def _pytest_options(root: Path) -> dict[str, list[str]]:
-    """python_files and testpaths of the config pytest reads, found the way pytest finds it: the first of
-    pytest.toml, .pytest.toml, pytest.ini, .pytest.ini, pyproject.toml with a [tool.pytest] table, tox.ini with
-    [pytest], setup.cfg with [tool:pytest]. Empty when there is none or it does not parse."""
-    for name in (*PYTEST_CONFIGS, "pyproject.toml", "tox.ini", "setup.cfg"):
-        if not (root / name).is_file():
-            continue
-        text = _read(root / name)
-        try:
-            if name.endswith(".toml"):
-                data = tomllib.loads(text)
-                table = data.get("tool", {}).get("pytest") if name == "pyproject.toml" else data.get("pytest", {})
-                if not isinstance(table, dict):
-                    continue
-                ini_options = table.get("ini_options", {})
-                table = {**table, **(ini_options if isinstance(ini_options, dict) else {})}
-            else:
-                ini = configparser.ConfigParser(interpolation=None)
-                ini.read_string(text)
-                section = "tool:pytest" if name == "setup.cfg" else "pytest"
-                if not ini.has_section(section):
-                    if name in PYTEST_CONFIGS:
-                        return {}
-                    continue
-                table = dict(ini[section])
-        except (tomllib.TOMLDecodeError, configparser.Error, AttributeError):
-            return {}
-        return {key: value.split() if isinstance(value, str) else [str(v) for v in value]
-                for key in ("python_files", "testpaths") if isinstance(value := table.get(key), str | list)}
-    return {}
-
-
 def _python_test_files(root: Path) -> list[str]:
-    """The test files pytest collects in the repository: a .py file whose name matches python_files of the pytest
-    config (test_*.py and *_test.py by default), under one of its testpaths when one of them exists (pytest falls
-    back to the whole folder otherwise). git lists them with -z: it quotes a path with non-ASCII characters
+    """The test files pytest collects in the repository (pytestcfg.collected) among those git lists: tracked and
+    untracked ones it does not ignore, read with -z since git quotes a path with non-ASCII characters
     (tests/한글/test_smoke.py) in its plain output."""
-    options = _pytest_options(root)
-    patterns = options.get("python_files") or ["test_*.py", "*_test.py"]
     p = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--",
                         "*.py"], capture_output=True, text=True, encoding="utf-8", errors="surrogateescape")
-    files = [f for f in dict.fromkeys(p.stdout.split("\0")) if f
-             and any(fnmatch.fnmatchcase(f if "/" in pat else f.rsplit("/", 1)[-1], pat) for pat in patterns)]
-    try:  # Path.glob fails on "." before Python 3.13
-        tops = [d.relative_to(root).as_posix() for t in options.get("testpaths", [])
-                for d in (root.glob(t) if any(c in t for c in "*?[") else [root / t]) if d.exists()]
-    except (ValueError, NotImplementedError):  # not a relative pattern
-        tops = []
-    if not tops or "." in tops:
-        return files
-    return [f for f in files if any(f == t or f.startswith(t + "/") for t in tops)]
+    files = [f for f in dict.fromkeys(p.stdout.split("\0")) if f]
+    return pytestcfg.collected(root, files, pytestcfg.find_on_disk(root))
 
 
 def _python_guard(root: Path) -> list[str]:
@@ -264,8 +213,8 @@ def _python(root: Path, prop: Proposal) -> None:
     has_tests = own_config or (root / "tests").is_dir() or any(root.glob("test_*.py"))
     # python_files and the --doctest-... options make pytest collect files of other names
     if (not own_config and not re.search("python_files|--doctest-", text)
-            and (missing := _missing_testpaths(root, data)) and not _has_python_tests(root)):
-        prop.no_tests = (f"no unit check proposed: pytest's testpaths in pyproject.toml ({', '.join(missing)}) does "
+            and (missing := _missing_testpaths(root)) and not _has_python_tests(root)):
+        prop.no_tests = (f"no unit check proposed: pytest's testpaths ({missing}) does "
                          "not exist here, and there is no other test file")
     elif "pytest" in text or ("pytest" in data.get("tool", {})) or has_tests:
         prop.add("unit", f"{run or _python_cmd() + ' -m '}pytest -q --junitxml={{junit}}", "pyproject.toml")

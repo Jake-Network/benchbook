@@ -45,8 +45,9 @@
 ### Code pack: verified completion
 
 - `benchbook init` proposes `python -m pytest -q --junitxml={junit}` in a Python repository without a pyproject.toml
-  that has files pytest collects (the pytest config's `python_files` under its `testpaths`; `test_*.py` and
-  `*_test.py` by default; non-ASCII paths included), beside `setup.py`, `setup.cfg`, `requirements.txt`, `tox.ini`
+  that has files pytest collects, found as pytest finds them from the config it reads (`python_files` under
+  `testpaths`, `norecursedirs`, a file named in `testpaths`, quoted values, an empty setting apart from none;
+  non-ASCII paths included), beside `setup.py`, `setup.cfg`, `requirements.txt`, `tox.ini`
   or a pytest config, or alone; a `tests` folder pytest would not collect from does not count. The proposal is named
   after the file that triggered it; before, there was none. The guard paths cover what pytest collects:
   `**/*_test.py`, the config's `python_files` patterns (`qa/spec_*.py` too) and its `testpaths` (wildcards and
