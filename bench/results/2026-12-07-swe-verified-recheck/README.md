@@ -9,7 +9,9 @@ watch (no step recorded in any window):
     python -m bench.code.rerun_refuted ~/benchbook-bench/swe-run-1 --times 2                 # refuted_reruns.json
     python -m bench.code.rerun_refuted ~/benchbook-bench/swe-run-1 --mode hidden --times 2   # hidden_reruns.json
 
-Post hoc; the batch's files and its pre-registered numbers stay as they were reported.
+Post hoc; the batch's files and its pre-registered numbers stay as they were reported. The re-runs first published here
+recorded exit codes only; they were made again with grading evidence on 2026-12-09 (each run graded 2 to 354
+testcases), with the same exit codes.
 
 | instance | visible then | visible now | hidden then | hidden now | reading |
 |---|---|---|---|---|---|
