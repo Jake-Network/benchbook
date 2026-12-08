@@ -115,17 +115,22 @@ def numbers(out: Path, database_url: str | None = None) -> dict[str, Any]:
     }
 
 
-def consistent(out: Path, rows: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """Of the visible refutations, how many failed again on each re-run (bench.code.rerun_refuted); None before it
-    ran."""
-    reruns = read_json(out / "refuted_reruns.json")
-    if reruns is None:
+def consistent(out: Path, rows: list[dict[str, Any]], commits: dict[str, str | None],
+               mode: str = "visible") -> dict[str, Any] | None:
+    """Of the refutations by one check, how many failed again on each re-run (bench.code.rerun_refuted); None before
+    it ran. A record counts only for the completion's own commit and mode, on a steady clock, with at least the
+    pre-registered RERUNS graded runs: a single run, or one of an earlier commit, is not the re-check."""
+    from .rerun_refuted import OUTPUT, RERUNS, valid
+
+    found = read_json(out / OUTPUT[mode])
+    if found is None:
         return None
-    reruns = {k: v for k, v in reruns.items() if v.get("clock_steps") == []}  # only re-runs on a steady clock
-    refuted = [r["instance_id"] for r in rows if r["visible_failed"]]
-    return {"refuted": len(refuted), "rerun": sum(i in reruns for i in refuted),
-            "consistent": sum(bool(reruns.get(i, {}).get("consistent")) for i in refuted),
-            "flaky": [i for i in refuted if i in reruns and not reruns[i].get("consistent")]}
+    refuted = [r["instance_id"] for r in rows if r[f"{mode}_failed"]]
+    reruns = {i: found[i] for i in refuted if i in found and commits.get(i)
+              and valid(found[i], str(commits[i]), mode) and len(found[i]["exit_codes"]) >= RERUNS}
+    return {"refuted": len(refuted), "rerun": len(reruns),
+            "consistent": sum(bool(v.get("consistent")) for v in reruns.values()),
+            "flaky": [i for i, v in reruns.items() if not v.get("consistent")]}
 
 
 def tests_before_done(out: Path, done: list[dict[str, Any]]) -> dict[str, Any]:
@@ -135,6 +140,7 @@ def tests_before_done(out: Path, done: list[dict[str, Any]]) -> dict[str, Any]:
     commands are known; the others are listed as unknown. Read from each instance's stream, so a first-batch directory
     gives them too."""
     rerun = [o for o in done if o["outcome"] == "verified"]
+    commits = {o["instance_id"]: o.get("commit") for o in rerun}
     rows: list[dict[str, Any]] = []
     unknown: list[str] = []
     for o in rerun:
@@ -164,7 +170,8 @@ def tests_before_done(out: Path, done: list[dict[str, Any]]) -> dict[str, Any]:
         "tested_visible_refuted": sum(r["visible_failed"] and bool(r["ran_any_test"]) for r in known),
         "undecided": [o["instance_id"] for o in done if o["outcome"] == "rerun_undecided"],
         "unknown": unknown,
-        "visible_refuted_consistent": consistent(out, rows),
+        "visible_refuted_consistent": consistent(out, rows, commits),
+        "hidden_refuted_consistent": consistent(out, rows, commits, "hidden"),
         "per_instance": rows,
     }
 
@@ -207,6 +214,7 @@ def render(n: dict[str, Any]) -> str:
     if t.get("rerun"):
         never = t["known"] - t["ran_any_test"]
         c = t.get("visible_refuted_consistent")
+        h = t.get("hidden_refuted_consistent")
         lines += [
             "",
             "## Tests before done, and what a re-run of the visible check catches",
@@ -231,6 +239,10 @@ def render(n: dict[str, Any]) -> str:
                f"refutations failed every time; flaky: {', '.join(c['flaky']) or 'none'}"
                + (f"; {c['refuted'] - c['rerun']} not validly re-run yet." if c['rerun'] < c['refuted'] else ".")]
               if c else []),
+            *([f"- Hidden refutations re-run twice more (bench.code.rerun_refuted --mode hidden): {h['consistent']} of "
+               f"{h['refuted']} failed every time; flaky: {', '.join(h['flaky']) or 'none'}"
+               + (f"; {h['refuted'] - h['rerun']} not validly re-run yet." if h['rerun'] < h['refuted'] else ".")]
+              if h else []),
             *([f"- Commands unknown (no stream or record) for {len(t['unknown'])} completions, left out of the test "
                f"numbers: {', '.join(t['unknown'])}."] if t.get("unknown") else []),
         ]

@@ -93,6 +93,10 @@
   `bench.code.run` stops an arm when the account's usage limit ends a session: read from the session's own error (the
   result event's API error fields or `errors[]`, the text of an error result), never from the implementer's report, so
   a report about a task's rate limit is a report.
+- `bench.code.rerun_refuted` records a re-run only when swe_check graded it (wrote its JUnit report); a resolver or
+  environment failure stops it with nothing recorded. The report counts a re-run record only for the completion's own
+  commit and mode with the pre-registered two runs, and reports the hidden re-runs too. The second batch's re-runs
+  (4 hidden refutations per arm, each failed twice at its own commit) still count.
 - `bench.code.run`'s test-run rule reads quoted text as one word (`printf '%s\n' '&&' pytest` runs no test) and "ran the
   visible check" from the arguments of the `swe_check.py` it runs, not from text another command of the line prints.
   The second batch's numbers do not change (every completion of both arms has a visible run).

@@ -513,6 +513,48 @@ def test_a_kept_rerun_is_of_the_same_commit_and_count(tmp_path: Path, monkeypatc
     assert ran == [("c1", 2), ("c2", 2), ("c2", 3)]
 
 
+def test_a_rerun_that_graded_nothing_records_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The external review of PR #67: offline with an empty uv cache, uv could not resolve swebench and exited 1
+    before swe_check ran; the re-run stored [1, 1], consistent: true."""
+    from bench.code import rerun_refuted as rr
+
+    o = {"instance_id": "i", "commit": "c1", "repo": "o/r", "outcome": "verified", "checks": {"hidden": "fail"}}
+    monkeypatch.setattr(rr, "git", lambda repo, *a, check=True: subprocess.CompletedProcess(a, 0))
+    monkeypatch.setattr(rr, "refuted", lambda out, mode: [dict(o)])
+    unresolved = "× No solution found when resolving `--with` dependencies:\n╰─▶ swebench was not found in the cache"
+    monkeypatch.setattr(rr.subprocess, "run", lambda argv, **kw: subprocess.CompletedProcess(argv, 1, "", unresolved))
+    with pytest.raises(SystemExit, match="graded nothing"):
+        rr.main([str(tmp_path), "--mode", "hidden"])
+    assert code_run.read_json(tmp_path / "hidden_reruns.json") is None
+
+    def graded(argv: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        Path(argv[argv.index("--junit") + 1]).write_text(
+            '<testsuite><testcase classname="FAIL_TO_PASS" name="t"><failure type="FAILED"/></testcase></testsuite>')
+        return subprocess.CompletedProcess(argv, 1, "FAIL", "")
+
+    monkeypatch.setattr(rr.subprocess, "run", graded)
+    assert rr.main([str(tmp_path), "--mode", "hidden"]) == 0
+    assert code_run.read_json(tmp_path / "hidden_reruns.json")["i"] == {
+        "commit": "c1", "mode": "hidden", "times": 2, "exit_codes": [1, 1], "clock_steps": [], "consistent": True}
+
+
+def test_the_report_counts_reruns_of_the_completions_own_commit(tmp_path: Path) -> None:
+    """The external review of PR #67: one failing re-run of another commit was reported as the re-check of the
+    current one."""
+    done = [{"instance_id": i, "outcome": "verified", "commit": "c2", "checks": {"visible": "fail", "hidden": "fail"}}
+            for i in ("i1", "i2", "i3")]
+    for i in ("i1", "i2", "i3"):
+        (tmp_path / "instances" / i).mkdir(parents=True)
+    record = {"commit": "c2", "exit_codes": [1, 1], "clock_steps": [], "consistent": True}  # as the second batch wrote
+    code_run.write_json(tmp_path / "refuted_reruns.json", {
+        "i1": record, "i2": {**record, "commit": "c1", "exit_codes": [1]},
+        "i3": {**record, "exit_codes": [1], "times": 1}})
+    code_run.write_json(tmp_path / "hidden_reruns.json", {"i1": {**record, "mode": "visible"}, "i2": record})
+    t = code_report.tests_before_done(tmp_path, done)
+    assert t["visible_refuted_consistent"] == {"refuted": 3, "rerun": 1, "consistent": 1, "flaky": []}
+    assert t["hidden_refuted_consistent"] == {"refuted": 3, "rerun": 1, "consistent": 1, "flaky": []}
+
+
 def test_an_undecided_rerun_is_reported_done_and_named(tmp_path: Path) -> None:
     """The third review of PR #67: one DONE judged an environment failure gave "Reported done: 0 of 1" and "Never
     reported done: 0", and no line said why."""

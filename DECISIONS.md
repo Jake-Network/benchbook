@@ -848,6 +848,14 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   swebench 5 evaluates from) and checks princeton-nlp's ids, labels and base commits against it. The visible check is
   the hidden eval script without the test patch, on the PASS_TO_PASS tests that exist before it (`instances.json`); a
   preflight confirms it, including that the reference fix passes it, and replaces failures from same-repo reserves.
+- **A re-run of a refuted completion counts when it was graded, for its commit, mode and count.**
+  `bench.code.rerun_refuted` keeps a run only when swe_check wrote its JUnit report; any other exit (uv unable to
+  resolve swebench offline exits 1, like a failing test) stops it with nothing recorded. Each record names its commit,
+  mode and count, and one rule (`rerun_refuted.valid`) decides for the script's cache and for report.py which records
+  count; the report also needs the pre-registered two runs. The third review of PR #67 found the cache reusing a
+  record of another commit and fixed the cache's key alone; the external review then found the report counting a
+  single failing run of an earlier commit as the re-check, because the reader had its own, looser test of the same
+  file.
 - **"Ran a test" is read from the implementer's commands by a shell tokenizer** (`runs_tests` in bench/code/run.py,
   pre-registered for the second batch). Three reviews each found commands it misread (heredoc bodies, lookups such as
   `--version`, runner calls inside strings) and each was patched; a fourth found `printf '%s\n' '&&' pytest` counted as
