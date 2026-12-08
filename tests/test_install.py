@@ -955,6 +955,19 @@ def test_init_proposes_no_pytest_check_that_cannot_run(tmp_path: Path, files: di
     assert "unit" not in prop.checks and any(note in n for n in prop.notes), prop.notes
 
 
+def test_an_unreadable_pytest_config_gets_no_check_whatever_it_names(tmp_path: Path) -> None:
+    """/code-review: pytest.ini does not parse and names python_files = check_*.py, so pytest's default collection
+    finds no test file; init proposed pyproject.toml's pytest check, which stops on the ini on every commit."""
+    (tmp_path / "pyproject.toml").write_text("[project]\nname = 'x'\n")
+    (tmp_path / "pytest.ini").write_text("[pytest\npython_files = check_*.py\n")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "check_api.py").write_text(T)
+    git(tmp_path, "init", "-q", "-b", "main")
+    prop = proposals.propose(tmp_path)
+    assert "unit" not in prop.checks
+    assert any("pytest cannot read pytest.ini" in n for n in prop.notes), prop.notes
+
+
 @pytest.mark.parametrize(("folder", "files"), [
     # the fourth review of PR #67: fnmatch's '*' crosses '/', so qa/*spec.py collects qa/nested/example_spec.py
     ("repo", {"pytest.ini": "[pytest]\npython_files = qa/*spec.py\n", "qa/nested/example_spec.py": T,

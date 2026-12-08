@@ -157,17 +157,18 @@ def _python_test_files(root: Path) -> list[str]:
 
 
 def _pytest_runs_nothing(root: Path) -> str | None:
-    """init's note when pytest would run no test here though the repository has test files: the config pytest reads
-    does not parse (pytest stops on it), or the --ignore and --ignore-glob options of its addopts leave out every file
-    it would collect without them (pytest collects nothing and exits 5). A check proposed then would fail on every
-    commit."""
+    """init's note when pytest would run no test here: the config pytest reads does not parse (pytest stops on it),
+    when that file is pytest's own (pytest.ini and the like) or the repository has any Python file, since what the
+    unreadable config would collect cannot be known; or the --ignore and --ignore-glob options of its addopts leave
+    out every file it would collect without them (pytest collects nothing and exits 5). A check proposed then would
+    fail on every commit."""
     cfg = pytestcfg.find_on_disk(root)
     paths, globs = pytestcfg.ignore_options(cfg)
     if not cfg.unreadable and not paths and not globs:
         return None
     files = _python_files(root)
     if cfg.unreadable:
-        if pytestcfg.collected(root, files, pytestcfg.Config()):
+        if cfg.name in pytestcfg.DEDICATED or files:
             return f"no unit check proposed: pytest cannot read {cfg.name} and stops there; fix it and run init again"
         return None
     if pytestcfg.collected(root, files, cfg):
