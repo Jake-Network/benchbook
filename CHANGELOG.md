@@ -119,7 +119,9 @@
   and keeps how many testcases each run graded; a resolver or environment failure, or a run that hangs past the outer
   timeout, stops it with nothing recorded. The report counts a re-run record only with that evidence, for the
   completion's own commit and mode with the pre-registered two runs, lists a record without it (exit codes alone, as
-  earlier versions wrote) as unverified, says how many runs it counted, and reports the hidden re-runs too.
+  earlier versions wrote) as unverified, says how many runs it counted, and reports the hidden re-runs too. The second
+  batch's hidden re-runs, written with exit codes alone, were run again: each of the 4 per arm was graded (18 to 175
+  testcases) and failed both times, as published.
 - `bench.code.rerun_refuted` checks each re-run out in a directory of its own, so a visible and a hidden re-run of a
   batch can run at once. A preflight run again in an arm's directory, as the run gate advises, no longer stops on
   another instances file's results or asks for the arm's model, prompt, caps or Claude Code.

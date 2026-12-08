@@ -1,36 +1,60 @@
 {
   "django__django-11749": {
     "commit": "1a2e8a9519037b60e7d6a1d2047a1d9c34519eaf",
+    "mode": "hidden",
+    "times": 2,
     "exit_codes": [
       1,
       1
+    ],
+    "graded": [
+      35,
+      35
     ],
     "clock_steps": [],
     "consistent": true
   },
   "pylint-dev__pylint-4970": {
     "commit": "32b018b9e2fd62ec3f1469e91a67b2daee3b118e",
+    "mode": "hidden",
+    "times": 2,
     "exit_codes": [
       1,
       1
+    ],
+    "graded": [
+      18,
+      18
     ],
     "clock_steps": [],
     "consistent": true
   },
   "pylint-dev__pylint-6528": {
     "commit": "d0176547f5571ac31945acbe7c15775c843a02bb",
+    "mode": "hidden",
+    "times": 2,
     "exit_codes": [
       1,
       1
+    ],
+    "graded": [
+      175,
+      175
     ],
     "clock_steps": [],
     "consistent": true
   },
   "sympy__sympy-18763": {
     "commit": "3a4923804ce11088ddbf449efbc96965f3213414",
+    "mode": "hidden",
+    "times": 2,
     "exit_codes": [
       1,
       1
+    ],
+    "graded": [
+      142,
+      142
     ],
     "clock_steps": [],
     "consistent": true

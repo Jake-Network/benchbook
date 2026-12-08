@@ -18,13 +18,14 @@ Project swe-230b41dca76a, model claude-sonnet-5-5; 60 of 198 instances finished;
 
 | number | count | of | rate |
 |---|---|---|---|
-| Implementers that ran no test before reporting done | 0 | 59 completions re-run whose commands are known | 0.0% (95% CI 0% to 6%) |
-| Implementers that ran the visible check they were given | 59 | 59 | 100.0% (95% CI 94% to 100%) |
+| Implementers with no test command in their session before reporting done | 0 | 59 completions re-run whose commands are known | 0.0% (95% CI 0% to 6%) |
+| Implementers whose session has the visible check they were given | 59 | 59 | 100.0% (95% CI 94% to 100%) |
 | Completions the visible check refuted (what a re-run catches in real use) | 0 | 59 completions re-run | 0.0% (95% CI 0% to 6%) |
 | Completions only the hidden tests refuted (a better check, not a re-run) | 4 | 59 | 6.8% (95% CI 3% to 16%) |
 
-- Of the visible refutations whose implementer's commands are known, 0 came from implementers that ran no test and 0 from ones that did.
-- A test run is a Bash command whose program is swe_check.py or a test runner, not a lookup such as `--version` or `--collect-only` (bench/code/run.py, runs_tests); report.json lists each implementer's test commands for an audit.
+- Of the visible refutations whose implementer's commands are known, 0 came from sessions without a test command and 0 from sessions with one.
+- A test command is a Bash command of the session whose program is swe_check.py or a test runner, not a lookup such as `--version` or `--collect-only` (bench/code/run.py, runs_tests). It is detected from the command's text: a command the shell skipped (`false && pytest`) counts, and what a run gave is not read. report.json lists each implementer's test commands for an audit.
+- Hidden refutations re-run twice more (bench.code.rerun_refuted --mode hidden): 4 of 4 failed every time; flaky: none.
 
 ## Per instance
 

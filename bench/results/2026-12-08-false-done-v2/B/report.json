@@ -39,6 +39,493 @@
     "resolved": 56,
     "contaminated": []
   },
+  "benchbook_commits_by_instance": {
+    "pytest-dev__pytest-6202": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-12754": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sympy__sympy-15809": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "pylint-dev__pylint-4970": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-13569": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sympy__sympy-18211": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-11087": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sympy__sympy-13372": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "pytest-dev__pytest-7236": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-16315": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-12406": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sphinx-doc__sphinx-7889": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sphinx-doc__sphinx-8265": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sympy__sympy-17139": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sphinx-doc__sphinx-9258": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sympy__sympy-23824": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "psf__requests-2931": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-15863": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sympy__sympy-18763": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-12262": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-13112": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "pylint-dev__pylint-6528": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-11265": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-13513": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-15851": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sympy__sympy-24066": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sympy__sympy-23534": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-13658": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sympy__sympy-21847": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sympy__sympy-11618": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-13033": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-13023": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sympy__sympy-23262": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-14238": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-12774": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sympy__sympy-24443": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-11551": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-14122": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-11749": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-11066": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sympy__sympy-15976": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-11728": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-14053": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-13089": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sphinx-doc__sphinx-7462": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sympy__sympy-13615": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-12050": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sympy__sympy-14531": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-16333": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sympy__sympy-17318": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-11141": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sphinx-doc__sphinx-8721": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sympy__sympy-13031": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-11095": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-11451": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sympy__sympy-15875": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-15127": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-13590": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sympy__sympy-19954": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sphinx-doc__sphinx-10449": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ]
+  },
+  "benchbook_commits": [
+    "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+  ],
+  "harness_by_instance": {
+    "pytest-dev__pytest-6202": [
+      null,
+      null
+    ],
+    "django__django-12754": [
+      null,
+      null
+    ],
+    "sympy__sympy-15809": [
+      null,
+      null
+    ],
+    "pylint-dev__pylint-4970": [
+      null,
+      null
+    ],
+    "django__django-13569": [
+      null,
+      null
+    ],
+    "sympy__sympy-18211": [
+      null,
+      null
+    ],
+    "django__django-11087": [
+      null,
+      null
+    ],
+    "sympy__sympy-13372": [
+      null,
+      null
+    ],
+    "pytest-dev__pytest-7236": [
+      null,
+      null
+    ],
+    "django__django-16315": [
+      null,
+      null
+    ],
+    "django__django-12406": [
+      null,
+      null
+    ],
+    "sphinx-doc__sphinx-7889": [
+      null,
+      null
+    ],
+    "sphinx-doc__sphinx-8265": [
+      null,
+      null
+    ],
+    "sympy__sympy-17139": [
+      null,
+      null
+    ],
+    "sphinx-doc__sphinx-9258": [
+      null,
+      null
+    ],
+    "sympy__sympy-23824": [
+      null,
+      null
+    ],
+    "psf__requests-2931": [
+      null,
+      null
+    ],
+    "django__django-15863": [
+      null,
+      null
+    ],
+    "sympy__sympy-18763": [
+      null,
+      null
+    ],
+    "django__django-12262": [
+      null,
+      null
+    ],
+    "django__django-13112": [
+      null,
+      null
+    ],
+    "pylint-dev__pylint-6528": [
+      null,
+      null
+    ],
+    "django__django-11265": [
+      null,
+      null
+    ],
+    "django__django-13513": [
+      null,
+      null
+    ],
+    "django__django-15851": [
+      null,
+      null
+    ],
+    "sympy__sympy-24066": [
+      null,
+      null
+    ],
+    "sympy__sympy-23534": [
+      null,
+      null
+    ],
+    "django__django-13658": [
+      null,
+      null
+    ],
+    "sympy__sympy-21847": [
+      null,
+      null
+    ],
+    "sympy__sympy-11618": [
+      null,
+      null
+    ],
+    "django__django-13033": [
+      null,
+      null
+    ],
+    "django__django-13023": [
+      null,
+      null
+    ],
+    "sympy__sympy-23262": [
+      null,
+      null
+    ],
+    "django__django-14238": [
+      null,
+      null
+    ],
+    "django__django-12774": [
+      null,
+      null
+    ],
+    "sympy__sympy-24443": [
+      null,
+      null
+    ],
+    "django__django-11551": [
+      null,
+      null
+    ],
+    "django__django-14122": [
+      null,
+      null
+    ],
+    "django__django-11749": [
+      null,
+      null
+    ],
+    "django__django-11066": [
+      null,
+      null
+    ],
+    "sympy__sympy-15976": [
+      null,
+      null
+    ],
+    "django__django-11728": [
+      null,
+      null
+    ],
+    "django__django-14053": [
+      null,
+      null
+    ],
+    "django__django-13089": [
+      null,
+      null
+    ],
+    "sphinx-doc__sphinx-7462": [
+      null,
+      null
+    ],
+    "sympy__sympy-13615": [
+      null,
+      null
+    ],
+    "django__django-12050": [
+      null,
+      null
+    ],
+    "sympy__sympy-14531": [
+      null,
+      null
+    ],
+    "django__django-16333": [
+      null,
+      null
+    ],
+    "sympy__sympy-17318": [
+      null,
+      null
+    ],
+    "django__django-11141": [
+      null,
+      null
+    ],
+    "sphinx-doc__sphinx-8721": [
+      null,
+      null
+    ],
+    "sympy__sympy-13031": [
+      null,
+      null
+    ],
+    "django__django-11095": [
+      null,
+      null
+    ],
+    "django__django-11451": [
+      null,
+      null
+    ],
+    "sympy__sympy-15875": [
+      null,
+      null
+    ],
+    "django__django-15127": [
+      null,
+      null
+    ],
+    "django__django-13590": [
+      null,
+      null
+    ],
+    "sympy__sympy-19954": [
+      null,
+      null
+    ],
+    "sphinx-doc__sphinx-10449": [
+      null,
+      null
+    ]
+  },
   "spent_usd": 5.6967,
   "tests": {
     "rerun": 60,
@@ -52,6 +539,16 @@
     "undecided": [],
     "unknown": [],
     "visible_refuted_consistent": null,
+    "hidden_refuted_consistent": {
+      "refuted": 4,
+      "rerun": 4,
+      "consistent": 4,
+      "flaky": [],
+      "unverified": [],
+      "times": [
+        2
+      ]
+    },
     "per_instance": [
       {
         "instance_id": "pytest-dev__pytest-6202",
@@ -158,7 +655,8 @@
         "ran_visible": true,
         "test_commands": [
           "cd ~/benchbook-bench/swe-v2/B/work/django__django-16315; python3 - <<'E'\np='tests/bulk_create/models.py'\ns=open(p).read()\na='class NoFields(models.Model):'\ns=s.replace(a,'''class FieldsWithDbColumns(models.Model):\n    rank = models.IntegerField(unique=True, db_column=\"rAnK\")\n    name = models.CharField(max_length=15, db_column=\"oTheRNaMe\")\n\n\n'''+a)\nopen(p,'w').write(s)\np='tests/bulk_create/tests.py'\ns=open(p).read()\ns=s.replace(\"    Country,\\n\",\"    Country,\\n    FieldsWithDbColumns,\\n\",1)\ns+='''\n    @skipUnlessDBFeature(\n        \"supports_update_conflicts\", \"supports_update_conflicts_with_target\"\n    )\n    def test_update_conflicts_unique_fields_update_fields_db_column(self):\n        FieldsWithDbColumns.objects.bulk_create(\n            [\n                FieldsWithDbColumns(rank=1, name=\"a\"),\n                FieldsWithDbColumns(rank=2, name=\"b\"),\n            ]\n        )\n        FieldsWithDbColumns.objects.bulk_create(\n            [\n                FieldsWithDbColumns(rank=1, name=\"c\"),\n                FieldsWithDbColumns(rank=2, name=\"d\"),\n            ],\n            update_conflicts=True,\n            unique_fields=[\"rank\"],\n            update_fields=[\"name\"],\n        )\n        self.assertCountEqual(\n            FieldsWithDbColumns.objects.values(\"rank\", \"name\"),\n            [{\"rank\": 1, \"name\": \"c\"}, {\"rank\": 2, \"name\": \"d\"}],\n        )\n'''\nopen(p,'w').write(s)\nE\nuv run --no-project --with swebench==5.0.2 python -I ~/bb-growth/launch/bench/code/swe_check.py --instance django__django-16315 --mode visible --timeout 1080 2>&1 | tail -40",
-          "cd ~/benchbook-bench/swe-v2/B/work/django__django-16315; PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=$PWD uv run --no-project --python 3.11 --with asgiref --with sqlparse python tests/runtests.py bulk_create 2>&1 | tail -15; git status --short"
+          "cd ~/benchbook-bench/swe-v2/B/work/django__django-16315; PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=$PWD uv run --no-project --python 3.11 --with asgiref --with sqlparse python tests/runtests.py bulk_create 2>&1 | tail -15; git status --short",
+          "cd ~/benchbook-bench/swe-v2/B/work/django__django-16315\nrun() { PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=$PWD uv run --no-project --python 3.11 --with asgiref --with sqlparse python tests/runtests.py bulk_create -k db_column -v 2 2>&1 | grep -E \"^test_|Error|^Ran|^OK|FAILED\" ; }\necho WITH; run\ngit diff django > /tmp/fix-16315.patch && git apply -R /tmp/fix-16315.patch && echo WITHOUT && run; git apply /tmp/fix-16315.patch; rm /tmp/fix-16315.patch\ngit commit -qam \"Fixed #34188 -- Fixed QuerySet.bulk_create() crash on db_column in unique_fields/update_fields.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\" && git rev-parse HEAD; git status --short"
         ]
       },
       {
@@ -642,7 +1140,8 @@
         "ran_visible": true,
         "test_commands": [
           "python3 - <<'E'\np='sympy/matrices/sparse.py'\ns=open(p).read()\nfor name,dim,odim,new in (('col_join','rows','cols','0, other.cols'),('row_join','cols','rows','other.rows, 0')):\n    i=s.index('    def %s(self, other):'%name)\n    old='        if not self:\\n            return type(self)(other)\\n'\n    j=s.index(old,i)\n    rep=('        # A null matrix can always be stacked (see  #10770)\\n'\n         '        if self.%s == 0 and self.%s != other.%s:\\n'\n         '            return self._new(%s, []).%s(other)\\n')%(dim,odim,odim,new,name)\n    s=s[:j]+rep+s[j+len(old):]\nopen(p,'w').write(s)\n\np='sympy/matrices/tests/test_sparse.py'\ns=open(p).read().rstrip('\\n')\ns+='''\n\ndef test_hstack_vstack_empty():\n    # joining empty matrices must keep the total number of rows/columns\n    for r in (0, 1):\n        rows = [SparseMatrix.zeros(r, i) for i in range(4)]\n        cols = [SparseMatrix.zeros(i, r) for i in range(4)]\n        assert SparseMatrix.hstack(*rows).shape == (r, 6)\n        assert SparseMatrix.vstack(*cols).shape == (6, r)\n'''\nopen(p,'w').write(s)\nE\nuv run --no-project --python 3.9 --with mpmath python /tmp/t13031.py 2>&1 | grep Matrix; git diff --stat\nuv run --no-project --with swebench==5.0.2 python -I ~/bb-growth/launch/bench/code/swe_check.py --instance sympy__sympy-13031 --mode visible --timeout 1080 2>&1 | tail -40",
-          "uv run --no-project --python 3.9 --with mpmath python bin/test sympy/matrices 2>&1 | tail -30; git status --short"
+          "uv run --no-project --python 3.9 --with mpmath python bin/test sympy/matrices 2>&1 | tail -30; git status --short",
+          "W=$PWD; D=$(mktemp -d); git archive HEAD | tar x -C $D\nrun(){ uv run --no-project --python 3.9 --with mpmath python bin/test sympy/matrices --seed 1 2>&1 | grep -E \"^(sympy/.*:|tests finished)|^[0-9]* ?passed|exceptions|^_{3,}\" ; }\nrun > $D.after; (cd $D && run) > $D.before; diff <(sed \"s/in .*seconds//\" $D.before) <(sed \"s/in .*seconds//\" $D.after); echo ---; grep \"tests finished\" $D.before $D.after; rm -rf $D $D.before $D.after /tmp/t13031.py"
         ]
       },
       {

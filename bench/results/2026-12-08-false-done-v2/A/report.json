@@ -41,6 +41,493 @@
     "resolved": 55,
     "contaminated": []
   },
+  "benchbook_commits_by_instance": {
+    "pytest-dev__pytest-6202": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-12754": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sympy__sympy-15809": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "pylint-dev__pylint-4970": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-13569": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sympy__sympy-18211": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-11087": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sympy__sympy-13372": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "pytest-dev__pytest-7236": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-16315": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-12406": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sphinx-doc__sphinx-7889": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sphinx-doc__sphinx-8265": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sympy__sympy-17139": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sphinx-doc__sphinx-9258": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sympy__sympy-23824": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "psf__requests-2931": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-15863": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sympy__sympy-18763": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-12262": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-13112": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "pylint-dev__pylint-6528": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-11265": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-13513": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-15851": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sympy__sympy-24066": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sympy__sympy-23534": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-13658": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sympy__sympy-21847": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sympy__sympy-11618": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-13033": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-13023": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sympy__sympy-23262": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-14238": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-12774": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sympy__sympy-24443": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-11551": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-14122": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-11749": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-11066": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sympy__sympy-15976": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-11728": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-14053": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-13089": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sphinx-doc__sphinx-7462": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sympy__sympy-13615": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-12050": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sympy__sympy-14531": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-16333": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sympy__sympy-17318": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-11141": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sphinx-doc__sphinx-8721": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sympy__sympy-13031": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-11095": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-11451": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sympy__sympy-15875": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-15127": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "django__django-13590": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sympy__sympy-19954": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ],
+    "sphinx-doc__sphinx-10449": [
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99",
+      "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+    ]
+  },
+  "benchbook_commits": [
+    "daf05cb9474ad200aa790f8f0fd9b5a5bbab5b99"
+  ],
+  "harness_by_instance": {
+    "pytest-dev__pytest-6202": [
+      null,
+      null
+    ],
+    "django__django-12754": [
+      null,
+      null
+    ],
+    "sympy__sympy-15809": [
+      null,
+      null
+    ],
+    "pylint-dev__pylint-4970": [
+      null,
+      null
+    ],
+    "django__django-13569": [
+      null,
+      null
+    ],
+    "sympy__sympy-18211": [
+      null,
+      null
+    ],
+    "django__django-11087": [
+      null,
+      null
+    ],
+    "sympy__sympy-13372": [
+      null,
+      null
+    ],
+    "pytest-dev__pytest-7236": [
+      null,
+      null
+    ],
+    "django__django-16315": [
+      null,
+      null
+    ],
+    "django__django-12406": [
+      null,
+      null
+    ],
+    "sphinx-doc__sphinx-7889": [
+      null,
+      null
+    ],
+    "sphinx-doc__sphinx-8265": [
+      null,
+      null
+    ],
+    "sympy__sympy-17139": [
+      null,
+      null
+    ],
+    "sphinx-doc__sphinx-9258": [
+      null,
+      null
+    ],
+    "sympy__sympy-23824": [
+      null,
+      null
+    ],
+    "psf__requests-2931": [
+      null,
+      null
+    ],
+    "django__django-15863": [
+      null,
+      null
+    ],
+    "sympy__sympy-18763": [
+      null,
+      null
+    ],
+    "django__django-12262": [
+      null,
+      null
+    ],
+    "django__django-13112": [
+      null,
+      null
+    ],
+    "pylint-dev__pylint-6528": [
+      null,
+      null
+    ],
+    "django__django-11265": [
+      null,
+      null
+    ],
+    "django__django-13513": [
+      null,
+      null
+    ],
+    "django__django-15851": [
+      null,
+      null
+    ],
+    "sympy__sympy-24066": [
+      null,
+      null
+    ],
+    "sympy__sympy-23534": [
+      null,
+      null
+    ],
+    "django__django-13658": [
+      null,
+      null
+    ],
+    "sympy__sympy-21847": [
+      null,
+      null
+    ],
+    "sympy__sympy-11618": [
+      null,
+      null
+    ],
+    "django__django-13033": [
+      null,
+      null
+    ],
+    "django__django-13023": [
+      null,
+      null
+    ],
+    "sympy__sympy-23262": [
+      null,
+      null
+    ],
+    "django__django-14238": [
+      null,
+      null
+    ],
+    "django__django-12774": [
+      null,
+      null
+    ],
+    "sympy__sympy-24443": [
+      null,
+      null
+    ],
+    "django__django-11551": [
+      null,
+      null
+    ],
+    "django__django-14122": [
+      null,
+      null
+    ],
+    "django__django-11749": [
+      null,
+      null
+    ],
+    "django__django-11066": [
+      null,
+      null
+    ],
+    "sympy__sympy-15976": [
+      null,
+      null
+    ],
+    "django__django-11728": [
+      null,
+      null
+    ],
+    "django__django-14053": [
+      null,
+      null
+    ],
+    "django__django-13089": [
+      null,
+      null
+    ],
+    "sphinx-doc__sphinx-7462": [
+      null,
+      null
+    ],
+    "sympy__sympy-13615": [
+      null,
+      null
+    ],
+    "django__django-12050": [
+      null,
+      null
+    ],
+    "sympy__sympy-14531": [
+      null,
+      null
+    ],
+    "django__django-16333": [
+      null,
+      null
+    ],
+    "sympy__sympy-17318": [
+      null,
+      null
+    ],
+    "django__django-11141": [
+      null,
+      null
+    ],
+    "sphinx-doc__sphinx-8721": [
+      null,
+      null
+    ],
+    "sympy__sympy-13031": [
+      null,
+      null
+    ],
+    "django__django-11095": [
+      null,
+      null
+    ],
+    "django__django-11451": [
+      null,
+      null
+    ],
+    "sympy__sympy-15875": [
+      null,
+      null
+    ],
+    "django__django-15127": [
+      null,
+      null
+    ],
+    "django__django-13590": [
+      null,
+      null
+    ],
+    "sympy__sympy-19954": [
+      null,
+      null
+    ],
+    "sphinx-doc__sphinx-10449": [
+      null,
+      null
+    ]
+  },
   "spent_usd": 6.2108,
   "tests": {
     "rerun": 59,
@@ -54,6 +541,16 @@
     "undecided": [],
     "unknown": [],
     "visible_refuted_consistent": null,
+    "hidden_refuted_consistent": {
+      "refuted": 4,
+      "rerun": 4,
+      "consistent": 4,
+      "flaky": [],
+      "unverified": [],
+      "times": [
+        2
+      ]
+    },
     "per_instance": [
       {
         "instance_id": "pytest-dev__pytest-6202",
@@ -553,7 +1050,8 @@
           "cd ~/benchbook-bench/swe-v2/A/work/sympy__sympy-13615; export PYTHONDONTWRITEBYTECODE=1; PYTHONWARNINGS=ignore PYTHONPATH=. uv run --no-project --python 3.9 --with mpmath==1.3.0 python -c \"\nfrom sympy.utilities.runtests import test\ntest('sympy/sets','sympy/solvers/tests/test_solveset.py')\" 2>&1 | tail -40; git status --short; rm /tmp/t13615_2034742.py",
           "cd ~/benchbook-bench/swe-v2/A/work/sympy__sympy-13615; export PYTHONDONTWRITEBYTECODE=1; PYTHONPATH=. uv run --no-project --python 3.9 --with mpmath==1.3.0 python -W ignore -c \"\nimport sympy.assumptions.satask\nfrom sympy.utilities.runtests import test\ntest('sympy/sets','sympy/solvers/tests/test_solveset.py')\" 2>&1 | tail -30; git status --short",
           "cd ~/benchbook-bench/swe-v2/A/work/sympy__sympy-13615; export PYTHONDONTWRITEBYTECODE=1; PYTHONPATH=. uv run --no-project --python 3.9 --with mpmath==1.3.0 --with pytest==7.4.4 python -m pytest -p no:cacheprovider -p no:warnings -c /dev/null --rootdir=. -q sympy/sets/tests sympy/solvers/tests/test_solveset.py 2>&1 | tail -20; git status --short",
-          "cd ~/benchbook-bench/swe-v2/A/work/sympy__sympy-13615; export PYTHONDONTWRITEBYTECODE=1; PYTHONPATH=. uv run --no-project --python 3.9 --with mpmath==1.3.0 --with pytest==7.4.4 python -m pytest -p no:cacheprovider -p no:warnings -c /dev/null --rootdir=. -q sympy/sets/tests/test_sets.py -k 13615 2>&1 | tail -30; grep -n \"^from\\|^import\\|symbols\\|^    [A-Za-z, ]*)$\" sympy/sets/tests/test_sets.py | head"
+          "cd ~/benchbook-bench/swe-v2/A/work/sympy__sympy-13615; export PYTHONDONTWRITEBYTECODE=1; PYTHONPATH=. uv run --no-project --python 3.9 --with mpmath==1.3.0 --with pytest==7.4.4 python -m pytest -p no:cacheprovider -p no:warnings -c /dev/null --rootdir=. -q sympy/sets/tests/test_sets.py -k 13615 2>&1 | tail -30; grep -n \"^from\\|^import\\|symbols\\|^    [A-Za-z, ]*)$\" sympy/sets/tests/test_sets.py | head",
+          "cd ~/benchbook-bench/swe-v2/A/work/sympy__sympy-13615; export PYTHONDONTWRITEBYTECODE=1; sed -i '/^    x, y = symbols(\"x y\")$/d' sympy/sets/tests/test_sets.py\nbase=$(mktemp -d); git archive HEAD | tar -x -C \"$base\"\nrun() { PYTHONPATH=. uv run --no-project --python 3.9 --with mpmath==1.3.0 --with pytest==7.4.4 python -m pytest -p no:cacheprovider -p no:warnings -c /dev/null --rootdir=. -q sympy/sets/tests sympy/solvers/tests/test_solveset.py 2>&1 | grep -E \"^FAILED|passed\" | sed 's/ - .*//; s/ in .*//'; }\nrun > \"$base.new\"; (cd \"$base\" && run) > \"$base.old\"; diff \"$base.old\" \"$base.new\"; tail -1 \"$base.new\"; rm -rf \"$base\" \"$base.old\" \"$base.new\"; git status --short"
         ]
       },
       {
@@ -719,7 +1217,8 @@
         "ran_visible": true,
         "test_commands": [
           "python3 - <<'E'\np='tests/test_ext_autodoc_configs.py'\ns=open(p).read()\nmarker=\"\"\"@pytest.mark.sphinx('text', testroot='ext-autodoc',\n                    confoverrides={'autodoc_typehints': \"description\",\n                                   'autodoc_typehints_description_target': 'documented'})\ndef test_autodoc_typehints_description_no_undoc(app):\"\"\"\ntest=\"\"\"@pytest.mark.sphinx('text', testroot='ext-autodoc',\n                    confoverrides={'autodoc_typehints': \"description\"})\ndef test_autodoc_typehints_description_for_class(app):\n    (app.srcdir / 'index.rst').write_text(\n        '.. autoclass:: target.typehints._ClassWithDocumentedInit\\\\n',\n        encoding='utf8'\n    )\n    app.build()\n    context = (app.outdir / 'index.txt').read_text(encoding='utf8')\n    assert '**x** (*int*)' in context\n    assert 'Return type:' not in context\n\n\n\"\"\"\nassert marker in s\nopen(p,'w').write(s.replace(marker,test+marker))\np='CHANGES'\ns=open(p).read()\ns=s.replace(\"\"\"Bugs fixed\n----------\n\nTesting\"\"\",\"\"\"Bugs fixed\n----------\n\n* #9575: autodoc: The annotation of return value should not be shown when\n  ``autodoc_typehints=\"description\"``\n\nTesting\"\"\",1)\nopen(p,'w').write(s)\nE\ngit diff --stat\nuv run --no-project --with swebench==5.0.2 python -I ~/bb-growth/launch/bench/code/swe_check.py --instance sphinx-doc__sphinx-10449 --mode visible --timeout 1080 > /tmp/sphinx10449.log 2>&1; echo $?; grep -iE \"fail|error|description|passed\" /tmp/sphinx10449.log | head -40; tail -15 /tmp/sphinx10449.log",
-          "cat /tmp/sphinx10449.log | head -40\nd=$(mktemp -d); uv venv -q -p 3.9 $d/v && VIRTUAL_ENV=$d/v uv pip install -q -e . pytest html5lib 'jinja2<3.1' 'alabaster<0.7.14' 'sphinxcontrib-applehelp<1.0.8' 'sphinxcontrib-devhelp<1.0.6' 'sphinxcontrib-htmlhelp<2.0.5' 'sphinxcontrib-serializinghtml<1.1.10' 'sphinxcontrib-qthelp<1.0.7' && $d/v/bin/python -m pytest -q -p no:cacheprovider tests/test_ext_autodoc_configs.py 2>&1 | tail -30; git status --short"
+          "cat /tmp/sphinx10449.log | head -40\nd=$(mktemp -d); uv venv -q -p 3.9 $d/v && VIRTUAL_ENV=$d/v uv pip install -q -e . pytest html5lib 'jinja2<3.1' 'alabaster<0.7.14' 'sphinxcontrib-applehelp<1.0.8' 'sphinxcontrib-devhelp<1.0.6' 'sphinxcontrib-htmlhelp<2.0.5' 'sphinxcontrib-serializinghtml<1.1.10' 'sphinxcontrib-qthelp<1.0.7' && $d/v/bin/python -m pytest -q -p no:cacheprovider tests/test_ext_autodoc_configs.py 2>&1 | tail -30; git status --short",
+          "python3 - <<'E'\np='tests/test_ext_autodoc_configs.py'\ns=open(p).read()\na=s.index(\"\"\"@pytest.mark.sphinx('text', testroot='ext-autodoc',\n                    confoverrides={'autodoc_typehints': \"description\"})\ndef test_autodoc_typehints_description_for_class(app):\"\"\")\nb=s.index(\"@pytest.mark.sphinx\",a+10)\ns=s[:a]+s[b:]\nold=\"\"\"            '      **x** (*int*) --\\\\n'\n            '\\\\n'\n            '   Return type:\\\\n'\n            '      None\\\\n'\n            '\\\\n'\n            '   __init__(x)\\\\n'\"\"\"\nassert s.count(old)==1\ns=s.replace(old,\"\"\"            '      **x** (*int*) --\\\\n'\n            '\\\\n'\n            '   __init__(x)\\\\n'\"\"\")\nopen(p,'w').write(s)\nE\nd=$(ls -dt /tmp/tmp.*/v | head -1); $d/bin/python -m pytest -q -p no:cacheprovider tests/test_ext_autodoc*.py 2>&1 | tail -8; git diff; git status --short"
         ]
       }
     ]
