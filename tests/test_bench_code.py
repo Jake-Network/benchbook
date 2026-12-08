@@ -1072,8 +1072,14 @@ def test_prompt_effect_pairs_instances_and_needs_equal_conditions() -> None:
     assert "the swebench 1 paired instances were evaluated with (e.g. a0)" in compare.prompt_effect(a, b3)[0]
     b3["report"]["harness_by_instance"] = {"a0": [clean, clean]}
     assert "Paired over the 20 instances" in compare.prompt_effect(a, b3)[0]
-    assert "B ran from a benchbook checkout with uncommitted changes (batch.json)" in compare.prompt_effect(
-        a, {**b3, "batch": {**b3["batch"], "benchbook_dirty": True}})[0]
+    # /code-review of the fixes: batch.json's flag is the checkout at the start; a phase's own record overrides it
+    started_dirty = {**b3, "batch": {**b3["batch"], "benchbook_dirty": True}}
+    assert "(19 paired instances, e.g. a1)" in compare.prompt_effect(a, started_dirty)[0]  # a0 resumed clean
+    started_dirty["report"] = {**b3["report"], "harness_by_instance": {f"a{i}": [clean, clean] for i in range(20)}}
+    assert "Paired over the 20 instances" in compare.prompt_effect(a, started_dirty)[0]  # every one resumed clean
+    no_records = {**started_dirty, "report": {**b3["report"], "harness_by_instance": {}}}
+    assert "B ran from a benchbook checkout with uncommitted changes (20 paired instances, e.g. a0)" in (
+        compare.prompt_effect(a, no_records)[0])
 
 
 def test_harness_commits_fall_back_to_the_batchs_when_git_gave_none(tmp_path: Path) -> None:

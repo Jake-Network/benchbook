@@ -59,8 +59,11 @@ def instance_harness(a: dict[str, Any], instance_id: str) -> list[dict[str, Any]
     """The harness records of an arm's instance, implementer then verification (report.json): batch.json's swebench
     for a record without one, and benchbook_dirty None when nothing recorded it."""
     records = (a["report"].get("harness_by_instance") or {}).get(instance_id) or [None, None]
+    # batch.json's benchbook_dirty is the checkout's when the batch started: a phase without its own record ran then
+    # or under an unknown later one, a phase with its record says for itself (a resume may run from a clean commit)
     return [{"swebench": (r or {}).get("swebench") or a["batch"].get("swebench"),
-             "benchbook_dirty": (r or {}).get("benchbook_dirty")} for r in records]
+             "benchbook_dirty": r.get("benchbook_dirty") if r else a["batch"].get("benchbook_dirty")}
+            for r in records]
 
 
 def unequal_harness(a: dict[str, Any], b: dict[str, Any], both: list[str]) -> tuple[list[str], list[str]]:
@@ -77,9 +80,9 @@ def unequal_harness(a: dict[str, Any], b: dict[str, Any], both: list[str]) -> tu
         why.append(f"the swebench {len(other)} paired instances were evaluated with (e.g. {other[0]})")
     for x in (a, b):
         dirty = [i for i in both if any(h["benchbook_dirty"] for h in instance_harness(x, i))]
-        if x["batch"].get("benchbook_dirty") or dirty:
-            dirty_arms.append(f"{x['name']} ran from a benchbook checkout with uncommitted changes"
-                              + (f" ({len(dirty)} paired instances, e.g. {dirty[0]})" if dirty else " (batch.json)"))
+        if dirty:
+            dirty_arms.append(f"{x['name']} ran from a benchbook checkout with uncommitted changes ({len(dirty)} "
+                              f"paired instances, e.g. {dirty[0]})")
     return why, dirty_arms
 
 
