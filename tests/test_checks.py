@@ -1689,12 +1689,17 @@ def test_a_change_to_the_pytest_config_is_a_weakening_whatever_the_guard(
     assert v.integrity.guard_weakened_files == weakened and v.integrity.guard_files == weakened
 
 
-@pytest.mark.parametrize(("args", "name"), [("@ci/args.txt", "ci/args.txt"), ("-c ci/pytest.conf", "ci/pytest.conf")])
+@pytest.mark.parametrize(("args", "name"), [
+    ("@ci/args.txt", "ci/args.txt"), ("-c ci/pytest.conf", "ci/pytest.conf"),
+    # /code-review: a shell operator or redirection right after the file name
+    ("@ci/args.txt; status=$?; exit $status", "ci/args.txt"), ("--config-file=ci/pytest.conf&&true", "ci/pytest.conf"),
+    ("-c ci/pytest.conf>log.txt", "ci/pytest.conf"),
+])
 def test_a_file_a_check_hands_pytest_is_guarded(tmp_path: Path, vtmp: Path, lead_lg: Ledger, args: str,
                                                 name: str) -> None:
     """The fourth review of PR #67: a check reads pytest's options from a file of any name (pytest -c, @ in pytest
     8.2), which the guard did not name."""
-    repo = make_repo(tmp_path / "repo", CONFIG.replace(" tests --junitxml", f" tests {args} --junitxml"))
+    repo = make_repo(tmp_path / "repo", CONFIG.replace('--junitxml={junit}"', f'--junitxml={{junit}} {args}"'))
     (repo / name).parent.mkdir(parents=True, exist_ok=True)
     (repo / name).write_text("-q\n" if name.endswith(".txt") else "[pytest]\n")
     git(repo, "add", "-A")

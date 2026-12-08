@@ -75,13 +75,16 @@ def pytest_part(name: str, text: str) -> Any:
 def files_named(cmd: str) -> list[str]:
     """The files a check command hands pytest to read: a config with -c or --config-file, an arguments file with @
     (pytest 8.2), in the command, a script quoted in it (sh -c '...') or a variable it sets (PYTEST_ADDOPTS), as
-    written (relative to where the command runs).
-    Which program a word belongs to is not decided: a path given to another program is only compared for nothing."""
+    written (relative to where the command runs). Words are split as the shell splits them, its operators and
+    redirections included (`@args.txt; status=$?`, `-c x.ini>log`). Which program a word belongs to is not decided: a
+    path given to another program is only compared for nothing."""
     def split(text: str) -> list[str]:
+        lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
         try:
-            return shlex.split(text)
-        except ValueError:
-            return text.split()
+            return list(lexer)
+        except ValueError:  # an unclosed quote
+            return re.split(r"[\s;&|<>()]+", text)
 
     words = split(cmd)
     for w in list(words):  # a quoted script (sh -c '...') or a variable's value (PYTEST_ADDOPTS='-c x.ini')
