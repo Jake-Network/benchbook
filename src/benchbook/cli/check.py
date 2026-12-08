@@ -62,13 +62,13 @@ def verify(
     trace = load_json(trace_ref, "--trace-ref")
     since = None
     if started_at is not None:
-        from datetime import UTC, datetime
+        from datetime import datetime
 
         try:
             since = datetime.fromisoformat(started_at)
         except ValueError:
             die(f"--started-at: not an ISO 8601 time: {started_at}")
-        since = since if since.tzinfo else since.replace(tzinfo=UTC)
+        since = since if since.tzinfo else since.astimezone()  # no offset: this machine's local time
     if trace is not None and not isinstance(trace, dict):
         die("--trace-ref: must be a JSON object")
     name = STATE["agent"] or env("AGENT")

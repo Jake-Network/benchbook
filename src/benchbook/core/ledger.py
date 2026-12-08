@@ -1194,7 +1194,8 @@ class Ledger:
                 " AND ((c.payload ->> 'piece' = %s AND c.payload ->> 'commit' = %s) OR c.tags @> %s)",
                 (self.project_id, claim_id, piece, commit, [f"piece:{piece}", f"commit:{commit}"])).fetchall()
             impl |= {reporter_of(r["author"], r["author_role"], r["reported_by"]) for r in others}
-        return {"piece": piece, "commit": commit, "implementers": impl}
+        return {"piece": piece, "commit": commit, "implementers": impl,
+                "reporter": reporter_of(row["author"], row["author_role"], payload.get("reported_by"))}
 
     def _attempts(self, conn: psycopg.Connection[Any], piece: Any, commit: Any) -> list[dict[str, Any]]:
         rows = conn.execute(
@@ -1249,7 +1250,7 @@ class Ledger:
             raise InvalidTransition(f"the commit of {at} {what} (attempt "
                                     f"{', '.join(short('experiment', a['id']) for a in touched)}): a re-run cannot "
                                     f"verify it, however green; {human}")
-        if stale := [a for a in attempts if a["not_new"]]:
+        if stale := [a for a in attempts if a["not_new"] and a["not_new_for"] in (None, info["reporter"])]:
             raise InvalidTransition(f"the commit of {at} is no new work of the report ({stale[0]['not_new']}; attempt "
                                     f"{', '.join(short('experiment', a['id']) for a in stale)}): a re-run cannot "
                                     f"show that the reported work was done, however green; {human}")
@@ -1708,8 +1709,10 @@ def attempt_summary(id: UUID, author: str, metrics: dict[str, Any]) -> dict[str,
             "via": metrics.get("via"),
             "guard_touched": metrics.get("guard_touched"), "checks_changed": metrics.get("checks_changed"),
             "guard_files": guard_files, "guard_weakened": weakened, "weakened_files": weakened_files,
-            # why check verify found the commit no work of the report (verify._not_new): no rule verifies it
-            "not_new": nn if isinstance(nn := metrics.get("commit_not_new"), str) and nn else None}
+            # why check verify found the commit no work of a report (verify._not_new), and whose report: an empty
+            # commit is no one's (None); a commit older than a reporter's run is not that reporter's
+            "not_new": nn if isinstance(nn := metrics.get("commit_not_new"), str) and nn else None,
+            "not_new_for": nf if isinstance(nf := metrics.get("commit_not_new_for"), str) and nf else None}
 
 
 def partition_text(v: Any) -> str | None:

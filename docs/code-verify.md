@@ -288,18 +288,22 @@ A re-run checks the commit it is given. When that commit holds none of the repor
 code someone else wrote: a subagent that finds the bug already fixed, or changes nothing, and ends with
 `DONE <HEAD>`. `check verify` records the attempt as usual and adds `metrics.commit_not_new`, the reason, when:
 
-- the commit changes no file since the merge-base: it is the merge-base, a commit already in the base, or an empty
-  commit ("a1b2c3d4e5f6 is the merge-base a1b2c3d4e5f6 of main"); or
-- the reporting agent's run started more than 5 s after the commit's committer time ("... was committed at ..., before
-  the reporting agent's run started"). The hook's automatic re-run takes the start from the first timestamp of the
-  subagent's own transcript; `check verify --started-at <ISO 8601>` gives it by hand. Without a start only the
-  first case is caught: a subagent working in the lead's checkout that reports the lead's HEAD needs the transcript.
+- the commit is empty: one parent and the same tree (`git commit --allow-empty`); no one's work; or
+- it was committed more than 2 minutes before the reporting agent's run started ("... was committed at ..., before
+  the reporting agent's run started"), with `metrics.commit_not_new_for` naming that reporter. The hook's automatic
+  re-run takes the start from the earliest timestamp of the subagent's own transcript; `check verify --started-at
+  <ISO 8601>` gives it by hand (no offset: local time). The 2 minutes cover a clock that steps and git's whole
+  seconds; a HEAD committed less than 2 minutes before the subagent started is not caught.
 
-Such a completion is not verified by any re-run: `check verify` decides nothing and names `decide --as human`, the
-all_pass rule refuses `decide --oracle rerun`, and the lead's line reads `..., tests not weakened; the commit is no
-new work (...); needs review`, so a merge of it waits as for a weakened test. A failing re-run of it still refutes.
-Verifying a commit after it was merged into the base gives the same mark; verify it against the base it branched from
-(`--base`).
+Without a start, a commit the base already has is verified as before: the base ref is read when the re-run runs, so
+a piece merged into it by then, or committed onto the base branch, has no diff to it and is still real work.
+
+The mark holds for the claim of the reporter it names (an empty commit's for every claim): a reviewer that reports
+the implementer's commit marks its own report, not the implementer's. Such a completion is not verified by any
+re-run: `check verify` decides nothing and names `decide --as human`, the all_pass rule refuses
+`decide --oracle rerun`, and the lead's line reads `..., tests not weakened; the commit is no new work (...); needs
+review`, so a merge of it waits as for a weakened test. A failing re-run of it still refutes, and a claim already
+verified stays verified.
 
 ## The implementer's runs: `benchbook check run`
 

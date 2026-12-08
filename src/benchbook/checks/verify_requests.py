@@ -161,8 +161,6 @@ def _result_line(run: Verification, record: Recorded, oracle: str | None = None,
         result = "re-run passed" if run.all_passed and run.complete else "re-run failed"
     guard = ("tests weakened or check declarations changed; needs review"
              if run.integrity.guard_weakened or run.integrity.checks_changed else "tests not weakened")
-    if run.not_new:  # never "tests not weakened, checked", which clears a merge
-        guard += f"; the commit is no new work ({run.not_new})"
     if run.pin_stale:  # named beside a weakened test or the commit's own [checks] change, which need their own step
         from .declarations import pin_command
 
@@ -170,6 +168,8 @@ def _result_line(run: Verification, record: Recorded, oracle: str | None = None,
         stale = f"checks ran from a pin .benchbook/config.toml no longer matches (run {cmd})"
         guard = (f"tests weakened or check declarations changed, and {stale}; needs review"
                  if run.integrity.guard_weakened or run.integrity.config_changed else f"{stale}; needs review")
+    if run.not_new:  # never "tests not weakened, checked", which clears a merge
+        guard += f"; the commit is no new work ({run.not_new})"
     verdict = checked(oracle)
     if record.outcome and record.outcome.decision == "inconclusive":
         guard += "; attempts disagree"

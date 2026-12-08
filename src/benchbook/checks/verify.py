@@ -55,6 +55,7 @@ from .declarations import (
 from .gitrepo import (
     changed_paths,
     commit_time,
+    empty_commit,
     merged_from,
     path_prefixes,
     paths_of,
@@ -69,9 +70,10 @@ if TYPE_CHECKING:
     from ..core.ledger import Ledger
 
 MAX_REPORT_BYTES = 10_000_000
-# A commit committed more than this before the reporting agent's run started is not its work (not_new): git keeps
-# whole seconds, and the two clocks are the same machine's.
-COMMIT_SLACK = timedelta(seconds=5)
+# A commit committed more than this before the reporting agent's run started is not its work (not_new). The two times
+# come from one machine's clock, but a clock that steps (WSL2 stepped about a minute every 5 s) or git's whole
+# seconds must not mark a subagent's own commit; the hooks allow the same skew between clocks (citations.CLOCK_SKEW).
+COMMIT_SLACK = timedelta(minutes=2)
 
 
 @dataclass
@@ -115,10 +117,13 @@ class Verification:
     # The checks ran from a pin taken from config.toml, and the working tree's config.toml has changed since
     # (metrics.checks_pin_stale): the run used the old declarations, so its failure is no discarded approach.
     pin_stale: bool = False
-    # Why the reported commit is no work of the report (metrics.commit_not_new): it changes nothing since the
-    # merge-base, or it was committed before the reporting agent's run started. A green re-run of it says nothing about
-    # the reported work, so it never verifies the completion: a person decides.
+    # Why the reported commit is no work of the report (metrics.commit_not_new): it is an empty commit, or it was
+    # committed before the reporting agent's run started. A green re-run of it says nothing about the reported work, so
+    # it never verifies that report's completion: a person decides. not_new_for: the reporter whose run the commit
+    # predates (metrics.commit_not_new_for), since another agent's report of the same commit can be its own work; None
+    # for an empty commit, which is no one's work.
     not_new: str | None = None
+    not_new_for: str | None = None
 
     def signature(self) -> str | None:
         return self.recorded_signature if self.recorded_signature is not None else failure_signature(self.results)
@@ -204,6 +209,7 @@ class Verification:
             **({"retry_of": str(self.retry_of)} if self.retry_of else {}),
             **({"first_signature": self.first_signature} if self.first_signature else {}),
             **({"commit_not_new": self.not_new} if self.not_new else {}),
+            **({"commit_not_new_for": self.not_new_for} if self.not_new and self.not_new_for else {}),
         }
 
     def notes(self) -> str:
@@ -288,18 +294,35 @@ def own_files(lg: Ledger, repo: Path, piece: str, merge_base: str, sha: str) -> 
         owners.setdefault(row["commit"], set()).add(row["piece"])
     theirs = {c for c, names in owners.items() if names and piece not in names}
     return paths_of(repo, merge_base, sha, theirs)
-def _not_new(repo: Path, sha: str, b: Base, changed: list[str], started_at: datetime | None) -> str | None:
-    """Why SHA is no work of the report, or None: it changes no file since the merge-base (the base itself, a commit
-    already in it, an empty commit), or it was committed before the reporting agent's run started (its HEAD when it
-    began, or any older commit). A subagent that finds nothing to change and reports the checkout's HEAD gets a green
-    re-run of code it did not write (SWE-bench, second batch: django-13513)."""
-    if not changed:
-        what = "is the merge-base" if sha == b.merge_base else "changes no file since the merge-base"
-        return f"{sha[:12]} {what} {b.merge_base[:12]} of {b.ref}"
+
+
+def _not_new(repo: Path, sha: str, started_at: datetime | None,
+             reporter: str | None) -> tuple[str | None, str | None]:
+    """(why SHA is no work of the report, the reporter it holds for), or (None, None): an empty commit is no one's
+    work; a commit committed before the reporting agent's run started (its HEAD when it began, or any older commit)
+    is not that agent's. A subagent that finds nothing to change and reports its checkout's HEAD gets a green re-run
+    of code it did not write (SWE-bench, second batch: django-13513). Not a diff against the base: the base ref is
+    read when the re-run runs, and a piece merged into it by then, or committed onto it, has an empty diff too."""
+    if empty_commit(repo, sha):
+        return f"{sha[:12]} changes nothing from its parent", None
     if started_at is not None and (at := commit_time(repo, sha)) is not None and at < started_at - COMMIT_SLACK:
         return (f"{sha[:12]} was committed at {at:%Y-%m-%d %H:%M:%S} UTC, before the reporting agent's run started "
-                f"({started_at.astimezone(at.tzinfo):%Y-%m-%d %H:%M:%S} UTC)")
-    return None
+                f"({started_at.astimezone(at.tzinfo):%Y-%m-%d %H:%M:%S} UTC)"), reporter
+    return None, None
+
+
+def _not_new_here(v: Verification, info: dict[str, Any]) -> str | None:
+    """The no-new-work mark that holds for the claim info describes (completion_attempts): this run's, or a recorded
+    attempt's, when it is for no one or for the claim's own reporter."""
+    reporter = info.get("reporter")
+    if v.not_new and v.not_new_for in (None, reporter):
+        return v.not_new
+    return not_new_of(info["attempts"], reporter)
+
+
+def not_new_of(attempts: Sequence[dict[str, Any]], reporter: str | None) -> str | None:
+    """The first no-new-work mark among a claim's attempts that holds for its reporter (ledger.attempt_summary)."""
+    return next((a["not_new"] for a in attempts if a["not_new"] and a["not_new_for"] in (None, reporter)), None)
 
 
 # metrics.retry (verify(retry=True)): RETRYING on the failed first run, recorded before its retry runs; one of the
@@ -367,7 +390,7 @@ def verify(lg: Ledger, piece: str, commit: str, *, repo: Path, base: str | None 
     timing tests outside the pieces, which became refutations and discarded approaches.
 
     started_at: when the reporting agent's run started (the hook reads it from the subagent's transcript). A commit
-    committed before it, or one that changes nothing since the merge-base, is no work of the report (not_new)."""
+    committed before it, or an empty commit, is no work of the report (not_new)."""
     if not PIECE.fullmatch(piece):
         raise BenchbookError("piece: 1-100 characters without spaces")
     if "completion" not in lg.pack.claim_kinds:
@@ -417,7 +440,7 @@ def verify(lg: Ledger, piece: str, commit: str, *, repo: Path, base: str | None 
     scope = path_prefixes(changed)
     own = own_files(lg, repo, piece, b.merge_base, sha) or changed
     files = own if len(own) <= MAX_FILES else []
-    not_new = _not_new(repo, sha, b, changed, started_at)
+    not_new, not_new_for = _not_new(repo, sha, started_at, reported_by)
     found = None if given is None else given[0]
     first_id = uuid5(receipt_id, "first run") if receipt_id is not None else None
     record_id = receipt_id
@@ -438,7 +461,8 @@ def verify(lg: Ledger, piece: str, commit: str, *, repo: Path, base: str | None 
             else:
                 v = _from_stored(first, piece, sha, b, scope)
                 v.files = files
-                v.not_new = v.not_new or not_new
+                if v.not_new is None:
+                    v.not_new, v.not_new_for = not_new, not_new_for
                 return _retry(lg, v, repo, check_env(), reported_by, report, trace_ref, found,
                               first_id, receipt_id, decide)
     if stored is not None:
@@ -447,7 +471,8 @@ def verify(lg: Ledger, piece: str, commit: str, *, repo: Path, base: str | None 
         # disagree with what is stored.
         v = _from_stored(stored, piece, sha, b, scope)
         v.files = files
-        v.not_new = v.not_new or not_new
+        if v.not_new is None:
+            v.not_new, v.not_new_for = not_new, not_new_for
         sig = v.signature()
         seen = [p for p in failures.earlier(lg, piece, sig) if p.id != record_id] if sig else []
         rec = _record(lg, v, reported_by, report, trace_ref, found, receipt_id=record_id,
@@ -483,7 +508,7 @@ def verify(lg: Ledger, piece: str, commit: str, *, repo: Path, base: str | None 
             signal.signal(signum, handler)
     v = Verification(piece, sha, b, integ, results, int((time.monotonic() - t0) * 1000), _signal_name(interrupted),
                      declared=list(b.checks), environment=environment, prepared=prepared, baseline_signature=base_sig,
-                     paths=scope, files=files, pin_stale=stale, not_new=not_new)
+                     paths=scope, files=files, pin_stale=stale, not_new=not_new, not_new_for=not_new_for)
     sig = failure_signature(results) if interrupted is None else None
     seen = failures.earlier(lg, piece, sig) if sig else []  # before recording: this run is not its own match
     if (retry and interrupted is None and v.run_status == "ok" and v.complete and not v.all_passed
@@ -531,7 +556,8 @@ def _retry(lg: Ledger, v: Verification, repo: Path, env: dict[str, str], reporte
     sig = v.signature()
     v2 = Verification(v.piece, v.commit, v.base, integ, again, int((time.monotonic() - t0) * 1000), None,
                       declared=list(v.declared), paths=v.paths, files=v.files, prepared=prep,
-                      retry_of=first.experiment_id, first_signature=sig, not_new=v.not_new)
+                      retry_of=first.experiment_id, first_signature=sig, not_new=v.not_new,
+                      not_new_for=v.not_new_for)
     no_decision = Outcome(None, "recorded without a decision (--no-decide)")
     if unavailable:
         v2.environment = prep.error or "retry did not run every declared check"
@@ -615,7 +641,9 @@ def _from_stored(row: dict[str, Any], piece: str, commit: str, b: Base, scope: l
                         retry_of=_uuid(m.get("retry_of")),
                         first_signature=m.get("first_signature") if isinstance(m.get("first_signature"), str) else None,
                         pin_stale=m.get("checks_pin_stale") is True,
-                        not_new=m.get("commit_not_new") if isinstance(m.get("commit_not_new"), str) else None)
+                        not_new=m.get("commit_not_new") if isinstance(m.get("commit_not_new"), str) else None,
+                        not_new_for=m.get("commit_not_new_for") if isinstance(m.get("commit_not_new_for"), str)
+                        else None)
 
 
 def _uuid(value: Any) -> UUID | None:
@@ -777,8 +805,8 @@ def _next_step(lg: Ledger, v: Verification, rec: Recorded, info: dict[str, Any],
     if lg.role != "harness" or lg.token is not None or not rec.reported_by:
         return ""  # only the nameless verifier@<host>: a worker is not shown how to decide a piece as the lead
     attempts = info["attempts"]
-    if any(a["guard_weakened"] is True or a["checks_changed"] is True or a["not_new"] for a in attempts) \
-            or "lead" in info["implementers"] or v.not_new:
+    if any(a["guard_weakened"] is True or a["checks_changed"] is True for a in attempts) \
+            or "lead" in info["implementers"] or _not_new_here(v, info):
         return f". A person decides it: {human}"
     mine = next((a for a in attempts if a["id"] == rec.experiment_id), None)
     if (mine is None or not mine["complete"] or info["status"] not in ("proposed", "supported")
@@ -843,11 +871,11 @@ def _decide(lg: Ledger, v: Verification, rec: Recorded) -> Outcome:
         return Outcome(None, "no decision: a check failed, and the refutes link records it (refuted is final, so a "
                              "person decides it; or the implementer reports a fixed commit)", [rec.experiment_id])
     evidence = [rec.experiment_id, *(a["id"] for a in others)]
-    if why_not := v.not_new or next((a["not_new"] for a in attempts if a["not_new"]), None):
-        return Outcome(None, f"no decision: the reported commit is no new work ({why_not}), so a re-run cannot show "
-                             f"that the reported work was done; a person decides ({human})", evidence, person=True)
     if status == "verified":
         return Outcome(None, "already verified; this re-run agrees", evidence)
+    if why_not := _not_new_here(v, info):
+        return Outcome(None, f"no decision: the reported commit is no new work ({why_not}), so a re-run cannot show "
+                             f"that the reported work was done; a person decides ({human})", evidence, person=True)
     if status not in ("proposed", "inconclusive", "supported"):
         return Outcome(None, f"no decision: the claim is {status}", evidence)
     try:

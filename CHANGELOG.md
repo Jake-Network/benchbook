@@ -58,11 +58,11 @@
   piece") instead of a refutation. A program named by a path, one that exists and exits 127 itself (`bash
   scripts/new.sh`), a builtin in front of it (`command bash scripts/new.sh`), a compound command and a PATH that
   looks in the repository (`PATH=./bin cmd`, or a relative PATH entry) still refute.
-- A `DONE` at a commit that is no new work of the report is not verified by a re-run: one that changes no file since
-  the merge-base (the base, a commit in it, an empty commit), or one committed before the subagent's run started (the
-  automatic re-run reads the start from the subagent's transcript; `check verify --started-at`). The attempt records
-  `metrics.commit_not_new`, the lead's line says "the commit is no new work" and needs review, and
-  `decide --oracle rerun` refuses it; a person decides. A subagent that found nothing to change and reported its HEAD
+- A `DONE` at a commit that is no new work of the report is not verified by a re-run: an empty commit, or one
+  committed more than 2 minutes before the subagent's run started (the automatic re-run reads the start from the
+  subagent's transcript; `check verify --started-at`), for that reporter's claim only. The attempt records
+  `metrics.commit_not_new` and `commit_not_new_for`, the lead's line says "the commit is no new work" and needs
+  review, and `decide --oracle rerun` refuses it; a person decides. A subagent that found nothing to change and reported its HEAD
   got a green re-run of code it did not write.
 
 ### Brief and status

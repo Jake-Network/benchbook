@@ -251,12 +251,14 @@ def _agent_transcripts(data: dict[str, Any]) -> list[Path]:
 
 
 def run_start(data: dict[str, Any]) -> datetime | None:
-    """When this subagent's run started: the first timestamp of its transcript (rows are appended in order), None
-    without a readable one. A commit older than that is no work of this run (checks.verify._not_new)."""
+    """When this subagent's run started: the earliest timestamp of its transcript up to now (as scan_transcript reads
+    it: a row stamped during a clock step is not the start), None without a readable one. A commit older than that
+    is no work of this run (checks.verify._not_new)."""
+    limit = datetime.now(UTC) + CLOCK_SKEW
     for path in _agent_transcripts(data):
-        for row in _transcript_lines(path):
-            if (t := _ts(row.get("timestamp"))) is not None:
-                return t
+        times = [t for row in _transcript_lines(path) if (t := _ts(row.get("timestamp"))) is not None and t <= limit]
+        if times:
+            return min(times)
     return None
 
 

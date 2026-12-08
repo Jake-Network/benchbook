@@ -117,6 +117,16 @@ def commit_time(repo: Path, commit: str) -> datetime | None:
     return datetime.fromtimestamp(int(out), UTC) if out.isdigit() else None
 
 
+def empty_commit(repo: Path, commit: str) -> bool:
+    """A commit with one parent and the same tree as it (`git commit --allow-empty`): it changes nothing itself. A
+    root or merge commit is not."""
+    parents = _git(repo, "rev-list", "--parents", "-n", "1", commit, check=False).stdout.split()
+    if len(parents) != 2:
+        return False
+    trees = _git(repo, "rev-parse", f"{commit}^{{tree}}", f"{commit}^1^{{tree}}", check=False).stdout.split()
+    return len(trees) == 2 and trees[0] == trees[1]
+
+
 def changed_paths(repo: Path, merge_base: str, commit: str) -> list[str]:
     """Files that differ between the merge-base and the commit. --no-renames: a test moved out of a guarded folder
     must show up as the deletion it is, not only under its new name."""
