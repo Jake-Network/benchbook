@@ -373,11 +373,14 @@ def process_file(path: Path) -> str:
             result = verify_request(data, spooled["project"], _entry_receipt(path, spooled), spool)
         else:
             heading = spooled.get("out_of_scope_heading")
+            from_env = spooled.get("project_from_env")  # absent from entries queued before 0.1.2
             result = subagent.process(event, data, spooled.get("cwd"), project=spooled.get("project"),
                              fired_at=spooled.get("spooled_at"), accepted=accepted,
                              out_of_scope_heading=heading if isinstance(heading, str) else None,
                              findings_only=spooled.get("findings_only") is True,
-                             sent_back=spooled.get("sent_back") is True)
+                             sent_back=spooled.get("sent_back") is True,
+                             project_from_env=from_env if isinstance(from_env, bool) else None,
+                             scope=spooled.get("scope"), scope_queued="scope" in spooled)
         log(f"{event}: {result}")
         if adopted_id is not None:  # before the removal: _adopt must never copy it again
             with (path.parent / ADOPTED_DONE).open("a", encoding="utf-8") as f:

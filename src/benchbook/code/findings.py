@@ -15,13 +15,15 @@ whose text is what follows the colon (T05: the report formats seen in the field)
 
 Items: each top-level list item (-, *, + or 1. / 1)) is one finding: its first paragraph is the finding's text;
 nested items and indented paragraphs under it are its details. Lines inside fenced code blocks never start or end
-anything. Empty items and items that only say there is nothing ("none", "없음", ...) are not findings.
+anything. Empty items and items that only say there is nothing ("none", "없음", "CSS 요청: 없습니다", ...) are not
+findings (_is_nothing).
 """
 from __future__ import annotations
 
 import hashlib
 import re
 import unicodedata
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
@@ -75,6 +77,10 @@ class Finding:
     text: str  # the item's first paragraph, markup kept, whitespace collapsed
     details: str  # nested items and paragraphs under it, one per line
     paths: tuple[str, ...]  # repository-relative paths it names, the item's own text first
+    # every (path, the absolute path written or "" for a relative one) the text named, before paths dropped the
+    # repeats: the same file can be named relative and absolute. An absolute path outside every root has no path
+    # ("") here: the hook resolves it (hooks.repo_scope). Not part of the key.
+    written: tuple[tuple[str, str], ...] = ()
 
     @property
     def file(self) -> str | None:
@@ -107,6 +113,19 @@ def _label(s: str) -> str:
     return " ".join(s.rstrip(":").casefold().split())
 
 
+_SENTENCE_END = re.compile(r"[.!?]\s|。")
+
+
+def _is_nothing(sentence: str) -> bool:
+    """An item that only says there is nothing: "없음", or "<label>: <nothing>" ("CSS와 shell 요청: 없습니다.",
+    "src/a.py:12: none"). The last colon splits, so a file:line before it stays in the label, and "없음: 테스트가
+    깨진다" is a finding. A label holding a sentence end ("A: 버그. B: 없음") holds a finding too, so it stays."""
+    if normalize_finding(sentence) in NOTHING:
+        return True
+    cut = max(sentence.rfind(":"), sentence.rfind("："))
+    return cut >= 0 and normalize_finding(sentence[cut + 1:]) in NOTHING and not _SENTENCE_END.search(sentence[:cut])
+
+
 def normalize_finding(text: str) -> str:
     """The sentence half of the dedup key: inline code and bold markers dropped, then the statement normalisation
     the ledger uses for every claim (NFKC, lower case, whitespace collapsed, punctuation at both ends dropped)."""
@@ -123,9 +142,13 @@ def _indent(line: str) -> int:
     return len(line[:len(line) - len(line.lstrip(" \t"))].expandtabs(4))
 
 
-def parse(report: str, heading: str, root: str | None = None) -> list[Finding]:
-    """The findings under every section titled heading, in report order, one per distinct key. root: the
-    directory the subagent worked in, to turn absolute paths under it into repository-relative ones."""
+def parse(report: str, heading: str, roots: Sequence[str] = ()) -> list[Finding]:
+    """The findings under every section titled heading, in report order, one per distinct key. roots: folders an
+    absolute path under which becomes relative to the longest one; any other absolute path is kept in written only.
+    A relative path is taken as written, as relative to the repository root. The hook passes no roots and tags the
+    paths from the files they name (hooks/repo_scope.py)."""
+    if isinstance(roots, str):
+        roots = (roots,)
     want = _label(heading)
     if not want:
         return []
@@ -133,10 +156,10 @@ def parse(report: str, heading: str, root: str | None = None) -> list[Finding]:
     seen: set[str] = set()
     for text, details in _items(report.splitlines(), want):
         sentence = " ".join(text.split())
-        if not sentence or normalize_finding(sentence) in NOTHING:
+        if not sentence or _is_nothing(sentence):
             continue
-        paths = _paths(sentence, root) or _paths(" ".join(details), root)
-        f = Finding(sentence, "\n".join(details), paths)
+        written = _paths(sentence, roots) or _paths(" ".join(details), roots)
+        f = Finding(sentence, "\n".join(details), tuple(dict.fromkeys(p for p, _ in written if p)), written)
         if f.key not in seen:
             seen.add(f.key)
             found.append(f)
@@ -217,21 +240,37 @@ def _items(lines: list[str], want: str) -> list[tuple[str, list[str]]]:
     return out
 
 
-def _paths(text: str, root: str | None) -> tuple[str, ...]:
-    """Repository-relative paths named in text, in order (docs/code-findings.md defines what counts as one)."""
-    out: list[str] = []
+def _paths(text: str, roots: Sequence[str]) -> tuple[tuple[str, str], ...]:
+    """(repository-relative path, the absolute path written or "") of each path named in text, in order, up to
+    MAX_PATHS distinct paths (docs/code-findings.md defines what counts as one). A path named twice, relative and
+    absolute, is in it twice."""
+    out: dict[tuple[str, str], None] = {}
+    distinct: set[str] = set()
     ticked = [(m.group(1).strip(), True) for m in _TICKED.finditer(text)]
     bare = [(m.group(0), False) for m in _BARE.finditer(_TICKED.sub(" ", text))]
     for token, in_ticks in ticked + bare:
-        p = _path(token, in_ticks, root)
-        if p is not None and p not in out:
-            out.append(p)
-            if len(out) >= MAX_PATHS:
+        found = _path(token, in_ticks, roots)
+        if found is not None:
+            name = found[0] or found[1]
+            if name not in distinct and len(distinct) >= MAX_PATHS:
                 break
+            distinct.add(name)
+            out[found] = None
     return tuple(out)
 
 
-def _path(token: str, in_ticks: bool, root: str | None) -> str | None:
+def under_roots(path: str, roots: Sequence[str]) -> tuple[str, str] | None:
+    """(path relative to the root it lies under, that root) for an absolute path, taking the longest matching root:
+    a worktree inside the main checkout (.claude/worktrees/<name>) is its own root. None outside every root."""
+    best = ""
+    for root in roots:
+        base = root.rstrip("/")
+        if base and path.startswith(base + "/") and len(base) > len(best):
+            best = base
+    return (path[len(best) + 1:], best) if best else None
+
+
+def _path(token: str, in_ticks: bool, roots: Sequence[str]) -> tuple[str, str] | None:
     token = _LINE_SUFFIX.sub("", token.strip()).rstrip(".,;")
     if not token or not _PATH.fullmatch(token):
         return None
@@ -242,15 +281,16 @@ def _path(token: str, in_ticks: bool, root: str | None) -> str | None:
             return None  # "and/or", "read/write"
     elif not (ext and ext.group(1).lower() in KNOWN_EXT and len(last) > len(ext.group(0))):
         return None
+    absolute = ""
     if token.startswith("/"):
-        base = (root or "").rstrip("/")
-        if not base or not token.startswith(base + "/"):
-            return None  # outside the checkout the subagent worked in: not a repository path
-        token = token[len(base) + 1:]
+        inside = under_roots(token, roots)
+        if inside is None:  # outside every root as written: the hook may still find it in the repository
+            return ("", token) if ".." not in PurePosixPath(token).parts else None
+        absolute, token = token, inside[0]
     parts = [p for p in PurePosixPath(token).parts if p not in (".", "", "/")]
     if not parts or ".." in parts:
         return None
-    return "/".join(parts) + ("/" if token.endswith("/") else "")
+    return "/".join(parts) + ("/" if token.endswith("/") else ""), absolute
 
 
 @dataclass
@@ -261,12 +301,18 @@ class Captured:
 
 
 def capture(lg: Ledger, report: str, heading: str, *, source: dict[str, Any], piece: str | None = None,
-            root: str | None = None) -> Captured:
+            roots: Sequence[str] = ()) -> Captured:
     """Record the report's findings: one observation claim per distinct finding, with the report itself as a
     source that supports each of them. A finding already in the ledger (same key) gets the report as evidence
     instead of a second claim, so the out-of-scope claims follow the distinct findings, not the reports.
     Idempotent: a retry of the same report finds its source, its claims and its links again."""
-    return _record(lg, parse(report, heading, root), report, heading, source, piece)
+    return record(lg, parse(report, heading, roots), report, heading, source=source, piece=piece)
+
+
+def record(lg: Ledger, found: list[Finding], report: str, heading: str, *, source: dict[str, Any],
+           piece: str | None = None) -> Captured:
+    """capture() for findings already parsed from report (the hook parses first to decide whether to record)."""
+    return _record(lg, found, report, heading, source, piece)
 
 
 def _record(lg: Ledger, found: list[Finding], report: str, heading: str, source: dict[str, Any],
@@ -303,7 +349,7 @@ def record_noted(lg: Ledger, text: str, files: list[str], piece: str | None = No
     from ..errors import ValidationFailed
 
     sentence = " ".join(text.split())
-    if not sentence or normalize_finding(sentence) in NOTHING:
+    if not sentence or _is_nothing(sentence):
         return Captured()
     explicit = []
     for file in files:
@@ -311,7 +357,7 @@ def record_noted(lg: Ledger, text: str, files: list[str], piece: str | None = No
         if not path.parts or path.is_absolute() or ".." in path.parts or not file.isprintable():
             raise ValidationFailed([f"--file: expected a repository-relative path, got {file!r}"])
         explicit.append(path.as_posix() + ("/" if file.endswith("/") else ""))
-    paths = tuple(dict.fromkeys((*_paths(sentence, None), *explicit)))
+    paths = tuple(dict.fromkeys((*(p for p, _ in _paths(sentence, ())), *explicit)))
     # The source retains any new explicit paths when the append-only claim already exists.
     locator = "\n".join(FILE_TAG + file for file in dict.fromkeys(explicit)) or None
     report = f"## {NOTED_HEADING}\n- {sentence}\n"

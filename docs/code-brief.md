@@ -48,7 +48,10 @@ It shows, in this order:
 4. **Discarded approaches, do not repeat**: the claims above for the pieces in scope, each with its approach, piece,
    signature, first attempt and number of failed attempts; most recently failed first.
 5. **Open out-of-scope findings**: [findings](code-findings.md#out-of-scope-findings) still `proposed` or `inconclusive`, matched by
-   tag or by `file:` prefix; most reported first.
+   tag or by `file:` prefix; most reported first. Each line starts with where the finding came from:
+   `- c:1a2b3c4d [w5-review-fix] "<text>" (<files>)` names the piece that reported it, `[lead]` a `benchbook finding
+   add` without a piece, `[no piece]` a report the hook recorded without one. Claims are append-only, so the tags and
+   payload are those of the first report: a later report of the same finding by another piece does not change it.
 6. **Occupied paths**: live pieces ([path occupancy](code-pieces.md#path-occupancy)) with their holder, time left, tags and paths.
 
 Sections 2 and 3 list completions reported or re-run in the last 3 days. Older ones are one line at the end of the

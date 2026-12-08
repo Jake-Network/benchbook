@@ -41,6 +41,53 @@ final report of a listed subagent is queued for its findings only: no `[auto-cap
 `BENCHBOOK_HOOK_AGENTS`, when set, still decides alone. `benchbook init --pack code` writes the `[report]` table
 above when config.toml has none yet.
 
+### Which reports are recorded
+
+The project is the one of the folder the session started in, and a session can delegate work that is not about that
+folder's repository. So a report's findings are recorded only when the report is about the project's repository,
+the one holding the config.toml the project came from (a session started in a separate repository nested in it, such
+as `vendor/book` without a config.toml of its own, records in the outer project and is checked against the outer
+repository):
+
+- the run has a piece (the `piece:` tag under "What is recorded"), or
+- the subagent's own transcript (Claude Code's `agent_transcript_path`) shows a successful Edit or Write of a file
+  of the repository outside `.git` ([harnesses](harnesses.md#claude-code-where-a-subagent-worked)); any file counts
+  here, a bare name too, since an edit names the file it changed, or
+- a finding names a file of the repository that is a regular file when the report is processed: an absolute path
+  (any file, `/src/shop/pyproject.toml` too), or a relative path with a directory part (`src/x.py`, not `calc.py`)
+  read from the working tree the session is in or from the session's folder. A folder (`docs/`) does not count,
+  since almost every repository has one, nor does a bare name (`README.md`, `index.html`), which can be another
+  repository's file.
+
+A file is the repository's when, symlinks resolved, the nearest working tree holding it has the repository's git
+common dir: the main checkout and its linked worktrees do, wherever they are; a repository nested in it (a
+submodule, a separate clone under `vendor/`), a folder a symlink leads out to and a new repository made where a
+worktree used to be do not. This is read from the `.git` files, without running git.
+
+Otherwise no claim is written and hook.log gets one line:
+
+```
+subagent-stop: out-of-scope findings: not captured: report names no piece or file of /src/shop (project shop, agent_type implementer, session 9b1f3c2e-sess, 2 items)
+```
+
+Outside a git repository (a config.toml with no `.git` above it) only a piece counts, and the line says
+`no git repository at <folder>`. The hook takes the repository when it queues the report, with the project, so a
+replay after the configuration changed checks against the repository the project was chosen from; the files are
+looked at as they are when the report is processed. A report queued by a release before 0.1.2 carries neither:
+the check is skipped only when `BENCHBOOK_PROJECT` at the replay names its project, and file evidence counts only
+when the folder's config.toml still names its project (otherwise the line says `no config.toml of project <p>`). A recorded finding still gets a
+`file:` tag for a path the repository does not have, since it may name a file to create. `benchbook finding add` is
+not checked.
+
+**Other work from the same folder.** Start that session with `BENCHBOOK_PROJECT=<its project> claude`. When the
+variable names another project than config.toml, the hook records the session's findings in that project and skips
+the check above, since the folder says nothing about the work. The project must exist and use the code pack
+(`benchbook init --project <name>` in the other work's folder); otherwise the hook fails on an unknown project or
+records no findings. Only the project changes: `[report]`, `[checks]`, `[guard]` and `[verify]` still come from the
+folder's config.toml, so that session's completion gate and check runs follow this repository's settings and are
+recorded in the other project. Read its brief with the same variable or from its own folder. Starting the session in
+the other work's own folder avoids all of this.
+
 ### What counts as a finding
 
 - **The section**: a markdown heading of any level, or a line that is bold as a whole (`**Out of scope**`,
@@ -53,13 +100,20 @@ above when config.toml has none yet.
 - **The items**: each top-level list item (`-`, `*`, `+`, `1.`, `1)`; a `[ ]` checkbox is dropped) is one finding.
   Its first paragraph, wrapped lines included, is the finding's text. Nested items and indented paragraphs are its
   details. Paragraphs between the items, and lines in fenced code blocks, are never findings. An item whose text is
-  empty or only says there is nothing (`none`, `n/a`, `없음`, `해당 없음`, ...) is not a finding. At most 100 per
+  empty or only says there is nothing (`none`, `n/a`, `없음`, `해당 없음`, ...) is not a finding, nor is a label
+  followed by nothing (`CSS와 shell 요청: 없습니다.`, `src/a.py:12: none`): the text after the last colon (`:` or
+  `：`) only says there is nothing and the label holds no sentence end. `없음: 테스트가 깨진다` is a finding. At most 100 per
   report.
 - **Paths**: a token of ASCII letters, digits and `_ . - /` counts as a file path when it has a `/` and either sits
   in backticks, ends in `/` or ends in an extension (`src/app/x.py`, `src/app/modules/media/`); without a `/` only
   when it ends in a common source or config extension (`hooks.py`, `config.toml`, but not `os.path` or
-  `hooks.process`). A `:12`, `:12:5` or `#L12` suffix and a leading `./` are dropped. An absolute path counts only
-  inside the subagent's working directory, and is made relative to it; a path with `..` never counts. Paths come
+  `hooks.process`). A `:12`, `:12:5` or `#L12` suffix and a leading `./` are dropped. A path is tagged as the
+  file it names in the repository (below, "Which reports are recorded"), relative to the working tree holding it,
+  symlinks resolved: an absolute path in a linked worktree, also one under `.claude/worktrees/`, is tagged from that
+  worktree, and `alias/app.py` through a symlink to `src/` is `src/app.py`. A relative path is read from the
+  working tree the session is in, else from the session's folder, whichever has it as a file of the repository
+  (`handlers/auth.py` from `services/api` is `services/api/handlers/auth.py`); one that names nothing there keeps
+  the tag it was written with. An absolute path outside the repository gets no tag. A path with `..` never counts. Paths come
   from the item's own text, or from its details when the text names none.
 
 ### What is recorded
