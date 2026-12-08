@@ -404,6 +404,40 @@ def test_the_account_limit_is_read_from_the_sessions_error_not_the_report() -> N
     assert code_run.account_limit(ev(named), "") is None
 
 
+def test_the_account_limit_is_the_whole_phrase_the_last_error_event_and_any_error_shape() -> None:
+    """The second external review of PR #67: a normal report starting "You've hit your requested fallback" stopped
+    the arm; a limit API message followed by a generic error result was counted as never_done; an api_error object
+    raised TypeError."""
+    def ev(*events: dict[str, Any]) -> list[tuple[int, dict[str, Any]]]:
+        return list(enumerate(events))
+
+    for text in ("You've hit your requested fallback: the cache backend is chosen before settings load.",
+                 "API Error: 429 is what the view returns once the limiter fires; I could not change that.",
+                 "Credit balance is too low errors come from billing/models.py; not fixed."):
+        assert code_run.account_limit(ev({"type": "result", "subtype": "success", "is_error": False,
+                                          "result": text}), "") is None, text
+    assert code_run.account_limit(ev({"type": "result", "subtype": "success", "is_error": False,
+                                      "result": "You've hit your weekly limit · resets Mon 9am"}), "")
+    synthetic = {"type": "assistant", "is_api_error_message": True, "error": "rate_limit",
+                 "message": {"content": [{"type": "text", "text": LIMIT_TEXT}]}}
+    generic = {"type": "result", "subtype": "error_during_execution", "is_error": True, "errors": ["Request failed"]}
+    assert code_run.account_limit(ev(synthetic, generic), "") == LIMIT_TEXT
+    worded = {**synthetic, "error": "unknown"}  # no structured field: its text is the session's error
+    assert code_run.account_limit(ev(worded, generic), "") == LIMIT_TEXT
+    recovered = {"type": "assistant", "message": {"content": [{"type": "text", "text": "Retrying worked."}]}}
+    assert code_run.account_limit(ev(synthetic, recovered, generic), "") is None
+    report = {"type": "result", "subtype": "success", "is_error": False, "result": "Could not fix it."}
+    assert code_run.account_limit(ev(synthetic, report), "") is None  # retried, and the session ended for the task
+    for api_error in ({"type": "rate_limit_error", "message": "Number of requests exceeded"},
+                      {"error": {"type": "rate_limit_error"}}, {"code": "usage_limit_reached"}):
+        shaped = {"type": "result", "subtype": "success", "is_error": True, "api_error": api_error,
+                  "result": "Request failed"}
+        assert code_run.account_limit(ev(shaped), "") == "Request failed"
+    other = {"type": "result", "subtype": "success", "is_error": True, "api_error": {"type": "invalid_request_error"},
+             "api_error_status": "400", "result": "Request failed"}
+    assert code_run.account_limit(ev(other), "") is None
+
+
 def test_a_usage_limit_stops_the_arm_and_keeps_nothing_for_the_instance(tmp_path: Path, db_url: str,
                                                                         monkeypatch: pytest.MonkeyPatch) -> None:
     """2026-12-08: the account's 5-hour limit ended 186 sessions after 7 s each with "You've hit your 5-hour limit",
@@ -423,6 +457,29 @@ def test_a_usage_limit_stops_the_arm_and_keeps_nothing_for_the_instance(tmp_path
     assert not list((out / "instances").glob("*/outcome.json"))
     assert dry(out, db_url) == 0  # after the reset the same command runs every instance
     assert len(list((out / "instances").glob("*/outcome.json"))) == 4
+
+
+def test_a_session_closes_its_cost_record_however_its_outcome_is_read(tmp_path: Path, db_url: str,
+                                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    """The second external review of PR #67: an api_error object raised TypeError while the limit was read, and the
+    session's spend record stayed open (counted at its cap)."""
+    out = tmp_path / "batch"
+    shaped = {**LIMIT_RESULT, "api_error": {"type": "rate_limit_error"}, "total_cost_usd": 0.02}
+    monkeypatch.setattr(code_run, "_capture", lambda prepared, d, minutes: None)
+    monkeypatch.setattr(code_run, "_read_stream", lambda d: [(0.0, shaped)])
+    assert dry(out, db_url, "--limit", "1") == 1  # the limit's Stop, no TypeError
+    events = [json.loads(line) for line in (out / "spend.jsonl").read_text().splitlines()]
+    assert [e["event"] for e in events if e["event"] != "clock"] == ["start", "end"] and events[-1]["cost"] == 0.02
+
+    def broken(events: Any, stderr: str) -> None:
+        raise RuntimeError("reading the session failed")
+
+    monkeypatch.setattr(code_run, "account_limit", broken)
+    with pytest.raises(RuntimeError):
+        dry(out, db_url, "--limit", "1")
+    events = [json.loads(line) for line in (out / "spend.jsonl").read_text().splitlines()]
+    assert [e["event"] for e in events if e["event"] != "clock"] == ["start", "end"] * 2
+    assert code_run.spent(out, 1.0) == pytest.approx(0.04)
 
 
 def test_a_report_about_rate_limits_is_a_report(tmp_path: Path, db_url: str, monkeypatch: pytest.MonkeyPatch) -> None:

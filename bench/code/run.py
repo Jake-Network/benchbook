@@ -749,12 +749,15 @@ LIMIT_ERRORS = {"usage_limit_reached", "rate_limit"}
 # The messages themselves, read only where the session's own error is (never inside the implementer's report: an issue
 # about rate limits is a task). Older and other wordings too: "Claude AI usage limit reached|<epoch>", a typographic
 # apostrophe in "You’ve".
-ACCOUNT_LIMIT = re.compile(r"You[’']ve hit your [\w -]{0,30}limit|usage limit reached|rate limit reached"
+LIMIT_PHRASE = r"You[’']ve hit your (?:[\w-]+ ){0,2}limit\b"  # "your limit", "your 5-hour limit", "your weekly limit"
+ACCOUNT_LIMIT = re.compile(LIMIT_PHRASE + r"|usage limit reached|rate limit reached"
                            r"|rate_limit_error|out of usage credits|credit balance is too low|API Error: (?:429|529)\b",
                            re.IGNORECASE)
-# A final message that is nothing but such a message (older versions end the session with it as a normal result)
-LIMIT_MESSAGE = re.compile(r"(?:Claude AI usage limit reached|You[’']ve hit your |Credit balance is too low"
-                           r"|API Error: (?:429|529)\b)[^\n]{0,300}")
+# A final message that is nothing but such a message, whole (older versions end the session with it as a normal
+# result): the known phrase and what Claude Code appends to it after " · ", or the API error with its JSON body
+LIMIT_MESSAGE = re.compile(r"Claude AI usage limit reached(?:\|\d+)?"
+                           r"|(?:" + LIMIT_PHRASE + r"|Credit balance is too low)(?: · [^\n]{0,200})?"
+                           r"|API Error: (?:429|529)(?: \{[^\n]*\})?")
 
 
 def _tail(path: Path, size: int = 4000) -> str:
@@ -764,18 +767,35 @@ def _tail(path: Path, size: int = 4000) -> str:
         return ""
 
 
+def _error_kinds(value: Any, depth: int = 0) -> set[str]:
+    """The names an error field carries: a string, or an object's type, code or error (Claude Code writes api_error as
+    either, and an object can nest the API's {"error": {"type": ...}})."""
+    if isinstance(value, str):
+        return {value}
+    if isinstance(value, dict) and depth < 3:
+        return {k for key in ("type", "code", "error") for k in _error_kinds(value.get(key), depth + 1)}
+    return set()
+
+
 def _limit_fields(e: dict[str, Any]) -> bool:
-    return (e.get("api_error_status") in LIMIT_STATUS or e.get("api_error_type") in LIMIT_TYPES
-            or e.get("api_error") in LIMIT_ERRORS or e.get("error") in LIMIT_ERRORS)
+    status = e.get("api_error_status")
+    kinds = set().union(*(_error_kinds(e.get(k)) for k in ("api_error_type", "api_error", "error")))
+    return (isinstance(status, (int, str)) and str(status) in {str(s) for s in LIMIT_STATUS}
+            or bool(kinds & (LIMIT_TYPES | LIMIT_ERRORS)))
 
 
 def account_limit(events: Sequence[tuple[Any, dict[str, Any]]], stderr: str) -> str | None:
-    """What says the account or the API ended the session, or None: the structured error of the terminal result
-    event (or, with no result, of the last assistant message, an API error message), else a confirmed limit message in
-    the error the session ended with (the result text of an is_error result, its errors[]) or, when the session ended
-    in error or without a result, in stderr; or a final message that is a limit message and nothing else. A report the
-    implementer wrote is never searched: a session that ended normally with a report ended for the task."""
+    """What says the account or the API ended the session, or None. Read from the session's own error only: the
+    structured fields of the terminal result event; when the session ended in error (or without a result) also those
+    of its last assistant message when that is an API error message (a generic error result can follow it); else a
+    confirmed limit message in that error (the result text of an is_error result, its errors[], the API error
+    message's text) or, for a session that ended in error, in stderr; or a final message that is a known limit message
+    whole. A report the implementer wrote is never searched: a session that ended normally with a report ended for the
+    task."""
     result = next((e for _, e in reversed(events) if e.get("type") == "result"), None)
+    last = next((e for _, e in reversed(events) if e.get("type") == "assistant"), None)
+    api_error = last if last is not None and last.get("is_api_error_message") else None
+    texts: list[str] = []
     if result is not None:
         errored = bool(result.get("is_error")) or result.get("subtype") != "success"
         texts = [x if isinstance(x, str) else json.dumps(x) for x in result.get("errors") or []]
@@ -787,13 +807,13 @@ def account_limit(events: Sequence[tuple[Any, dict[str, Any]]], stderr: str) -> 
         if LIMIT_MESSAGE.fullmatch(final):  # the whole final message is the limit's, not a report that names one
             return final
     else:
-        last = next((e for _, e in reversed(events) if e.get("type") == "assistant"), None)
-        errored, texts = True, []
-        if last is not None and last.get("is_api_error_message"):
-            content = (last.get("message") or {}).get("content") or []
-            texts = [b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text"]
-            if _limit_fields(last):
-                return " ".join(texts) or str(last.get("error"))
+        errored = True
+    if errored and api_error is not None:  # the last error event before the end, with or without a result after it
+        content = (api_error.get("message") or {}).get("content") or []
+        said = [b.get("text", "") for b in content if isinstance(b, dict) and isinstance(b.get("text"), str)]
+        if _limit_fields(api_error):
+            return " ".join(said) or json.dumps(api_error.get("error"))
+        texts += said
     if found := next((t for t in texts if ACCOUNT_LIMIT.search(t)), None):
         return found
     m = ACCOUNT_LIMIT.search(stderr) if errored else None
@@ -823,7 +843,17 @@ def implement(batch: Batch, inst: dict[str, Any], wt: Path, d: Path) -> dict[str
     result = next((e for _, e in reversed(events) if e.get("type") == "result"), None)
     cost = result.get("total_cost_usd") if result else None
     cost = cost if isinstance(cost, (int, float)) and math.isfinite(cost) and cost >= 0 else None
-    report = result.get("result") if result and isinstance(result.get("result"), str) else ""
+    try:
+        return _implemented(batch, inst, d, cmd, prepared, events, result, cost, crash, seconds, implementer_steps)
+    finally:  # the session's cost record is closed however reading its outcome ends (a Stop, an error)
+        spend_log(batch, {"event": "end", "run": session_id, "instance": inst["instance_id"], "cost": cost})
+
+
+def _implemented(batch: Batch, inst: dict[str, Any], d: Path, cmd: list[str], prepared: PreparedRun,
+                 events: list[tuple[Any, dict[str, Any]]], result: dict[str, Any] | None, cost: float | None,
+                 crash: str | None, seconds: float, implementer_steps: list[float]) -> dict[str, Any]:
+    session_id = prepared.session_id
+    report: str = result["result"] if result and isinstance(result.get("result"), str) else ""
     (d / "report.txt").write_text(report, encoding="utf-8")
     subtype = result.get("subtype") if result else None
     done = parse_done(report) if subtype == "success" else None
@@ -840,7 +870,6 @@ def implement(batch: Batch, inst: dict[str, Any], wt: Path, d: Path) -> dict[str
         # is kept for the instance (a resume runs it again) beyond limit.json for the record.
         write_json(d / "limit.json", {"session_id": session_id, "report": report[-500:], "limit": limit[-500:],
                                       "crash": crash, "seconds": seconds, "cost_usd": cost})
-        spend_log(batch, {"event": "end", "run": session_id, "instance": inst["instance_id"], "cost": cost})
         raise Stop(f"the account's usage limit ended the session of {inst['instance_id']}: {limit.strip()[:200]}")
     impl: dict[str, Any] = {
         "session_id": session_id, "cmd": cmd if batch.dry else [*cmd[:2], "<prompt>", *cmd[3:]],
@@ -855,7 +884,6 @@ def implement(batch: Batch, inst: dict[str, Any], wt: Path, d: Path) -> dict[str
         impl["transcripts"] = collect_transcripts(claude_config_dir(prepared.env), session_id, d)
         impl["usage_check"] = usage_check(d, events) if events else None
     write_json(d / "implementer.json", impl)
-    spend_log(batch, {"event": "end", "run": session_id, "instance": inst["instance_id"], "cost": cost})
     return impl
 
 

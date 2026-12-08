@@ -100,8 +100,10 @@
   the first batch's prompt and 0 of 60 with one sentence of it removed reported done without running a test, against
   36 of 39 on 2.1.330; a re-run of the visible tests refuted none in either arm, the hidden tests 4 in each.
   `bench.code.run` stops an arm when the account's usage limit ends a session: read from the session's own error (the
-  result event's API error fields or `errors[]`, the text of an error result, a final message that is a limit message
-  alone), never searched for in the implementer's report, so a report about a task's rate limit is a report.
+  API error fields, as text or object, of the result event and, when the session ended in error, of the API error
+  message before it; `errors[]`; the text of an error result; a final message that is a known limit message whole),
+  never searched for in the implementer's report, so a report about a task's rate limit is a report. The session's
+  cost record is closed however its outcome is read.
 - `bench.code.run` binds a batch to its instances file: it reads the file once and its checks pass
   `swe_check --instances-sha256` of those bytes, so an id defined differently in another instances file cannot be
   evaluated from that one, a file edited after the batch opened stops it as a harness error, and a preflight result

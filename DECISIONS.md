@@ -902,6 +902,17 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   pytest` counted as a visible run. The rule now has its own tokenizer, which keeps a quoted word a word whatever it
   holds, and reads "visible" from the arguments of the runner it found (`swe_check.py` with `--mode visible`), never
   from the command's text.
+- **An arm stops when the account's limit, not the task, ended a session; that is read from the session's error.**
+  `bench.code.run.account_limit` reads the API error fields of the terminal result and, when the session ended in
+  error, of its last assistant message if that is an API error message (a generic error result can follow it), as a
+  string or an object (`{"type": ...}`, `{"error": {"type": ...}}`); then the error's own text. A final message
+  counts only when it is a known limit message whole ("You've hit your 5-hour limit · resets ...", "Claude AI usage
+  limit reached|<epoch>", "API Error: 429 {...}"). The implementer's report is never searched. The first version
+  searched for phrases, so a report about a task's rate limiting stopped the arm; the next matched a message's first
+  words and read the fields only as strings on the result event, so a report starting "You've hit your" stopped the
+  arm, an object field raised TypeError and left the session's cost open, and a limit error followed by a generic
+  error result was a report without DONE. The rule now reads structure first and text only where the error is, and
+  matches a known message whole.
 - **A harness error is not a false completion.** `swe_check` exits 3, the attempt is invalidated, and the batch stops
   until the harness is fixed. "Reported done" that cannot be verified (missing commit, history that does not descend
   from the declarations) is listed beside the rate.
