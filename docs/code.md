@@ -40,7 +40,7 @@ else a local `main` or `master`:
   version pyproject.toml names.
 - When none of the `testpaths` of the pytest config in pyproject.toml (or `tox.ini`, `setup.cfg`) exists, nor any other test file, no unit check is proposed and init says
   so. A `pytest.toml`, `.pytest.toml`, `pytest.ini` or `.pytest.ini`, which pytest reads instead, or options that collect
-  files of other names (`python_files`, `--doctest-modules`) keep the proposal.
+  files of other names in that same config (`python_files`, `--doctest-modules` in `addopts`) keep the proposal.
 - A pytest check without a runner (no `uv.lock` or `poetry.lock`) names `python`, or `python3` when only that is on
   PATH where init runs (Debian, Ubuntu and macOS outside a virtual environment): a check that cannot start fails
   with exit 127, which the re-run can only report as an environment failure (docs/code-verify.md).

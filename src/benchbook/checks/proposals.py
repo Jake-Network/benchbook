@@ -123,9 +123,14 @@ PYTEST_CONFIGS = ("pytest.toml", ".pytest.toml", "pytest.ini", ".pytest.ini")
 
 
 def _missing_testpaths(root: Path) -> str | None:
-    """The testpaths of the pytest config and its file when none of them exists (a release tree without its tests)."""
+    """The testpaths of the pytest config and its file when none of them exists (a release tree without its tests),
+    unless the same config makes pytest collect files of other names (python_files, or a --doctest-... option in
+    addopts), which _python_test_files does not count."""
     cfg = pytestcfg.find_on_disk(root)
     paths = cfg.args("testpaths") or []
+    if (cfg.args("python_files") is not None
+            or any(a.startswith("--doctest-") for a in cfg.args("addopts") or [])):
+        return None
     return f"{', '.join(paths)} in {cfg.name}" if paths and not pytestcfg.testpaths_found(root, cfg) else None
 
 
@@ -211,9 +216,7 @@ def _python(root: Path, prop: Proposal) -> None:
     run = "uv run " if uv else "poetry run " if (root / "poetry.lock").is_file() else ""
     own_config = any((root / name).is_file() for name in PYTEST_CONFIGS)
     has_tests = own_config or (root / "tests").is_dir() or any(root.glob("test_*.py"))
-    # python_files and the --doctest-... options make pytest collect files of other names
-    if (not own_config and not re.search("python_files|--doctest-", text)
-            and (missing := _missing_testpaths(root)) and not _has_python_tests(root)):
+    if not own_config and (missing := _missing_testpaths(root)) and not _has_python_tests(root):
         prop.no_tests = (f"no unit check proposed: pytest's testpaths ({missing}) does "
                          "not exist here, and there is no other test file")
     elif "pytest" in text or ("pytest" in data.get("tool", {})) or has_tests:

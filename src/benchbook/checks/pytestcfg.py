@@ -71,12 +71,13 @@ def _pyproject(data: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def find(read: Callable[[str], str | None]) -> Config:
-    """The config pytest reads at the root: read(name) gives a root file's text, None when there is none."""
+    """The config pytest reads at the root: read(name) gives a root file's text, None when there is none; it raises
+    OSError or UnicodeDecodeError for a file pytest cannot read, which stops pytest there."""
     for name in CONFIG_NAMES:
-        text = read(name)
-        if text is None:
-            continue
         try:
+            text = read(name)
+            if text is None:
+                continue
             if name.endswith(".toml"):
                 data = tomllib.loads(text)
                 if name == "pyproject.toml":
@@ -97,7 +98,7 @@ def find(read: Callable[[str], str | None]) -> Config:
                 options = _ini(text, "pytest")
                 if options is None and name in DEDICATED:
                     options = {}
-        except (tomllib.TOMLDecodeError, configparser.Error, ValueError):
+        except (tomllib.TOMLDecodeError, configparser.Error, ValueError, OSError):  # UnicodeDecodeError included
             return Config(name, unreadable=True)
         if options is not None:
             return Config(name, options)
@@ -106,10 +107,7 @@ def find(read: Callable[[str], str | None]) -> Config:
 
 def find_on_disk(root: Path) -> Config:
     def read(name: str) -> str | None:
-        try:
-            return (root / name).read_text(encoding="utf-8") if (root / name).is_file() else None
-        except (OSError, UnicodeDecodeError):
-            return ""  # there, but not text pytest can read: it stops on it
+        return (root / name).read_text(encoding="utf-8") if (root / name).is_file() else None
 
     return find(read)
 

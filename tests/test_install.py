@@ -923,3 +923,30 @@ def test_init_finds_the_test_files_pytest_collects(tmp_path: Path, files: dict[s
     assert found == pytest_collects(tmp_path)
     if "pyproject.toml" not in files:
         assert ("unit" in proposals.propose(tmp_path).checks) is bool(found)
+
+
+def test_a_doctest_option_in_the_config_pytest_reads_keeps_the_proposal(tmp_path: Path) -> None:
+    """/code-review of PR #67: --doctest-modules in setup.cfg, read by pytest since pyproject.toml has no pytest table,
+    collects the package's doctests though its testpaths does not exist; init said there were no tests."""
+    (tmp_path / "pyproject.toml").write_text("[project]\nname = 'x'\n\n[project.optional-dependencies]\n"
+                                             "test = ['pytest']\n")
+    (tmp_path / "setup.cfg").write_text("[tool:pytest]\ntestpaths = tests\naddopts = --doctest-modules\n")
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "mod.py").write_text('def one():\n    """\n    >>> one()\n    1\n    """\n    return 1\n')
+    git(tmp_path, "init", "-q", "-b", "main")
+    prop = proposals.propose(tmp_path)
+    assert "unit" in prop.checks and prop.no_tests is None
+
+
+@pytest.mark.parametrize(("files", "name"), [
+    ({"pyproject.toml": b"[tool.pytest.ini_options]\ntestpaths = ['\xff']\n", "tox.ini": b"[pytest]\n"},
+     "pyproject.toml"),
+    ({"pytest.ini": b"[pytest]\ntestpaths = \xff\n"}, "pytest.ini"),
+])
+def test_a_config_that_is_not_utf8_is_unreadable(tmp_path: Path, files: dict[str, bytes], name: str) -> None:
+    """/code-review of PR #67: pytest stops on it, and init read it as empty (or went on to the next file)."""
+    from benchbook.checks import pytestcfg
+
+    for n, data in files.items():
+        (tmp_path / n).write_bytes(data)
+    assert pytestcfg.find_on_disk(tmp_path) == pytestcfg.Config(name, unreadable=True)
