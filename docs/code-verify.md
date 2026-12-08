@@ -298,12 +298,24 @@ code someone else wrote: a subagent that finds the bug already fixed, or changes
 Without a start, a commit the base already has is verified as before: the base ref is read when the re-run runs, so
 a piece merged into it by then, or committed onto the base branch, has no diff to it and is still real work.
 
-The mark holds for the claim of the reporter it names (an empty commit's for every claim): a reviewer that reports
-the implementer's commit marks its own report, not the implementer's. Such a completion is not verified by any
-re-run: `check verify` decides nothing and names `decide --as human`, the all_pass rule refuses
-`decide --oracle rerun`, and the lead's line reads `..., tests not weakened; the commit is no new work (...); needs
-review`, so a merge of it waits as for a weakened test. A failing re-run of it still refutes, and a claim already
-verified stays verified.
+The decision is the report's. It is stored on the attempt that report's re-run records, with the start
+(`metrics.report_started_at`) and, when the commit is newer than the start, `metrics.commit_new_for` naming the
+reporter. The lead's line for that report says what was decided for it: `..., tests not weakened; the commit is no
+new work of this report (...); needs review`, so a merge of it waits as for a weakened test, whatever another report
+of the same commit got. A failing re-run of it still refutes.
+
+The completion claim is the reporter's (piece, commit, reporter), and agents of one type share a reporter name, so
+the all_pass rule reads the decisions stored for the claim's reporter on every attempt of the piece at the commit,
+valid or not, finished or not:
+
+- an empty commit holds every claim of it;
+- a commit no report of the reporter started before, and some report started after, holds the claim: `check verify`
+  decides nothing for it and names `decide --as human`, and `decide --oracle rerun` is refused;
+- one report that started before the commit clears it: that agent made the commit, whoever of its type reported the
+  same commit later. A reviewer of another type reports under its own claim and does not hold the implementer's.
+
+A run that knows no start (`check verify --claim`, or a retry after an environment failure) decides nothing about
+the report and leaves the stored decisions as they are. A claim already verified stays verified.
 
 ## The implementer's runs: `benchbook check run`
 

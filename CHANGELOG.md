@@ -60,10 +60,12 @@
   looks in the repository (`PATH=./bin cmd`, or a relative PATH entry) still refute.
 - A `DONE` at a commit that is no new work of the report is not verified by a re-run: an empty commit, or one
   committed more than 2 minutes before the subagent's run started (the automatic re-run reads the start from the
-  subagent's transcript; `check verify --started-at`), for that reporter's claim only. The attempt records
-  `metrics.commit_not_new` and `commit_not_new_for`, the lead's line says "the commit is no new work" and needs
-  review, and `decide --oracle rerun` refuses it; a person decides. A subagent that found nothing to change and reported its HEAD
-  got a green re-run of code it did not write.
+  subagent's transcript, for a foreground report by `tool_response.agentId`; `check verify --started-at`). The decision is the report's: stored on its attempt
+  (`metrics.commit_not_new`, `commit_not_new_for`, `commit_new_for`, `report_started_at`), and each report of a
+  commit gets its own line ("the commit is no new work of this report ...; needs review"). The claim is held, and
+  `decide --oracle rerun` refused, while a report of its reporter started after the commit and none before it; a
+  person decides. A subagent that found nothing to change and reported its HEAD got a green re-run of code it did
+  not write.
 
 ### Brief and status
 

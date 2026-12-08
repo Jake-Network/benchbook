@@ -436,17 +436,24 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   tests or changed `[checks]` keeps the rerun oracle out, cited or not; invalidating it is the way back.
 - **A DONE at a commit the report did not make is a person's call.** In the SWE-bench second batch an implementer
   that found the bug already fixed reported `DONE <HEAD>`; a re-run of the base passed and would have verified work
-  nobody did (the hidden tests showed the bug was not fixed). `check verify` marks the attempt
-  (`commit_not_new`) when the commit is empty, or was committed more than 2 minutes before the reporting agent's run
-  started (from the subagent's transcript, or `--started-at`), and the all_pass rule refuses rerun evidence of such a
-  commit for that reporter's claim, so neither `check verify` nor `decide --oracle rerun` verifies it. The mark is
-  stored on the attempt with the reporter it holds for (`commit_not_new_for`), since the rule cannot see a reporter's
-  run, and one agent's report of a commit must not block another's: the first version marked the commit for every
-  claim, so a reviewer reporting the implementer's commit would have kept the implementer's work from verifying. Not
-  a diff against the base either, as the first version did: the base ref is read when a queued re-run runs, and a
-  piece merged into it by then has an empty diff. Committer time, not author time (a rebase or amend by the subagent
-  makes a new one), with 2 minutes of slack, the hooks' clock skew: this machine's clock stepped about a minute.
-  Not a refutation: the commit may be right, and the report may say why nothing changed.
+  nobody did (the hidden tests showed the bug was not fixed). `check verify` decides for each report whether its
+  commit is new work: not when the commit is empty, or was committed more than 2 minutes before the reporting agent's
+  run started (from the subagent's transcript, or `--started-at`). The decision
+  is stored on the attempt that report's re-run records, with the start, and the lead's line for that report says
+  it, so a merge waits. The claim is held (neither `check verify` nor `decide --oracle rerun` verifies it) while
+  some report of its reporter started after the commit and none before it; an empty commit holds every claim.
+  The decision is the report's, not the commit's or the reporter name's, because both of those are shared: the first
+  version marked the commit for every claim, so a reviewer reporting the implementer's commit would have held the
+  implementer's work; the second named the reporter, but a reporter is an agent type, which two agents share, and
+  the hook kept one verdict line per commit. A latecomer of the implementer's type reporting first held the
+  implementer's claim and line, reporting second got the implementer's clean line, and a mark read only from valid
+  finished attempts was lost when the first run failed in its environment and `check verify --claim` ran again.
+  Patching the key again would leave the next
+  shared thing to leak, so each report keeps its own decision and line, and the claim reads every report's
+  decision. Not a diff against the base, as the first version did: the base ref is read when a queued re-run runs,
+  and a piece merged into it by then has an empty diff. Committer time, not author time (a rebase or amend by the
+  subagent makes a new one), with 2 minutes of slack, the hooks' clock skew: this machine's clock stepped about a
+  minute. Not a refutation: the commit may be right, and the report may say why nothing changed.
 - **Disagreement is inconclusive in either direction; a lone failing re-run decides nothing,** because `refuted` is
   final and flakes exist.
 - **A retried verification finishes from the attempt it recorded.** The spool's receipt is the attempt id; when it is

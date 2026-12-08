@@ -247,8 +247,8 @@ these hold; otherwise it is refused, and the message says why and that a person 
   `guard_touched`);
 - no valid finished attempt of that piece at that commit, cited or not and by anyone, failed a check, weakened a
   test or changed `[checks]`. A clean re-run does not wash out another run's guard flag, and runs that
-  disagree are a person's call. Nor did any of them find the commit no new work of the claim's report
-  (`metrics.commit_not_new`, [A DONE at a commit the report did not make](code-verify.md#a-done-at-a-commit-the-report-did-not-make)). A lead who finds a run was broken (no network, wrong machine) invalidates it
+  disagree are a person's call. Nor does a decision stored with the claim's reports find the commit no new work of
+  them (`metrics.commit_not_new`, [A DONE at a commit the report did not make](code-verify.md#a-done-at-a-commit-the-report-did-not-make)). A lead who finds a run was broken (no network, wrong machine) invalidates it
   (`benchbook decide <attempt> invalidated --oracle environment ...`) and it stops counting;
 - the deciding agent is not the implementer, whatever the oracle (`human` included).
 
@@ -337,6 +337,12 @@ from those records.
 The automatic re-run of a subagent's report (`benchbook hook agent-result`) decides as `rerun@<host>` (orchestrator
 role), or as the token's agent with the token's role. When it passed and still decided nothing, its line says why
 after `checked: none`, for example `checked: none (recorded by a worker agent; a lead decides)`.
+
+Each report gets its own line: the reporting agent (its type and id), its text, and when its run started decide it,
+and the merge gate reads the line of the commit's latest report. A finished run's line serves another report only
+when the two share the claim and what the start says about the commit (the same report from its other hook, or an
+agent of the same type that also started before, or also after, the commit); an environment failure serves only
+the report it was for.
 
 It also retries a failure once. When every declared check ran, one failed, nothing guarded was weakened and
 `[checks]` did not change, the failed run is recorded first (`metrics.retry`: `failed; retried`), with no discarded

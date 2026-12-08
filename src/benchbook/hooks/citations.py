@@ -250,11 +250,29 @@ def _agent_transcripts(data: dict[str, Any]) -> list[Path]:
     return candidates
 
 
+_AGENT_ID = re.compile(r"[A-Za-z0-9_-]{1,100}")
+
+
+def agent_of(data: dict[str, Any]) -> str | None:
+    """The id of the subagent whose report this is: SubagentStop's agent_id, or for the foreground PostToolUse:Agent,
+    whose agent_id would be the caller's, tool_response.agentId (docs/harnesses.md, "Claude Code: whose report it
+    is"). None when the input names none."""
+    if data.get("hook_event_name") == "SubagentStop":
+        value = data.get("agent_id")
+    else:
+        response = data.get("tool_response")
+        value = response.get("agentId") if isinstance(response, dict) else None
+    return value if isinstance(value, str) and _AGENT_ID.fullmatch(value) else None
+
+
 def run_start(data: dict[str, Any]) -> datetime | None:
     """When this subagent's run started: the earliest timestamp of its transcript up to now (as scan_transcript reads
     it: a row stamped during a clock step is not the start), None without a readable one. A commit older than that
-    is no work of this run (checks.verify._not_new)."""
+    is no work of this run (checks.verify._not_new). PostToolUse:Agent names the subagent only in tool_response, so
+    its transcript is found in the lead transcript's subagents folder by that id."""
     limit = datetime.now(UTC) + CLOCK_SKEW
+    if data.get("hook_event_name") != "SubagentStop" and (agent := agent_of(data)) is not None:
+        data = {"transcript_path": data.get("transcript_path"), "agent_id": agent}
     for path in _agent_transcripts(data):
         times = [t for row in _transcript_lines(path) if (t := _ts(row.get("timestamp"))) is not None and t <= limit]
         if times:

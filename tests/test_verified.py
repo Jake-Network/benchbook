@@ -797,3 +797,69 @@ def test_cli_verify_takes_the_reporting_runs_start(repo: Path, vtmp: Path, db_ur
     out = json.loads(p.stdout)
     assert out["decision"] is None and out["needs_person"] is True and out["commit_not_new_for"] == "impl"
     assert "before the reporting agent's run started" in out["commit_not_new"]
+
+
+# ------------------------------------------------------------------- whose report a no-new-work verdict is
+
+def _verify_reported(lead: Ledger, repo: Path, sha: str, start: Any) -> tuple[Any, Any, str]:
+    """A hook-style re-run of one report of sha by an "impl" agent whose run started at start, and its lead line."""
+    from benchbook.checks.verify_requests import _result_line
+
+    v, rec = checks.verify(lead, "media", sha, repo=repo, reported_by="impl", started_at=start)
+    oracle = "rerun" if rec.claim_id is not None and lead.claim_status(rec.claim_id) == "verified" else None
+    return v, rec, _result_line(v, rec, oracle, lead.role)
+
+
+@pytest.mark.parametrize("implementer_first", [True, False], ids=["implementer-first", "latecomer-first"])
+def test_each_report_of_a_commit_gets_its_own_no_new_work_verdict(repo: Path, vtmp: Path, db_url: str,
+                                                                  code_project: str, implementer_first: bool) -> None:
+    """Review of PR #67: two agents of one type report the same commit, the one that made it and one that started
+    after it. A mark stored for the reporter name held the implementer's claim when the latecomer came first, and the
+    latecomer's report got the implementer's clean verdict when it came second."""
+    from datetime import timedelta
+
+    from benchbook.checks.gitrepo import commit_time
+    from benchbook.hooks.merge_gate import _CLEAN_VERDICT
+
+    sha = piece(repo, "media", {"impl.txt": "fixed\n"})
+    at = commit_time(repo, sha)
+    assert at is not None
+    lead = open_as(db_url, code_project, "lead")
+    starts = {"implementer": at - timedelta(minutes=10), "latecomer": at + timedelta(hours=1)}
+    order = ["implementer", "latecomer"] if implementer_first else ["latecomer", "implementer"]
+    out = {who: _verify_reported(lead, repo, sha, starts[who]) for who in order}
+    (vi, ri, line_i), (vl, rl, line_l) = out["implementer"], out["latecomer"]
+    assert ri.claim_id == rl.claim_id and lead.claim_status(ri.claim_id) == "verified"
+    assert vi.not_new is None and _CLEAN_VERDICT.fullmatch(line_i), line_i
+    assert vl.not_new is not None and "before the reporting agent's run started" in vl.not_new
+    assert "no new work" in line_l and "needs review" in line_l
+    assert not _CLEAN_VERDICT.fullmatch(line_l)
+
+
+def test_a_start_recorded_by_a_failed_run_holds_the_claims_later_runs(tmp_path: Path, vtmp: Path, db_url: str,
+                                                                      code_project: str) -> None:
+    """Review of PR #67: the first re-run of an old commit ended in an environment failure; after the environment was
+    fixed, check verify --claim (which knows no start) verified it, since the mark was read from valid finished
+    attempts only."""
+    from datetime import timedelta
+
+    from benchbook.checks.gitrepo import commit_time
+    from tests.conftest import CONFIG
+
+    flag = tmp_path / "service-up"
+    prepare = json.dumps(f"test -f {shlex.quote(str(flag))}")
+    repo = make_repo(tmp_path / "repo", CONFIG + f"\n[verify]\nprepare = {prepare}\n")
+    head = _fix_on_main(repo)
+    at = commit_time(repo, head)
+    assert at is not None
+    lead = open_as(db_url, code_project, "lead")
+    v, rec = checks.verify(lead, "head", head, repo=repo, reported_by="impl", started_at=at + timedelta(minutes=5))
+    assert v.environment is not None and v.not_new is not None and rec.claim_id is not None
+    flag.touch()
+    v2, rec2 = checks.verify(lead, "head", head, repo=repo, claim=str(rec.claim_id))
+    assert v2.all_passed and v2.environment is None and rec2.claim_id == rec.claim_id
+    assert rec2.outcome is not None and rec2.outcome.decision is None and rec2.outcome.person
+    assert "no new work" in rec2.outcome.reason and lead.claim_status(rec.claim_id) == "proposed"
+    with pytest.raises(InvalidTransition, match="no new work"):
+        lead.check_rerun(rec.claim_id, [rec2.experiment_id])
+

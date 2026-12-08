@@ -45,6 +45,19 @@ Code hooks reference (https://code.claude.com/docs/en/hooks, read on 2026-12-07)
 `NotebookEdit` is not read: the reference does not name its path field. A failed call (`is_error` on its
 `tool_result`) changed nothing and is not counted.
 
+## Claude Code: whose report it is
+
+The automatic re-run gives each report its own verdict and reads when the reporting agent's run started from that
+agent's transcript ([code-verify](code-verify.md#a-done-at-a-commit-the-report-did-not-make)), so it needs the agent's
+id. SubagentStop sends it as `agent_id` (quoted above). The lead's PostToolUse for an `Agent` call carries
+`agent_id` only for the agent the hook fires in: Claude Code hooks reference (https://code.claude.com/docs/en/hooks,
+read on 2026-12-08), "Common input fields": "`agent_id` | Unique identifier for the subagent or in-process teammate
+the hook fires in", and the `Agent` tool's `tool_response` is not documented there. benchbook reads
+`tool_response.agentId`, which Claude Code 2.1.330 sent (`post_tool_use_agent_async.json`, where it equals the
+`agent_id` of the agent's SubagentStop, `subagent_stop_background.json`), and finds the transcript as
+`<transcript_path without .jsonl>/subagents/agent-<agentId>.jsonl`. Without it the report is told apart by its
+agent type and text only, and has no start: only an empty commit is caught.
+
 ## How the hook learns its harness
 
 The manifest's command carries it: `benchbook hook bash-result --harness codex` (also `--harness=codex`). Without

@@ -97,25 +97,27 @@ def enqueue(data: dict[str, Any]) -> str:
     stop = data.get("hook_event_name") == "SubagentStop"
     spool = None
     # Keep one display notice per commit, but only suppress a foreground request if SubagentStop queued this
-    # report for this writer. Another report of the same commit may need a fresh run after an environment failure.
+    # report of this agent for this writer. Each report gets its own verdict (process).
     report_hash = hashlib.sha256(report.encode()).hexdigest()
+    agent_id = citations.agent_of(data)
     try:
         with spooler._lock(notes, blocking=True):
             target_spool = spooler._spool_dir()
-            proof_key = hashlib.sha256(json.dumps([name, target_spool.name, reporter, report.strip()]).encode())
+            proof_key = hashlib.sha256(json.dumps([name, target_spool.name, reporter, report.strip(),
+                                                   *([agent_id] if agent_id else [])]).encode())
             proof = notes / f"queued-{proof_key.hexdigest()}.request"
             if stop or not proof.is_file() or not target_spool.is_dir():
                 target_spool.mkdir(parents=True, exist_ok=True, mode=0o700)
                 request = {"piece": piece, "commit": commit, "agent_type": reporter, "session_id": session,
                            "repo": str(where.repo), "report_sha256": report_hash}
+                if agent_id:
+                    request["agent_id"] = agent_id
                 if (started := citations.run_start(data)) is not None:  # a commit older than this is not its work
                     request["started_at"] = started.isoformat()
                 spooler._write_spool(target_spool, {"event": "verify-request", "project": where.project,
                                                     "accepted": True, "data": request})
                 spool = target_spool
-                # A report-specific environment verdict belongs to this accepted request only.
-                report_key = hashlib.sha256(json.dumps([key, session, reporter, report_hash]).encode()).hexdigest()
-                merge_gate.mark(notes, commit, piece, [f"verify-{key}.txt", f"verify-{report_key}.txt"], reporter)
+                merge_gate.mark(notes, commit, piece, [f"verify-{report_key(key, request)}.txt"], reporter)
             else:
                 spool = target_spool  # recover if the paired hook exited before launching the processor
 
@@ -143,6 +145,14 @@ def enqueue(data: dict[str, Any]) -> str:
             spooler.start_processor(spool, spooler.VERIFY)
 
 
+def report_key(key: str, request: dict[str, Any]) -> str:
+    """One report: the commit (key), the session, the reporter, the report's text and the agent that wrote it. Two
+    agents of one type can send the same text; the same agent's report comes with SubagentStop and PostToolUse."""
+    agent = [request["agent_id"]] if isinstance(request.get("agent_id"), str) else []
+    identity = [key, request["session_id"], request["agent_type"], request["report_sha256"], *agent]
+    return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+
+
 def _result_line(run: Verification, record: Recorded, oracle: str | None = None, role: str | None = None) -> str:
     """role: the re-running agent's; when nothing decided the claim, the line says why the rest of it does not."""
     from ..core.ids import short
@@ -168,8 +178,9 @@ def _result_line(run: Verification, record: Recorded, oracle: str | None = None,
         stale = f"checks ran from a pin .benchbook/config.toml no longer matches (run {cmd})"
         guard = (f"tests weakened or check declarations changed, and {stale}; needs review"
                  if run.integrity.guard_weakened or run.integrity.config_changed else f"{stale}; needs review")
-    if run.not_new:  # never "tests not weakened, checked", which clears a merge
-        guard += f"; the commit is no new work ({run.not_new})"
+    if run.not_new:  # this report's own decision; never "tests not weakened, checked", which clears a merge
+        guard += f"; the commit is no new work of this report ({run.not_new})"
+        guard += "" if "needs review" in guard else "; needs review"
     verdict = checked(oracle)
     if record.outcome and record.outcome.decision == "inconclusive":
         guard += "; attempts disagree"
@@ -215,25 +226,20 @@ def process(data: dict[str, Any], project: str, receipt: UUID, spool: Path) -> s
         return "skipped:requires code pack"
     key = hashlib.sha256(json.dumps([project, piece, commit]).encode()).hexdigest()
     results = spool / "verify-results"
-    result = results / f"{key}.json"
-    report_identity = [key, data["session_id"], reporter, data["report_sha256"]]
-    report_key = hashlib.sha256(json.dumps(report_identity).encode()).hexdigest()
-    transient = results / f"report-{report_key}.json"
-    line = _cached_line(result)
-    # Older processors wrote environment failures into the commit cache. Only reuse them for the original report
-    # when that report has its own cache entry.
-    if line is not None and line.startswith(f"benchbook: {piece} {commit[:7]}: environment failure ("):
-        line = None
-    note_key = key
-    if line is None:
-        line = _cached_line(transient)
-        if line is not None:
-            note_key = report_key
+    started = citations._ts(data.get("started_at"))
+    # A verdict is the report's: its claim is the reporter's, and whether the commit is new work of it depends on
+    # when its run started. A finished run's line is reused only for a report that both share (another report of the
+    # same agent type whose start says the same, or the same report from its other hook); an environment failure
+    # only for the same report, since another may come after the environment is fixed.
+    kind = checks.start_kind(Path(data["repo"]), commit, started)
+    shared_key = hashlib.sha256(json.dumps([project, piece, commit, reporter, kind]).encode()).hexdigest()
+    shared = results / f"{shared_key}.json"
+    transient = results / f"report-{report_key(key, data)}.json"
+    line = _cached_line(shared) or _cached_line(transient)
     if line is None:
         run, record = checks.verify(lg, piece, commit, repo=Path(data["repo"]), reported_by=reporter,
                                     trace_ref={"source": "agent-result", "report_sha256": data["report_sha256"]},
-                                    receipt_id=receipt, retry=True,
-                                    started_at=citations._ts(data.get("started_at")))
+                                    receipt_id=receipt, retry=True, started_at=started)
         oracle = None
         if record.claim_id is not None:
             rows = lg.sql_internal(
@@ -243,12 +249,9 @@ def process(data: dict[str, Any], project: str, receipt: UUID, spool: Path) -> s
                 oracle = rows[0]["last_oracle"]
         line = _result_line(run, record, oracle, lg.role)
         results.mkdir(mode=0o700, exist_ok=True)
-        if run.environment is not None:
-            note_key = report_key
-            result = transient
-        spooler._write_info(result, {"line": line})
+        spooler._write_info(transient if run.environment is not None else shared, {"line": line})
     notes.mkdir(parents=True, exist_ok=True, mode=0o700)
-    name = f"verify-{note_key}.txt"
+    name = f"verify-{report_key(key, data)}.txt"
     with spooler._lock(notes, blocking=True):
         if not (notes / name).exists() and not (notes / session_notes.DELIVERED / name).exists():
             session_notes.write_note(notes / name, line)

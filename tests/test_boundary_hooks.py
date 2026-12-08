@@ -655,6 +655,7 @@ def test_a_foreground_report_seen_by_both_hooks_tells_the_lead_once(stop_first: 
     post["tool_response"]["content"][0]["text"] = f"Implemented.\npiece: media-upload\nDONE {sha[:9]}"
     stop = fixture("subagent_stop_background.json", repo)
     stop["session_id"] = post["session_id"]
+    stop["agent_id"] = post["tool_response"]["agentId"]  # the same agent's report
     stop["last_assistant_message"] = f"Implemented.\npiece: media-upload\nDONE {sha[:9]}"
     given = []
     for data in ([stop, post] if stop_first else [post, stop]):
@@ -699,6 +700,7 @@ def test_enqueue_failure_leaves_an_honest_notice_and_recovers(tmp_path: Path, mo
     post["tool_response"]["content"][0]["text"] = report
     stop = fixture("subagent_stop_background.json", repo)
     stop["session_id"] = post["session_id"]
+    stop["agent_id"] = post["tool_response"]["agentId"]  # the same agent's report
     stop["last_assistant_message"] = report
     spool = spooler._spool_dir()
     launches: list[tuple[Path, str]] = []
@@ -748,7 +750,7 @@ def test_the_request_carries_when_the_subagents_run_started(tmp_path: Path, monk
     assert citations.run_start(stop) is None  # no transcript: no start, and only an unchanged commit is caught
 
 
-@pytest.mark.parametrize("change", ["text", "reporter"])
+@pytest.mark.parametrize("change", ["text", "reporter", "agent"])
 def test_pending_notice_does_not_suppress_another_report_for_the_same_commit(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str) -> None:
     from benchbook.checks.verify_requests import enqueue
@@ -764,13 +766,16 @@ def test_pending_notice_does_not_suppress_another_report_for_the_same_commit(
     same["tool_response"]["content"][0]["text"] = f"  {first}\n"
     stop = fixture("subagent_stop_background.json", repo)
     stop["session_id"] = same["session_id"]
+    stop["agent_id"] = same["tool_response"]["agentId"]  # the same agent's report
     stop["last_assistant_message"] = first
     different = fixture("post_tool_use_agent.json", repo)
     different["tool_response"]["content"][0]["text"] = first
     if change == "text":
         different["tool_response"]["content"][0]["text"] = f"Checked again.\n{first}"
-    else:
+    elif change == "reporter":
         different["tool_input"]["subagent_type"] = "another-worker"
+    else:  # another agent of the same type with the same text (review of PR #67)
+        different["tool_response"]["agentId"] = "a0another0agent"
 
     assert not enqueue(stop)
     assert f"re-running the checks of media-upload at {sha[:7]}" in enqueue(different)
@@ -909,3 +914,64 @@ def test_the_leads_dead_ends_and_findings_reach_the_brief(db_url: str, code: str
     assert "×1" in discarded
     findings = text.split("## Open out-of-scope findings")[1].split("\n## ")[0]
     assert "strutils.slugify keeps a trailing dash" in findings and "boltons/strutils.py" in findings
+
+
+def _backdated(repo: Path, branch: str, hours: int) -> str:
+    """Commit branch's head again with a committer time hours ago (an older HEAD a subagent starts from)."""
+    when = time.strftime("%Y-%m-%dT%H:%M:%S+0000", time.gmtime(time.time() - hours * 3600))
+    git(repo, "checkout", "-q", branch)
+    subprocess.run(["git", "-C", str(repo), "commit", "-q", "--amend", "--no-edit"], check=True,
+                   env={**os.environ, "GIT_COMMITTER_DATE": when, "GIT_AUTHOR_DATE": when})
+    sha = git(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "main")
+    return sha
+
+
+def _report_event(event: str, repo: Path, root: Path, agent_id: str, started: float, report: str) -> dict[str, Any]:
+    """One general-purpose agent's report as Claude Code sends it, with the agent's own transcript starting at
+    started (epoch seconds): SubagentStop names the transcript, PostToolUse:Agent gives only tool_response.agentId."""
+    lead = root / "lead.jsonl"
+    transcript = lead.with_suffix("") / "subagents" / f"agent-{agent_id}.jsonl"
+    transcript.parent.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(started))
+    transcript.write_text(json.dumps({"type": "user", "timestamp": stamp, "agentId": agent_id}) + "\n")
+    if event == "subagent-stop":
+        data = fixture("subagent_stop_background.json", repo)
+        data.update(agent_id=agent_id, agent_transcript_path=str(transcript), last_assistant_message=report)
+    else:
+        data = fixture("post_tool_use_agent.json", repo)
+        data["tool_response"]["agentId"] = agent_id
+        data["tool_response"]["content"][0]["text"] = report
+    data["session_id"], data["transcript_path"] = "s-two-reports", str(lead)
+    return data
+
+
+@pytest.mark.parametrize("event", ["subagent-stop", "post-tool-use"])
+@pytest.mark.parametrize("implementer_first", [True, False], ids=["implementer-first", "latecomer-first"])
+def test_each_report_of_a_commit_gets_its_own_verdict(event: str, implementer_first: bool, code: str, env: Path,
+                                                       db_url: str, capsys: pytest.CaptureFixture[str],
+                                                       monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review of PR #67: two general-purpose agents report the same commit with the same text, the one that made it
+    and one whose run started an hour after it. The verdict was cached per commit, so the second report got the
+    first one's line, and the no-new-work mark held for the agent type, so the latecomer coming first held the
+    implementer's claim. PostToolUse:Agent found no start at all (only tool_response.agentId names the agent)."""
+    from benchbook.hooks import merge_gate, session_notes, spooler
+
+    repo = make_repo(env / "repo", CONFIG.replace('project = "ignored"', f'project = "{code}"'))
+    piece(repo, "media-upload", {"impl.txt": "fixed\n"})
+    sha = _backdated(repo, "media-upload", 2)
+    committed = time.time() - 2 * 3600
+    monkeypatch.setattr(spooler, "start_processor", lambda *args: None)
+    report = f"Implemented.\npiece: media-upload\nDONE {sha}"
+    starts = {"implementer": committed - 600, "latecomer": time.time() - 60}
+    lines = {}
+    for who in (["implementer", "latecomer"] if implementer_first else ["latecomer", "implementer"]):
+        data = _report_event(event, repo, env, f"a{who}", starts[who], report)
+        run("agent-result", data, capsys, monkeypatch)
+        [request] = [json.loads(p.read_text()) for p in spooler._spool_dir().glob("*.json")]
+        assert request["data"].get("started_at"), request  # the start is found from either hook
+        assert spooler.replay_now(spooler._spool_dir()).recorded == 1
+        lines[who] = session_notes.deliver(data["session_id"]).splitlines()[-1]
+    assert merge_gate.clean(lines["implementer"]), lines
+    assert "no new work of this report" in lines["latecomer"] and not merge_gate.clean(lines["latecomer"])
+    assert _claim_status(db_url, code, sha) == "verified"
