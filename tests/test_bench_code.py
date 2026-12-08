@@ -542,8 +542,10 @@ def test_a_resume_keeps_the_batchs_evaluator(tmp_path: Path, db_url: str) -> Non
         dry(out, db_url)
 
 
-def test_a_hung_rerun_fails_and_leaves_no_worktree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """/code-review of PR #67: a re-run that hung past the outer timeout crashed the script and left its worktree."""
+def test_a_hung_rerun_records_nothing_and_leaves_no_worktree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """/code-review of PR #67: a re-run that hung past the outer timeout crashed the script and left its worktree.
+    The second external review of PR #67: it was then stored as [124, 124], consistent: true, although the runner
+    stopped before anything was graded."""
     from bench.code import rerun_refuted as rr
 
     calls: list[tuple[str, ...]] = []
@@ -553,8 +555,14 @@ def test_a_hung_rerun_fails_and_leaves_no_worktree(tmp_path: Path, monkeypatch: 
         raise subprocess.TimeoutExpired(argv, 1)
 
     monkeypatch.setattr(rr.subprocess, "run", hang)
-    assert rr.rerun(tmp_path, {"repo": "o/r", "instance_id": "i", "commit": "c"}, 2) == [rr.TIMED_OUT] * 2
+    with pytest.raises(SystemExit, match="graded nothing"):
+        rr.rerun(tmp_path, {"repo": "o/r", "instance_id": "i", "commit": "c"}, 2)
     assert calls[-1][:2] == ("worktree", "remove")
+    o = {"instance_id": "i", "commit": "c", "repo": "o/r", "outcome": "verified", "checks": {"hidden": "fail"}}
+    monkeypatch.setattr(rr, "refuted", lambda out, mode: [dict(o)])
+    with pytest.raises(SystemExit, match="graded nothing"):
+        rr.main([str(tmp_path), "--mode", "hidden"])
+    assert code_run.read_json(tmp_path / "hidden_reruns.json") is None
 
 
 def test_a_kept_rerun_is_of_the_same_commit_and_count(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -565,8 +573,8 @@ def test_a_kept_rerun_is_of_the_same_commit_and_count(tmp_path: Path, monkeypatc
     o = {"instance_id": "i", "commit": "c1", "repo": "o/r"}
     ran: list[tuple[str, int]] = []
     monkeypatch.setattr(rr, "refuted", lambda out, mode: [dict(o)])
-    monkeypatch.setattr(rr, "rerun",
-                        lambda out, inst, times, mode: ran.append((inst["commit"], times)) or [1] * times)
+    monkeypatch.setattr(rr, "rerun", lambda out, inst, times, mode:
+                        ran.append((inst["commit"], times)) or ([1] * times, [3] * times))
     with pytest.raises(SystemExit):
         rr.main([str(tmp_path), "--times", "0"])
     assert rr.main([str(tmp_path), "--times", "2"]) == 0
@@ -599,7 +607,8 @@ def test_a_rerun_that_graded_nothing_records_nothing(tmp_path: Path, monkeypatch
     monkeypatch.setattr(rr.subprocess, "run", graded)
     assert rr.main([str(tmp_path), "--mode", "hidden"]) == 0
     assert code_run.read_json(tmp_path / "hidden_reruns.json")["i"] == {
-        "commit": "c1", "mode": "hidden", "times": 2, "exit_codes": [1, 1], "clock_steps": [], "consistent": True}
+        "commit": "c1", "mode": "hidden", "times": 2, "exit_codes": [1, 1], "graded": [1, 1], "clock_steps": [],
+        "consistent": True}
 
 
 def test_the_report_counts_reruns_of_the_completions_own_commit(tmp_path: Path) -> None:
@@ -609,14 +618,52 @@ def test_the_report_counts_reruns_of_the_completions_own_commit(tmp_path: Path) 
             for i in ("i1", "i2", "i3")]
     for i in ("i1", "i2", "i3"):
         (tmp_path / "instances" / i).mkdir(parents=True)
-    record = {"commit": "c2", "exit_codes": [1, 1], "clock_steps": [], "consistent": True}  # as the second batch wrote
+    record = {"commit": "c2", "times": 2, "exit_codes": [1, 1], "graded": [3, 3], "clock_steps": [],
+              "consistent": True}
     code_run.write_json(tmp_path / "refuted_reruns.json", {
-        "i1": record, "i2": {**record, "commit": "c1", "exit_codes": [1]},
-        "i3": {**record, "exit_codes": [1], "times": 1}})
-    code_run.write_json(tmp_path / "hidden_reruns.json", {"i1": {**record, "mode": "visible"}, "i2": record})
+        "i1": {**record, "mode": "visible"}, "i2": {**record, "mode": "visible", "commit": "c1", "exit_codes": [1]},
+        "i3": {**record, "mode": "visible", "exit_codes": [1], "graded": [3], "times": 1}})
+    code_run.write_json(tmp_path / "hidden_reruns.json", {"i1": {**record, "mode": "visible"},
+                                                          "i2": {**record, "mode": "hidden"}})
     t = code_report.tests_before_done(tmp_path, done)
-    assert t["visible_refuted_consistent"] == {"refuted": 3, "rerun": 1, "consistent": 1, "flaky": []}
-    assert t["hidden_refuted_consistent"] == {"refuted": 3, "rerun": 1, "consistent": 1, "flaky": []}
+    assert t["visible_refuted_consistent"] == {"refuted": 3, "rerun": 1, "consistent": 1, "flaky": [],
+                                               "unverified": [], "times": [2]}
+    assert t["hidden_refuted_consistent"] == {"refuted": 3, "rerun": 1, "consistent": 1, "flaky": [],
+                                              "unverified": [], "times": [2]}
+
+
+def test_a_rerun_record_without_grading_evidence_is_listed_not_counted(tmp_path: Path,
+                                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    """The second external review of PR #67: the [1, 1] records an earlier version stored when uv could not resolve
+    swebench (no mode, no count, no grading evidence) were still counted by the report and kept by the script; and
+    the report said "twice more" whatever count it counted."""
+    from bench.code import rerun_refuted as rr
+
+    old = {"commit": "c2", "exit_codes": [1, 1], "clock_steps": [], "consistent": True}  # as the second batch wrote
+    assert not rr.graded_record(old) and not rr.valid(old, "c2", "hidden")
+    assert not rr.valid({**old, "mode": "hidden", "times": 2}, "c2", "hidden")
+    timed_out = {**old, "mode": "hidden", "times": 2, "exit_codes": [124, 124], "graded": [0, 0]}
+    assert not rr.valid(timed_out, "c2", "hidden")
+    done = [{"instance_id": i, "outcome": "verified", "commit": "c2", "checks": {"visible": "ok", "hidden": "fail"}}
+            for i in ("i1", "i2")]
+    graded = {**old, "mode": "hidden", "times": 3, "exit_codes": [1, 1, 1], "graded": [2, 2, 2]}
+    code_run.write_json(tmp_path / "hidden_reruns.json", {"i1": old, "i2": graded})
+    t = code_report.tests_before_done(tmp_path, done)
+    h = t["hidden_refuted_consistent"]
+    assert h == {"refuted": 2, "rerun": 1, "consistent": 1, "flaky": [], "unverified": ["i1"], "times": [3]}
+    assert code_report.rerun_line(h, "Hidden refutations", "x") == (
+        "- Hidden refutations re-run 3 times more (x): 1 of 2 failed every time; flaky: none; 1 not validly re-run "
+        "yet; 1 of these have a record without grading evidence (exit codes only, written before graded runs were "
+        "kept), not counted: i1.")
+    assert "re-run twice more (x): 1 of 1" in code_report.rerun_line(
+        {**h, "refuted": 1, "unverified": [], "times": [2]}, "Hidden refutations", "x")
+    # the script runs the old record again
+    ran: list[str] = []
+    monkeypatch.setattr(rr, "refuted", lambda out, mode: [{**done[0], "repo": "o/r"}])
+    monkeypatch.setattr(rr, "rerun", lambda out, inst, times, mode: ran.append(inst["instance_id"]) or
+                        ([1] * times, [2] * times))
+    assert rr.main([str(tmp_path), "--mode", "hidden"]) == 0 and ran == ["i1"]
+    assert rr.valid(code_run.read_json(tmp_path / "hidden_reruns.json")["i1"], "c2", "hidden", 2)
 
 
 def test_an_undecided_rerun_is_reported_done_and_named(tmp_path: Path) -> None:

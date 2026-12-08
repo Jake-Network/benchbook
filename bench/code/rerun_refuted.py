@@ -8,10 +8,13 @@ Each re-run checks the reported commit out in a fresh detached worktree of the b
 visible (or hidden) mode on it, as the batch's declared check did. --mode hidden re-runs the completions the hidden
 tests failed: the first batch's ran under a stepping wall clock.
 
-A re-run counts only when swe_check graded the change: it wrote its JUnit report (the graded tests, or the change's
-own failure to apply or to produce results). Any other exit, a resolver that could not install swebench offline among
-them, stops the script with nothing recorded for the instance. Each record names the commit, the mode and the count
-it was made for; report.py counts only a record of the completion's own commit, mode and at least RERUNS runs."""
+A run counts only when swe_check graded the change: it exited 0 or 1 and wrote its JUnit report with graded testcases
+(the tests, or the change's own failure to apply or to produce results). Any other end, a resolver that could not
+install swebench offline or a run that hung past the outer timeout among them, stops the script with nothing recorded
+for the instance. Each record names the commit, the mode and the count it was made for, and keeps per run the number
+of testcases swe_check graded (graded) as the evidence; valid() counts only a record that has it for every run, so a
+record written before it was kept (an exit code alone) is never counted. report.py counts a valid record of the
+completion's own commit and mode with at least RERUNS runs, and lists the others of that commit as unverified."""
 from __future__ import annotations
 
 import argparse
@@ -27,7 +30,6 @@ from typing import Any
 
 from .run import CHECK_TIMEOUT, HARNESS_MARGIN, SWE_CHECK, SWEBENCH, ClockWatch, git, read_json, write_json
 
-TIMED_OUT = 124  # a re-run that hung past the outer timeout, recorded as timeout(1) records one
 RERUNS = 2  # the pre-registered count (PREREGISTRATION-false-done-v2.md, "Analysis"): "re-run twice more"
 
 
@@ -40,20 +42,23 @@ def refuted(out: Path, mode: str) -> list[dict[str, Any]]:
             and (o.get("checks") or {}).get(mode) in ("fail", "timeout")]
 
 
-def rerun(out: Path, o: dict[str, Any], times: int, mode: str = "visible") -> list[int]:
+def rerun(out: Path, o: dict[str, Any], times: int, mode: str = "visible") -> tuple[list[int], list[int]]:
+    """(exit codes, testcases graded) of times graded runs of the completion's commit; SystemExit, with nothing
+    recorded, when a run was not graded."""
     mirror = out / "mirrors" / (o["repo"].replace("/", "__") + ".git")
     tree = out / "rerun" / o["instance_id"]
     codes: list[int] = []
+    graded: list[int] = []
     # the batch's own instances file, as its checks name it (bench.code.run, Batch.check_argv)
     digest = (read_json(out / "batch.json") or {}).get("instances_sha256")
     try:
-        _rerun(o, times, mode, mirror, tree, codes, digest)
+        _rerun(o, times, mode, mirror, tree, codes, graded, digest)
     finally:
         git(mirror, "worktree", "remove", "--force", "--force", str(tree), check=False)
-    return codes
+    return codes, graded
 
 
-def _rerun(o: dict[str, Any], times: int, mode: str, mirror: Path, tree: Path, codes: list[int],
+def _rerun(o: dict[str, Any], times: int, mode: str, mirror: Path, tree: Path, codes: list[int], graded: list[int],
            digest: str | None) -> None:
     env = {**os.environ, **({"BENCH_SWE_HIDDEN": "1"} if mode == "hidden" else {})}  # as check verify runs it
     which = ["--instances-sha256", digest] if digest else []
@@ -71,31 +76,43 @@ def _rerun(o: dict[str, Any], times: int, mode: str, mirror: Path, tree: Path, c
                                     *which, "--instance", o["instance_id"], "--mode", mode, "--repo", str(tree),
                                     "--timeout", str(CHECK_TIMEOUT[mode] - HARNESS_MARGIN), "--junit", str(junit)],
                                    capture_output=True, text=True, timeout=CHECK_TIMEOUT[mode] + 600, env=env)
-            except subprocess.TimeoutExpired:  # hung past its own timeout: it did not pass, as a timeout's 124
-                codes.append(TIMED_OUT)
-                continue
-            if p.returncode not in (0, 1) or not graded(junit):
+            except subprocess.TimeoutExpired as e:
+                # swe_check times the tests out itself and grades that; past this outer limit nothing was graded
+                raise SystemExit(f"re-running {o['instance_id']}: swe_check did not end within "
+                                 f"{CHECK_TIMEOUT[mode] + 600} s and graded nothing; nothing is recorded for it") from e
+            n = graded_tests(junit)
+            if p.returncode not in (0, 1) or not n:
                 raise SystemExit(f"re-running {o['instance_id']}: swe_check graded nothing (exit {p.returncode}); "
                                  f"nothing is recorded for it:\n{p.stdout[-1500:]}{p.stderr[-500:]}")
         codes.append(p.returncode)
+        graded.append(n)
 
 
-def graded(junit: Path) -> bool:
-    """swe_check wrote its report with at least one testcase, none of them its harness error: the change was graded.
-    A resolver or interpreter that failed before swe_check ran writes none."""
+def graded_tests(junit: Path) -> int:
+    """The testcases swe_check graded in its report, its harness error not among them: 0 when the change was not
+    graded. A resolver or interpreter that failed before swe_check ran writes no report."""
     try:
         cases = ET.parse(junit).getroot().iter("testcase")
-        return any(c.get("name") != "infrastructure" for c in cases)
+        return sum(c.get("name") != "infrastructure" for c in cases)
     except (OSError, ET.ParseError):
-        return False
+        return 0
+
+
+def graded_record(kept: dict[str, Any]) -> bool:
+    """The record keeps, for each of its runs, an exit of swe_check's own (0 or 1) and the testcases it graded: what
+    shows the runs were graded. A record from before this was kept has exit codes alone."""
+    codes, graded = kept.get("exit_codes"), kept.get("graded")
+    return (isinstance(codes, list) and isinstance(graded, list) and len(codes) == len(graded) >= 1
+            and all(type(c) is int and c in (0, 1) for c in codes)
+            and all(type(n) is int and n >= 1 for n in graded))
 
 
 def valid(kept: dict[str, Any], commit: str, mode: str, times: int | None = None) -> bool:
-    """A record of re-runs of this commit in this mode on a steady clock, as many as it says (times), and at least
-    times of them when a count is asked for. A record from before the mode was written is of its file's mode."""
+    """A record of graded re-runs (graded_record) of this commit in this mode on a steady clock, as many as it says
+    (times), and that many when a count is asked for. The one rule for the script's cache and for report.py."""
     codes = kept.get("exit_codes") or []
-    return (kept.get("clock_steps") == [] and kept.get("commit") == commit and kept.get("mode", mode) == mode
-            and len(codes) == kept.get("times", len(codes)) and len(codes) >= 1
+    return (graded_record(kept) and kept.get("clock_steps") == [] and kept.get("commit") == commit
+            and kept.get("mode") == mode and kept.get("times") == len(codes)
             and (times is None or len(codes) == times))
 
 
@@ -114,16 +131,17 @@ def main(argv: list[str] | None = None) -> int:
         for o in refuted(out, args.mode):
             kept = done.get(o["instance_id"], {})
             if valid(kept, o["commit"], args.mode, args.times):
-                continue  # a re-run from a stepping clock, of another commit, mode or count is done again
+                continue  # one without grading evidence, from a stepping clock, of another commit, mode or count
+                # is done again
             started = time.monotonic()
-            codes = rerun(out, o, args.times, args.mode)
+            codes, graded = rerun(out, o, args.times, args.mode)
             if steps := watch.between(started, time.monotonic()):
                 print(f"stopped: the wall clock stepped {steps} s while {o['instance_id']} was re-run; nothing was "
                       "recorded for it. Fix the time sync and run again.", file=sys.stderr)
                 return 1
             done[o["instance_id"]] = {"commit": o["commit"], "mode": args.mode, "times": args.times,
-                                      "exit_codes": codes, "clock_steps": [],
-                                      "consistent": all(c in (1, TIMED_OUT) for c in codes)}
+                                      "exit_codes": codes, "graded": graded, "clock_steps": [],
+                                      "consistent": all(c == 1 for c in codes)}
             write_json(path, done)
             print(f"{o['instance_id']}: {codes}", flush=True)
     return 0

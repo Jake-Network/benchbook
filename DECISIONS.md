@@ -876,14 +876,18 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   records that hash, and a result of another file is checked again. A resume refuses another swebench version (the
   evaluator), and each instance records the benchbook commit it ran and was verified under, since a resume may run a
   later one (the second batch resumed under the usage-limit stop).
-- **A re-run of a refuted completion counts when it was graded, for its commit, mode and count.**
-  `bench.code.rerun_refuted` keeps a run only when swe_check wrote its JUnit report; any other exit (uv unable to
-  resolve swebench offline exits 1, like a failing test) stops it with nothing recorded. Each record names its commit,
-  mode and count, and one rule (`rerun_refuted.valid`) decides for the script's cache and for report.py which records
-  count; the report also needs the pre-registered two runs. The third review of PR #67 found the cache reusing a
-  record of another commit and fixed the cache's key alone; the external review then found the report counting a
-  single failing run of an earlier commit as the re-check, because the reader had its own, looser test of the same
-  file.
+- **A re-run of a refuted completion counts when its record shows it was graded, for its commit, mode and count.**
+  `bench.code.rerun_refuted` keeps a run only when swe_check exited 0 or 1 and wrote JUnit testcases, and stores per
+  run how many it graded; anything else (uv unable to resolve swebench offline exits 1, like a failing test; a run
+  hung past the outer timeout) stops it with nothing recorded. Each record names its commit, mode and count, and one
+  rule (`rerun_refuted.valid`) decides for the script's cache and for report.py which records count: it needs the
+  grading evidence for every run, and the report also the pre-registered two runs. A record without the evidence is
+  listed as unverified, and the report states the run count of the records it counted. The third review of PR #67
+  found the cache reusing a record of another commit and fixed the cache's key alone; the external review then found
+  the report counting a single failing run of an earlier commit as the re-check, because the reader had its own,
+  looser test of the same file. That fix checked grading only when a run was written, so records from before it (exit
+  codes alone, the second batch's) and a hung run stored as 124 still counted: the evidence is now in the record and
+  the one rule reads it, so a record that cannot show it was graded does not count, whoever wrote it.
 - **"Ran a test" is read from the implementer's commands by a shell tokenizer** (`runs_tests` in bench/code/run.py,
   pre-registered for the second batch). Three reviews each found commands it misread (heredoc bodies, lookups such as
   `--version`, runner calls inside strings) and each was patched; a fourth found `printf '%s\n' '&&' pytest` counted as

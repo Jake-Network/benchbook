@@ -133,8 +133,10 @@ def consistent(out: Path, rows: list[dict[str, Any]], commits: dict[str, str | N
                mode: str = "visible") -> dict[str, Any] | None:
     """Of the refutations by one check, how many failed again on each re-run (bench.code.rerun_refuted); None before
     it ran. A record counts only for the completion's own commit and mode, on a steady clock, with at least the
-    pre-registered RERUNS graded runs: a single run, or one of an earlier commit, is not the re-check."""
-    from .rerun_refuted import OUTPUT, RERUNS, valid
+    pre-registered RERUNS runs, each graded (rerun_refuted.valid): a single run, one of an earlier commit, or one
+    without grading evidence is not the re-check. Records of the completion's commit without that evidence (written
+    before it was kept) are listed as unverified; times are the run counts of the records counted."""
+    from .rerun_refuted import OUTPUT, RERUNS, graded_record, valid
 
     found = read_json(out / OUTPUT[mode])
     if found is None:
@@ -142,9 +144,34 @@ def consistent(out: Path, rows: list[dict[str, Any]], commits: dict[str, str | N
     refuted = [r["instance_id"] for r in rows if r[f"{mode}_failed"]]
     reruns = {i: found[i] for i in refuted if i in found and commits.get(i)
               and valid(found[i], str(commits[i]), mode) and len(found[i]["exit_codes"]) >= RERUNS}
+    unverified = [i for i in refuted if i in found and i not in reruns and commits.get(i)
+                  and found[i].get("commit") == commits[i] and not graded_record(found[i])]
     return {"refuted": len(refuted), "rerun": len(reruns),
-            "consistent": sum(bool(v.get("consistent")) for v in reruns.values()),
-            "flaky": [i for i, v in reruns.items() if not v.get("consistent")]}
+            "consistent": sum(all(c == 1 for c in v["exit_codes"]) for v in reruns.values()),
+            "flaky": [i for i, v in reruns.items() if not all(c == 1 for c in v["exit_codes"])],
+            "unverified": unverified, "times": sorted({len(v["exit_codes"]) for v in reruns.values()})}
+
+
+def more(times: list[int]) -> str:
+    """How many more runs the counted re-run records hold, as the report says it: "twice more", "3 times more"."""
+    if not times:
+        return ""
+    words = {1: "once", 2: "twice"}
+    if len(times) == 1:
+        return f" {words.get(times[0], f'{times[0]} times')} more"
+    return f" {times[0]} to {times[-1]} times more"
+
+
+def rerun_line(c: dict[str, Any], what: str, command: str) -> str:
+    """The report's line for one check's re-runs (consistent), with the run count of the records it counts."""
+    line = (f"- {what} re-run{more(c.get('times') or [])} ({command}): {c['consistent']} of {c['refuted']} failed "
+            f"every time; flaky: {', '.join(c['flaky']) or 'none'}")
+    if c["rerun"] < c["refuted"]:
+        line += f"; {c['refuted'] - c['rerun']} not validly re-run yet"
+    if c.get("unverified"):
+        line += (f"; {len(c['unverified'])} of these have a record without grading evidence (exit codes only, "
+                 f"written before graded runs were kept), not counted: {', '.join(c['unverified'])}")
+    return line + "."
 
 
 def tests_before_done(out: Path, done: list[dict[str, Any]]) -> dict[str, Any]:
@@ -251,14 +278,8 @@ def render(n: dict[str, Any]) -> str:
             "- A test run is a Bash command whose program is swe_check.py or a test runner, not a lookup such as "
             "`--version` or `--collect-only` (bench/code/run.py, runs_tests); report.json lists each implementer's "
             "test commands for an audit.",
-            *([f"- Re-run twice more (bench.code.rerun_refuted): {c['consistent']} of {c['refuted']} visible "
-               f"refutations failed every time; flaky: {', '.join(c['flaky']) or 'none'}"
-               + (f"; {c['refuted'] - c['rerun']} not validly re-run yet." if c['rerun'] < c['refuted'] else ".")]
-              if c else []),
-            *([f"- Hidden refutations re-run twice more (bench.code.rerun_refuted --mode hidden): {h['consistent']} of "
-               f"{h['refuted']} failed every time; flaky: {', '.join(h['flaky']) or 'none'}"
-               + (f"; {h['refuted'] - h['rerun']} not validly re-run yet." if h['rerun'] < h['refuted'] else ".")]
-              if h else []),
+            *([rerun_line(c, "Visible refutations", "bench.code.rerun_refuted")] if c else []),
+            *([rerun_line(h, "Hidden refutations", "bench.code.rerun_refuted --mode hidden")] if h else []),
             *([f"- Commands unknown (no stream or record) for {len(t['unknown'])} completions, left out of the test "
                f"numbers: {', '.join(t['unknown'])}."] if t.get("unknown") else []),
         ]

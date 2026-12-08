@@ -111,10 +111,11 @@
   checkout reads the difficulty labels of a published batch (the recorded path was the author's), and adds the
   pre-registration's numbers by difficulty: refuted by a declared check, by the hidden tests, changed tests, and the
   visible refutations split by whether the implementer ran a test.
-- `bench.code.rerun_refuted` records a re-run only when swe_check graded it (wrote its JUnit report); a resolver or
-  environment failure stops it with nothing recorded. The report counts a re-run record only for the completion's own
-  commit and mode with the pre-registered two runs, and reports the hidden re-runs too. The second batch's re-runs
-  (4 hidden refutations per arm, each failed twice at its own commit) still count.
+- `bench.code.rerun_refuted` records a re-run only when swe_check graded it (exited 0 or 1 and wrote JUnit testcases)
+  and keeps how many testcases each run graded; a resolver or environment failure, or a run that hangs past the outer
+  timeout, stops it with nothing recorded. The report counts a re-run record only with that evidence, for the
+  completion's own commit and mode with the pre-registered two runs, lists a record without it (exit codes alone, as
+  earlier versions wrote) as unverified, says how many runs it counted, and reports the hidden re-runs too.
 - `bench.code.run`'s test-run rule reads quoted text as one word (`printf '%s\n' '&&' pytest` runs no test) and "ran the
   visible check" from the arguments of the `swe_check.py` it runs, not from text another command of the line prints.
   The second batch's numbers do not change (every completion of both arms has a visible run).
