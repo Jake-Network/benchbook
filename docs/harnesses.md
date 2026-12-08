@@ -52,11 +52,18 @@ agent's transcript ([code-verify](code-verify.md#a-done-at-a-commit-the-report-d
 id. SubagentStop sends it as `agent_id` (quoted above). The lead's PostToolUse for an `Agent` call carries
 `agent_id` only for the agent the hook fires in: Claude Code hooks reference (https://code.claude.com/docs/en/hooks,
 read on 2026-12-08), "Common input fields": "`agent_id` | Unique identifier for the subagent or in-process teammate
-the hook fires in", and the `Agent` tool's `tool_response` is not documented there. benchbook reads
-`tool_response.agentId`, which Claude Code 2.1.330 sent (`post_tool_use_agent_async.json`, where it equals the
-`agent_id` of the agent's SubagentStop, `subagent_stop_background.json`), and finds the transcript as
-`<transcript_path without .jsonl>/subagents/agent-<agentId>.jsonl`. Without it the report is told apart by its
-agent type and text only, and has no start: only an empty commit is caught.
+the hook fires in", and the `Agent` tool's `tool_response` is not documented there.
+
+`tool_response.agentId` is therefore an exception to quoting the documentation: it is undocumented, and benchbook
+reads it because Claude Code 2.1.330 sent it (`post_tool_use_agent_async.json`, where it equals the `agent_id` of
+the agent's SubagentStop, `subagent_stop_background.json`). With it, the transcript is
+`<transcript_path without .jsonl>/subagents/agent-<agentId>.jsonl`. A PostToolUse without it is still the same
+report as the agent's SubagentStop with the same type and text: SubagentStop leaves its proof of the queued re-run
+both under the id and without one, so a PostToolUse that comes second queues nothing; one that comes first queues a
+re-run without the id, and the SubagentStop after it queues its re-run under the same report, so the lead reads
+one verdict line for it. That line is the first finished run's, and the PostToolUse's run has no start: when it
+finishes first, the line catches only an empty commit, though the SubagentStop's run still stores its decision for
+the claim. Two agents of one type that send the same text are told apart only by the id.
 
 ## How the hook learns its harness
 

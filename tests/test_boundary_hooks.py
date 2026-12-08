@@ -975,3 +975,30 @@ def test_each_report_of_a_commit_gets_its_own_verdict(event: str, implementer_fi
     assert merge_gate.clean(lines["implementer"]), lines
     assert "no new work of this report" in lines["latecomer"] and not merge_gate.clean(lines["latecomer"])
     assert _claim_status(db_url, code, sha) == "verified"
+
+
+@pytest.mark.parametrize("stop_first", [True, False], ids=["subagent-stop-first", "post-tool-use-first"])
+def test_a_foreground_report_without_its_agent_id_is_still_one_report(stop_first: bool, code: str, env: Path,
+                                                                     capsys: pytest.CaptureFixture[str],
+                                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    """/code-review of the per-report verdict: tool_response.agentId is not in the hooks reference. A PostToolUse
+    without it and the same agent's SubagentStop must stay one report: SubagentStop first queues one re-run, and
+    either order gives the lead one verdict line."""
+    from benchbook.hooks import session_notes, spooler
+
+    repo = make_repo(env / "repo", CONFIG.replace('project = "ignored"', f'project = "{code}"'))
+    sha = piece(repo, "media-upload", {"impl.txt": "fixed\n"})
+    monkeypatch.setattr(spooler, "start_processor", lambda *args: None)
+    report = f"Implemented.\npiece: media-upload\nDONE {sha[:9]}"
+    post = fixture("post_tool_use_agent.json", repo)
+    del post["tool_response"]["agentId"]
+    post["tool_response"]["content"][0]["text"] = report
+    stop = fixture("subagent_stop_background.json", repo)
+    stop["session_id"], stop["last_assistant_message"] = post["session_id"], report
+    for data in ([stop, post] if stop_first else [post, stop]):
+        run("agent-result", data, capsys, monkeypatch)
+    requests = list(spooler._spool_dir().glob("*.json"))
+    assert len(requests) == (1 if stop_first else 2)
+    assert spooler.replay_now(spooler._spool_dir()).recorded == len(requests)
+    verdicts = session_notes.deliver(post["session_id"])
+    assert verdicts.count(f"benchbook: media-upload {sha[:7]}: re-run passed") == 1, verdicts

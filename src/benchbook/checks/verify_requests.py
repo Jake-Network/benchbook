@@ -103,15 +103,26 @@ def enqueue(data: dict[str, Any]) -> str:
     try:
         with spooler._lock(notes, blocking=True):
             target_spool = spooler._spool_dir()
-            proof_key = hashlib.sha256(json.dumps([name, target_spool.name, reporter, report.strip(),
-                                                   *([agent_id] if agent_id else [])]).encode())
-            proof = notes / f"queued-{proof_key.hexdigest()}.request"
+            text_key = [name, target_spool.name, reporter, report.strip()]
+
+            def marker(kind: str, *extra: str) -> Path:
+                return notes / f"{kind}-{hashlib.sha256(json.dumps([*text_key, *extra]).encode()).hexdigest()}.request"
+
+            # SubagentStop always names its agent; a PostToolUse:Agent only through tool_response.agentId, which the
+            # hooks reference does not document. So SubagentStop leaves a proof under the id and one without, and a
+            # PostToolUse without an id finds the latter; a SubagentStop after a PostToolUse that queued the report
+            # without an id (posted) keys its request the same way, so the lead gets the report's line once.
+            anyone = marker("queued")
+            proof = marker("queued", agent_id) if agent_id else anyone
+            posted = marker("posted")
             if stop or not proof.is_file() or not target_spool.is_dir():
                 target_spool.mkdir(parents=True, exist_ok=True, mode=0o700)
                 request = {"piece": piece, "commit": commit, "agent_type": reporter, "session_id": session,
                            "repo": str(where.repo), "report_sha256": report_hash}
-                if agent_id:
+                if agent_id and not (stop and posted.is_file()):
                     request["agent_id"] = agent_id
+                elif not stop:
+                    session_notes.write_note(posted, "queued without the agent's id")
                 if (started := citations.run_start(data)) is not None:  # a commit older than this is not its work
                     request["started_at"] = started.isoformat()
                 spooler._write_spool(target_spool, {"event": "verify-request", "project": where.project,
@@ -122,12 +133,15 @@ def enqueue(data: dict[str, Any]) -> str:
                 spool = target_spool  # recover if the paired hook exited before launching the processor
 
             if stop:
-                session_notes.write_note(proof, "queued")
+                posted.unlink(missing_ok=True)
+                for path in dict.fromkeys([proof, anyone]):
+                    session_notes.write_note(path, "queued")
                 if not queued.exists() and not said.exists():
                     session_notes.write_note(queued, line)
                 return ""
 
             proof.unlink(missing_ok=True)
+            anyone.unlink(missing_ok=True)
             if queued.exists():
                 said.parent.mkdir(exist_ok=True)
                 with suppress(FileNotFoundError):  # another lead hook may have delivered it
