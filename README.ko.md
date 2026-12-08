@@ -2,7 +2,7 @@
 
 <!-- mcp-name: io.github.Jake-Network/benchbook -->
 
-**아무도 테스트하지 않은 DONE 위에 쌓지 마세요.** benchbook은 코딩 subagent가 done이라고 보고한 커밋에서 테스트를
+**코딩 에이전트의 DONE을 말만 듣고 믿지 마세요.** benchbook은 코딩 subagent가 done이라고 보고한 커밋에서 테스트를
 다시 돌리고, 그 판정을 리드 에이전트에게 전달한다.
 
 [![PyPI](https://img.shields.io/pypi/v/benchbook)](https://pypi.org/project/benchbook/)

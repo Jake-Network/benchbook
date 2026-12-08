@@ -7,10 +7,15 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
 
 ## Positioning
 
-- **The pitch is the re-run of a reported DONE; the ledger is how it works.** The README opens with "Don't build on a
-  DONE nobody tested", a demo of a false DONE caught by a re-run, the SWE-bench Verified finding that whether Claude Code
-  implementers test before reporting done changed between releases (36 of 39 ran no test on 2.1.330, 0 of 119 on
-  2.1.337, the same model and prompt), and a two-line start. The package summary and the hook plugin's description lead with the same claim. Why: the re-run is what a new
+- **The pitch is the re-run of a reported DONE; the ledger is how it works.** The README opens with "Don't take a
+  coding agent's DONE on its word", a demo of a false DONE caught by a re-run, the SWE-bench Verified finding that
+  whether Claude Code implementers test before reporting done changed between releases (36 of 39 ran no test on
+  2.1.330, 0 of 119 on 2.1.337, the same model and prompt), and a two-line start. The package summary and the hook
+  plugin's description lead with the same claim. The pitch until the second batch, "Don't build on a DONE nobody
+  tested", rested on the first: two weeks later every implementer tested, and a claim about whether agents test goes
+  stale with a release. "On its word" holds either way: the agent's own test run is part of its report, while the
+  re-run is independent of the release, recorded in the ledger, and catches what a report cannot show, such as a DONE
+  at a commit with no new work. Why the re-run leads at all: the re-run is what a new
   user can try in a minute and see work, and most users run one to three subagents, not a swarm; "a Postgres ledger
   for agent swarms", the title until 0.1.1, names the implementation rather than a value. Experiment swarms (the
   ledger, refused duplicates, replication, lead context, cost) have their own section below the coding part, and

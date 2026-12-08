@@ -2,7 +2,7 @@
 
 <!-- mcp-name: io.github.Jake-Network/benchbook -->
 
-**Don't build on a DONE nobody tested.** benchbook re-runs your tests on the commit a coding subagent reports as
+**Don't take a coding agent's DONE on its word.** benchbook re-runs your tests on the commit a coding subagent reports as
 done and gives your lead agent the verdict.
 
 [![PyPI](https://img.shields.io/pypi/v/benchbook)](https://pypi.org/project/benchbook/)

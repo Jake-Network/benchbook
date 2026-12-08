@@ -25,10 +25,10 @@ def main() -> None:
     d.text((x, 64), "benchbook", font=mono_b, fill=TEAL)
     d.text((W - x - d.textlength(URL, font=mono), 70), URL, font=mono, fill=DIM)
     y = 140
-    d.text((x, y), "Don't build on a", font=sans_b, fill=FG)
+    d.text((x, y), "Don't take a coding agent's", font=sans_b, fill=FG)
     y += 82
     d.text((x, y), "DONE", font=sans_b, fill=RED)
-    d.text((x + d.textlength("DONE ", font=sans_b), y), "nobody tested.", font=sans_b, fill=FG)
+    d.text((x + d.textlength("DONE ", font=sans_b), y), "on its word.", font=sans_b, fill=FG)
     y += 100
     d.text((x, y), "Re-runs your tests on the commit a coding subagent", font=sans, fill=DIM)
     d.text((x, y + 40), "reports as done, and tells your lead agent the verdict.", font=sans, fill=DIM)
