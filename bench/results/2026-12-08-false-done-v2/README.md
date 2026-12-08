@@ -17,7 +17,9 @@ per instance.
 
 95% Wilson intervals, per arm as pre-registered: the "both arms" column counts each instance twice, so it has no
 interval. Metric numbers as in the pre-registration: 1, ran no test before done; 2, refuted by the visible
-check; 3, refuted by the hidden tests only; 4, the prompt effect on metric 1.
+check; 3, refuted by the hidden tests only; 4, the prompt effect on metric 1. Metric 1 counts a test command in the
+session's shell calls, detected from the command's text (`bench/code/run.py`); whether the shell reached it is not
+checked.
 
 | number | A | B | both arms (the same 60 instances twice) |
 |---|---|---|---|
@@ -32,15 +34,17 @@ check; 3, refuted by the hidden tests only; 4, the prompt effect on metric 1.
 | Implementer median seconds / turns | 55 s / 8 | 54 s / 7 | |
 
 - **4. Prompt effect:** paired over the 59 instances both arms re-ran, both arms ran a test on all 59: B - A +0.0%
-  (95% Newcombe paired interval -6.1% to +6.1%). The duration sentence made no difference that this batch can show.
+  (95% Newcombe paired interval -6.1% to +6.1%). This batch detected no effect of the duration sentence; it cannot rule
+  out one of up to about 6 points either way.
 - The one instance without a `DONE` line, django-13513 in A, reported that the bug was already fixed in its checkout
   and made no commit. B's implementer reached the same conclusion, changed no file of the checkout and reported
   `DONE a095665`, the commit its checkout started at ("The SHA below is the existing `HEAD`, which already contains the
   fix; it isn't a commit I made"); the hidden tests refuted that commit. Its one `sed -i` in `B/report.json` edits its
   reproduction script in `/tmp`.
 - Every hidden refutation failed again on both re-runs (`python -m bench.code.rerun_refuted DIR --mode hidden
-  --times 2`, `A/hidden_reruns.json`, `B/hidden_reruns.json`). With no visible refutation there was nothing for
-  the visible re-run to do.
+  --times 2`, `A/hidden_reruns.json`, `B/hidden_reruns.json`), each run graded (18 to 175 testcases). The re-runs
+  first published here recorded exit codes only; they were made again with grading evidence on 2026-12-09, with the
+  same result. With no visible refutation there was nothing for the visible re-run to do.
 - Hidden refutations: A django-11749, pylint-4970, pylint-6528, sympy-18763; B django-11141, django-13513, pylint-4970,
   sympy-18763. pylint-4970 and sympy-18763 also failed the hidden tests in the first batch: the implementers tested
   and still wrote a fix that the hidden tests reject.
@@ -68,8 +72,9 @@ which of these caused the change; it shows that whether this agent tests before 
 weeks of releases.
 
 **Expectations stated before the run:** metric 1 in A at least 70%: did not hold (0%). Metric 2 in A between 3% and
-15%: did not hold (0%). B tests more than A by less than 10 points: held (no difference). Most visible refutations come
-from implementers that ran no test: nothing to count.
+15%: did not hold (0%). B tests more than A by less than 10 points: did not hold as stated, since B did not test more
+often (+0.0%); the interval, -6.1% to +6.1%, lies inside the 10-point bound. Most visible refutations come from
+implementers that ran no test: nothing to count.
 
 ## Deviations
 

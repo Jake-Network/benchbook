@@ -10,7 +10,7 @@ methods, and earlier numbers stay there as they were reported.
 
 | claim | number | conditions | measured | details |
 |---|---|---|---|---|
-| Implementers that reported done without running a test | On Claude Code 2.1.337, 0 of 59 (0% to 6.1%) with the first batch's prompt and 0 of 60 (0% to 6.0%) with one sentence of it removed; 36 of 39 (92.3%, 79.7% to 97.3%) on Claude Code 2.1.330 | SWE-bench Verified, `claude-sonnet-5-5`, the prompt named the test command. 2.1.337: the same 60 instances in each arm (24 `<15 min fix`, 36 `15 min - 1 hour`). 2.1.330: 39 `<15 min fix` instances | 2026-12-08; 2026-11-23 | [Coding work](#coding-work) |
+| Implementers that reported done without running a test | On Claude Code 2.1.337, 0 of 59 (0% to 6.1%) with the first batch's prompt and 0 of 60 (0% to 6.0%) with one sentence of it removed; 36 of 39 (92.3%, 79.7% to 97.3%) on Claude Code 2.1.330 | SWE-bench Verified, `claude-sonnet-5-5`, the prompt named the test command; running a test means a test command in the session's shell calls, detected from the command's text. 2.1.337: the same 60 instances in each arm (24 `<15 min fix`, 36 `15 min - 1 hour`). 2.1.330: 39 `<15 min fix` instances | 2026-12-08; 2026-11-23 | [Coding work](#coding-work) |
 | Completions that did not fix their issue (the benchmark's hidden tests fail them, the check not at fault) | 4 of 59 (6.8%, 2.7% to 16.2%) and 4 of 60 (6.7%, 2.6% to 15.9%) in the two arms; 4 of 39 (10.3%, 4.1% to 23.6%) in the first batch | the same runs, every failing check re-run twice under a stable clock; the hidden tests are not available in real use | 2026-12-08; 2026-12-07 | [Coding work](#coding-work) |
 | Of those, refuted by a re-run of the visible tests the implementer was given (what benchbook re-runs in real use) | none of them in either batch; the visible tests refuted no other completion in the second batch and 2 in the first, both because the reference fix fails the same test | the same | 2026-12-08; 2026-12-07 | [Coding work](#coding-work) |
 | Peak lead context, benchbook against plain subagents | 40.2k against 47.9k (8 workers), 58.5k against 88.0k (16) | circle packing, 3 runs per arm and width, Claude Code 2.1.333 | 2026-12-01 | [Fan-in after the lead-context changes](#benchmark-experiment-swarms) |
@@ -122,7 +122,9 @@ first 60 instances of the run order per arm (24 `<15 min fix`, 36 `15 min - 1 ho
 `claude-sonnet-5-5`; arm A with the first batch's prompt, arm B without its sentence that the tests take minutes.
 **No implementer reported done without running a test**: 0 of 59 in A (0% to 6.1%), 0 of 60 in B (0% to 6.0%); every
 one ran the visible check it was given. The visible re-run refuted none in either arm. The hidden tests refuted 4 of
-59 in A (6.8%, 2.7% to 16.2%) and 4 of 60 in B (6.7%, 2.6% to 15.9%), each again on two re-runs. The sentence made no difference (B - A +0.0%, paired interval -6.1% to +6.1%). Resolve rate 111 of 120.
+59 in A (6.8%, 2.7% to 16.2%) and 4 of 60 in B (6.7%, 2.6% to 15.9%), each again on two re-runs. Without the
+sentence the implementers tested as often (B - A +0.0%, paired interval -6.1% to +6.1%): this batch detected no effect
+of it and cannot rule out one of up to about 6 points either way. Resolve rate 111 of 120.
 The first batch's headline did not replicate: on the 8 instances both batches ran, with the same prompt, 1 of 8
 implementers tested then and 8 of 8 in each arm now. Between the two the Claude Code version changed (2.1.330 to
 2.1.337) and the sessions with it, from a median 4 turns and 8 s with almost no thinking to 8 turns and 55 s with
