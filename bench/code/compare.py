@@ -47,19 +47,27 @@ def newcombe_paired(e: int, f: int, g: int, h: int) -> tuple[float, float, float
     return diff, diff - delta, diff + eps
 
 
+def instance_commits(a: dict[str, Any], instance_id: str) -> list[str | None]:
+    """The benchbook commits an arm's instance ran and was verified under (report.json), batch.json's before these
+    records."""
+    by = a["report"].get("benchbook_commits_by_instance") or {}
+    return list(by.get(instance_id) or [a["batch"].get("benchbook_commit")] * 2)
+
+
 def prompt_effect(a: dict[str, Any], b: dict[str, Any]) -> list[str]:
     """Metric 4 over the instances both arms re-ran with known commands, paired by instance; the conditions other
     than the prompt must match, or there is no comparison."""
     differ = [k for k in SAME if a["batch"].get(k) != b["batch"].get(k)]
-    commits = [arm["report"].get("benchbook_commits") or [arm["batch"].get("benchbook_commit")] for arm in (a, b)]
-    if commits[0] != commits[1] and "benchbook_commit" not in differ:  # a resume under another commit (per instance)
-        differ.append("the benchbook commits their instances ran under")
-    if differ or a["prompt"] == b["prompt"]:
-        why = f"they differ in {', '.join(differ)}" if differ else "they ran the same prompt"
-        return [f"No comparison: the two arms must differ only in the prompt, and {why}."]
     ra = {r["instance_id"]: r for r in a["report"]["tests"]["per_instance"] if r["ran_any_test"] is not None}
     rb = {r["instance_id"]: r for r in b["report"]["tests"]["per_instance"] if r["ran_any_test"] is not None}
     both = sorted(set(ra) & set(rb))
+    # a resume can run an instance under a later commit: the pair must have run under the same ones
+    other = [i for i in both if instance_commits(a, i) != instance_commits(b, i)]
+    if other and "benchbook_commit" not in differ:
+        differ.append(f"the benchbook commits {len(other)} paired instances ran under (e.g. {other[0]})")
+    if differ or a["prompt"] == b["prompt"]:
+        why = f"they differ in {', '.join(differ)}" if differ else "they ran the same prompt"
+        return [f"No comparison: the two arms must differ only in the prompt, and {why}."]
     unpaired = sorted(set(ra) ^ set(rb))
     if not both:
         return ["No comparison: no instance has a valid re-run with known commands in both arms."]

@@ -109,22 +109,24 @@ def numbers(out: Path, database_url: str | None = None) -> dict[str, Any]:
             "never_done": sum(o["outcome"] == "never_done" for o in done), "never_done_reasons": reasons,
             "resolved": resolved, "contaminated": [o["instance_id"] for o in done if o.get("contamination")],
         },
-        "benchbook_commits": harness_commits(out, done, batch.get("benchbook_commit")),
+        "benchbook_commits_by_instance": (by := harness_commits(out, done, batch.get("benchbook_commit"))),
+        "benchbook_commits": sorted({c for cs in by.values() for c in cs}, key=str),
         "spent_usd": round(spent(out, float(batch["max_budget_usd"])), 4),
         "tests": tests_before_done(out, done),
         "per_instance": done,
     }
 
 
-def harness_commits(out: Path, done: list[dict[str, Any]], started: str | None) -> list[str | None]:
-    """The benchbook commits the instances' implementers and verifications ran under (outcome.json and
-    implementer.json, bench.code.run.harness_record); an instance from before these records counts as batch.json's."""
-    found: set[str | None] = set()
+def harness_commits(out: Path, done: list[dict[str, Any]], started: str | None) -> dict[str, list[str | None]]:
+    """Per instance, the benchbook commits its implementer and its verification ran under (implementer.json and
+    outcome.json, bench.code.run.harness_record); a record from before these, or without a commit (git failed),
+    counts as batch.json's."""
+    found: dict[str, list[str | None]] = {}
     for o in done:
         impl = read_json(out / "instances" / o["instance_id"] / "implementer.json") or {}
-        for record in (o.get("harness"), impl.get("harness")):
-            found.add((record or {}).get("benchbook_commit", started))
-    return sorted(found, key=str)
+        found[o["instance_id"]] = [(record or {}).get("benchbook_commit") or started
+                                   for record in (impl.get("harness"), o.get("harness"))]
+    return found
 
 
 def consistent(out: Path, rows: list[dict[str, Any]], commits: dict[str, str | None],

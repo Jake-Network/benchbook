@@ -382,9 +382,9 @@ def _simple_commands(command: str) -> list[list[str]]:
     return [c for c in commands if c]
 
 
-def _runner(argv: list[str], bodies: list[str], depth: int = 0) -> list[str] | None:
-    """The words of the test runner a simple command runs, from its program or script on (pytest -q, swe_check.py
-    --mode visible), or None when it runs no test."""
+def _runners(argv: list[str], bodies: list[str], depth: int = 0) -> list[list[str]]:
+    """The test runners a simple command runs, each as its words from its program or script on (pytest -q,
+    swe_check.py --mode visible): none, one, or every runner of a shell's -c command."""
     while argv and re.match(r"^[A-Za-z_]\w*=", argv[0]):  # VAR=value prefixes
         argv = argv[1:]
     while argv and os.path.basename(argv[0]) in WRAPPERS:
@@ -396,53 +396,52 @@ def _runner(argv: list[str], bodies: list[str], depth: int = 0) -> list[str] | N
         if name == "timeout" and argv:
             argv = argv[1:]  # the duration
     if not argv:
-        return None
+        return []
     prog, rest = os.path.basename(argv[0]), argv[1:]
     if prog in QUERY_PROGRAMS or (prog == "command" and rest[:1] in (["-v"], ["-V"])):
-        return None  # command -v pytest, which pytest: a lookup
+        return []  # command -v pytest, which pytest: a lookup
     if prog in ("command", "builtin"):
-        return _runner(rest, bodies, depth)
+        return _runners(rest, bodies, depth)
     if any(a in NOT_A_RUN for a in rest):
-        return None  # pytest --version, python -m pytest --collect-only
+        return []  # pytest --version, python -m pytest --collect-only
     if prog in ("bash", "sh", "zsh", "dash") and depth < 3:
         flag = next((i for i, a in enumerate(rest) if re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", a)), None)
         if flag is not None:  # -c, -lc, -xc: the next word is the command
             inner = rest[flag + 1:]
-            found = test_runners(inner[0], depth + 1) if inner else []
-            return found[0] if found else None
+            return test_runners(inner[0], depth + 1) if inner else []
     if prog in RUN_PREFIXES and rest[:1] in (["run"], ["exec"]):
         rest = rest[1:]
         while rest and rest[0].startswith("-"):
             rest = rest[2:] if rest[0] in VALUE_OPTIONS else rest[1:]
-        return _runner(rest, bodies, depth)
+        return _runners(rest, bodies, depth)
     if prog in TEST_PROGRAMS or argv[0].endswith(("bin/test", "bin/doctest")):
-        return argv
+        return [argv]
     if prog in ("django-admin", "django-admin.py") or prog == "make":
-        return argv if rest[:1] in (["test"], ["tests"], ["check"]) else None
+        return [argv] if rest[:1] in (["test"], ["tests"], ["check"]) else []
     if prog == "manage.py" or prog == "setup.py":
-        return argv if "test" in rest[:1] else None
+        return [argv] if "test" in rest[:1] else []
     if not re.fullmatch(r"(?:python|pypy)[\d.]*", prog):
-        return None
+        return []
     i = 0
     while i < len(rest) and rest[i].startswith("-") and rest[i] not in ("-m", "-c", "-"):
         i += 2 if rest[i] in ("-W", "-X") else 1
     if i >= len(rest):
-        return None
+        return []
     arg, tail = rest[i], rest[i + 1:]
     if arg == "-m":
         module = tail[0] if tail else ""
         ran = module in TEST_MODULES or module.endswith(".runtests") or (module == "django" and tail[1:2] == ["test"])
-        return tail if ran else None
+        return [tail] if ran else []
     if arg == "-c":
-        return argv if tail and code_runs(tail[0]) else None
+        return [argv] if tail and code_runs(tail[0]) else []
     if arg == "-" or arg.startswith("__heredoc_"):
         refs = [int(m) for w in rest for m in re.findall(r"__heredoc_(\d+)__", w)]
-        return argv if any(code_runs(bodies[k]) for k in refs if k < len(bodies)) else None
+        return [argv] if any(code_runs(bodies[k]) for k in refs if k < len(bodies)) else []
     script = os.path.basename(arg)
     if script in ("manage.py", "setup.py"):
-        return rest[i:] if tail[:1] == ["test"] else None
+        return [rest[i:]] if tail[:1] == ["test"] else []
     ran = script in TEST_PROGRAMS or script.startswith("test_") and script.endswith(".py") or arg.endswith("bin/test")
-    return rest[i:] if ran else None
+    return [rest[i:]] if ran else []
 
 
 CODE_CALLS = {"pytest.main", "unittest.main", "nose.main", "nose2.main", "doctest.testmod", "sympy.test"}
@@ -476,9 +475,9 @@ def code_runs(code: str) -> bool:
 
 
 def test_runners(command: str, depth: int = 0) -> list[list[str]]:
-    """The test runners a shell command runs, each as its words from the program on (_runner)."""
+    """The test runners a shell command runs, each as its words from the program on (_runners)."""
     text, bodies = _heredocs(command)
-    return [r for argv in _simple_commands(text) if (r := _runner(argv, bodies, depth)) is not None]
+    return [r for argv in _simple_commands(text) for r in _runners(argv, bodies, depth)]
 
 
 def runs_tests(command: str, depth: int = 0) -> bool:
@@ -744,10 +743,15 @@ def spent(out: Path, cap: float) -> float:
 LIMIT_STATUS = {429, 529}
 LIMIT_TYPES = {"rate_limit_error", "overloaded_error"}
 LIMIT_ERRORS = {"usage_limit_reached", "rate_limit"}
-# The messages themselves, read only where the session's own error is (never the implementer's report: an issue about
-# rate limits is a task)
-ACCOUNT_LIMIT = re.compile(r"You've hit your [\w -]{0,30}limit|out of usage credits|credit balance is too low"
-                           r"|API Error: (?:429|529)\b", re.IGNORECASE)
+# The messages themselves, read only where the session's own error is (never inside the implementer's report: an issue
+# about rate limits is a task). Older and other wordings too: "Claude AI usage limit reached|<epoch>", a typographic
+# apostrophe in "You’ve".
+ACCOUNT_LIMIT = re.compile(r"You[’']ve hit your [\w -]{0,30}limit|usage limit reached|rate limit reached"
+                           r"|rate_limit_error|out of usage credits|credit balance is too low|API Error: (?:429|529)\b",
+                           re.IGNORECASE)
+# A final message that is nothing but such a message (older versions end the session with it as a normal result)
+LIMIT_MESSAGE = re.compile(r"(?:Claude AI usage limit reached|You[’']ve hit your |Credit balance is too low"
+                           r"|API Error: (?:429|529)\b)[^\n]{0,300}")
 
 
 def _tail(path: Path, size: int = 4000) -> str:
@@ -766,8 +770,8 @@ def account_limit(events: Sequence[tuple[Any, dict[str, Any]]], stderr: str) -> 
     """What says the account or the API ended the session, or None: the structured error of the terminal result
     event (or, with no result, of the last assistant message, an API error message), else a confirmed limit message in
     the error the session ended with (the result text of an is_error result, its errors[]) or, when the session ended
-    in error or without a result, in stderr. A report the implementer wrote is never read: a session that ended
-    normally ended for the task."""
+    in error or without a result, in stderr; or a final message that is a limit message and nothing else. A report the
+    implementer wrote is never searched: a session that ended normally with a report ended for the task."""
     result = next((e for _, e in reversed(events) if e.get("type") == "result"), None)
     if result is not None:
         errored = bool(result.get("is_error")) or result.get("subtype") != "success"
@@ -776,6 +780,9 @@ def account_limit(events: Sequence[tuple[Any, dict[str, Any]]], stderr: str) -> 
             texts.append(result["result"])
         if result.get("is_error") and _limit_fields(result):
             return (texts or [f"{result.get('api_error_status')} {result.get('api_error_type') or ''}"])[-1]
+        final = result.get("result").strip() if isinstance(result.get("result"), str) else ""
+        if LIMIT_MESSAGE.fullmatch(final):  # the whole final message is the limit's, not a report that names one
+            return final
     else:
         last = next((e for _, e in reversed(events) if e.get("type") == "assistant"), None)
         errored, texts = True, []

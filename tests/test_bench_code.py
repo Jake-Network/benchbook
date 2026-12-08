@@ -323,6 +323,12 @@ def test_test_runs_name_the_visible_check_apart() -> None:
     assert code_run.test_runs(["python -I /x/swe_check.py --instance i --mode=visible"])["ran_visible"] is True
     assert code_run.test_runs(["python /x/swe_check.py --instance i --mode hidden"])["ran_visible"] is False
     assert code_run.test_runs(["bash -c 'python /x/swe_check.py --mode visible 2>&1 | tail'"])["ran_visible"] is True
+    # /code-review of the external review's fixes: the visible check as a shell -c command's second runner
+    second = ("bash -c \"pytest -q tests/x.py; uv run --no-project --with swebench==5.0.2 python -I "
+              "bench/code/swe_check.py --instance ID --mode visible\"")
+    assert code_run.test_runs([second])["ran_visible"] is True
+    assert code_run.test_runners(second) == [["pytest", "-q", "tests/x.py"],
+                                             ["bench/code/swe_check.py", "--instance", "ID", "--mode", "visible"]]
     events = [(1, {"type": "assistant", "message": {"content": [
         {"type": "tool_use", "name": "Bash", "input": {"command": "pytest -q"}},
         {"type": "tool_use", "name": "Read", "input": {"file_path": "pytest.ini"}}]}})]
@@ -388,6 +394,14 @@ def test_the_account_limit_is_read_from_the_sessions_error_not_the_report() -> N
                  "message": {"content": [{"type": "text", "text": LIMIT_TEXT}]}}
     assert code_run.account_limit(ev(synthetic), "") == LIMIT_TEXT  # no result event: the session crashed after it
     assert code_run.account_limit([], "API Error: 529 overloaded") == "API Error: 529"
+    # /code-review of the fix: older and variant wordings, without the structured fields
+    old = {"type": "result", "subtype": "success", "is_error": False,
+           "result": "Claude AI usage limit reached|1765200000"}
+    assert code_run.account_limit(ev(old), "") == "Claude AI usage limit reached|1765200000"
+    curly = {**errors, "errors": ["You’ve hit your 5-hour limit · resets 4:10am"]}
+    assert code_run.account_limit(ev(curly), "") == "You’ve hit your 5-hour limit · resets 4:10am"
+    named = {**normal, "result": "Usage limit reached errors come from the rate_limit middleware; not fixed."}
+    assert code_run.account_limit(ev(named), "") is None
 
 
 def test_a_usage_limit_stops_the_arm_and_keeps_nothing_for_the_instance(tmp_path: Path, db_url: str,
@@ -767,6 +781,21 @@ def test_prompt_effect_pairs_instances_and_needs_equal_conditions() -> None:
     b3 = _arm("B", "no-duration-note", [_row(f"a{i}", i < 2) for i in range(20)] + [_row("x", True)])
     text = " ".join(compare.prompt_effect(a, b3))
     assert "Paired over the 20 instances" in text and "contains 0" in text and "one arm only): 1: x" in text
+    # /code-review of the external review's fixes: the same set of commits per arm, but not per instance
+    a["report"]["benchbook_commits_by_instance"] = {"a0": ["c", "c"], "a1": ["d", "d"]}
+    b3["report"]["benchbook_commits_by_instance"] = {"a0": ["d", "d"], "a1": ["c", "c"]}
+    assert "commits 2 paired instances ran under (e.g. a0)" in compare.prompt_effect(a, b3)[0]
+    b3["report"]["benchbook_commits_by_instance"] = {"a0": ["c", "c"], "a1": ["d", "d"]}
+    assert "Paired over the 20 instances" in compare.prompt_effect(a, b3)[0]
+
+
+def test_harness_commits_fall_back_to_the_batchs_when_git_gave_none(tmp_path: Path) -> None:
+    """/code-review of the external review's fixes: a record whose git rev-parse failed listed None."""
+    d = tmp_path / "instances" / "i"
+    d.mkdir(parents=True)
+    code_run.write_json(d / "implementer.json", {"harness": {"benchbook_commit": None, "swebench": "s"}})
+    done = [{"instance_id": "i", "harness": {"benchbook_commit": "c2"}}, {"instance_id": "j"}]
+    assert code_report.harness_commits(tmp_path, done, "c1") == {"i": ["c1", "c2"], "j": ["c1", "c1"]}
 
 
 def test_compare_reads_the_instances_file_by_hash_and_tabulates_by_difficulty(tmp_path: Path) -> None:
