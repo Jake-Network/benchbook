@@ -47,6 +47,9 @@ def prompt_effect(a: dict[str, Any], b: dict[str, Any]) -> list[str]:
     """Metric 4 over the instances both arms re-ran with known commands, paired by instance; the conditions other
     than the prompt must match, or there is no comparison."""
     differ = [k for k in SAME if a["batch"].get(k) != b["batch"].get(k)]
+    commits = [arm["report"].get("benchbook_commits") or [arm["batch"].get("benchbook_commit")] for arm in (a, b)]
+    if commits[0] != commits[1] and "benchbook_commit" not in differ:  # a resume under another commit (per instance)
+        differ.append("the benchbook commits their instances ran under")
     if differ or a["prompt"] == b["prompt"]:
         why = f"they differ in {', '.join(differ)}" if differ else "they ran the same prompt"
         return [f"No comparison: the two arms must differ only in the prompt, and {why}."]

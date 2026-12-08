@@ -4,6 +4,9 @@ change to one SWE-bench Verified instance in the SWE-bench harness's Docker imag
     uv run --no-project --with swebench==5.0.2 python -I bench/code/swe_check.py --instance ID --mode visible
     uv run --no-project --with swebench==5.0.2 python -I bench/code/swe_check.py --instance ID --mode hidden --junit F
 
+A batch's checks add --instances-sha256 HASH: the instance is read from the instances file beside this one with that
+hash, the batch's own. Without it an instance is read from the files beside this one when they all define it alike.
+
 Run it from the repository under test. The change is everything in the working tree, committed or not, against the
 instance's base_commit; .benchbook/ (the declarations) is left out.
 
@@ -24,6 +27,7 @@ function that needs them, and --backend local (the stand-in of bench.code.run --
 from __future__ import annotations
 
 import argparse
+import hashlib
 import io
 import json
 import os
@@ -75,18 +79,28 @@ def passes(kind: str, _test: str, status: str) -> bool:
 
 # ------------------------------------------------------------------------------------------- inputs
 
-def load_instance(instance_id: str, path: Path | None = None) -> dict[str, Any]:
-    """The instance from --instances, or else from instances.json and then each later batch's instances-*.json
-    beside this file (the same dataset row gives the same entry in every file). The visible command an implementer
-    is shown names no file, so it stays the same across batches and points at nothing hidden."""
+def load_instance(instance_id: str, path: Path | None = None, sha256: str | None = None) -> dict[str, Any]:
+    """The instance from --instances; or from the instances file beside this file whose sha256 is --instances-sha256
+    (what a batch's checks pass: the batch's own file, named by its hash so the implementer's command points at no
+    file); or else from instances.json and each later batch's instances-*.json beside this file, when every file that
+    has the instance defines it the same way."""
     paths = [path] if path is not None else [INSTANCES, *sorted(HERE.glob("instances-*.json"))]
+    if path is None and sha256 is not None:
+        paths = [p for p in paths if hashlib.sha256(p.read_bytes()).hexdigest() == sha256]
+        if not paths:
+            raise LookupError(f"swe_check: no instances file beside {HERE} has sha256 {sha256}")
+    found: list[tuple[Path, dict[str, Any]]] = []
     for p in paths:
         doc = json.loads(p.read_text(encoding="utf-8"))
         for inst in [*doc.get("instances", []), *doc.get("reserve", [])]:
             if inst["instance_id"] == instance_id:
-                inst["_dataset"] = doc.get("dataset", {})
-                return dict(inst)
-    raise LookupError(f"swe_check: {instance_id} is not in {', '.join(map(str, paths))}")
+                found.append((p, {**inst, "_dataset": doc.get("dataset", {})}))
+    if not found:
+        raise LookupError(f"swe_check: {instance_id} is not in {', '.join(map(str, paths))}")
+    if any(inst != found[0][1] for _, inst in found[1:]):
+        raise LookupError(f"swe_check: {instance_id} is defined differently in {', '.join(str(p) for p, _ in found)}: "
+                          "pass --instances or --instances-sha256")
+    return dict(found[0][1])
 
 
 def visible_tests(inst: dict[str, Any]) -> list[str]:
@@ -292,7 +306,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--mode", required=True, choices=("visible", "hidden"))
     ap.add_argument("--junit", type=Path, help="write the graded tests as JUnit XML here")
     ap.add_argument("--timeout", type=int, default=1200, help="seconds for the tests inside the container")
-    ap.add_argument("--instances", type=Path, help="default: instances.json, then instances-*.json, beside this file")
+    which = ap.add_mutually_exclusive_group()
+    which.add_argument("--instances", type=Path,
+                       help="default: instances.json, then instances-*.json, beside this file")
+    which.add_argument("--instances-sha256", help="the instances file beside this file with this sha256 (a batch's)")
     ap.add_argument("--repo", type=Path, default=Path.cwd(), help="the repository under test (default: cwd)")
     ap.add_argument("--backend", choices=("docker", "local"), default="docker",
                     help="local: the dry run's stand-in, no Docker")
@@ -305,7 +322,7 @@ def main(argv: list[str] | None = None) -> int:
               file=sys.stderr)
         return EXIT_USAGE
     try:
-        inst = load_instance(args.instance, args.instances)
+        inst = load_instance(args.instance, args.instances, args.instances_sha256)
     except LookupError as e:  # the harness's set-up, not the change under test
         print(f"{e}\nHARNESS ERROR", file=sys.stderr)
         return EXIT_HARNESS

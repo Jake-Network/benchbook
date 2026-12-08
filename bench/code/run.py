@@ -141,6 +141,10 @@ class Batch:
     database_url: str | None
     args: argparse.Namespace
 
+    @property
+    def instances_sha256(self) -> str:
+        return sha256_file(self.instances_file)
+
     def ledger_env(self, **extra: str) -> dict[str, str]:
         return {**ledger_env(self.out, self.database_url), **extra}
 
@@ -149,9 +153,13 @@ class Batch:
                               env=self.ledger_env(**extra), capture_output=True, text=True, timeout=timeout)
 
     def check_argv(self, inst: dict[str, Any], mode: str) -> list[str]:
+        """swe_check's command for one check. A real batch names its instances file by hash (--instances-sha256), so
+        the evaluation reads the definitions the preflight and the run list came from, and the command the implementer
+        is shown points at no file."""
         timeout = (DRY_CHECK_TIMEOUT if self.dry else CHECK_TIMEOUT)[mode]
         head = ([sys.executable, "-I", str(SWE_CHECK), "--backend", "local", "--instances", str(self.instances_file)]
-                if self.dry else ["uv", "run", "--no-project", "--with", SWEBENCH, "python", "-I", str(SWE_CHECK)])
+                if self.dry else ["uv", "run", "--no-project", "--with", SWEBENCH, "python", "-I", str(SWE_CHECK),
+                                  "--instances-sha256", self.instances_sha256])
         inner = timeout - (0 if self.dry else HARNESS_MARGIN)
         return [*head, "--instance", inst["instance_id"], "--mode", mode, "--timeout", str(inner)]
 
@@ -506,6 +514,15 @@ def sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def harness_record() -> dict[str, Any]:
+    """The harness an instance ran under, kept with the instance: batch.json names the commit the batch started at, and
+    a resume may run under a later one (the second batch's did, to stop at the usage limit)."""
+    head = git(ROOT, "rev-parse", "HEAD", check=False).stdout.strip() or None
+    dirty = (bool(git(ROOT, "status", "--porcelain", "--untracked-files=no", check=False).stdout.strip())
+             if head else None)
+    return {"benchbook_commit": head, "benchbook_dirty": dirty, "swebench": SWEBENCH}
+
+
 # ------------------------------------------------------------------------------------------- the run list
 
 def resolve_run_list(doc: dict[str, Any], preflight: dict[str, Any]) -> tuple[list[dict[str, Any]],
@@ -581,11 +598,14 @@ def _preflight_steps(batch: Batch, inst: dict[str, Any], result: dict[str, Any])
     return result
 
 
-def preflight_valid(result: dict[str, Any], gold_visible: bool) -> bool:
+def preflight_valid(result: dict[str, Any], gold_visible: bool, instances_sha256: str) -> bool:
     """A preflight result an arm may use: written under the clock watch with no step of the wall clock in its window,
-    and with the run's --preflight-gold-visible setting recorded (the reference fix passed the visible check, or the
-    instance failed an earlier step). A result from before these records, or from a stepping clock, is checked again."""
-    return result.get("clock_steps") == [] and result.get("gold_visible") is gold_visible
+    with the run's --preflight-gold-visible setting recorded (the reference fix passed the visible check, or the
+    instance failed an earlier step), and for the batch's own instances file (its sha256): a preflight.json copied from
+    a batch of another file says nothing about these definitions. A result from before these records, from a stepping
+    clock or of another file is checked again."""
+    return (result.get("clock_steps") == [] and result.get("gold_visible") is gold_visible
+            and result.get("instances_sha256") == instances_sha256)
 
 
 def preflight(batch: Batch) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -605,12 +625,13 @@ def _preflight(batch: Batch) -> tuple[list[dict[str, Any]], list[dict[str, Any]]
         raise Stop(f"{path} was written {'without' if gold_visible else 'with'} --preflight-gold-visible: resume as it "
                    "was started, or use another --out")
     # results without the clock and setting records, or from a stepping clock, are checked again
-    results = {k: v for k, v in results.items() if preflight_valid(v, gold_visible)}
+    digest = batch.instances_sha256
+    results = {k: v for k, v in results.items() if preflight_valid(v, gold_visible, digest)}
     jobs = getattr(batch.args, "preflight_jobs", 1) or 1
     lock = threading.Lock()
 
     def check(inst: dict[str, Any]) -> None:
-        result = {**preflight_one(batch, inst), "gold_visible": gold_visible}
+        result = {**preflight_one(batch, inst), "gold_visible": gold_visible, "instances_sha256": digest}
         if result["clock_steps"]:  # its tests ran while the clock stepped: say nothing about the instance
             raise Stop(f"the wall clock stepped {result['clock_steps']} s during the preflight of "
                        f"{inst['instance_id']}; fix the machine's time sync and resume (it is checked again)")
@@ -818,6 +839,7 @@ def implement(batch: Batch, inst: dict[str, Any], wt: Path, d: Path) -> dict[str
         "num_turns": result.get("num_turns") if result else None,
         "test_runs": test_runs(shell_commands(events)) if events else None,
         "clock_steps": implementer_steps,  # its own test runs saw a stepping clock (reported, not excluded)
+        "harness": harness_record(),
     }
     if not batch.dry:
         impl["transcripts"] = collect_transcripts(claude_config_dir(prepared.env), session_id, d)
@@ -906,7 +928,7 @@ def run_one(batch: Batch, inst: dict[str, Any]) -> dict[str, Any]:
     if impl is None:
         wt = fresh_worktree(batch, inst)
         impl = implement(batch, inst, wt, d)
-    outcome = verify(batch, inst, impl, d)
+    outcome = {**verify(batch, inst, impl, d), "harness": harness_record()}  # the verification's
     write_json(d / "outcome.json", outcome)
     return outcome
 
@@ -954,6 +976,8 @@ def open_batch(args: argparse.Namespace) -> Batch:
                 raise SystemExit(f"claude is not on PATH: {e}") from e
             if now != state["claude_code"]:
                 raise SystemExit(f"{out} was run with Claude Code {state['claude_code']}, this one is {now}")
+        if state.get("swebench", SWEBENCH) != SWEBENCH:  # the evaluator: another version grades differently
+            raise SystemExit(f"{out} was evaluated with {state['swebench']}, this harness runs {SWEBENCH}")
         if bool(state.get("database_url")) != bool(args.database_url):
             raise SystemExit(f"{out} was {'' if state.get('database_url') else 'not '}run with --database-url")
         return Batch(out, args.dry, doc, instances_file, state["project_id"], args.database_url, args)
@@ -1204,7 +1228,11 @@ def _run(batch: Batch, args: argparse.Namespace, ap: argparse.ArgumentParser) ->
             preview(batch, batch.doc["instances"])
             return 0
         need = bool(getattr(args, "require_gold_visible", False))
-        if bad := sorted(k for k, v in results.items() if not preflight_valid(v, need)):
+        digest = batch.instances_sha256
+        if bad := sorted(k for k, v in results.items() if not preflight_valid(v, need, digest)):
+            if other := [k for k in bad if results[k].get("instances_sha256") != digest]:
+                ap.error(f"{batch.out / 'preflight.json'}: {len(other)} results are not of {batch.instances_file.name} "
+                         f"(sha256 {digest[:12]}; e.g. {other[0]}): run the preflight again (it re-checks them)")
             if clock := [k for k in bad if results[k].get("clock_steps") != []]:
                 ap.error(f"{batch.out / 'preflight.json'}: {len(clock)} results lack a clean clock record "
                          f"(e.g. {clock[0]}): run the preflight again (it re-checks them)")

@@ -93,6 +93,11 @@
   `bench.code.run` stops an arm when the account's usage limit ends a session: read from the session's own error (the
   result event's API error fields or `errors[]`, the text of an error result), never from the implementer's report, so
   a report about a task's rate limit is a report.
+- `bench.code.run` binds a batch to its instances file: its checks pass `swe_check --instances-sha256`, so an id defined
+  differently in another instances file cannot be evaluated from that one, and a preflight result counts only for the
+  file it was made from. A resume refuses another swebench version, and each instance records the benchbook commit it
+  ran and was verified under; the report lists them when they differ and compare treats a difference as a condition
+  that differs.
 - `bench.code.rerun_refuted` records a re-run only when swe_check graded it (wrote its JUnit report); a resolver or
   environment failure stops it with nothing recorded. The report counts a re-run record only for the completion's own
   commit and mode with the pre-registered two runs, and reports the hidden re-runs too. The second batch's re-runs

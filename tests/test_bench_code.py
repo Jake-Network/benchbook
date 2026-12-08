@@ -3,6 +3,7 @@ selection runs on a small fixture, the checks on a toy repository through swe_ch
 implementer is scripted (bench/code/scripted.py)."""
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import random
@@ -336,11 +337,15 @@ def test_an_unknown_instance_is_a_harness_error_not_a_failure() -> None:
 def test_a_preflight_result_counts_only_with_its_clock_and_setting_recorded() -> None:
     """The review of PR #67: failures cached while the clock stepped were never checked again, and a preflight from
     before these records passed the arms' check."""
-    ok = {"ok": True, "steps": {"visible_gold": {"exit": 0}}, "gold_visible": True, "clock_steps": []}
-    assert code_run.preflight_valid(ok, True) and not code_run.preflight_valid(ok, False)
-    assert not code_run.preflight_valid({**ok, "clock_steps": [69.4, -69.4]}, True)
-    assert not code_run.preflight_valid({"ok": False, "steps": {"visible_base": {"exit": 1}}}, True)  # no records
-    assert not code_run.preflight_valid({k: v for k, v in ok.items() if k != "gold_visible"}, True)
+    ok = {"ok": True, "steps": {"visible_gold": {"exit": 0}}, "gold_visible": True, "clock_steps": [],
+          "instances_sha256": "x"}
+    assert code_run.preflight_valid(ok, True, "x") and not code_run.preflight_valid(ok, False, "x")
+    assert not code_run.preflight_valid({**ok, "clock_steps": [69.4, -69.4]}, True, "x")
+    assert not code_run.preflight_valid({"ok": False, "steps": {"visible_base": {"exit": 1}}}, True, "x")  # no records
+    assert not code_run.preflight_valid({k: v for k, v in ok.items() if k != "gold_visible"}, True, "x")
+    # the external review of PR #67: a preflight.json of another instances file passed the arms' check
+    assert not code_run.preflight_valid(ok, True, "y")
+    assert not code_run.preflight_valid({k: v for k, v in ok.items() if k != "instances_sha256"}, True, "x")
 
 
 def test_a_step_after_the_last_sample_is_seen_before_a_result_is_kept(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -471,11 +476,56 @@ def test_the_run_gate_names_the_flag_a_preflight_was_written_with(tmp_path: Path
     --require-gold-visible, was said to lack a clean clock record, and running the preflight again did not help."""
     out = tmp_path / "batch"
     out.mkdir()
-    ok = {"ok": True, "steps": {}, "gold_visible": True, "clock_steps": []}
+    v2 = code_run.HERE / "instances-v2.json"
+    ok = {"ok": True, "steps": {}, "gold_visible": True, "clock_steps": [],
+          "instances_sha256": code_run.sha256_file(v2)}
     (out / "preflight.json").write_text(json.dumps({"x": ok}))
     with pytest.raises(SystemExit):
-        code_run.main(["--out", str(out), "--instances", str(code_run.HERE / "instances-v2.json")])
+        code_run.main(["--out", str(out), "--instances", str(v2)])
     assert "pass --require-gold-visible" in capsys.readouterr().err
+    # the external review of PR #67: a preflight of another instances file, copied in
+    (out / "preflight.json").write_text(json.dumps({"x": {**ok, "instances_sha256": "0" * 64}}))
+    with pytest.raises(SystemExit):
+        code_run.main(["--out", str(out), "--instances", str(v2), "--require-gold-visible"])
+    assert "are not of instances-v2.json" in capsys.readouterr().err
+
+
+def test_a_batchs_checks_read_its_own_instances_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The external review of PR #67: with two instances files defining one id differently, the batch's checks read
+    the first file swe_check found, not the batch's."""
+    first, later = tmp_path / "instances.json", tmp_path / "instances-v9.json"
+    row = {"instance_id": "o__r-1", "repo": "o/r", "base_commit": BASE}
+    first.write_text(json.dumps({"instances": [{**row, "FAIL_TO_PASS": ["old"]}], "dataset": {}}))
+    later.write_text(json.dumps({"instances": [{**row, "FAIL_TO_PASS": ["new"]}], "dataset": {}}))
+    monkeypatch.setattr(swe_check, "HERE", tmp_path)
+    monkeypatch.setattr(swe_check, "INSTANCES", first)
+    with pytest.raises(LookupError, match="defined differently"):
+        swe_check.load_instance("o__r-1")
+    assert swe_check.load_instance("o__r-1", sha256=code_run.sha256_file(later))["FAIL_TO_PASS"] == ["new"]
+    assert swe_check.load_instance("o__r-1", sha256=code_run.sha256_file(first))["FAIL_TO_PASS"] == ["old"]
+    with pytest.raises(LookupError, match="no instances file"):
+        swe_check.load_instance("o__r-1", sha256="0" * 64)
+    v2 = code_run.HERE / "instances-v2.json"
+    batch = code_run.Batch(tmp_path, False, {}, v2, "p", None, argparse.Namespace())
+    argv = batch.check_argv({"instance_id": "o__r-1"}, "visible")
+    assert argv[argv.index("--instances-sha256") + 1] == code_run.sha256_file(v2)
+    assert not any("instances" in a and a.endswith(".json") for a in argv)  # the implementer sees no file
+
+
+def test_a_resume_keeps_the_batchs_evaluator(tmp_path: Path, db_url: str) -> None:
+    """The external review of PR #67: a resume under another swebench kept the first version in batch.json; each
+    instance records the harness it ran and was verified under."""
+    out = tmp_path / "batch"
+    assert dry(out, db_url, "--limit", "1") == 0
+    [d] = [p.parent for p in (out / "instances").glob("*/outcome.json")]
+    head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    for f in ("outcome.json", "implementer.json"):
+        record = json.loads((d / f).read_text())["harness"]
+        assert record["benchbook_commit"] == head and record["swebench"] == code_run.SWEBENCH
+    state = json.loads((out / "batch.json").read_text())
+    (out / "batch.json").write_text(json.dumps({**state, "swebench": "swebench==4.0.0"}))
+    with pytest.raises(SystemExit, match="evaluated with swebench==4.0.0"):
+        dry(out, db_url)
 
 
 def test_a_hung_rerun_fails_and_leaves_no_worktree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

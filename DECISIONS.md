@@ -848,6 +848,11 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   swebench 5 evaluates from) and checks princeton-nlp's ids, labels and base commits against it. The visible check is
   the hidden eval script without the test patch, on the PASS_TO_PASS tests that exist before it (`instances.json`); a
   preflight confirms it, including that the reference fix passes it, and replaces failures from same-repo reserves.
+  A batch's checks name its instances file by sha256 (`--instances-sha256`), not by path, so the evaluation reads the
+  definitions the batch was preflighted on and the implementer's command points at no file; each preflight result
+  records that hash, and a result of another file is checked again. A resume refuses another swebench version (the
+  evaluator), and each instance records the benchbook commit it ran and was verified under, since a resume may run a
+  later one (the second batch resumed under the usage-limit stop).
 - **A re-run of a refuted completion counts when it was graded, for its commit, mode and count.**
   `bench.code.rerun_refuted` keeps a run only when swe_check wrote its JUnit report; any other exit (uv unable to
   resolve swebench offline exits 1, like a failing test) stops it with nothing recorded. Each record names its commit,

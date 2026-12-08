@@ -44,15 +44,19 @@ def rerun(out: Path, o: dict[str, Any], times: int, mode: str = "visible") -> li
     mirror = out / "mirrors" / (o["repo"].replace("/", "__") + ".git")
     tree = out / "rerun" / o["instance_id"]
     codes: list[int] = []
+    # the batch's own instances file, as its checks name it (bench.code.run, Batch.check_argv)
+    digest = (read_json(out / "batch.json") or {}).get("instances_sha256")
     try:
-        _rerun(o, times, mode, mirror, tree, codes)
+        _rerun(o, times, mode, mirror, tree, codes, digest)
     finally:
         git(mirror, "worktree", "remove", "--force", "--force", str(tree), check=False)
     return codes
 
 
-def _rerun(o: dict[str, Any], times: int, mode: str, mirror: Path, tree: Path, codes: list[int]) -> None:
+def _rerun(o: dict[str, Any], times: int, mode: str, mirror: Path, tree: Path, codes: list[int],
+           digest: str | None) -> None:
     env = {**os.environ, **({"BENCH_SWE_HIDDEN": "1"} if mode == "hidden" else {})}  # as check verify runs it
+    which = ["--instances-sha256", digest] if digest else []
     for _ in range(times):
         if tree.exists():
             git(mirror, "worktree", "remove", "--force", "--force", str(tree), check=False)
@@ -64,7 +68,7 @@ def _rerun(o: dict[str, Any], times: int, mode: str, mirror: Path, tree: Path, c
             junit = Path(j) / "junit.xml"
             try:
                 p = subprocess.run(["uv", "run", "--no-project", "--with", SWEBENCH, "python", "-I", str(SWE_CHECK),
-                                    "--instance", o["instance_id"], "--mode", mode, "--repo", str(tree),
+                                    *which, "--instance", o["instance_id"], "--mode", mode, "--repo", str(tree),
                                     "--timeout", str(CHECK_TIMEOUT[mode] - HARNESS_MARGIN), "--junit", str(junit)],
                                    capture_output=True, text=True, timeout=CHECK_TIMEOUT[mode] + 600, env=env)
             except subprocess.TimeoutExpired:  # hung past its own timeout: it did not pass, as a timeout's 124
