@@ -100,6 +100,7 @@ def enqueue(data: dict[str, Any]) -> str:
     # report of this agent for this writer. Each report gets its own verdict (process).
     report_hash = hashlib.sha256(report.encode()).hexdigest()
     agent_id = citations.agent_of(data)
+    started = citations.run_start(data)  # a commit older than this is not the report's work
     try:
         with spooler._lock(notes, blocking=True):
             target_spool = spooler._spool_dir()
@@ -115,20 +116,26 @@ def enqueue(data: dict[str, Any]) -> str:
             anyone = marker("queued")
             proof = marker("queued", agent_id) if agent_id else anyone
             posted = marker("posted")
-            if stop or not proof.is_file() or not target_spool.is_dir():
+            request = {"piece": piece, "commit": commit, "agent_type": reporter, "session_id": session,
+                       "repo": str(where.repo), "report_sha256": report_hash}
+            if agent_id and not (stop and posted.is_file()):
+                request["agent_id"] = agent_id
+            if started is not None:
+                request["started_at"] = started.isoformat()
+            verdict = report_key(key, request)
+            # An event that knows the report's start while the request queued before did not (SubagentStop before
+            # the transcript was written) queues it again under the same report: its verdict replaces the other's.
+            learned = started is not None and not _start_known(notes, verdict)
+            if stop or learned or not proof.is_file() or not target_spool.is_dir():
                 target_spool.mkdir(parents=True, exist_ok=True, mode=0o700)
-                request = {"piece": piece, "commit": commit, "agent_type": reporter, "session_id": session,
-                           "repo": str(where.repo), "report_sha256": report_hash}
-                if agent_id and not (stop and posted.is_file()):
-                    request["agent_id"] = agent_id
-                elif not stop:
+                if not stop and "agent_id" not in request:
                     session_notes.write_note(posted, "queued without the agent's id")
-                if (started := citations.run_start(data)) is not None:  # a commit older than this is not its work
-                    request["started_at"] = started.isoformat()
                 spooler._write_spool(target_spool, {"event": "verify-request", "project": where.project,
                                                     "accepted": True, "data": request})
                 spool = target_spool
-                merge_gate.mark(notes, commit, piece, [f"verify-{report_key(key, request)}.txt"], reporter)
+                if started is not None:
+                    _learn_start(notes, verdict)
+                merge_gate.mark(notes, commit, piece, [f"verify-{verdict}.txt"], reporter)
             else:
                 spool = target_spool  # recover if the paired hook exited before launching the processor
 
@@ -157,6 +164,23 @@ def enqueue(data: dict[str, Any]) -> str:
         if spool is not None:  # a note write can fail after the request has already been queued
             hooks._log_notices()
             spooler.start_processor(spool, spooler.VERIFY)
+
+
+def _start_known(notes: Path, verdict: str) -> bool:
+    return (notes / f"verify-{verdict}.start").is_file()
+
+
+def _learn_start(notes: Path, verdict: str) -> None:
+    """Under the notes lock: from now on only a run that knows the report's start gives its verdict. The first time,
+    drop the verdict a run without the start left (pending or delivered), so the merge gate waits for the new one and
+    the lead reads it; a request without the start that is still queued leaves no verdict (process)."""
+    marker = notes / f"verify-{verdict}.start"
+    if marker.is_file():
+        return
+    name = f"verify-{verdict}.txt"
+    for path in (notes / name, notes / session_notes.DELIVERED / name):
+        path.unlink(missing_ok=True)
+    session_notes.write_note(marker, "a request with the report's start is queued")
 
 
 def report_key(key: str, request: dict[str, Any]) -> str:
@@ -194,6 +218,8 @@ def _result_line(run: Verification, record: Recorded, oracle: str | None = None,
                  if run.integrity.guard_weakened or run.integrity.config_changed else f"{stale}; needs review")
     if run.not_new:  # this report's own decision; never "tests not weakened, checked", which clears a merge
         guard += f"; the commit is no new work of this report ({run.not_new})"
+        if oracle is not None:  # by another report, or by this one's run that did not know the start; final
+            guard += "; the claim was already verified"
         guard += "" if "needs review" in guard else "; needs review"
     verdict = checked(oracle)
     if record.outcome and record.outcome.decision == "inconclusive":
@@ -248,25 +274,41 @@ def process(data: dict[str, Any], project: str, receipt: UUID, spool: Path) -> s
     kind = checks.start_kind(Path(data["repo"]), commit, started)
     shared_key = hashlib.sha256(json.dumps([project, piece, commit, reporter, kind]).encode()).hexdigest()
     shared = results / f"{shared_key}.json"
-    transient = results / f"report-{report_key(key, data)}.json"
+    verdict = report_key(key, data)
+    transient = results / f"report-{verdict}{'' if kind is None else '-' + kind}.json"
+    # A verdict made without the report's start is provisional: once an event of the report came with the start
+    # (_learn_start), a request without it decides nothing and leaves no line; the request with it does both.
+    if started is None and _start_known(notes, verdict):
+        return "skipped:the report came again with its start"
     line = _cached_line(shared) or _cached_line(transient)
+    run = record = None
     if line is None:
         run, record = checks.verify(lg, piece, commit, repo=Path(data["repo"]), reported_by=reporter,
                                     trace_ref={"source": "agent-result", "report_sha256": data["report_sha256"]},
-                                    receipt_id=receipt, retry=True, started_at=started)
-        oracle = None
-        if record.claim_id is not None:
-            rows = lg.sql_internal(
-                "SELECT last_oracle FROM benchbook.v_claim_status WHERE project_id = %s AND id = %s"
-                " AND status = 'verified' AND NOT evidence_invalidated", (project, record.claim_id))
-            if rows:
-                oracle = rows[0]["last_oracle"]
-        line = _result_line(run, record, oracle, lg.role)
-        results.mkdir(mode=0o700, exist_ok=True)
-        spooler._write_info(transient if run.environment is not None else shared, {"line": line})
+                                    receipt_id=receipt, retry=True, started_at=started, decide=started is not None)
     notes.mkdir(parents=True, exist_ok=True, mode=0o700)
-    name = f"verify-{report_key(key, data)}.txt"
+    name = f"verify-{verdict}.txt"
+    # Under the notes lock, which _learn_start takes too: a start that arrives during a run without it is seen here
+    # before that run decides or leaves its line.
     with spooler._lock(notes, blocking=True):
+        if started is None and _start_known(notes, verdict):
+            return "skipped:the report came again with its start"
+        if run is not None and record is not None:
+            if started is None:
+                record.outcome = checks._decide(lg, run, record)
+            oracle = None
+            if record.claim_id is not None:
+                rows = lg.sql_internal(
+                    "SELECT last_oracle FROM benchbook.v_claim_status WHERE project_id = %s AND id = %s"
+                    " AND status = 'verified' AND NOT evidence_invalidated", (project, record.claim_id))
+                if rows:
+                    oracle = rows[0]["last_oracle"]
+            line = _result_line(run, record, oracle, lg.role)
+            results.mkdir(mode=0o700, exist_ok=True)
+            spooler._write_info(transient if run.environment is not None else shared, {"line": line})
+        assert line is not None
+        if started is not None:
+            _learn_start(notes, verdict)  # a request queued by an earlier version wrote no marker
         if not (notes / name).exists() and not (notes / session_notes.DELIVERED / name).exists():
             session_notes.write_note(notes / name, line)
     return "recorded:verification"

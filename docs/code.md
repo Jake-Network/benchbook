@@ -344,7 +344,9 @@ role), or as the token's agent with the token's role. When it passed and still d
 after `checked: none`, for example `checked: none (recorded by a worker agent; a lead decides)`.
 
 Each report gets its own line: the reporting agent (its type and id), its text, and when its run started decide it,
-and the merge gate reads the line of the commit's latest report. A finished run's line serves another report only
+and the merge gate reads the line of the commit's latest report. A line made without the report's start gives way
+to the one made with it when the report's other hook event brings the start ([A DONE at a commit the report did
+not make](code-verify.md#a-done-at-a-commit-the-report-did-not-make)). A finished run's line serves another report only
 when the two share the claim and what the start says about the commit (the same report from its other hook, or an
 agent of the same type that also started before, or also after, the commit); an environment failure serves only
 the report it was for.

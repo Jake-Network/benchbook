@@ -69,7 +69,10 @@
   subagent's transcript, for a foreground report by `tool_response.agentId`; `check verify --started-at`, which
   needs `--reported-by` or `--claim`). The decision is the report's: stored on its attempt
   (`metrics.commit_not_new`, `commit_not_new_for`, `commit_new_for`, `report_started_at`), and each report of a
-  commit gets its own line ("the commit is no new work of this report ...; needs review"). The claim is held, and
+  commit gets its own line ("the commit is no new work of this report ...; needs review"). When the start comes only
+  with the report's second hook event (a PostToolUse without `agentId`, or a SubagentStop before the transcript was
+  written), that event queues the re-run again and its line replaces the first, which the merge gate stops reading;
+  a run without the start no longer decides once the start is known. The claim is held, and
   `decide --oracle rerun` refused, while a report of its reporter started after the commit and none before it; a
   person decides. A subagent that found nothing to change and reported its HEAD got a green re-run of code it did
   not write.

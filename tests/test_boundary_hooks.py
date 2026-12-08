@@ -1002,3 +1002,89 @@ def test_a_foreground_report_without_its_agent_id_is_still_one_report(stop_first
     assert spooler.replay_now(spooler._spool_dir()).recorded == len(requests)
     verdicts = session_notes.deliver(post["session_id"])
     assert verdicts.count(f"benchbook: media-upload {sha[:7]}: re-run passed") == 1, verdicts
+
+
+@pytest.mark.parametrize("when", ["processed-between", "arrives-during", "processed-after"])
+@pytest.mark.parametrize("case", ["no-agent-id", "late-transcript"])
+def test_a_start_learned_late_replaces_the_verdict_made_without_it(case: str, when: str, code: str, env: Path,
+                                                                    db_url: str, capsys: pytest.CaptureFixture[str],
+                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    """External review of PR #67: a report's first event knew no start (a PostToolUse without agentId, or a
+    SubagentStop whose transcript was not written yet) and its verdict passed; the second event knew the start, which
+    shows the commit is no new work of the report, but its verdict line was never written (verify-<report>.txt was
+    written once) or never queued (the first event's proof suppressed it), and the merge gate let the merge through."""
+    from benchbook.checks import rerun
+    from benchbook.hooks import merge_gate, session_notes, spooler
+
+    repo = make_repo(env / "repo", CONFIG.replace('project = "ignored"', f'project = "{code}"'))
+    piece(repo, "media-upload", {"impl.txt": "fixed\n"})
+    sha = _backdated(repo, "media-upload", 2)
+    monkeypatch.setattr(spooler, "start_processor", lambda *args: None)
+    report = f"Nothing to change.\npiece: media-upload\nDONE {sha}"
+    started = time.time() - 60  # two hours after the commit: not this report's work
+    if case == "no-agent-id":
+        first = _report_event("post-tool-use", repo, env, "alate", started, report)
+        del first["tool_response"]["agentId"]
+    else:
+        first = _report_event("subagent-stop", repo, env, "alate", started, report)
+        Path(first["agent_transcript_path"]).unlink()  # not written yet when SubagentStop ran
+    session = first["session_id"]
+
+    def second_event() -> None:  # the transcript is there by the time the second hook runs
+        kind = "subagent-stop" if case == "no-agent-id" else "post-tool-use"
+        run("agent-result", _report_event(kind, repo, env, "alate", started, report), capsys, monkeypatch)
+        started_at = [json.loads(p.read_text())["data"].get("started_at") for p in spooler._spool_dir().glob("*.json")]
+        assert any(started_at), started_at  # the event with the start queued its request
+
+    run("agent-result", first, capsys, monkeypatch)
+    if when == "processed-between":
+        assert spooler.replay_now(spooler._spool_dir()).recorded == 1
+        assert merge_gate.clean(session_notes.deliver(session).splitlines()[-1])  # the lead read the first line
+    if when == "arrives-during":
+        checks_run = rerun.run_checks
+
+        def run_checks(*args: Any) -> Any:
+            monkeypatch.setattr(rerun, "run_checks", checks_run)
+            second_event()
+            return checks_run(*args)
+
+        monkeypatch.setattr(rerun, "run_checks", run_checks)
+        spooler.replay_now(spooler._spool_dir())
+    else:
+        second_event()
+    spooler.replay_now(spooler._spool_dir())
+    gate = merge_gate.decide({"session_id": session, "cwd": str(repo), "tool_name": "Bash",
+                              "tool_input": {"command": "git merge --no-ff media-upload"}}, wait=1)
+    assert gate is not None and gate["hookSpecificOutput"].get("permissionDecision") == "deny", gate
+    reason = gate["hookSpecificOutput"]["permissionDecisionReason"]
+    assert "the commit is no new work of this report" in reason, reason
+    assert not session_notes.deliver(session)  # the gate handed the line over; the first one is not repeated
+    # Verified is final: a run without the start that decided before the start came leaves the claim verified, and
+    # the line says so; when the start comes before that run decides, the claim is held.
+    between = when == "processed-between"
+    assert _claim_status(db_url, code, sha) == ("verified" if between else "proposed")
+    assert ("the claim was already verified" in reason and " retracted --oracle human" in reason) == between, reason
+
+
+def test_a_verdict_made_with_the_start_is_never_replaced_by_one_without(code: str, env: Path, db_url: str,
+                                                                        capsys: pytest.CaptureFixture[str],
+                                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    """The other order: PostToolUse names the agent and finds its transcript, SubagentStop then finds none. The
+    SubagentStop's run knows no start, so it neither decides nor replaces the line."""
+    from benchbook.hooks import merge_gate, session_notes, spooler
+
+    repo = make_repo(env / "repo", CONFIG.replace('project = "ignored"', f'project = "{code}"'))
+    piece(repo, "media-upload", {"impl.txt": "fixed\n"})
+    sha = _backdated(repo, "media-upload", 2)
+    monkeypatch.setattr(spooler, "start_processor", lambda *args: None)
+    report = f"Nothing to change.\npiece: media-upload\nDONE {sha}"
+    post = _report_event("post-tool-use", repo, env, "alate", time.time() - 60, report)
+    run("agent-result", post, capsys, monkeypatch)
+    assert spooler.replay_now(spooler._spool_dir()).recorded == 1
+    stop = _report_event("subagent-stop", repo, env, "alate", time.time() - 60, report)
+    Path(stop["agent_transcript_path"]).unlink()
+    run("agent-result", stop, capsys, monkeypatch)
+    assert spooler.replay_now(spooler._spool_dir()).skipped == 1
+    [line] = session_notes.deliver(post["session_id"]).splitlines()[-1:]
+    assert "no new work of this report" in line and not merge_gate.clean(line), line
+    assert _claim_status(db_url, code, sha) == "proposed"

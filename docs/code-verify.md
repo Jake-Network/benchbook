@@ -322,6 +322,15 @@ valid or not, finished or not:
 A run that knows no start (`check verify --claim`, or a retry after an environment failure) decides nothing about
 the report and leaves the stored decisions as they are. A claim already verified stays verified.
 
+The automatic re-run of a report can know its start only from its second hook event: a PostToolUse without
+`agentId` comes before the agent's SubagentStop, or a SubagentStop comes before the subagent's transcript is written
+and the PostToolUse after it finds the transcript. The second event queues the report's re-run again with the start,
+and the line of the run without it is withdrawn, pending or delivered, so the merge gate waits for the new line and
+the lead reads it. From then on a run of that report without the start decides nothing and leaves no line, checked
+just before it would decide. A run without the start that decided before the start came leaves its claim verified,
+since verified is final: the new line adds `the claim was already verified`, and the merge gate's message names a
+person's `decide <claim> retracted`.
+
 ## The implementer's runs: `benchbook check run`
 
 Verification above is the lead's. The implementer's own runs of the declared checks are recorded as well, without

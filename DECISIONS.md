@@ -465,8 +465,16 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   finished attempts was lost when the first run failed in its environment and `check verify --claim` ran again;
   `--started-at` without a reporter marked the commit for everyone. Patching the key again would leave the next
   shared thing to leak, so each report keeps its own decision and line, and the claim reads every report's
-  decision. Not a diff against the base, as the first version did: the base ref is read when a queued re-run runs,
-  and a piece merged into it by then has an empty diff. Committer time, not author time (a rebase or amend by the
+  decision. A report's start can come only with its second hook event (a PostToolUse without `agentId` before the
+  SubagentStop, a SubagentStop before the transcript is written), so a line made without the start is provisional:
+  the event with the start queues the re-run again under the same report and withdraws that line, pending or
+  delivered, and from then on a run without the start decides nothing and leaves no line, checked under the notes
+  lock just before it decides. Keying the report was not enough because its line was still written once, by
+  whichever run finished first: a line without the start cleared the merge of a commit the start showed was not the
+  report's work. Verified is final, so a run without the start that decided before the start came leaves the claim
+  verified; the new line says so and the merge gate names a person's retraction. Not a diff against the base, as the
+  first version did: the base ref is read when a queued re-run runs, and a piece merged into it by then has an empty
+  diff. Committer time, not author time (a rebase or amend by the
   subagent makes a new one), with 2 minutes of slack, the hooks' clock skew: this machine's clock stepped about a
   minute. Not a refutation: the commit may be right, and the report may say why nothing changed.
 - **Disagreement is inconclusive in either direction; a lone failing re-run decides nothing,** because `refuted` is

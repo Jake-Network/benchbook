@@ -61,9 +61,10 @@ the agent's SubagentStop, `subagent_stop_background.json`). With it, the transcr
 report as the agent's SubagentStop with the same type and text: SubagentStop leaves its proof of the queued re-run
 both under the id and without one, so a PostToolUse that comes second queues nothing; one that comes first queues a
 re-run without the id, and the SubagentStop after it queues its re-run under the same report, so the lead reads
-one verdict line for it. That line is the first finished run's, and the PostToolUse's run has no start: when it
-finishes first, the line catches only an empty commit, though the SubagentStop's run still stores its decision for
-the claim. Two agents of one type that send the same text are told apart only by the id.
+one verdict line for it. The PostToolUse's run has no start, so when the SubagentStop brings one, its run gives the
+line and decides the claim, and the PostToolUse's run, unless it decided before the SubagentStop came, decides
+nothing ([code-verify](code-verify.md#a-done-at-a-commit-the-report-did-not-make)). Two agents of one type that send
+the same text are told apart only by the id.
 
 ## How the hook learns its harness
 
