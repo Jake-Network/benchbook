@@ -1004,7 +1004,7 @@ def test_a_foreground_report_without_its_agent_id_is_still_one_report(stop_first
     assert verdicts.count(f"benchbook: media-upload {sha[:7]}: re-run passed") == 1, verdicts
 
 
-@pytest.mark.parametrize("when", ["processed-between", "arrives-during", "processed-after"])
+@pytest.mark.parametrize("when", ["processed-between", "arrives-during", "arrives-while-deciding", "processed-after"])
 @pytest.mark.parametrize("case", ["no-agent-id", "late-transcript"])
 def test_a_start_learned_late_replaces_the_verdict_made_without_it(case: str, when: str, code: str, env: Path,
                                                                     db_url: str, capsys: pytest.CaptureFixture[str],
@@ -1014,6 +1014,7 @@ def test_a_start_learned_late_replaces_the_verdict_made_without_it(case: str, wh
     shows the commit is no new work of the report, but its verdict line was never written (verify-<report>.txt was
     written once) or never queued (the first event's proof suppressed it), and the merge gate let the merge through."""
     from benchbook.checks import rerun
+    from benchbook.checks import verify as checks
     from benchbook.hooks import merge_gate, session_notes, spooler
 
     repo = make_repo(env / "repo", CONFIG.replace('project = "ignored"', f'project = "{code}"'))
@@ -1050,6 +1051,24 @@ def test_a_start_learned_late_replaces_the_verdict_made_without_it(case: str, wh
 
         monkeypatch.setattr(rerun, "run_checks", run_checks)
         spooler.replay_now(spooler._spool_dir())
+    elif when == "arrives-while-deciding":  # /code-review: the lead's hooks must not wait for the ledger
+        decide = checks._decide
+        notes = session_notes.notes_dir(session)
+        assert notes is not None
+
+        held: list[bool] = []
+
+        def deciding(*args: Any) -> Any:
+            monkeypatch.setattr(checks, "_decide", decide)
+            with spooler._lock(notes, blocking=False) as free:
+                held.append(not free)
+            if free:
+                second_event()
+            return decide(*args)
+
+        monkeypatch.setattr(checks, "_decide", deciding)
+        spooler.replay_now(spooler._spool_dir())
+        assert held == [False], "the notes lock is held while the run decides"
     else:
         second_event()
     spooler.replay_now(spooler._spool_dir())
@@ -1059,9 +1078,9 @@ def test_a_start_learned_late_replaces_the_verdict_made_without_it(case: str, wh
     reason = gate["hookSpecificOutput"]["permissionDecisionReason"]
     assert "the commit is no new work of this report" in reason, reason
     assert not session_notes.deliver(session)  # the gate handed the line over; the first one is not repeated
-    # Verified is final: a run without the start that decided before the start came leaves the claim verified, and
-    # the line says so; when the start comes before that run decides, the claim is held.
-    between = when == "processed-between"
+    # Verified is final: a run without the start that decided before the start came (or while it decided) leaves the
+    # claim verified, and the line says so; when the start comes before that run decides, the claim is held.
+    between = when in ("processed-between", "arrives-while-deciding")
     assert _claim_status(db_url, code, sha) == ("verified" if between else "proposed")
     assert ("the claim was already verified" in reason and " retracted --oracle human" in reason) == between, reason
 

@@ -288,27 +288,32 @@ def process(data: dict[str, Any], project: str, receipt: UUID, spool: Path) -> s
                                     receipt_id=receipt, retry=True, started_at=started, decide=started is not None)
     notes.mkdir(parents=True, exist_ok=True, mode=0o700)
     name = f"verify-{verdict}.txt"
-    # Under the notes lock, which _learn_start takes too: a start that arrives during a run without it is seen here
-    # before that run decides or leaves its line.
+    # A start that came during the run (it ran without the notes lock) is seen here, before the run decides. The
+    # decision and the claim's status are read outside the lock, which the lead's hooks wait for (enqueue): a start
+    # that comes while the decision is written is one that came after it, and the line is checked again below.
+    if started is None and _start_known(notes, verdict):
+        return "skipped:the report came again with its start"
+    if run is not None and record is not None:
+        if started is None:
+            record.outcome = checks._decide(lg, run, record)
+        oracle = None
+        if record.claim_id is not None:
+            rows = lg.sql_internal(
+                "SELECT last_oracle FROM benchbook.v_claim_status WHERE project_id = %s AND id = %s"
+                " AND status = 'verified' AND NOT evidence_invalidated", (project, record.claim_id))
+            if rows:
+                oracle = rows[0]["last_oracle"]
+        line = _result_line(run, record, oracle, lg.role)
+        results.mkdir(mode=0o700, exist_ok=True)
+        spooler._write_info(transient if run.environment is not None else shared, {"line": line})
+    assert line is not None
+    # Under the notes lock, which _learn_start takes too: a line without the start is never written once the start
+    # is known, and one with it replaces it.
     with spooler._lock(notes, blocking=True):
-        if started is None and _start_known(notes, verdict):
-            return "skipped:the report came again with its start"
-        if run is not None and record is not None:
-            if started is None:
-                record.outcome = checks._decide(lg, run, record)
-            oracle = None
-            if record.claim_id is not None:
-                rows = lg.sql_internal(
-                    "SELECT last_oracle FROM benchbook.v_claim_status WHERE project_id = %s AND id = %s"
-                    " AND status = 'verified' AND NOT evidence_invalidated", (project, record.claim_id))
-                if rows:
-                    oracle = rows[0]["last_oracle"]
-            line = _result_line(run, record, oracle, lg.role)
-            results.mkdir(mode=0o700, exist_ok=True)
-            spooler._write_info(transient if run.environment is not None else shared, {"line": line})
-        assert line is not None
         if started is not None:
             _learn_start(notes, verdict)  # a request queued by an earlier version wrote no marker
+        elif _start_known(notes, verdict):
+            return "recorded:verification"  # the request with the start gives the line
         if not (notes / name).exists() and not (notes / session_notes.DELIVERED / name).exists():
             session_notes.write_note(notes / name, line)
     return "recorded:verification"

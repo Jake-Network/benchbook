@@ -327,9 +327,9 @@ The automatic re-run of a report can know its start only from its second hook ev
 and the PostToolUse after it finds the transcript. The second event queues the report's re-run again with the start,
 and the line of the run without it is withdrawn, pending or delivered, so the merge gate waits for the new line and
 the lead reads it. From then on a run of that report without the start decides nothing and leaves no line, checked
-just before it would decide. A run without the start that decided before the start came leaves its claim verified,
-since verified is final: the new line adds `the claim was already verified`, and the merge gate's message names a
-person's `decide <claim> retracted`.
+just before it would decide. A run without the start that decided before the start came, or while it decided,
+leaves its claim verified, since verified is final: the new line adds `the claim was already verified`, and the
+merge gate's message names a person's `decide <claim> retracted`.
 
 ## The implementer's runs: `benchbook check run`
 
