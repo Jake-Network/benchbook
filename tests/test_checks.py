@@ -1000,15 +1000,36 @@ def test_a_check_whose_program_is_missing_here_is_the_environment(tmp_path: Path
     assert v.run_status == "error" and rec.relation is None and rec.discarded_id is None
 
 
-def test_a_python_without_the_module_it_runs_is_the_environment(tmp_path: Path, vtmp: Path, lead_lg: Ledger) -> None:
+@pytest.mark.parametrize("python", ["python3", "python3.12", "python"])
+def test_a_python_without_pytest_is_the_environment(tmp_path: Path, vtmp: Path, lead_lg: Ledger,
+                                                     monkeypatch: pytest.MonkeyPatch, python: str) -> None:
     """/code-review of PR #67: init proposes python3 -m pytest without a pyproject.toml, and where that python has no
-    pytest every re-run exited 1 with "No module named pytest" and refuted a correct commit."""
-    repo = make_repo(tmp_path / "repo", MISSING_PROGRAM.replace("benchbook-no-such-program -q",
-                                                                "python3 -m benchbook_no_such_module -q"))
+    pytest every re-run exited 1 with "No module named pytest" and refuted a correct commit. The python here is a
+    stand-in that has no pytest, printing Python's own message."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / python).write_text('#!/bin/sh\necho "$0: No module named $2" >&2\nexit 1\n')
+    (bin_dir / python).chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    repo = make_repo(tmp_path / "repo", MISSING_PROGRAM.replace("benchbook-no-such-program", f"{python} -m pytest"))
     sha = piece(repo, "good", {"impl.txt": "fixed\n"})
     v, rec = checks.verify(lead_lg, "media", sha, repo=repo, reported_by="impl")
     assert v.environment is not None and "lacks the module it runs" in v.environment
     assert v.run_status == "error" and rec.relation is None
+
+
+def test_a_module_the_repository_is_to_provide_stays_the_pieces(tmp_path: Path, vtmp: Path, lead_lg: Ledger) -> None:
+    """The fourth review of PR #67: python3 -m bb_review_piece_tests failed at the merge-base and at the commit with
+    "No module named bb_review_piece_tests", and the commit was not refuted, though committing the module made the
+    check pass. Only pytest, the runner init proposes, is the machine's to provide."""
+    repo = make_repo(tmp_path / "repo", MISSING_PROGRAM.replace("benchbook-no-such-program -q",
+                                                                "python3 -m bb_review_piece_tests -q"))
+    sha = piece(repo, "good", {"impl.txt": "fixed\n"})
+    v, rec = checks.verify(lead_lg, "media", sha, repo=repo, reported_by="impl")
+    assert v.environment is None and rec.relation == "refutes"
+    done = piece(repo, "done", {"bb_review_piece_tests.py": ""})
+    v, rec = checks.verify(lead_lg, "media", done, repo=repo, reported_by="impl")
+    assert v.all_passed and rec.relation == "supports"
 
 
 @pytest.mark.parametrize("cmd", ["bash scripts/check_feature.sh", "cd sub && ./run.sh", "sh -c ./x",

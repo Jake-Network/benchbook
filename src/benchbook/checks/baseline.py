@@ -264,13 +264,19 @@ def lacks_only_declarations(r: CheckResult, cmd: str, own: Collection[str], trac
     return True
 
 
+# The modules a check runs with python -m that only the machine provides: pytest, which init proposes as python -m
+# pytest without a pyproject.toml. "No module named <other>" may name the module the piece was to write.
+RUNNER_MODULES = frozenset({"pytest"})
+
+
 def missing_program(r: CheckResult, cmd: str, path: str | None = None) -> bool:
     """The check is one simple command whose program is not on PATH, and the shell said so: exit 127, shutil.which
     finds nothing, and a line of the output is the shell's "<program>: not found" (dash) or "<program>: command not
     found" (bash) for the command's first word. The machine lacks it (python where only python3 is installed),
-    whatever the piece did. Or the command is `python -m <module>` (python3, python3.12 too), it exited 1, and
-    Python's own "<python>: No module named <module>" is a line of the output: that python has no pytest, which is
-    the machine's too. Not this, since the missing part may be the piece's to add: a program named by a path
+    whatever the piece did. Or the command is `python -m <module>` (python3, python3.12 too) for a module of
+    RUNNER_MODULES, it exited 1, and Python's own "<python>: No module named <module>" is a line of the output: that
+    python has no pytest, which is the machine's too. Not this, since the missing part may be the piece's to add: any
+    other module (python -m mypkg.checks, which the repository may be the one to provide), a program named by a path
     (./scripts/test.sh), a program that exists and exits 127 itself (bash scripts/new.sh, npm test calling a missing
     binary), a builtin or keyword in front of the program (command bash scripts/new.sh, whose first word is not on
     PATH either, but the shell's message names the script), a compound command (cd sub && ./run.sh), and a PATH the
@@ -289,7 +295,8 @@ def missing_program(r: CheckResult, cmd: str, path: str | None = None) -> bool:
             not os.path.isabs(d) for d in (path if path is not None else os.environ.get("PATH", "")).split(os.pathsep)):
         return False
     if r.exit_code == 1:
-        if len(words) < 3 or not re.fullmatch(r"python(?:\d+(?:\.\d+)?)?", words[0]) or words[1] != "-m":
+        if (len(words) < 3 or not re.fullmatch(r"python(?:\d+(?:\.\d+)?)?", words[0]) or words[1] != "-m"
+                or words[2] not in RUNNER_MODULES):
             return False
         no_module = re.compile(rf"^\S*{re.escape(words[0])}: No module named {re.escape(words[2])}$")
         return any(no_module.search(line.rstrip()) for line in r.tail.splitlines())

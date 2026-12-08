@@ -59,8 +59,8 @@
 - A pytest check `init` proposes without uv or poetry names `python3` when `python` is not on PATH (Debian, Ubuntu,
   macOS): `python -m pytest` exited 127 there and the re-run refuted the commit.
 - A check that is one simple command whose program is not on PATH (exit 127, with the shell's "not found" for that
-  program in the output) or whose python lacks the module it runs (`python -m pytest` exiting 1 with Python's own
-  "No module named pytest"), failing the same way at the merge-base, is an environment failure ("not counted against the
+  program in the output) or whose python lacks pytest (`python -m pytest` exiting 1 with Python's own "No module
+  named pytest"; another module, which the repository may be the one to provide, still refutes), failing the same way at the merge-base, is an environment failure ("not counted against the
   piece") instead of a refutation. A program named by a path, one that exists and exits 127 itself (`bash
   scripts/new.sh`), a builtin in front of it (`command bash scripts/new.sh`), a compound command and a PATH that
   looks in the repository (`PATH=./bin cmd`, or a relative PATH entry) still refute.

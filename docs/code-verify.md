@@ -154,8 +154,9 @@ of an environment difference: a failing check is an environment failure only whe
      front of the program (`command bash scripts/new.sh`, `exec ...`, `time ...`: the shell's message names
      another word), a compound command (`cd sub && ./run.sh`) and a PATH that looks in the repository
      (`PATH=./bin cmd`, or a relative entry of the re-run's PATH) do not count, since what is missing can be the
-     piece's to add. A python without the module it runs counts the same way: the check is `python -m <module>`
-     (`python3`, `python3.12`), it exited 1, and Python's own `<python>: No module named <module>` is in the output. The message names the check and says to install the program or change the check's `cmd`, or
+     piece's to add. A python without pytest counts the same way: the check is `python -m pytest` (`python3`,
+     `python3.12`), it exited 1, and Python's own `<python>: No module named pytest` is in the output. Any other
+     module (`python -m mypkg.checks`) does not count: the repository may be the one to provide it. The message names the check and says to install the program or change the check's `cmd`, or
    - the implementer's own run of this commit passed it: an attempt of the piece at the commit with `via` set and a
      clean checkout, from `benchbook check run` or the Bash hook, whose author is one of the piece's reporters (or,
      for the Bash hook, whose `metrics.run_by` names one: the agent type it saw), and which ran the same definition
