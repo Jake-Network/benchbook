@@ -319,7 +319,7 @@ def _not_new(repo: Path, sha: str, started_at: datetime | None,
     reporting agent's run started (its HEAD when it began, or any older commit) is not that agent's. A subagent that
     finds nothing to change and reports its checkout's HEAD gets a green re-run of code it did not write (SWE-bench,
     second batch: django-13513). Not a diff against the base: the base ref is read when the re-run runs, and a piece
-    merged into it by then, or committed onto it, has an empty diff too."""
+    merged into it by then, or committed onto it, has an empty diff too. verify refuses a start without a reporter."""
     if empty_commit(repo, sha):
         return f"{sha[:12]} changes nothing from its parent", None, None
     kind = start_kind(repo, sha, started_at)
@@ -413,6 +413,9 @@ def verify(lg: Ledger, piece: str, commit: str, *, repo: Path, base: str | None 
                              "(--agent NAME, BENCHBOOK_AGENT) or leave both unset for verifier@<host>")
     if reported_by is not None and not 1 <= len(reported_by) <= 100:
         raise BenchbookError("--reported-by: 1-100 characters")
+    if started_at is not None and reported_by is None and claim is None:
+        # a start is one reporter's: without one, its mark would hold every report of the commit
+        raise BenchbookError("--started-at: the start of whose run? Give --reported-by or --claim with it")
     if report_file is not None and not report_file.is_file():
         raise BenchbookError(f"--report-file: no such file: {report_file}")
     repo = toplevel(repo)

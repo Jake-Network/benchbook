@@ -298,6 +298,9 @@ code someone else wrote: a subagent that finds the bug already fixed, or changes
 Without a start, a commit the base already has is verified as before: the base ref is read when the re-run runs, so
 a piece merged into it by then, or committed onto the base branch, has no diff to it and is still real work.
 
+`--started-at` needs `--reported-by` or `--claim`: a start is one reporter's, and `check verify` refuses one
+without a reporter.
+
 The decision is the report's. It is stored on the attempt that report's re-run records, with the start
 (`metrics.report_started_at`) and, when the commit is newer than the start, `metrics.commit_new_for` naming the
 reporter. The lead's line for that report says what was decided for it: `..., tests not weakened; the commit is no

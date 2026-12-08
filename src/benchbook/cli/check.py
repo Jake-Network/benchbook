@@ -42,8 +42,9 @@ def verify(
         "--no-decide", help="Record only: decide nothing, even with lead authority (what CI does by default)")]
     = False,
     started_at: Annotated[str | None, typer.Option(
-        "--started-at", help="When the reporting agent's run started (ISO 8601). A commit committed before it is no "
-                             "work of the report, and a re-run of it does not verify the completion")] = None,
+        "--started-at", help="When the reporting agent's run started (ISO 8601; with --reported-by or --claim). A "
+                             "commit committed before it is no work of that report, and a re-run of it does not "
+                             "verify the completion")] = None,
 ) -> None:
     """Re-run the declared checks on COMMIT in a clean worktree and record them against PIECE's completion.
 

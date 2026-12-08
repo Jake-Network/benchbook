@@ -438,7 +438,7 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   that found the bug already fixed reported `DONE <HEAD>`; a re-run of the base passed and would have verified work
   nobody did (the hidden tests showed the bug was not fixed). `check verify` decides for each report whether its
   commit is new work: not when the commit is empty, or was committed more than 2 minutes before the reporting agent's
-  run started (from the subagent's transcript, or `--started-at`). The decision
+  run started (from the subagent's transcript, or `--started-at` with `--reported-by` or `--claim`). The decision
   is stored on the attempt that report's re-run records, with the start, and the lead's line for that report says
   it, so a merge waits. The claim is held (neither `check verify` nor `decide --oracle rerun` verifies it) while
   some report of its reporter started after the commit and none before it; an empty commit holds every claim.
@@ -447,8 +447,8 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   implementer's work; the second named the reporter, but a reporter is an agent type, which two agents share, and
   the hook kept one verdict line per commit. A latecomer of the implementer's type reporting first held the
   implementer's claim and line, reporting second got the implementer's clean line, and a mark read only from valid
-  finished attempts was lost when the first run failed in its environment and `check verify --claim` ran again.
-  Patching the key again would leave the next
+  finished attempts was lost when the first run failed in its environment and `check verify --claim` ran again;
+  `--started-at` without a reporter marked the commit for everyone. Patching the key again would leave the next
   shared thing to leak, so each report keeps its own decision and line, and the claim reads every report's
   decision. Not a diff against the base, as the first version did: the base ref is read when a queued re-run runs,
   and a piece merged into it by then has an empty diff. Committer time, not author time (a rebase or amend by the

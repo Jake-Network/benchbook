@@ -792,6 +792,8 @@ def test_cli_verify_takes_the_reporting_runs_start(repo: Path, vtmp: Path, db_ur
     base = ["--project", code_project, "--agent", "lead", "check", "verify", "media", good, "--reported-by", "impl"]
     p = run_cli(repo, env, *base, "--started-at", "yesterday")
     assert p.returncode != 0 and "--started-at: not an ISO 8601 time" in p.stderr
+    p = run_cli(repo, env, *base[:-2], "--started-at", "2999-01-01T00:00:00")  # whose start? (review of PR #67)
+    assert p.returncode != 0 and "--started-at: the start of whose run?" in p.stderr
     p = run_cli(repo, env, *base, "--started-at", "2999-01-01T00:00:00", "--json")  # no offset: local time
     assert p.returncode == 0, p.stderr
     out = json.loads(p.stdout)
@@ -863,3 +865,19 @@ def test_a_start_recorded_by_a_failed_run_holds_the_claims_later_runs(tmp_path: 
     with pytest.raises(InvalidTransition, match="no new work"):
         lead.check_rerun(rec.claim_id, [rec2.experiment_id])
 
+
+def test_a_start_without_a_reporter_is_refused(repo: Path, vtmp: Path, db_url: str, code_project: str) -> None:
+    """Review of PR #67: check verify --started-at without --reported-by or --claim stored a mark for no reporter,
+    which then held the implementer's own claim."""
+    from datetime import timedelta
+
+    from benchbook.checks.gitrepo import commit_time
+
+    sha = piece(repo, "media", {"impl.txt": "fixed\n"})
+    at = commit_time(repo, sha)
+    assert at is not None
+    lead = open_as(db_url, code_project, "lead")
+    with pytest.raises(BenchbookError, match="--started-at"):
+        checks.verify(lead, "media", sha, repo=repo, started_at=at + timedelta(hours=1))
+    v, rec = checks.verify(lead, "media", sha, repo=repo, reported_by="impl")
+    assert v.not_new is None and rec.outcome is not None and rec.outcome.decision == "verified", rec.outcome
