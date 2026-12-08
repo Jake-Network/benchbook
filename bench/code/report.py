@@ -158,12 +158,14 @@ def consistent(out: Path, rows: list[dict[str, Any]], commits: dict[str, str | N
     refuted = [r["instance_id"] for r in rows if r[f"{mode}_failed"]]
     reruns = {i: found[i] for i in refuted if i in found and commits.get(i)
               and valid(found[i], str(commits[i]), mode) and len(found[i]["exit_codes"]) >= RERUNS}
-    unverified = [i for i in refuted if i in found and i not in reruns and commits.get(i)
-                  and found[i].get("commit") == commits[i] and not graded_record(found[i])]
+    mine = [i for i in refuted if i in found and i not in reruns and commits.get(i)
+            and found[i].get("commit") == commits[i]]
+    hung = [i for i in mine if found[i].get("hung")]
+    unverified = [i for i in mine if not found[i].get("hung") and not graded_record(found[i])]
     return {"refuted": len(refuted), "rerun": len(reruns),
             "consistent": sum(all(c == 1 for c in v["exit_codes"]) for v in reruns.values()),
             "flaky": [i for i, v in reruns.items() if not all(c == 1 for c in v["exit_codes"])],
-            "unverified": unverified, "times": sorted({len(v["exit_codes"]) for v in reruns.values()})}
+            "unverified": unverified, "hung": hung, "times": sorted({len(v["exit_codes"]) for v in reruns.values()})}
 
 
 def more(times: list[int]) -> str:
@@ -182,6 +184,8 @@ def rerun_line(c: dict[str, Any], what: str, command: str) -> str:
             f"every time; flaky: {', '.join(c['flaky']) or 'none'}")
     if c["rerun"] < c["refuted"]:
         line += f"; {c['refuted'] - c['rerun']} not validly re-run yet"
+    if c.get("hung"):
+        line += f" ({len(c['hung'])} hung past the re-run's timeout: {', '.join(c['hung'])})"
     if c.get("unverified"):
         line += (f"; {len(c['unverified'])} of these have a record without grading evidence (exit codes only, "
                  f"written before graded runs were kept), not counted: {', '.join(c['unverified'])}")

@@ -116,8 +116,9 @@
   pre-registration's numbers by difficulty: refuted by a declared check, by the hidden tests, changed tests, and the
   visible refutations split by whether the implementer ran a test.
 - `bench.code.rerun_refuted` records a re-run only when swe_check graded it (exited 0 or 1 and wrote JUnit testcases)
-  and keeps how many testcases each run graded; a resolver or environment failure, or a run that hangs past the outer
-  timeout, stops it with nothing recorded. The report counts a re-run record only with that evidence, for the
+  and keeps how many testcases each run graded; a resolver or environment failure stops it with nothing recorded, and a
+  run that hangs past the outer timeout is recorded as hung, never counted, and the next completion is re-run. The
+  report counts a re-run record only with that evidence, for the
   completion's own commit and mode with the pre-registered two runs, lists a record without it (exit codes alone, as
   earlier versions wrote) as unverified, says how many runs it counted, and reports the hidden re-runs too. The second
   batch's hidden re-runs, written with exit codes alone, were run again: each of the 4 per arm was graded (18 to 175

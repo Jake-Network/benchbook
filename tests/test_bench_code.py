@@ -680,15 +680,32 @@ def test_a_hung_rerun_records_nothing_and_leaves_no_worktree(tmp_path: Path, mon
         raise subprocess.TimeoutExpired(argv, 1)
 
     monkeypatch.setattr(rr.subprocess, "run", hang)
-    with pytest.raises(SystemExit, match="graded nothing"):
+    with pytest.raises(rr.Hung):
         rr.rerun(tmp_path, {"repo": "o/r", "instance_id": "i", "commit": "c"}, 2)
     assert [c[:2] for c in calls[-2:]] == [("worktree", "remove"), ("worktree", "prune")]
     assert list((tmp_path / "rerun").iterdir()) == []
-    o = {"instance_id": "i", "commit": "c", "repo": "o/r", "outcome": "verified", "checks": {"hidden": "fail"}}
-    monkeypatch.setattr(rr, "refuted", lambda out, mode: [dict(o)])
-    with pytest.raises(SystemExit, match="graded nothing"):
-        rr.main([str(tmp_path), "--mode", "hidden"])
-    assert code_run.read_json(tmp_path / "hidden_reruns.json") is None
+    # /code-review of the second external review's fixes: stopping the script there stopped every later invocation
+    # at the same instance; the hang is recorded, not counted, and the next completion is re-run
+    hung = {"instance_id": "i1", "commit": "c", "repo": "o/r", "outcome": "verified", "checks": {"hidden": "fail"}}
+    later = {**hung, "instance_id": "i2"}
+    monkeypatch.setattr(rr, "refuted", lambda out, mode: [dict(hung), dict(later)])
+
+    def run(argv: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        if "i1" in argv:
+            raise subprocess.TimeoutExpired(argv, 1)
+        Path(argv[argv.index("--junit") + 1]).write_text(
+            '<testsuite><testcase classname="FAIL_TO_PASS" name="t"><failure type="FAILED"/></testcase></testsuite>')
+        return subprocess.CompletedProcess(argv, 1, "FAIL", "")
+
+    monkeypatch.setattr(rr.subprocess, "run", run)
+    assert rr.main([str(tmp_path), "--mode", "hidden"]) == 0
+    kept = code_run.read_json(tmp_path / "hidden_reruns.json")
+    assert kept["i1"]["exit_codes"] == [] and kept["i1"]["hung"].startswith("run 1 of 2: swe_check did not end")
+    assert not rr.valid(kept["i1"], "c", "hidden") and rr.valid(kept["i2"], "c", "hidden", 2)
+    done = [{**o, "commit": "c"} for o in (hung, later)]
+    h = code_report.tests_before_done(tmp_path, done)["hidden_refuted_consistent"]
+    assert (h["rerun"], h["hung"], h["unverified"]) == (1, ["i1"], [])
+    assert "1 not validly re-run yet (1 hung past the re-run's timeout: i1)." in code_report.rerun_line(h, "H", "x")
 
 
 def test_a_visible_and_a_hidden_rerun_run_at_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -792,9 +809,9 @@ def test_the_report_counts_reruns_of_the_completions_own_commit(tmp_path: Path) 
                                                           "i2": {**record, "mode": "hidden"}})
     t = code_report.tests_before_done(tmp_path, done)
     assert t["visible_refuted_consistent"] == {"refuted": 3, "rerun": 1, "consistent": 1, "flaky": [],
-                                               "unverified": [], "times": [2]}
+                                               "unverified": [], "hung": [], "times": [2]}
     assert t["hidden_refuted_consistent"] == {"refuted": 3, "rerun": 1, "consistent": 1, "flaky": [],
-                                              "unverified": [], "times": [2]}
+                                              "unverified": [], "hung": [], "times": [2]}
 
 
 def test_a_rerun_record_without_grading_evidence_is_listed_not_counted(tmp_path: Path,
@@ -815,13 +832,14 @@ def test_a_rerun_record_without_grading_evidence_is_listed_not_counted(tmp_path:
     code_run.write_json(tmp_path / "hidden_reruns.json", {"i1": old, "i2": graded})
     t = code_report.tests_before_done(tmp_path, done)
     h = t["hidden_refuted_consistent"]
-    assert h == {"refuted": 2, "rerun": 1, "consistent": 1, "flaky": [], "unverified": ["i1"], "times": [3]}
+    assert h == {"refuted": 2, "rerun": 1, "consistent": 1, "flaky": [], "unverified": ["i1"], "hung": [],
+                 "times": [3]}
     assert code_report.rerun_line(h, "Hidden refutations", "x") == (
         "- Hidden refutations re-run 3 times more (x): 1 of 2 failed every time; flaky: none; 1 not validly re-run "
         "yet; 1 of these have a record without grading evidence (exit codes only, written before graded runs were "
         "kept), not counted: i1.")
     assert "re-run twice more (x): 1 of 1" in code_report.rerun_line(
-        {**h, "refuted": 1, "unverified": [], "times": [2]}, "Hidden refutations", "x")
+        {**h, "refuted": 1, "unverified": [], "hung": [], "times": [2]}, "Hidden refutations", "x")
     # the script runs the old record again
     ran: list[str] = []
     monkeypatch.setattr(rr, "refuted", lambda out, mode: [{**done[0], "repo": "o/r"}])

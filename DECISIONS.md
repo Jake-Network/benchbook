@@ -890,11 +890,12 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   checkout: its commit does not say what ran.
 - **A re-run of a refuted completion counts when its record shows it was graded, for its commit, mode and count.**
   `bench.code.rerun_refuted` keeps a run only when swe_check exited 0 or 1 and wrote JUnit testcases, and stores per
-  run how many it graded; anything else (uv unable to resolve swebench offline exits 1, like a failing test; a run
-  hung past the outer timeout) stops it with nothing recorded. Each record names its commit, mode and count, and one
+  run how many it graded; anything else (uv unable to resolve swebench offline exits 1, like a failing test) stops it
+  with nothing recorded. A run hung past the outer timeout is recorded as hung and the script goes on: the hang is the
+  instance's, and stopping there kept every later invocation from reaching the completions after it. Each record names its commit, mode and count, and one
   rule (`rerun_refuted.valid`) decides for the script's cache and for report.py which records count: it needs the
   grading evidence for every run, and the report also the pre-registered two runs. A record without the evidence is
-  listed as unverified, and the report states the run count of the records it counted. The third review of PR #67
+  listed as unverified, a hung one as hung, and the report states the run count of the records it counted. The third review of PR #67
   found the cache reusing a record of another commit and fixed the cache's key alone; the external review then found
   the report counting a single failing run of an earlier commit as the re-check, because the reader had its own,
   looser test of the same file. That fix checked grading only when a run was written, so records from before it (exit
