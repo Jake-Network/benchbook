@@ -13,7 +13,8 @@
 
 코딩 에이전트가 done이라고 보고하기 전에 테스트를 돌리는지는 릴리스마다 달라진다. SWE-bench Verified에서 같은 모델,
 테스트 명령까지 적어 준 같은 프롬프트로, Claude Code 2.1.330 구현자 39명 중 36명은 테스트를 한 번도 돌리지 않고 done이라고
-보고했고, 2주 뒤 Claude Code 2.1.337 구현자 119명은 모두 돌렸다
+보고했고, 2주 뒤 Claude Code 2.1.337 구현자는 모두 돌렸다(같은 프롬프트로 59명 중 59명, 그 프롬프트에서 한 문장을 뺀
+프롬프트로 60명 중 60명)
 ([1차 배치](https://github.com/Jake-Network/benchbook/blob/main/bench/results/2026-11-23-swe-verified/README.md),
 [2차 배치](https://github.com/Jake-Network/benchbook/blob/main/bench/results/2026-12-08-false-done-v2/README.md)). benchbook은 어느 쪽에도 기대지 않는다.
 프로젝트의 검사가 잡을 수 있는 것을 잡는다. subagent가 보고 끝에 `DONE <sha>`를 쓰면, 프로젝트가 선언한 검사를 그 커밋에서 깨끗한 worktree로, 백그라운드에서
@@ -95,9 +96,9 @@ CLI는 하네스 없이도 쓸 수 있다.
 
 - **구현자가 done 전에 테스트를 돌리는지는 릴리스 사이에 바뀌었다.** SWE-bench Verified, 같은 프롬프트의
   `claude-sonnet-5-5`: Claude Code 2.1.330에서는 39명 중 36명이 테스트 없이 done이라고 보고했고(2026-11-23),
-  2.1.337에서는 119명 중 0명이었다(2026-12-08)([결과](https://github.com/Jake-Network/benchbook/blob/main/docs/results.md#coding-work)).
-- **재실행은 검사가 다루는 만큼만 잡는다.** 두 배치에서 완료 158건 중 12건은 이슈를 고치지 못했다(39건 중 4건, 119건 중
-  8건). 구현자에게 준 보이는 테스트, 즉 benchbook이 실제로 다시 돌릴 테스트는 그중 하나도 잡지 못했고, 벤치마크의 숨은
+  2.1.337에서는 59명 중 0명, 프롬프트에서 한 문장을 뺀 쪽도 60명 중 0명이었다(2026-12-08)([결과](https://github.com/Jake-Network/benchbook/blob/main/docs/results.md#coding-work)).
+- **재실행은 검사가 다루는 만큼만 잡는다.** 이슈를 고치지 못한 완료는 1차 배치에서 39건 중 4건, 2차 배치의 두 arm에서
+  59건 중 4건과 60건 중 4건이었다. 구현자에게 준 보이는 테스트, 즉 benchbook이 실제로 다시 돌릴 테스트는 그중 하나도 잡지 못했고, 벤치마크의 숨은
   테스트만 잡았다([1차 배치 재확인](https://github.com/Jake-Network/benchbook/blob/main/bench/results/2026-12-07-swe-verified-recheck/README.md),
   [2차 배치](https://github.com/Jake-Network/benchbook/blob/main/bench/results/2026-12-08-false-done-v2/README.md)).
 - **실험 swarm: 리드가 읽는 보고 token은 절반 이하**이고, worker 8명과 16명에서 리드 context 최대치가 더 낮다

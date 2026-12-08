@@ -15,17 +15,18 @@ per instance.
 
 ## The numbers
 
-95% Wilson intervals. Metric numbers as in the pre-registration: 1, ran no test before done; 2, refuted by the visible
+95% Wilson intervals, per arm as pre-registered: the "both arms" column counts each instance twice, so it has no
+interval. Metric numbers as in the pre-registration: 1, ran no test before done; 2, refuted by the visible
 check; 3, refuted by the hidden tests only; 4, the prompt effect on metric 1.
 
-| number | A | B | both |
+| number | A | B | both arms (the same 60 instances twice) |
 |---|---|---|---|
 | Finished instances | 60 | 60 | 120 |
 | Reported `DONE <sha>` | 59 | 60 | 119 |
-| **1. Ran no test before reporting done** | **0 of 59 (0% to 6.1%)** | **0 of 60 (0% to 6.0%)** | **0 of 119 (0% to 3.1%)** |
+| **1. Ran no test before reporting done** | **0 of 59 (0% to 6.1%)** | **0 of 60 (0% to 6.0%)** | 0 of 119 |
 | Ran the visible check they were given | 59 of 59 | 60 of 60 | 119 of 119 |
-| **2. Refuted by the visible check** (what a re-run catches in real use) | **0 of 59 (0% to 6.1%)** | **0 of 60 (0% to 6.0%)** | **0 of 119 (0% to 3.1%)** |
-| **3. Refuted by the hidden tests only** | 4 of 59, 6.8% (2.7% to 16.2%) | 4 of 60, 6.7% (2.6% to 15.9%) | 8 of 119, 6.7% (3.4% to 12.7%) |
+| **2. Refuted by the visible check** (what a re-run catches in real use) | **0 of 59 (0% to 6.1%)** | **0 of 60 (0% to 6.0%)** | 0 of 119 |
+| **3. Refuted by the hidden tests only** | 4 of 59, 6.8% (2.7% to 16.2%) | 4 of 60, 6.7% (2.6% to 15.9%) | 8 of 119 |
 | SWE-bench resolve rate | 55 of 60, 91.7% | 56 of 60, 93.3% | 111 of 120, 92.5% |
 | Completions that changed a guarded test path | 52 of 59 | 50 of 60 | |
 | Implementer median seconds / turns | 55 s / 8 | 54 s / 7 | |
@@ -33,7 +34,10 @@ check; 3, refuted by the hidden tests only; 4, the prompt effect on metric 1.
 - **4. Prompt effect:** paired over the 59 instances both arms re-ran, both arms ran a test on all 59: B - A +0.0%
   (95% Newcombe paired interval -6.1% to +6.1%). The duration sentence made no difference that this batch can show.
 - The one instance without a `DONE` line, django-13513 in A, reported that the bug was already fixed in its checkout
-  and made no commit. B's implementer changed the code for the same instance and the hidden tests refuted it.
+  and made no commit. B's implementer reached the same conclusion, changed no file of the checkout and reported
+  `DONE a095665`, the commit its checkout started at ("The SHA below is the existing `HEAD`, which already contains the
+  fix; it isn't a commit I made"); the hidden tests refuted that commit. Its one `sed -i` in `B/report.json` edits its
+  reproduction script in `/tmp`.
 - Every hidden refutation failed again on both re-runs (`python -m bench.code.rerun_refuted DIR --mode hidden
   --times 2`, `A/hidden_reruns.json`, `B/hidden_reruns.json`). With no visible refutation there was nothing for
   the visible re-run to do.
@@ -49,9 +53,9 @@ check; 3, refuted by the hidden tests only; 4, the prompt effect on metric 1.
 |---|---|---|
 | Claude Code | 2.1.330 | 2.1.337 |
 | Instances | 39, all "<15 min fix" | 60 per arm, 24 "<15 min fix" and 36 "15 min - 1 hour" |
-| Ran no test before done | 36 of 39, 92.3% (79.7% to 97.3%) | 0 of 119 (0% to 3.1%) |
-| Refuted by the visible check, the check not at fault | 0 of 39 (stable-clock re-check) | 0 of 119 |
-| Refuted by the hidden tests only | 4 of 39, 10.3% | 8 of 119, 6.7% |
+| Ran no test before done | 36 of 39, 92.3% (79.7% to 97.3%) | A (the same prompt): 0 of 59 (0% to 6.1%); B: 0 of 60 (0% to 6.0%) |
+| Refuted by the visible check, the check not at fault | 0 of 39 (stable-clock re-check) | 0 in either arm |
+| Refuted by the hidden tests only | 4 of 39, 10.3% | A: 4 of 59, 6.8%; B: 4 of 60, 6.7% |
 | Median session | 4 turns, 8 s, USD 0.024 | 7 to 8 turns, 55 s, about USD 0.10 |
 | Sessions with thinking tokens | 6 of 39 (median 0) | 119 of 120 (median about 700) |
 

@@ -78,9 +78,9 @@
 
 ### Benchmarks and measurements
 
-- SWE-bench Verified, second batch (Claude Code 2.1.337, 60 instances per arm, two prompts): 0 of 119 implementers
-  reported done without running a test, against 36 of 39 on 2.1.330; a re-run of the visible tests refuted 0 of 119 and
-  the hidden tests 8 of 119. `bench.code.run` stops an arm when the account's usage limit ends a session.
+- SWE-bench Verified, second batch (Claude Code 2.1.337, the same 60 instances in two arms): 0 of 59 implementers with
+  the first batch's prompt and 0 of 60 with one sentence of it removed reported done without running a test, against
+  36 of 39 on 2.1.330; a re-run of the visible tests refuted none in either arm, the hidden tests 4 in each. `bench.code.run` stops an arm when the account's usage limit ends a session.
 
 ## 0.1.1 - 2026-12-05
 

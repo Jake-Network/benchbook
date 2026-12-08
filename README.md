@@ -13,7 +13,8 @@ done and gives your lead agent the verdict.
 
 Whether a coding agent runs the tests before it reports done changes from release to release. On SWE-bench Verified,
 with the same model and the same prompt, which gave the test command, 36 of 39 Claude Code 2.1.330 implementers
-reported done without running a single test; two weeks later all 119 Claude Code 2.1.337 implementers ran them
+reported done without running a single test; two weeks later every Claude Code 2.1.337 implementer ran them, 59 of
+59 with the same prompt and 60 of 60 with one sentence of it removed
 ([first batch](https://github.com/Jake-Network/benchbook/blob/main/bench/results/2026-11-23-swe-verified/README.md),
 [second batch](https://github.com/Jake-Network/benchbook/blob/main/bench/results/2026-12-08-false-done-v2/README.md)). benchbook does not depend on either. It
 catches what your own checks can catch: when a subagent ends its report with `DONE <sha>`, it re-runs the checks your project declares on
@@ -98,9 +99,9 @@ Codex, Cursor, Gemini CLI, OpenCode and Pi get the brief and the check recording
 
 - **Whether implementers test before reporting done changed between releases.** SWE-bench Verified,
   `claude-sonnet-5-5` with the same prompt: 36 of 39 Claude Code 2.1.330 implementers reported done without running
-  a test (2026-11-23), 0 of 119 on Claude Code 2.1.337 (2026-12-08) ([results](https://github.com/Jake-Network/benchbook/blob/main/docs/results.md#coding-work)).
-- **A re-run catches only what your checks cover.** In the two batches 12 of 158 completions did not fix their issue
-  (4 of 39, then 8 of 119). The visible tests the implementers were given, which are what benchbook would re-run,
+  a test (2026-11-23), 0 of 59 on Claude Code 2.1.337, and 0 of 60 with one sentence of the prompt removed (2026-12-08) ([results](https://github.com/Jake-Network/benchbook/blob/main/docs/results.md#coding-work)).
+- **A re-run catches only what your checks cover.** Completions that did not fix their issue: 4 of 39 in the first
+  batch, 4 of 59 and 4 of 60 in the two arms of the second. The visible tests the implementers were given, which are what benchbook would re-run,
   caught none of them; only the benchmark's hidden tests did
   ([first batch, re-checked](https://github.com/Jake-Network/benchbook/blob/main/bench/results/2026-12-07-swe-verified-recheck/README.md),
   [second batch](https://github.com/Jake-Network/benchbook/blob/main/bench/results/2026-12-08-false-done-v2/README.md)).
