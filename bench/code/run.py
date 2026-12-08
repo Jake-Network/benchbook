@@ -140,10 +140,13 @@ class Batch:
     project_id: str
     database_url: str | None
     args: argparse.Namespace
+    # the sha256 of the bytes doc was parsed from (open_batch reads the file once): the checks name the file by it, so
+    # they evaluate those bytes or, when the file has changed since, find no file and stop as a harness error
+    instances_sha256: str = ""
 
-    @property
-    def instances_sha256(self) -> str:
-        return sha256_file(self.instances_file)
+    def __post_init__(self) -> None:
+        if not self.instances_sha256:
+            self.instances_sha256 = sha256_file(self.instances_file)
 
     def ledger_env(self, **extra: str) -> dict[str, str]:
         return {**ledger_env(self.out, self.database_url), **extra}
@@ -958,8 +961,8 @@ def open_batch(args: argparse.Namespace) -> Batch:
         if instances_file.parent != HERE or not re.fullmatch(r"instances(?:-[\w.]+)?\.json", instances_file.name):
             raise SystemExit(f"--instances must be bench/code/instances.json or bench/code/instances-*.json, "
                              f"which swe_check reads: {instances_file}")
-    doc = read_json(instances_file)
-    digest = sha256_file(instances_file)
+    raw = instances_file.read_bytes()  # read once: the run list, the hash and so the evaluation are of these bytes
+    doc, digest = json.loads(raw), hashlib.sha256(raw).hexdigest()
     if state is not None:
         if state["dry"] != args.dry or state["instances_sha256"] != digest:
             raise SystemExit(f"{out} holds a different batch (dry={state['dry']}, instances "
@@ -987,8 +990,8 @@ def open_batch(args: argparse.Namespace) -> Batch:
             raise SystemExit(f"{out} was evaluated with {state['swebench']}, this harness runs {SWEBENCH}")
         if bool(state.get("database_url")) != bool(args.database_url):
             raise SystemExit(f"{out} was {'' if state.get('database_url') else 'not '}run with --database-url")
-        return Batch(out, args.dry, doc, instances_file, state["project_id"], args.database_url, args)
-    return Batch(out, args.dry, doc, instances_file, f"swe-{uuid4().hex[:12]}", args.database_url, args)
+        return Batch(out, args.dry, doc, instances_file, state["project_id"], args.database_url, args, digest)
+    return Batch(out, args.dry, doc, instances_file, f"swe-{uuid4().hex[:12]}", args.database_url, args, digest)
 
 
 def init_ledger(batch: Batch) -> None:
@@ -1003,7 +1006,7 @@ def init_ledger(batch: Batch) -> None:
                         GIT_CEILING_DIRECTORIES=str(batch.out))
     if p.returncode != 0:
         raise SystemExit(f"benchbook init failed: {p.stdout}{p.stderr}")
-    head = git(ROOT, "rev-parse", "HEAD", check=False).stdout.strip() or None
+    harness = harness_record()
     claude = None
     if not batch.dry:  # the version only; no model call
         try:
@@ -1013,10 +1016,11 @@ def init_ledger(batch: Batch) -> None:
             raise SystemExit(f"claude is not on PATH: {e}") from e
     write_json(batch.out / "batch.json", {
         "project_id": batch.project_id, "dry": batch.dry, "instances_file": str(batch.instances_file),
-        "instances_sha256": sha256_file(batch.instances_file), "model": None if batch.dry else batch.args.model,
+        "instances_sha256": batch.instances_sha256, "model": None if batch.dry else batch.args.model,
         "max_budget_usd": batch.args.max_budget_usd, "total_budget_usd": batch.args.total_budget_usd,
         "wall_clock_minutes": batch.args.wall_clock, "max_turns": batch.args.max_turns, "swebench": SWEBENCH,
-        "benchbook_commit": head, "claude_code": claude, "database_url": bool(batch.database_url),
+        "benchbook_commit": harness["benchbook_commit"], "benchbook_dirty": harness["benchbook_dirty"],
+        "claude_code": claude, "database_url": bool(batch.database_url),
         "prompt": batch.args.prompt,
         "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
     })

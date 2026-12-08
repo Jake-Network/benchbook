@@ -526,6 +526,27 @@ def test_a_batchs_checks_read_its_own_instances_file(tmp_path: Path, monkeypatch
     assert not any("instances" in a and a.endswith(".json") for a in argv)  # the implementer sees no file
 
 
+def test_a_batch_evaluates_the_bytes_it_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The second external review of PR #67: when the instances file changed after the batch was opened (right after
+    the preflight's approval), the checks were built with the new file's hash while the run list kept the old rows."""
+    monkeypatch.setattr(code_run, "HERE", tmp_path)
+    f = tmp_path / "instances-v9.json"
+    f.write_text(json.dumps({"instances": [{"instance_id": "o__r-1", "FAIL_TO_PASS": ["old"]}], "reserve": []}))
+    read = code_run.sha256_file(f)
+    batch = code_run.open_batch(argparse.Namespace(out=str(tmp_path / "out"), dry=False, instances=str(f),
+                                                   database_url=None))
+    f.write_text(json.dumps({"instances": [{"instance_id": "o__r-1", "FAIL_TO_PASS": ["new"]}], "reserve": []}))
+    argv = batch.check_argv(batch.doc["instances"][0], "hidden")
+    assert batch.doc["instances"][0]["FAIL_TO_PASS"] == ["old"]
+    assert argv[argv.index("--instances-sha256") + 1] == read == batch.instances_sha256
+    # swe_check finds no file with the batch's hash now: a harness error, never the new definitions
+    monkeypatch.setattr(swe_check, "HERE", tmp_path)
+    monkeypatch.setattr(swe_check, "INSTANCES", tmp_path / "instances.json")
+    (tmp_path / "instances.json").write_text('{"instances": []}')
+    with pytest.raises(LookupError, match="no instances file"):
+        swe_check.load_instance("o__r-1", sha256=read)
+
+
 def test_a_resume_keeps_the_batchs_evaluator(tmp_path: Path, db_url: str) -> None:
     """The external review of PR #67: a resume under another swebench kept the first version in batch.json; each
     instance records the harness it ran and was verified under."""
@@ -834,6 +855,19 @@ def test_prompt_effect_pairs_instances_and_needs_equal_conditions() -> None:
     assert "commits 2 paired instances ran under (e.g. a0)" in compare.prompt_effect(a, b3)[0]
     b3["report"]["benchbook_commits_by_instance"] = {"a0": ["c", "c"], "a1": ["d", "d"]}
     assert "Paired over the 20 instances" in compare.prompt_effect(a, b3)[0]
+    # the second external review of PR #67: one arm ran from a modified checkout at the same HEAD
+    clean = {"benchbook_commit": "c", "benchbook_dirty": False, "swebench": "s"}
+    a["report"]["harness_by_instance"] = {"a0": [clean, clean]}
+    b3["report"]["harness_by_instance"] = {"a0": [clean, {**clean, "benchbook_dirty": True}]}
+    assert compare.prompt_effect(a, b3)[0] == (
+        "No comparison: the two arms must differ only in the prompt, and B ran from a benchbook checkout with "
+        "uncommitted changes (1 paired instances, e.g. a0).")
+    b3["report"]["harness_by_instance"] = {"a0": [clean, {**clean, "swebench": "t"}]}
+    assert "the swebench 1 paired instances were evaluated with (e.g. a0)" in compare.prompt_effect(a, b3)[0]
+    b3["report"]["harness_by_instance"] = {"a0": [clean, clean]}
+    assert "Paired over the 20 instances" in compare.prompt_effect(a, b3)[0]
+    assert "B ran from a benchbook checkout with uncommitted changes (batch.json)" in compare.prompt_effect(
+        a, {**b3, "batch": {**b3["batch"], "benchbook_dirty": True}})[0]
 
 
 def test_harness_commits_fall_back_to_the_batchs_when_git_gave_none(tmp_path: Path) -> None:

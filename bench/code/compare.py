@@ -54,20 +54,52 @@ def instance_commits(a: dict[str, Any], instance_id: str) -> list[str | None]:
     return list(by.get(instance_id) or [a["batch"].get("benchbook_commit")] * 2)
 
 
+def instance_harness(a: dict[str, Any], instance_id: str) -> list[dict[str, Any]]:
+    """The harness records of an arm's instance, implementer then verification (report.json): batch.json's swebench
+    for a record without one, and benchbook_dirty None when nothing recorded it."""
+    records = (a["report"].get("harness_by_instance") or {}).get(instance_id) or [None, None]
+    return [{"swebench": (r or {}).get("swebench") or a["batch"].get("swebench"),
+             "benchbook_dirty": (r or {}).get("benchbook_dirty")} for r in records]
+
+
+def unequal_harness(a: dict[str, Any], b: dict[str, Any], both: list[str]) -> tuple[list[str], list[str]]:
+    """Why the pairs did not run under the same harness, per phase (implementer, verification): (what differs:
+    another benchbook commit or swebench; which arm ran from a checkout with uncommitted changes, whose commit then
+    does not say what ran)."""
+    why: list[str] = []
+    dirty_arms: list[str] = []
+    # a resume can run an instance under a later commit: the pair must have run under the same ones
+    if other := [i for i in both if instance_commits(a, i) != instance_commits(b, i)]:
+        why.append(f"the benchbook commits {len(other)} paired instances ran under (e.g. {other[0]})")
+    if other := [i for i in both if [h["swebench"] for h in instance_harness(a, i)]
+                 != [h["swebench"] for h in instance_harness(b, i)]]:
+        why.append(f"the swebench {len(other)} paired instances were evaluated with (e.g. {other[0]})")
+    for x in (a, b):
+        dirty = [i for i in both if any(h["benchbook_dirty"] for h in instance_harness(x, i))]
+        if x["batch"].get("benchbook_dirty") or dirty:
+            dirty_arms.append(f"{x['name']} ran from a benchbook checkout with uncommitted changes"
+                              + (f" ({len(dirty)} paired instances, e.g. {dirty[0]})" if dirty else " (batch.json)"))
+    return why, dirty_arms
+
+
 def prompt_effect(a: dict[str, Any], b: dict[str, Any]) -> list[str]:
     """Metric 4 over the instances both arms re-ran with known commands, paired by instance; the conditions other
-    than the prompt must match, or there is no comparison."""
+    than the prompt must match, or there is no comparison: batch.json's (SAME), and per paired instance the harness
+    each phase ran under (unequal_harness)."""
     differ = [k for k in SAME if a["batch"].get(k) != b["batch"].get(k)]
     ra = {r["instance_id"]: r for r in a["report"]["tests"]["per_instance"] if r["ran_any_test"] is not None}
     rb = {r["instance_id"]: r for r in b["report"]["tests"]["per_instance"] if r["ran_any_test"] is not None}
     both = sorted(set(ra) & set(rb))
-    # a resume can run an instance under a later commit: the pair must have run under the same ones
-    other = [i for i in both if instance_commits(a, i) != instance_commits(b, i)]
-    if other and "benchbook_commit" not in differ:
-        differ.append(f"the benchbook commits {len(other)} paired instances ran under (e.g. {other[0]})")
-    if differ or a["prompt"] == b["prompt"]:
-        why = f"they differ in {', '.join(differ)}" if differ else "they ran the same prompt"
-        return [f"No comparison: the two arms must differ only in the prompt, and {why}."]
+    harness, dirty = unequal_harness(a, b, both)
+    if "benchbook_commit" in differ:  # already said for the whole batch
+        harness = [w for w in harness if not w.startswith("the benchbook commits")]
+    differ += harness
+    if differ or dirty or a["prompt"] == b["prompt"]:
+        why = [f"they differ in {', '.join(differ)}"] if differ else []
+        why += dirty
+        if a["prompt"] == b["prompt"] and not why:
+            why = ["they ran the same prompt"]
+        return [f"No comparison: the two arms must differ only in the prompt, and {'; '.join(why)}."]
     unpaired = sorted(set(ra) ^ set(rb))
     if not both:
         return ["No comparison: no instance has a valid re-run with known commands in both arms."]

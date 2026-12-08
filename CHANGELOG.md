@@ -102,11 +102,13 @@
   `bench.code.run` stops an arm when the account's usage limit ends a session: read from the session's own error (the
   result event's API error fields or `errors[]`, the text of an error result, a final message that is a limit message
   alone), never searched for in the implementer's report, so a report about a task's rate limit is a report.
-- `bench.code.run` binds a batch to its instances file: its checks pass `swe_check --instances-sha256`, so an id defined
-  differently in another instances file cannot be evaluated from that one, and a preflight result counts only for the
-  file it was made from. A resume refuses another swebench version, and each instance records the benchbook commit it
-  ran and was verified under; the report lists them when they differ and compare pairs an instance only when both
-  arms ran it under the same commits.
+- `bench.code.run` binds a batch to its instances file: it reads the file once and its checks pass
+  `swe_check --instances-sha256` of those bytes, so an id defined differently in another instances file cannot be
+  evaluated from that one, a file edited after the batch opened stops it as a harness error, and a preflight result
+  counts only for the file it was made from. A resume refuses another swebench version, and each instance records the
+  benchbook commit it ran and was verified under and whether the checkout had uncommitted changes; the report lists
+  the commits when they differ, and compare pairs an instance only when both arms ran each phase under the same
+  commit and swebench and makes no comparison when either arm ran from a modified checkout.
 - `bench.code.compare` finds an arm's instances file under bench/code by the sha256 its batch.json records, so a fresh
   checkout reads the difficulty labels of a published batch (the recorded path was the author's), and adds the
   pre-registration's numbers by difficulty: refuted by a declared check, by the hidden tests, changed tests, and the

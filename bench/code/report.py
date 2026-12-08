@@ -111,6 +111,7 @@ def numbers(out: Path, database_url: str | None = None) -> dict[str, Any]:
         },
         "benchbook_commits_by_instance": (by := harness_commits(out, done, batch.get("benchbook_commit"))),
         "benchbook_commits": sorted({c for cs in by.values() for c in cs}, key=str),
+        "harness_by_instance": harness_records(out, done),
         "spent_usd": round(spent(out, float(batch["max_budget_usd"])), 4),
         "tests": tests_before_done(out, done),
         "per_instance": done,
@@ -126,6 +127,16 @@ def harness_commits(out: Path, done: list[dict[str, Any]], started: str | None) 
         impl = read_json(out / "instances" / o["instance_id"] / "implementer.json") or {}
         found[o["instance_id"]] = [(record or {}).get("benchbook_commit") or started
                                    for record in (impl.get("harness"), o.get("harness"))]
+    return found
+
+
+def harness_records(out: Path, done: list[dict[str, Any]]) -> dict[str, list[dict[str, Any] | None]]:
+    """Per instance, the harness records of its implementer and its verification as written (commit, whether the
+    checkout had uncommitted changes, swebench); None for a record from before these. compare.py reads them."""
+    found: dict[str, list[dict[str, Any] | None]] = {}
+    for o in done:
+        impl = read_json(out / "instances" / o["instance_id"] / "implementer.json") or {}
+        found[o["instance_id"]] = [impl.get("harness"), o.get("harness")]
     return found
 
 

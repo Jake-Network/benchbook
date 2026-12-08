@@ -873,9 +873,15 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   preflight confirms it, including that the reference fix passes it, and replaces failures from same-repo reserves.
   A batch's checks name its instances file by sha256 (`--instances-sha256`), not by path, so the evaluation reads the
   definitions the batch was preflighted on and the implementer's command points at no file; each preflight result
-  records that hash, and a result of another file is checked again. A resume refuses another swebench version (the
-  evaluator), and each instance records the benchbook commit it ran and was verified under, since a resume may run a
-  later one (the second batch resumed under the usage-limit stop).
+  records that hash, and a result of another file is checked again. The hash is of the bytes the batch read once (its
+  run list is parsed from them) and swe_check hashes and parses one read too, so a file edited after the batch opened
+  is found by no check and stops it as a harness error. The first binding hashed the file again at each use, so an
+  edit after the preflight gave the old run list with the new file's hash: a hash names bytes only when it is taken
+  from the bytes used. A resume refuses another swebench version (the evaluator), and each instance records the
+  benchbook commit it ran and was verified under and whether that checkout had uncommitted changes, since a resume may
+  run a later one (the second batch resumed under the usage-limit stop). compare pairs an instance only when both arms
+  ran each phase under the same commit and swebench, and makes no comparison when either arm ran from a modified
+  checkout: its commit does not say what ran.
 - **A re-run of a refuted completion counts when its record shows it was graded, for its commit, mode and count.**
   `bench.code.rerun_refuted` keeps a run only when swe_check exited 0 or 1 and wrote JUnit testcases, and stores per
   run how many it graded; anything else (uv unable to resolve swebench offline exits 1, like a failing test; a run

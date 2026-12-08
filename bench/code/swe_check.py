@@ -85,13 +85,14 @@ def load_instance(instance_id: str, path: Path | None = None, sha256: str | None
     file); or else from instances.json and each later batch's instances-*.json beside this file, when every file that
     has the instance defines it the same way."""
     paths = [path] if path is not None else [INSTANCES, *sorted(HERE.glob("instances-*.json"))]
+    raw = {p: p.read_bytes() for p in paths}  # each file read once: what is hashed is what is evaluated
     if path is None and sha256 is not None:
-        paths = [p for p in paths if hashlib.sha256(p.read_bytes()).hexdigest() == sha256]
+        paths = [p for p in paths if hashlib.sha256(raw[p]).hexdigest() == sha256]
         if not paths:
             raise LookupError(f"swe_check: no instances file beside {HERE} has sha256 {sha256}")
     found: list[tuple[Path, dict[str, Any]]] = []
     for p in paths:
-        doc = json.loads(p.read_text(encoding="utf-8"))
+        doc = json.loads(raw[p])
         for inst in [*doc.get("instances", []), *doc.get("reserve", [])]:
             if inst["instance_id"] == instance_id:
                 found.append((p, {**inst, "_dataset": doc.get("dataset", {})}))
