@@ -386,7 +386,10 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   is picked: a changed file that any pytest could read as its config, in any folder, is a weakened guarded file when
   what pytest can take from it differs. `pytest.toml`, `.pytest.toml`, `pytest.ini` and `.pytest.ini` count by
   their bytes, as does a file a check hands pytest (`-c`, `--config-file`, `@args` after the word that names pytest
-  in a command, or in a `PYTEST_ADDOPTS` it sets; another program's `nginx -c conf/nginx.conf` is not pytest's) and
+  or a runner that can hand pytest its arguments without naming it (tox, nox, hatch, make, just, poetry, pdm, uv),
+  or in a `PYTEST_ADDOPTS` a command sets; another program's `nginx -c conf/nginx.conf` is not pytest's, and a word
+  that names pytest or a runner as another program's argument still counts, since guarding too much costs a review
+  and too little lets a weakening through) and
   an arguments file named with `@` inside such a file or in a config's `addopts`, followed as pytest follows them
   (recursively, at both commits, a bounded number of reads): a selector file two `@` away decides which tests run as
   much as the command does. Any other `.toml`, `.ini` or `.cfg` (the suffixes pytest reads a `-c` file by) counts

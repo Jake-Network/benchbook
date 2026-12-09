@@ -1763,6 +1763,18 @@ def test_a_hash_starts_a_comment_only_at_the_start_of_a_word(cmd: str, named: li
     ("sh -c 'cd pkg && pytest -c ci/pt.ini'", ["ci/pt.ini"]),
     ("PYTEST_ADDOPTS='-c ci/pt.ini' make test", ["ci/pt.ini"]),
     ("pytest -q \\\n  @ci/args.txt", ["ci/args.txt"]),
+    # review of the fix: a runner that forwards its arguments to pytest without naming it, a make variable included
+    ("tox -e py -- @ci/sel.txt", ["ci/sel.txt"]),
+    ("nox -s tests -- -c ci/pt.ini", ["ci/pt.ini"]),
+    ("hatch run test @ci/args.txt", ["ci/args.txt"]),
+    ("make test PYTEST_ARGS='@ci/args.txt'", ["ci/args.txt"]),
+    ("make test ARGS='-q -c ci/pt.ini'", ["ci/pt.ini"]),
+    ("just test @ci/args.txt", ["ci/args.txt"]),
+    ("poetry run tests -c ci/pt.ini", ["ci/pt.ini"]),
+    ("pdm run test @ci/args.txt", ["ci/args.txt"]),
+    # argparse takes one '=' off -c=...
+    ("pytest -c=ci/custom.cfg", ["ci/custom.cfg"]),
+    ("pytest -c==ci/odd.cfg", ["=ci/odd.cfg"]),
 ])
 def test_a_file_counts_only_when_pytest_is_handed_it(cmd: str, named: list[str]) -> None:
     from benchbook.checks import pytestcfg

@@ -37,6 +37,9 @@ SPLIT_OPTIONS = ("addopts", "norecursedirs", "python_classes", "python_files", "
 LIST_OPTIONS = (*SPLIT_OPTIONS, "filterwarnings", "markers")
 # A word names pytest by its last path component: pytest, .venv/bin/pytest, py.test, the module of python -m pytest
 PYTEST_PROGRAMS = ("pytest", "py.test")
+# Runners that can hand their arguments on to a pytest they run without naming it (tox -e py -- @sel.txt, nox -s tests
+# -- -c ci.ini, hatch run test @args.txt, make test ARGS=@args.txt, just, poetry run, pdm run, uv run, pipenv, rye)
+PYTEST_RUNNERS = ("tox", "nox", "hatch", "make", "gmake", "just", "poetry", "pdm", "uv", "pipenv", "rye")
 _OPERATOR_CHARS = frozenset("();<>|&")
 
 
@@ -179,7 +182,7 @@ def named_in(args: Sequence[str]) -> tuple[list[str], list[str]]:
         elif w.startswith("--config-file="):
             configs.append(w.partition("=")[2])
         elif w.startswith("-c") and not w.startswith("--"):
-            configs.append(w[2:])
+            configs.append(w[3:] if w.startswith("-c=") else w[2:])  # argparse takes one '=' off
         elif w.startswith("@"):
             files.append(w[1:])
 
@@ -209,19 +212,22 @@ def _commands(script: str) -> list[list[str]]:
 
 
 def _names_pytest(word: str) -> bool:
-    return word.rsplit("/", 1)[-1] in PYTEST_PROGRAMS or word == "-mpytest"
+    name = word.rsplit("/", 1)[-1]
+    return name in PYTEST_PROGRAMS or name in PYTEST_RUNNERS or word == "-mpytest"
 
 
 def pytest_arguments(script: str, depth: int = 0) -> list[str]:
-    """The words a shell script passes to pytest: in each simple command, the words after the first that names pytest
-    (PYTEST_PROGRAMS by its last path component, so pytest, .venv/bin/pytest, py.test, python -m pytest, and pytest
-    behind a runner or wrapper that names it: uv run pytest, timeout 600 pytest, coverage run -m pytest); the value of
-    a PYTEST_ADDOPTS it sets, split as pytest splits it, whatever command it is set for; and the same of a script
-    quoted in it (sh -c '...', bash -lc "..."), a few levels deep. A wrapper that runs pytest without naming it (make
-    test, tox, nox, a script file) hands it nothing seen here: pytest's own config files are compared whatever the
-    command (guard.pytest_config_changed). A word that names pytest as another program's argument (pip install pytest
-    -c constraints.txt) counts too: a file compared for nothing costs a review, a file missed lets a weakening
-    through."""
+    """The words a shell script may pass to pytest: in each simple command, the words after the first that names
+    pytest (PYTEST_PROGRAMS by its last path component, so pytest, .venv/bin/pytest, py.test, python -m pytest, and
+    pytest behind a wrapper that names it: timeout 600 pytest, coverage run -m pytest) or a runner that can hand its
+    arguments on to a pytest it runs without naming it (PYTEST_RUNNERS: tox -e py -- @sel.txt, hatch run test
+    @args.txt, uv run, poetry run), a variable's value among them split into words (make test ARGS='-c ci.ini');
+    the value of a PYTEST_ADDOPTS it sets, split as pytest splits it, whatever command it is set for; and the same of
+    a script quoted in it (sh -c '...', bash -lc "..."), a few levels deep. Another program's options stay out
+    (nginx -t -c conf/nginx.conf). Guarding errs toward too much: a word that names pytest or a runner as another
+    program's argument (pip install pytest -c constraints.txt) counts too, since a file compared for nothing costs a
+    review and a file missed lets a weakening through. A script file or an unknown runner that runs pytest hands it
+    nothing seen here; pytest's own config files are compared whatever the command (guard.pytest_config_changed)."""
     out: list[str] = []
     for words in _commands(script):
         for w in words:
@@ -237,8 +243,15 @@ def pytest_arguments(script: str, depth: int = 0) -> list[str]:
             if depth < 3 and any(c.isspace() for c in w):
                 out += pytest_arguments(w, depth + 1)
         at = next((i for i, w in enumerate(words) if _names_pytest(w)), None)
-        if at is not None:
-            out += words[at + 1:]
+        for w in words[at + 1:] if at is not None else ():
+            var, eq, value = w.partition("=")
+            if eq and re.fullmatch(r"[A-Za-z_]\w*", var):  # make test ARGS='-c ci.ini', pytest -o addopts=@x
+                try:
+                    out += shlex.split(value)
+                except ValueError:
+                    out += value.split()
+            else:
+                out.append(w)
     return out
 
 
