@@ -1107,3 +1107,53 @@ def test_a_verdict_made_with_the_start_is_never_replaced_by_one_without(code: st
     [line] = session_notes.deliver(post["session_id"]).splitlines()[-1:]
     assert "no new work of this report" in line and not merge_gate.clean(line), line
     assert _claim_status(db_url, code, sha) == "proposed"
+
+
+@pytest.mark.parametrize("late_start", [True, False], ids=["retracted-after-a-late-start", "retracted"])
+def test_a_retracted_claim_is_not_cleared_by_a_cached_verdict(late_start: bool, code: str, env: Path, db_url: str,
+                                                               capsys: pytest.CaptureFixture[str],
+                                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    """External review of PR #67 (second): a report without its start passed and verified the claim; the start came
+    late and showed the commit is no new work of the report; a person retracted the claim as the gate's message says.
+    The same report then came again from another session without a start, and the result cache handed it the first
+    run's "re-run passed, tests not weakened, checked: re-run" line, which let the merge through. A reused run is
+    decided again from the claim as it is now, and a claim a person retracted needs a person again."""
+    from benchbook.hooks import merge_gate, session_notes, spooler
+
+    repo = make_repo(env / "repo", CONFIG.replace('project = "ignored"', f'project = "{code}"'))
+    piece(repo, "media-upload", {"impl.txt": "fixed\n"})
+    sha = _backdated(repo, "media-upload", 2)
+    monkeypatch.setattr(spooler, "start_processor", lambda *args: None)
+    report = f"Nothing to change.\npiece: media-upload\nDONE {sha}"
+    started = time.time() - 60  # two hours after the commit: not this report's work
+    first = _report_event("post-tool-use", repo, env, "alate", started, report)
+    del first["tool_response"]["agentId"]
+    run("agent-result", first, capsys, monkeypatch)
+    assert spooler.replay_now(spooler._spool_dir()).recorded == 1
+    assert merge_gate.clean(session_notes.deliver(first["session_id"]).splitlines()[-1])
+    if late_start:
+        run("agent-result", _report_event("subagent-stop", repo, env, "alate", started, report), capsys, monkeypatch)
+        assert spooler.replay_now(spooler._spool_dir()).recorded == 1
+        late = session_notes.deliver(first["session_id"]).splitlines()[-1]
+        assert "the claim was already verified" in late and not merge_gate.clean(late), late
+    lead = agent(db_url, code, "human", "human")
+    [row] = lead.sql_internal("SELECT id FROM benchbook.claims WHERE project_id = %s AND kind = 'completion'"
+                              " AND %s = ANY(tags)", (code, f"commit:{sha}"))
+    lead.decide(row["id"], "retracted", "human", "the commit is no work of the report")
+    assert _claim_status(db_url, code, sha) == "retracted"
+    attempts = len(lead.sql_internal("SELECT id FROM benchbook.experiments WHERE project_id = %s", (code,)))
+
+    again = _report_event("post-tool-use", repo, env, "alate", started, report)
+    del again["tool_response"]["agentId"]
+    again["session_id"] = "s-another-session"
+    run("agent-result", again, capsys, monkeypatch)
+    assert spooler.replay_now(spooler._spool_dir()).recorded == 1
+    gate = merge_gate.decide({"session_id": again["session_id"], "cwd": str(repo), "tool_name": "Bash",
+                              "tool_input": {"command": "git merge --no-ff media-upload"}}, wait=1)
+    assert gate is not None and gate["hookSpecificOutput"].get("permissionDecision") == "deny", gate
+    reason = gate["hookSpecificOutput"]["permissionDecisionReason"]
+    assert "checked: re-run" not in reason and "the claim is retracted; needs review" in reason, reason
+    assert "the claim of this report is retracted, which is final" in reason, reason
+    assert _claim_status(db_url, code, sha) == "retracted"
+    # the run was reused, not repeated
+    assert len(lead.sql_internal("SELECT id FROM benchbook.experiments WHERE project_id = %s", (code,))) == attempts

@@ -8,16 +8,18 @@ import re
 from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from uuid import UUID
+from uuid import UUID, uuid5
 
 from .. import config
 from ..code.pr import TRAILER
+from ..errors import BenchbookError
 from ..hooks import boundary as boundary_hooks
 from ..hooks import citations, merge_gate, session_notes, spooler
 from ..hooks import subagent as hooks
 from .run import PIECE
 
 if TYPE_CHECKING:
+    from ..core.ledger import Ledger
     from .verify import Recorded, Verification
 
 _DONE = re.compile(r"(?m)^\s*DONE[ \t]+([0-9a-fA-F]{7,40})[ \t]*$")
@@ -191,8 +193,10 @@ def report_key(key: str, request: dict[str, Any]) -> str:
     return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
 
 
-def _result_line(run: Verification, record: Recorded, oracle: str | None = None, role: str | None = None) -> str:
-    """role: the re-running agent's; when nothing decided the claim, the line says why the rest of it does not."""
+def _result_line(run: Verification, record: Recorded, oracle: str | None = None, role: str | None = None,
+                 status: str | None = None) -> str:
+    """role: the re-running agent's; when nothing decided the claim, the line says why the rest of it does not.
+    status: the claim's now; one a person retracted or refuted is final, and a passing re-run does not clear it."""
     from ..core.ids import short
     from ..core.ledger import DECIDERS
     from ..core.lookup import checked
@@ -222,6 +226,8 @@ def _result_line(run: Verification, record: Recorded, oracle: str | None = None,
             guard += "; the claim was already verified"
         guard += "" if "needs review" in guard else "; needs review"
     verdict = checked(oracle)
+    if status in ("retracted", "refuted"):
+        guard += f"; the claim is {status}" + ("" if "needs review" in guard else "; needs review")
     if record.outcome and record.outcome.decision == "inconclusive":
         guard += "; attempts disagree"
     elif record.outcome and record.outcome.person and "needs review" not in guard:
@@ -239,14 +245,26 @@ def _result_line(run: Verification, record: Recorded, oracle: str | None = None,
             f"{run.duration_ms / 1000:.1f}s), {guard}, checked: {verdict} ({ref})")
 
 
-def _cached_line(path: Path) -> str | None:
+def _cached_run(lg: Ledger, path: Path, piece: str, commit: str) -> UUID | None:
+    """The receipt of a finished run of piece at commit that path keeps, when its attempt is in the ledger. A file of
+    an earlier version kept the line itself, which is no run: it is read as none, and the request runs again."""
+    from . import verify as checks
+
     try:
         cached = json.loads(path.read_text(encoding="utf-8"))
+        receipt = UUID(cached["receipt"]) if isinstance(cached, dict) and isinstance(cached.get("receipt"), str) \
+            else None
     except (FileNotFoundError, ValueError):
         return None
-    if isinstance(cached, dict) and isinstance(line := cached.get("line"), str):
-        return line
-    return None
+    if receipt is None:
+        return None
+    try:
+        if checks._stored_attempt(lg, receipt, piece, commit) is None and \
+                checks._stored_attempt(lg, uuid5(receipt, "first run"), piece, commit) is None:
+            return None
+    except BenchbookError:  # another agent's, piece's or commit's attempt
+        return None
+    return receipt
 
 
 def process(data: dict[str, Any], project: str, receipt: UUID, spool: Path) -> str:
@@ -268,9 +286,11 @@ def process(data: dict[str, Any], project: str, receipt: UUID, spool: Path) -> s
     results = spool / "verify-results"
     started = citations._ts(data.get("started_at"))
     # A verdict is the report's: its claim is the reporter's, and whether the commit is new work of it depends on
-    # when its run started. A finished run's line is reused only for a report that both share (another report of the
-    # same agent type whose start says the same, or the same report from its other hook); an environment failure
-    # only for the same report, since another may come after the environment is fixed.
+    # when its run started. A finished run is reused only for a report that both share (another report of the same
+    # agent type whose start says the same, or the same report from its other hook); an environment failure only for
+    # the same report, since another may come after the environment is fixed. The run is reused, never its line:
+    # verify rebuilds it from the attempt it stored (its receipt) and it is decided again from the claim as it is now,
+    # so a claim retracted since the first line was made is not cleared by that line (second review of PR #67).
     kind = checks.start_kind(Path(data["repo"]), commit, started)
     shared_key = hashlib.sha256(json.dumps([project, piece, commit, reporter, kind]).encode()).hexdigest()
     shared = results / f"{shared_key}.json"
@@ -280,12 +300,10 @@ def process(data: dict[str, Any], project: str, receipt: UUID, spool: Path) -> s
     # (_learn_start), a request without it decides nothing and leaves no line; the request with it does both.
     if started is None and _start_known(notes, verdict):
         return "skipped:the report came again with its start"
-    line = _cached_line(shared) or _cached_line(transient)
-    run = record = None
-    if line is None:
-        run, record = checks.verify(lg, piece, commit, repo=Path(data["repo"]), reported_by=reporter,
-                                    trace_ref={"source": "agent-result", "report_sha256": data["report_sha256"]},
-                                    receipt_id=receipt, retry=True, started_at=started, decide=started is not None)
+    ran = _cached_run(lg, shared, piece, commit) or _cached_run(lg, transient, piece, commit) or receipt
+    run, record = checks.verify(lg, piece, commit, repo=Path(data["repo"]), reported_by=reporter,
+                                trace_ref={"source": "agent-result", "report_sha256": data["report_sha256"]},
+                                receipt_id=ran, retry=True, started_at=started, decide=started is not None)
     notes.mkdir(parents=True, exist_ok=True, mode=0o700)
     name = f"verify-{verdict}.txt"
     # A start that came during the run (it ran without the notes lock) is seen here, before the run decides. The
@@ -293,20 +311,20 @@ def process(data: dict[str, Any], project: str, receipt: UUID, spool: Path) -> s
     # that comes while the decision is written is one that came after it, and the line is checked again below.
     if started is None and _start_known(notes, verdict):
         return "skipped:the report came again with its start"
-    if run is not None and record is not None:
-        if started is None:
-            record.outcome = checks._decide(lg, run, record)
-        oracle = None
-        if record.claim_id is not None:
-            rows = lg.sql_internal(
-                "SELECT last_oracle FROM benchbook.v_claim_status WHERE project_id = %s AND id = %s"
-                " AND status = 'verified' AND NOT evidence_invalidated", (project, record.claim_id))
-            if rows:
+    if started is None:
+        record.outcome = checks._decide(lg, run, record)
+    oracle = status = None
+    if record.claim_id is not None:
+        rows = lg.sql_internal(
+            "SELECT status, last_oracle, evidence_invalidated FROM benchbook.v_claim_status"
+            " WHERE project_id = %s AND id = %s", (project, record.claim_id))
+        if rows:
+            status = rows[0]["status"]
+            if status == "verified" and not rows[0]["evidence_invalidated"]:
                 oracle = rows[0]["last_oracle"]
-        line = _result_line(run, record, oracle, lg.role)
-        results.mkdir(mode=0o700, exist_ok=True)
-        spooler._write_info(transient if run.environment is not None else shared, {"line": line})
-    assert line is not None
+    line = _result_line(run, record, oracle, lg.role, status)
+    results.mkdir(mode=0o700, exist_ok=True)
+    spooler._write_info(transient if run.environment is not None else shared, {"receipt": str(ran)})
     # Under the notes lock, which _learn_start takes too: a line without the start is never written once the start
     # is known, and one with it replaces it.
     with spooler._lock(notes, blocking=True):
