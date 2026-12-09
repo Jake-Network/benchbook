@@ -897,9 +897,10 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   an arm's directory is held to the batch's file, swebench and database, not to the implementer's model, prompt, caps
   or Claude Code. Twice the run gate's advice, run the preflight again, ended in a stop, because a check applied to
   every record or every command. A resume refuses another swebench version (the evaluator), and each instance records the
-  benchbook commit it ran and was verified under and whether that checkout had uncommitted changes, since a resume may
-  run a later one (the second batch resumed under the usage-limit stop). The record is taken when each phase starts
-  and checked when it ends; a phase that ends under another one stops the batch and runs again on resume, as a phase
+  benchbook commit it ran and was verified under, whether that checkout had uncommitted changes and a hash of them
+  (`git diff HEAD`), since a resume may run a later one (the second batch resumed under the usage-limit stop). The
+  record is taken when each phase starts and checked when it ends, the hash so that an edit to a checkout already
+  modified is seen; a phase that ends under another one stops the batch and runs again on resume, as a phase
   under a stepping clock does (an implementer session is kept for the record alone, a verification's attempt is
   invalidated). The record was first taken at the phase's end, so a phase started at one commit and ended at a clean
   other was stored as run under the second, and compare paired it as equal conditions. compare pairs an instance only when both arms

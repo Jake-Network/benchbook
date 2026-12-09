@@ -721,6 +721,25 @@ def test_a_phase_whose_harness_source_changed_records_nothing(tmp_path: Path, db
     assert code_run.read_json(d / "implementer.json")["harness"] == a
 
 
+def test_an_edit_to_a_modified_harness_checkout_changes_its_record(tmp_path: Path,
+                                                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    """The review of the per-phase harness record: the record held a dirty flag alone, so editing an already modified
+    checkout during a phase went unseen."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / "f.py").write_text("x = 1\n")
+    subprocess.run(["git", "-C", str(tmp_path), *code_run.IDENTITY, "add", "f.py"], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), *code_run.IDENTITY, "commit", "-qm", "c"], check=True)
+    monkeypatch.setattr(code_run, "ROOT", tmp_path)
+    clean = code_run.harness_record()
+    (tmp_path / "f.py").write_text("x = 2\n")
+    first = code_run.harness_record()
+    (tmp_path / "f.py").write_text("x = 3\n")
+    second = code_run.harness_record()
+    assert clean["benchbook_dirty"] is False and first["benchbook_dirty"] is second["benchbook_dirty"] is True
+    assert len({repr(r) for r in (clean, first, second)}) == 3
+    assert code_run.changed_harness(first, "a phase") and code_run.harness_record() == second
+
+
 def test_a_hung_rerun_records_nothing_and_leaves_no_worktree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """/code-review of PR #67: a re-run that hung past the outer timeout crashed the script and left its worktree.
     The second external review of PR #67: it was then stored as [124, 124], consistent: true, although the runner

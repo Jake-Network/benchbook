@@ -725,12 +725,18 @@ def harness_record() -> dict[str, Any]:
     head = git(ROOT, "rev-parse", "HEAD", check=False).stdout.strip() or None
     dirty = (bool(git(ROOT, "status", "--porcelain", "--untracked-files=no", check=False).stdout.strip())
              if head else None)
-    return {"benchbook_commit": head, "benchbook_dirty": dirty, "swebench": SWEBENCH}
+    record = {"benchbook_commit": head, "benchbook_dirty": dirty, "swebench": SWEBENCH}
+    if dirty:  # which change: an edit to a checkout already modified changes it, the flag alone does not
+        diff = subprocess.run(["git", "-C", str(ROOT), "diff", "--binary", "HEAD"], capture_output=True, check=False,
+                              stdin=subprocess.DEVNULL).stdout
+        record["benchbook_diff_sha256"] = hashlib.sha256(diff).hexdigest()
+    return record
 
 
 def _source(record: dict[str, Any]) -> str:
     commit = record.get("benchbook_commit")
-    return f"{commit[:12] if commit else 'no commit'}{' (modified)' if record.get('benchbook_dirty') else ''}"
+    diff = record.get("benchbook_diff_sha256")
+    return f"{commit[:12] if commit else 'no commit'}{f' (modified, diff {diff[:12]})' if diff else ''}"
 
 
 def changed_harness(started: dict[str, Any], phase: str) -> str | None:
