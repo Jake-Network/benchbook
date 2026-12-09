@@ -676,6 +676,49 @@ def test_a_resume_keeps_the_batchs_evaluator(tmp_path: Path, db_url: str) -> Non
         dry(out, db_url)
 
 
+def test_a_phase_whose_harness_source_changed_records_nothing(tmp_path: Path, db_url: str,
+                                                             monkeypatch: pytest.MonkeyPatch,
+                                                             capsys: pytest.CaptureFixture[str]) -> None:
+    """The fourth external review of PR #67: a phase started at commit A and ended at a clean B was stored as run at B
+    (the record was taken at its end), so an A/B comparison could pair different conditions as the same."""
+    out = tmp_path / "batch"
+    a = {"benchbook_commit": "a" * 40, "benchbook_dirty": False, "swebench": code_run.SWEBENCH}
+    b = {**a, "benchbook_commit": "b" * 40}
+    source = [a]
+    monkeypatch.setattr(code_run, "harness_record", lambda: dict(source[0]))
+    real_capture = code_run._capture
+
+    def capture(prepared: Any, d: Path, minutes: int) -> None:
+        real_capture(prepared, d, minutes)
+        source[0] = b  # checked out while the implementer ran
+
+    with monkeypatch.context() as m:
+        m.setattr(code_run, "_capture", capture)
+        assert dry(out, db_url, "--limit", "1") == 1
+    [d] = list((out / "instances").iterdir())
+    assert not (d / "implementer.json").exists() and not (d / "outcome.json").exists()
+    assert code_run.read_json(d / "harness_changed.json")["ended_under"] == b
+    assert "changed from aaaaaaaaaaaa to bbbbbbbbbbbb while the implementer" in capsys.readouterr().err
+    source[0] = a
+    real_benchbook = code_run.Batch.benchbook
+
+    def benchbook(self: code_run.Batch, *args: str, **kw: Any) -> subprocess.CompletedProcess[str]:
+        p = real_benchbook(self, *args, **kw)
+        if "verify" in args:
+            source[0] = b  # checked out while the checks ran
+        return p
+
+    with monkeypatch.context() as m:
+        m.setattr(code_run.Batch, "benchbook", benchbook)
+        assert dry(out, db_url, "--limit", "1") == 1
+    assert code_run.read_json(d / "implementer.json")["harness"] == a and not (d / "outcome.json").exists()
+    err = capsys.readouterr().err
+    assert "changed from aaaaaaaaaaaa to bbbbbbbbbbbb while" in err and "invalidated (ok)" in err
+    assert dry(out, db_url, "--limit", "1") == 0  # under one source (B) the verification is made again
+    assert code_run.read_json(d / "outcome.json")["harness"] == b
+    assert code_run.read_json(d / "implementer.json")["harness"] == a
+
+
 def test_a_hung_rerun_records_nothing_and_leaves_no_worktree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """/code-review of PR #67: a re-run that hung past the outer timeout crashed the script and left its worktree.
     The second external review of PR #67: it was then stored as [124, 124], consistent: true, although the runner

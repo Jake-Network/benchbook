@@ -117,7 +117,9 @@
   `swe_check --instances-sha256` of those bytes, so an id defined differently in another instances file cannot be
   evaluated from that one, a file edited after the batch opened stops it as a harness error, and a preflight result
   counts only for the file it was made from. A resume refuses another swebench version, and each instance records the
-  benchbook commit it ran and was verified under and whether the checkout had uncommitted changes; the report lists
+  benchbook commit it ran and was verified under and whether the checkout had uncommitted changes, taken when each
+  phase starts: a phase that ends under another commit or flag stops the batch and is run again on resume (an
+  implementer session is kept in harness_changed.json alone, a verification's attempt is invalidated); the report lists
   the commits when they differ, and compare pairs an instance only when both arms ran each phase under the same
   commit and swebench and makes no comparison when either arm ran from a modified checkout.
 - `bench.code.compare` finds an arm's instances file under bench/code by the sha256 its batch.json records, so a fresh

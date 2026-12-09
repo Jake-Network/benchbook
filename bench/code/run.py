@@ -629,11 +629,26 @@ def sha256_file(path: Path) -> str:
 
 def harness_record() -> dict[str, Any]:
     """The harness an instance ran under, kept with the instance: batch.json names the commit the batch started at, and
-    a resume may run under a later one (the second batch's did, to stop at the usage limit)."""
+    a resume may run under a later one (the second batch's did, to stop at the usage limit). Each phase takes it when
+    it starts and stops when it differs at its end (changed_harness)."""
     head = git(ROOT, "rev-parse", "HEAD", check=False).stdout.strip() or None
     dirty = (bool(git(ROOT, "status", "--porcelain", "--untracked-files=no", check=False).stdout.strip())
              if head else None)
     return {"benchbook_commit": head, "benchbook_dirty": dirty, "swebench": SWEBENCH}
+
+
+def _source(record: dict[str, Any]) -> str:
+    commit = record.get("benchbook_commit")
+    return f"{commit[:12] if commit else 'no commit'}{' (modified)' if record.get('benchbook_dirty') else ''}"
+
+
+def changed_harness(started: dict[str, Any], phase: str) -> str | None:
+    """None when the harness is still the one the phase started under; else what changed. A phase started at one
+    commit and ended at another ran under neither alone, and its record, taken at the end, said the second."""
+    now = harness_record()
+    if now == started:
+        return None
+    return f"the harness changed from {_source(started)} to {_source(now)} while {phase} ran"
 
 
 # ------------------------------------------------------------------------------------------- the run list
@@ -945,6 +960,7 @@ def implement(batch: Batch, inst: dict[str, Any], wt: Path, d: Path) -> dict[str
     for name in ("lead.stream.jsonl", "lead.timestamps", "lead.stderr.log"):
         (d / name).unlink(missing_ok=True)
     cap = batch.args.max_budget_usd
+    harness = harness_record()  # the phase's: taken before it starts, checked when it ends
     spend_log(batch, {"event": "start", "run": session_id, "instance": inst["instance_id"], "cap": cap})
     t0 = time.monotonic()
     crash = None
@@ -962,14 +978,16 @@ def implement(batch: Batch, inst: dict[str, Any], wt: Path, d: Path) -> dict[str
     cost = result.get("total_cost_usd") if result else None
     cost = cost if isinstance(cost, (int, float)) and math.isfinite(cost) and cost >= 0 else None
     try:
-        return _implemented(batch, inst, d, cmd, prepared, events, result, cost, crash, seconds, implementer_steps)
+        return _implemented(batch, inst, d, cmd, prepared, events, result, cost, crash, seconds, implementer_steps,
+                            harness)
     finally:  # the session's cost record is closed however reading its outcome ends (a Stop, an error)
         spend_log(batch, {"event": "end", "run": session_id, "instance": inst["instance_id"], "cost": cost})
 
 
 def _implemented(batch: Batch, inst: dict[str, Any], d: Path, cmd: list[str], prepared: PreparedRun,
                  events: list[tuple[Any, dict[str, Any]]], result: dict[str, Any] | None, cost: float | None,
-                 crash: str | None, seconds: float, implementer_steps: list[float]) -> dict[str, Any]:
+                 crash: str | None, seconds: float, implementer_steps: list[float],
+                 harness: dict[str, Any]) -> dict[str, Any]:
     session_id = prepared.session_id
     report: str = result["result"] if result and isinstance(result.get("result"), str) else ""
     (d / "report.txt").write_text(report, encoding="utf-8")
@@ -989,6 +1007,14 @@ def _implemented(batch: Batch, inst: dict[str, Any], d: Path, cmd: list[str], pr
         write_json(d / "limit.json", {"session_id": session_id, "report": report[-500:], "limit": limit[-500:],
                                       "crash": crash, "seconds": seconds, "cost_usd": cost})
         raise Stop(f"the account's usage limit ended the session of {inst['instance_id']}: {limit.strip()[:200]}")
+    if changed := changed_harness(harness, f"the implementer of {inst['instance_id']}"):
+        # as for the usage limit: nothing is kept for the instance (a resume runs it again under one source) beyond
+        # harness_changed.json for the record; its cost stays in spend.jsonl
+        write_json(d / "harness_changed.json", {"session_id": session_id, "started_under": harness,
+                                                "ended_under": harness_record(), "report": report[-500:],
+                                                "seconds": seconds, "cost_usd": cost})
+        raise Stop(f"{changed}; nothing is kept for it, and a resume runs it again. Keep one checkout of the harness "
+                   "for the whole batch")
     impl: dict[str, Any] = {
         "session_id": session_id, "cmd": cmd if batch.dry else [*cmd[:2], "<prompt>", *cmd[3:]],
         "prompt": None if batch.dry else cmd[2], "seconds": seconds, "crash": crash, "result_subtype": subtype,
@@ -996,7 +1022,7 @@ def _implemented(batch: Batch, inst: dict[str, Any], d: Path, cmd: list[str], pr
         "num_turns": result.get("num_turns") if result else None,
         "test_runs": test_runs(shell_commands(events)) if events else None,
         "clock_steps": implementer_steps,  # its own test runs saw a stepping clock (reported, not excluded)
-        "harness": harness_record(),
+        "harness": harness,
     }
     if not batch.dry:
         impl["transcripts"] = collect_transcripts(claude_config_dir(prepared.env), session_id, d)
@@ -1005,8 +1031,10 @@ def _implemented(batch: Batch, inst: dict[str, Any], d: Path, cmd: list[str], pr
     return impl
 
 
-def verify(batch: Batch, inst: dict[str, Any], impl: dict[str, Any], d: Path) -> dict[str, Any]:
-    """Act as the lead: check verify on the reported commit. A harness error invalidates the attempt and stops."""
+def verify(batch: Batch, inst: dict[str, Any], impl: dict[str, Any], d: Path,
+           harness: dict[str, Any]) -> dict[str, Any]:
+    """Act as the lead: check verify on the reported commit. A harness error, a step of the wall clock or a harness
+    other than the one the verification started under (harness) invalidates the attempt and stops."""
     wt = batch.out / "work" / inst["instance_id"]
     outcome: dict[str, Any] = {"instance_id": inst["instance_id"], "repo": inst["repo"],
                                "replaces": inst.get("replaces"), "reason": impl["reason"],
@@ -1029,6 +1057,13 @@ def verify(batch: Batch, inst: dict[str, Any], impl: dict[str, Any], d: Path) ->
         result = json.loads(p.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):
         result = {}
+    if changed := changed_harness(harness, f"{inst['instance_id']} was verified"):
+        if p.returncode in (0, 1) and result.get("experiment"):
+            rationale = f"{changed}; the attempt ran under no one source and is verified again"
+            raise Stop(f"{changed}; attempt {result['experiment']} invalidated "
+                       f"({invalidate(batch, wt, d, result['experiment'], rationale)}). Keep one checkout of the "
+                       "harness for the whole batch and resume.")
+        raise Stop(f"{changed}; nothing was recorded. Keep one checkout of the harness for the whole batch and resume.")
     if p.returncode == 1 and AGENT_REFUSALS.search(str(result.get("error", ""))):
         # The reported commit cannot be placed against the declarations (it does not descend from them, e.g. the
         # declarations commit was amended): reported done, not verifiable, listed apart. Nothing reached the ledger.
@@ -1043,11 +1078,11 @@ def verify(batch: Batch, inst: dict[str, Any], impl: dict[str, Any], d: Path) ->
         raise Stop(f"clock stepped {steps} s during the verification of {inst['instance_id']}; attempt "
                    f"{result['experiment']} invalidated ({invalidate(batch, wt, d, result['experiment'], rationale)}). "
                    "Fix the time sync and resume.")
-    harness = [r["name"] for r in result["results"] if r.get("exit_code") in (2, 3)]
-    if harness:
-        rationale = (f"swe_check could not evaluate ({', '.join(harness)}: harness error); the attempt says nothing "
+    errors = [r["name"] for r in result["results"] if r.get("exit_code") in (2, 3)]
+    if errors:
+        rationale = (f"swe_check could not evaluate ({', '.join(errors)}: harness error); the attempt says nothing "
                      "about the change and is verified again after the harness is fixed")
-        raise Stop(f"harness error in {', '.join(harness)} of {inst['instance_id']}; attempt {result['experiment']} "
+        raise Stop(f"harness error in {', '.join(errors)} of {inst['instance_id']}; attempt {result['experiment']} "
                    f"invalidated ({invalidate(batch, wt, d, result['experiment'], rationale)}). Fix the harness and "
                    "resume.")
     if result.get("relation") not in ("supports", "refutes"):
@@ -1086,7 +1121,8 @@ def run_one(batch: Batch, inst: dict[str, Any]) -> dict[str, Any]:
     if impl is None:
         wt = fresh_worktree(batch, inst)
         impl = implement(batch, inst, wt, d)
-    outcome = {**verify(batch, inst, impl, d), "harness": harness_record()}  # the verification's
+    harness = harness_record()  # the verification's: taken before it starts, checked when it ends
+    outcome = {**verify(batch, inst, impl, d, harness), "harness": harness}
     write_json(d / "outcome.json", outcome)
     return outcome
 
