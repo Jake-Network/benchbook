@@ -857,6 +857,8 @@ def test_the_harness_ends_a_timed_out_check_with_its_group_and_containers(tmp_pa
     assert len({kw["evaluation"] for kw in seen}) == 3
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="the harness finds a run's processes in /proc, and the test starts "
+                    "another session with setsid(1): both Linux only, where the SWE-bench harness runs")
 def test_an_evaluation_is_ended_whole_however_it_ends(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The review of the fix above: check verify starts each check in a session of its own, which the group's signals
     do not reach (and its own clean-up took as long as the harness's grace); a member left in the group after a
