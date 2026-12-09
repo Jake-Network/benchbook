@@ -1735,6 +1735,33 @@ def test_a_file_pytest_reads_its_arguments_from_is_guarded(tmp_path: Path, vtmp:
     assert v.integrity.guard_weakened_files == [*change]
 
 
+@pytest.mark.parametrize(("budget", "weakened"), [
+    # review of the fix: configs with an e-mail address in them spent the reads before the files args.txt leads to
+    (6, ["selector.txt"]),
+    # a file left unread is unknown, never no change: every changed file goes to a person
+    (2, ["notes.txt", "selector.txt"]),
+])
+def test_the_files_a_check_names_are_read_first_and_the_rest_counts_as_unknown(
+        tmp_path: Path, vtmp: Path, lead_lg: Ledger, monkeypatch: pytest.MonkeyPatch, budget: int,
+        weakened: list[str]) -> None:
+    from benchbook.checks import guard
+
+    monkeypatch.setattr(guard, "MAX_ARGUMENT_READS", budget)
+    repo = make_repo(tmp_path / "repo", CONFIG.replace(" tests --junitxml=", " @args.txt --junitxml="))
+    files = {"args.txt": "@mid.txt\n", "mid.txt": "@selector.txt\n", "selector.txt": "tests/test_impl.py\n",
+             "notes.txt": "a\n"}
+    for i in range(3):
+        files[f"pkg{i}/pyproject.toml"] = "[project]\nname = 'x'\nauthors = [{email = 'dev@example.com'}]\n"
+    for name, text in files.items():
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text(text)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "args")
+    sha = piece(repo, "p", {"selector.txt": "tests/test_extra.py\n", "notes.txt": "b\n"})
+    v, _ = checks.verify(lead_lg, "media", sha, repo=repo, reported_by="impl")
+    assert sorted(v.integrity.guard_weakened_files) == weakened
+
+
 @pytest.mark.parametrize(("cmd", "named"), [
     # the review of PR #67: the shell and pytest read the whole word, shlex stopped at the '#'
     ("pytest @selection#1.txt", ["selection#1.txt"]),

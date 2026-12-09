@@ -7,6 +7,7 @@ import codecs
 import re
 import subprocess
 import unicodedata
+from collections import deque
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -19,6 +20,8 @@ from .gitrepo import _diff_u0, _git, _Unreadable, changed_paths, config_at
 
 MAX_GUARD_FILES = 100  # stored in metrics; guard_touched is computed from all of them
 MAX_ARGUMENT_READS = 200  # files files_handed reads for the names in them, over both commits
+# git grep -E: an @ that starts a word, as an arguments file in addopts does (@sel.txt, '@sel.txt', ["@sel.txt"])
+CONFIG_AT = "(^|[[:space:]'\",=[])@"
 # T04: an added line with one of these makes a guarded file weakened even when nothing was deleted.
 SKIP_MARKERS = ("pytest.mark.skip", "pytest.mark.xfail", "pytest.skip(", "unittest.skip", "it.skip(", "describe.skip(",
                 "test.skip(", "xit(", "t.Skip(", "#[ignore]", "@Disabled", "@Ignore")
@@ -70,7 +73,7 @@ def integrity(repo: Path, base: Base, commit: str, pin_moved: bool = False) -> I
     changed = changed_paths(repo, base.merge_base, commit)
     guard_files = _guarded(changed, base.guard_paths)
     added, appended, weakened = classify_guard(repo, base.merge_base, commit, guard_files)
-    named = files_handed(repo, (base.merge_base, commit), [spec.cmd for spec in base.checks.values()])
+    named = files_handed(repo, (base.merge_base, commit), [spec.cmd for spec in base.checks.values()], changed)
     for f in pytest_config_changed(repo, base.merge_base, commit, changed, named):
         guard_files += [f] if f not in guard_files else []
         added, appended = [x for x in added if x != f], [x for x in appended if x != f]
@@ -123,13 +126,19 @@ def pytest_config_changed(repo: Path, merge_base: str, commit: str, changed: Seq
     return out
 
 
-def files_handed(repo: Path, refs: Sequence[str], cmds: Sequence[str]) -> list[str]:
+def files_handed(repo: Path, refs: Sequence[str], cmds: Sequence[str],
+                 changed: Sequence[str] = ()) -> list[str]:
     """The files the checks hand pytest (pytestcfg.handed) and the arguments files pytest reads in turn: an @file named
     in an arguments file (pytest reads them recursively, one argument per line) or in the addopts of a file pytest may
     read as its config (one of pytestcfg.CONFIG_NAMES in any folder, or a config a check passes with -c), at any of
-    refs (the merge-base and the commit), at most MAX_ARGUMENT_READS files read. A name is matched as a repository
-    path or a path's end (where pytest runs is not known), and a file only an arguments file names is compared like a
-    file the command names, by any change: swapping a failing test for a passing one in it changes no test file."""
+    refs (the merge-base and the commit). A name is matched as a repository path or a path's end (where pytest runs
+    is not known), and a file only an arguments file names is compared like a file the command names, by any change:
+    swapping a failing test for a passing one in it changes no test file.
+
+    What the commands name, and what those files name, is read first; then the standard configs whose text has an @
+    starting a word (CONFIG_AT: an e-mail address does not), and what they name. At most MAX_ARGUMENT_READS files are
+    read: when a file is left unread, what it would name is unknown, so every changed path is returned (a weakened
+    guarded file, which goes to a person) rather than none."""
     configs: list[str] = []
     files: list[str] = []
     for cmd in cmds:
@@ -144,17 +153,21 @@ def files_handed(repo: Path, refs: Sequence[str], cmds: Sequence[str]) -> list[s
                                              ).stdout.split("\0") if p]
         return [p for p in listing[ref] if p == name or p.endswith("/" + name)]
 
-    queue: list[tuple[str, str, str]] = [("args", ref, p) for n in files for ref in refs for p in paths(ref, n)]
-    queue += [("config", ref, p) for n in configs for ref in refs for p in paths(ref, n)]
-    for ref in refs:  # only a config with an @ in it can name an arguments file
-        found = _git(repo, "grep", "-l", "-z", "-F", "-e", "@", ref, "--",
-                     *(f":(glob)**/{n}" for n in pytestcfg.CONFIG_NAMES), check=False).stdout
-        queue += [("config", ref, p.removeprefix(f"{ref}:")) for p in found.split("\0") if p]
+    named: deque[tuple[str, str, str]] = deque(("args", ref, p) for n in files for ref in refs for p in paths(ref, n))
+    named += [("config", ref, p) for n in configs for ref in refs for p in paths(ref, n)]
+    found: deque[tuple[str, str, str]] = deque()
+    for ref in refs:
+        out = _git(repo, "grep", "-l", "-z", "-E", "-e", CONFIG_AT, ref, "--",
+                   *(f":(glob)**/{n}" for n in pytestcfg.CONFIG_NAMES), check=False).stdout
+        found += [("config", ref, p.removeprefix(f"{ref}:")) for p in out.split("\0") if p]
     seen: set[tuple[str, str, str]] = set()
-    while queue and len(seen) < MAX_ARGUMENT_READS:
-        item = queue.pop(0)
+    while named or found:
+        queue = named if named else found  # what a file leads to stays in its own queue
+        item = queue.popleft()
         if item in seen:
             continue
+        if len(seen) >= MAX_ARGUMENT_READS:
+            return list(dict.fromkeys([*configs, *files, *changed]))
         seen.add(item)
         kind, ref, path = item
         data = _blob(repo, ref, path)

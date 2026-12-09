@@ -391,8 +391,10 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   that names pytest or a runner as another program's argument still counts, since guarding too much costs a review
   and too little lets a weakening through) and
   an arguments file named with `@` inside such a file or in a config's `addopts`, followed as pytest follows them
-  (recursively, at both commits, a bounded number of reads): a selector file two `@` away decides which tests run as
-  much as the command does. Any other `.toml`, `.ini` or `.cfg` (the suffixes pytest reads a `-c` file by) counts
+  (recursively, at both commits): a selector file two `@` away decides which tests run as much as the command does.
+  What the checks name, and what those files name, is read before the configs found by an `@` in them, so a config
+  with an e-mail address cannot spend the reads; past a bounded number of reads every changed file counts as
+  weakened, since what an unread file names is unknown and unknown must not read as no change. Any other `.toml`, `.ini` or `.cfg` (the suffixes pytest reads a `-c` file by) counts
   by its `[pytest]` and `[tool.pytest]` tables or `[pytest]` and `[tool:pytest]` sections, parsed, so a dependency
   bump in `pyproject.toml` stays no change. A file that does not parse on either side counts when its bytes differ, for
   `pyproject.toml`, `tox.ini` and `setup.cfg` always and for another name when it mentions pytest. Every option can

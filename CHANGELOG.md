@@ -61,7 +61,8 @@
   any pytest version, as a weakened guarded file whatever the guard paths say: `pytest.toml`, `.pytest.toml`,
   `pytest.ini`, `.pytest.ini`, a file a check passes to pytest with `-c`, `--config-file` or `@`, directly or through a
   runner that hands it arguments (`tox -e py -- @sel.txt`, `make test ARGS=-cci.ini`; another program's `-c`, as in
-  `nginx -t -c conf/nginx.conf`, is not pytest's), and an arguments file that such a file or the `addopts` of a config names with `@` (pytest reads them recursively), by any change;
+  `nginx -t -c conf/nginx.conf`, is not pytest's), and an arguments file that such a file or the `addopts` of a config names with `@` (pytest reads them recursively; when there are too
+  many to read, every changed file), by any change;
   another `.toml`, `.ini` or `.cfg` when its pytest tables or sections differ (a dependency bump in
   `pyproject.toml` is no change), or its bytes when it does not parse. A commit that moved `testpaths` off a
   failing test was verified, and so were the same change in a `pytest.ini` with a BOM, in `pkg/pytest.ini` under
