@@ -1746,3 +1746,38 @@ def test_a_hash_starts_a_comment_only_at_the_start_of_a_word(cmd: str, named: li
     from benchbook.checks import pytestcfg
 
     assert pytestcfg.files_named(cmd) == named
+
+
+@pytest.mark.parametrize(("cmd", "named"), [
+    # the review of PR #67: nginx's -c is no pytest option
+    ("nginx -t -c conf/nginx.conf", []),
+    ("sh -c 'nginx -t -c conf/nginx.conf'", []),
+    ("pytest -q\nnginx -t -c conf/nginx.conf", []),
+    ("nginx -t -c conf/nginx.conf && pytest -c ci/pt.ini", ["ci/pt.ini"]),
+    ("nginx -t -c conf/nginx.conf\npytest -q @ci/args.txt", ["ci/args.txt"]),
+    # pytest by any path or runner, in a quoted script, or through PYTEST_ADDOPTS whatever runs it
+    ("uv run pytest --config-file=ci/pt.ini", ["ci/pt.ini"]),
+    ("python3 -m pytest -cci/pt.ini", ["ci/pt.ini"]),
+    (".venv/bin/py.test @ci/args.txt", ["ci/args.txt"]),
+    ("timeout 600 coverage run -m pytest @ci/args.txt >log 2>&1", ["ci/args.txt"]),
+    ("sh -c 'cd pkg && pytest -c ci/pt.ini'", ["ci/pt.ini"]),
+    ("PYTEST_ADDOPTS='-c ci/pt.ini' make test", ["ci/pt.ini"]),
+    ("pytest -q \\\n  @ci/args.txt", ["ci/args.txt"]),
+])
+def test_a_file_counts_only_when_pytest_is_handed_it(cmd: str, named: list[str]) -> None:
+    from benchbook.checks import pytestcfg
+
+    assert pytestcfg.files_named(cmd) == named
+
+
+def test_another_programs_config_is_no_pytest_config(tmp_path: Path, vtmp: Path, lead_lg: Ledger) -> None:
+    """The review of PR #67: a check's `nginx -t -c conf/nginx.conf` made any change to that file a weakening."""
+    repo = make_repo(tmp_path / "repo", CONFIG.replace('cmd = "grep -qx ok value.txt"',
+                                                       'cmd = "grep -qx ok value.txt || nginx -t -c conf/nginx.conf"'))
+    (repo / "conf").mkdir()
+    (repo / "conf" / "nginx.conf").write_text("server {\n}\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "nginx")
+    sha = piece(repo, "p", {"impl.txt": "fixed\n", "conf/nginx.conf": "server {\n  listen 80;\n}\n"})
+    v, _ = checks.verify(lead_lg, "media", sha, repo=repo, reported_by="impl")
+    assert v.all_passed and v.integrity.guard_weakened_files == []

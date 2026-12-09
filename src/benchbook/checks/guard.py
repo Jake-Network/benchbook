@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import ast
 import codecs
-import configparser
 import re
 import subprocess
 import unicodedata
@@ -117,7 +116,7 @@ def pytest_config_changed(repo: Path, merge_base: str, commit: str, changed: Seq
             # a missing file is an empty one: a new pyproject.toml without a pytest table is no change
             parts = [pytestcfg.pytest_part(name, (b or b"").decode("utf-8")) for b in (old, new)]
             differs = parts[0] != parts[1]
-        except (ValueError, configparser.Error):  # UnicodeDecodeError and a TOML error included
+        except ValueError:  # UnicodeDecodeError, a TOML error and an ini file iniconfig refuses included
             differs = name in pytestcfg.CONFIG_NAMES or any(b is not None and b"pytest" in b for b in (old, new))
         if differs:
             out.append(path)

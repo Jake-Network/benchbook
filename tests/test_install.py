@@ -944,6 +944,18 @@ def test_init_finds_the_test_files_pytest_collects(tmp_path: Path, files: dict[s
      "the addopts of pytest.ini (--ignore=tests) leave out every test file"),
     ({"pyproject.toml": b"[tool.pytest.ini_options]\naddopts = '--ignore-glob=*/test_*'\n"},
      "the addopts of pyproject.toml (--ignore-glob=*/test_*) leave out every test file"),
+    # the review of PR #67 (growth-launch): iniconfig, pytest's ini reader, refuses a name or a section given twice
+    # and a line with neither '=' nor ':'; pytest refuses an unclosed quote in an option it splits, and a string where
+    # a TOML table it reads natively needs a list. configparser read them all.
+    ({"pytest.ini": b"[pytest]\naddopts = -q\naddopts = -v\n"}, "pytest cannot read pytest.ini"),
+    ({"pyproject.toml": b"[project]\nname = 'x'\n",
+      "tox.ini": b"[pytest]\ntestpaths = tests\n\n[pytest]\naddopts = -q\n"}, "pytest cannot read tox.ini"),
+    ({"pytest.ini": b"[pytest]\ntestpaths = tests\nstray line\n"}, "pytest cannot read pytest.ini"),
+    ({"pytest.ini": b'[pytest]\naddopts = -k "test_a\n'}, "pytest cannot read pytest.ini"),
+    ({"setup.cfg": b"[tool:pytest]\npython_files = 'test_*.py\n"}, "pytest cannot read setup.cfg"),
+    ({"pyproject.toml": b"[tool.pytest.ini_options]\naddopts = \"-k 'test_a\"\n"}, "pytest cannot read pyproject.toml"),
+    ({"pytest.toml": b"[pytest]\naddopts = '-q'\n"}, "pytest cannot read pytest.toml"),
+    ({"pyproject.toml": b"[tool.pytest]\ntestpaths = 'tests'\n"}, "pytest cannot read pyproject.toml"),
 ])
 def test_init_proposes_no_pytest_check_that_cannot_run(tmp_path: Path, files: dict[str, bytes], note: str) -> None:
     for name, data in {**files, "tests/test_a.py": T.encode()}.items():

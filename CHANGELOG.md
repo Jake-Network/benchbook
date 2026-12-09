@@ -52,12 +52,15 @@
   after the file that triggered it; before, there was none. The guard paths cover what pytest collects:
   `**/*_test.py`, the config's `python_files` patterns (`qa/*spec.py` also in folders below `qa`, as pytest's `*`
   crosses them) and its `testpaths` (wildcards and files too), and any other file pytest collects by its path.
-- `benchbook init` proposes no pytest check, and says why, when the config pytest reads does not parse or the
-  `--ignore` and `--ignore-glob` options of its `addopts` leave out every test file; it proposed one that failed on
-  every commit. A `pytest.ini` or `setup.cfg` with a UTF-8 BOM is read as pytest reads it.
+- `benchbook init` proposes no pytest check, and says why, when pytest stops on the config it reads (a file that does
+  not parse, an option or section given twice, an unclosed quote in `addopts` or another option pytest splits, a
+  TOML string where pytest needs a list) or the `--ignore` and `--ignore-glob` options of its `addopts` leave out
+  every test file; it proposed one that failed on every commit. A `pytest.ini` or `setup.cfg` with a UTF-8 BOM is
+  read as pytest reads it.
 - `check verify` counts a change to any file pytest may read as its config or its arguments, in any folder and for
   any pytest version, as a weakened guarded file whatever the guard paths say: `pytest.toml`, `.pytest.toml`,
-  `pytest.ini`, `.pytest.ini`, a file a check passes with `-c`, `--config-file` or `@`, and an arguments file
+  `pytest.ini`, `.pytest.ini`, a file a check passes to pytest with `-c`, `--config-file` or `@` (another program's
+  `-c`, as in `nginx -t -c conf/nginx.conf`, is not pytest's), and an arguments file
   that such a file or the `addopts` of a config names with `@` (pytest reads them recursively), by any change;
   another `.toml`, `.ini` or `.cfg` when its pytest tables or sections differ (a dependency bump in
   `pyproject.toml` is no change), or its bytes when it does not parse. A commit that moved `testpaths` off a

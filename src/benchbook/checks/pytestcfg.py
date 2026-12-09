@@ -7,7 +7,6 @@ is left out. check verify does not emulate which config pytest picks (guard.pyte
 pytest part (pytest_part) of every file that could be a config, and the files a check names (files_named)."""
 from __future__ import annotations
 
-import configparser
 import fnmatch
 import glob
 import os
@@ -28,6 +27,17 @@ DEFAULT_NORECURSEDIRS = ("*.egg", ".*", "_darcs", "build", "CVS", "dist", "node_
 # pytest reads a file of any other name passed with -c by its suffix (_pytest.config.findpaths.CONFIG_LOADERS_BY_SUFFIX)
 SUFFIXES = (".toml", ".ini", ".cfg")
 BOM = "\ufeff"  # iniconfig, pytest's ini reader, drops it
+
+# pytest's own options of the "args" and "paths" types it reads on a run or while it collects tests, which it splits
+# with shlex.split in an ini file and needs as a list of strings in a TOML table it reads natively; its "linelist"
+# ones need a list there too (Config._getini_ini, _getini_toml). doctest_optionflags is left out: it is read only when
+# doctests are collected.
+SPLIT_OPTIONS = ("addopts", "norecursedirs", "python_classes", "python_files", "python_functions", "pythonpath",
+                 "required_plugins", "testpaths", "usefixtures")
+LIST_OPTIONS = (*SPLIT_OPTIONS, "filterwarnings", "markers")
+# A word names pytest by its last path component: pytest, .venv/bin/pytest, py.test, the module of python -m pytest
+PYTEST_PROGRAMS = ("pytest", "py.test")
+_OPERATOR_CHARS = frozenset("();<>|&")
 
 
 @dataclass(frozen=True)
@@ -50,18 +60,61 @@ class Config:
             return value.split()
 
 
+def _ini_sections(text: str) -> dict[str, dict[str, str]]:
+    """The sections of an ini file as iniconfig, pytest's reader, parses it (iniconfig._parse.parse_ini_data as
+    IniConfig(path) calls it, inline comments kept; names are case-sensitive). ValueError where it refuses the file: a
+    value before any section, a line with neither '=' nor ':', an empty section name, a continuation with no value to
+    continue, a section or a name given twice."""
+    sections: dict[str, dict[str, str]] = {}
+    section: str | None = None
+    name: str | None = None
+    for no, line in enumerate(text.removeprefix(BOM).splitlines(True), 1):
+        line = "" if line.lstrip()[:1] in "#;" else line.rstrip()  # a blank line included
+        if not line:
+            continue
+        if line[0] == "[":
+            head = line
+            for c in "#;":
+                head = head.split(c)[0].rstrip()
+            if head[-1] == "]":
+                if not head[1:-1]:
+                    raise ValueError(f"line {no}: empty section name")
+                section, name = head[1:-1], None
+                if section in sections:
+                    raise ValueError(f"line {no}: duplicate section {section!r}")
+                sections[section] = {}
+                continue
+            line = " " + line.strip()  # iniconfig reads it as a continuation
+        if not line[0].isspace():
+            key, eq, value = line.partition("=")
+            if not eq or ":" in key:
+                key, colon, value = line.partition(":")
+                if not colon:
+                    raise ValueError(f"line {no}: unexpected line")
+            if section is None:
+                raise ValueError(f"line {no}: no section header defined")
+            name = key.strip()
+            if name in sections[section]:
+                raise ValueError(f"line {no}: duplicate name {name!r}")
+            sections[section][name] = value.strip()
+        elif section is None or name is None:
+            raise ValueError(f"line {no}: unexpected value continuation")
+        else:
+            old = sections[section][name]
+            sections[section][name] = f"{old}\n{line.strip()}" if old else line.strip()
+    return sections
+
+
 def _ini(text: str, section: str) -> dict[str, Any] | None:
-    ini = configparser.ConfigParser(interpolation=None, strict=False, default_section="\0")
-    ini.optionxform = str  # type: ignore[assignment,method-assign]  # pytest's names are case-sensitive
-    ini.read_string(text.removeprefix(BOM))
-    return dict(ini[section]) if ini.has_section(section) else None
+    sections = _ini_sections(text)
+    return dict(sections[section]) if section in sections else None
 
 
 def pytest_part(name: str, text: str) -> Any:
     """What pytest can take from a file of this name, wherever it is and whichever pytest reads it: the [pytest] and
     [tool.pytest] tables of a .toml, the [pytest] and [tool:pytest] sections of a .ini or .cfg (which of them counts
     depends on the file's name and pytest's version, so both); None for another suffix. Raises ValueError
-    (UnicodeDecodeError, a TOML error) or configparser.Error when the file does not parse."""
+    (UnicodeDecodeError, a TOML error, an ini file iniconfig refuses) when the file does not parse."""
     suffix = Path(name).suffix
     if suffix == ".toml":
         data = tomllib.loads(text)
@@ -73,30 +126,30 @@ def pytest_part(name: str, text: str) -> Any:
 
 
 def _shell_text(script: str) -> str:
-    """script without the comments the shell drops: from a '#' that starts a word (after a blank or an operator),
-    outside quotes, to the end of its line. A '#' inside a word is part of it (@selection#1.txt), where shlex's own
-    rule would end the word there."""
+    """script as shlex can split it the way the shell does: the comments the shell drops left out (from a '#' that
+    starts a word, after a blank or an operator, outside quotes, to the end of its line; a '#' inside a word is part of
+    it, @selection#1.txt, where shlex's own rule would end the word there), a backslash before a line break dropped
+    with it, and a line break outside quotes made the ';' it is to the shell."""
     out: list[str] = []
     quote = ""
     i = 0
     while i < len(script):
         c = script[i]
-        if quote:
-            if c == "\\" and quote == '"':
+        if c == "\\" and quote != "'":
+            if script[i + 1:i + 2] != "\n":
                 out.append(script[i:i + 2])
-                i += 2
-                continue
-            quote = "" if c == quote else quote
-        elif c == "\\":
-            out.append(script[i:i + 2])
             i += 2
             continue
+        if quote:
+            quote = "" if c == quote else quote
         elif c in "'\"":
             quote = c
-        elif c == "#" and (not out or len(out[-1]) == 1 and (out[-1].isspace() or out[-1] in "();<>|&")):
+        elif c == "#" and (not out or len(out[-1]) == 1 and (out[-1].isspace() or out[-1] in _OPERATOR_CHARS)):
             while i < len(script) and script[i] != "\n":
                 i += 1
             continue
+        elif c == "\n":
+            c = ";"
         out.append(c)
         i += 1
     return "".join(out)
@@ -136,19 +189,64 @@ def named_in(args: Sequence[str]) -> tuple[list[str], list[str]]:
     return paths(configs), paths(files)
 
 
+def _commands(script: str) -> list[list[str]]:
+    """The simple commands of a shell script, each as its words: split at the shell's operators (; & && || | ( ) and
+    line breaks), the target of a redirection (>log, 2>&1) left out. One command of every word when the script has
+    an unclosed quote, which the shell refuses."""
+    commands: list[list[str]] = [[]]
+    target = False
+    for w in _shell_words(script):
+        if w and set(w) <= _OPERATOR_CHARS:
+            if "<" in w or ">" in w:
+                target = True
+            else:
+                commands.append([])
+            continue
+        if not target:
+            commands[-1].append(w)
+        target = False
+    return [c for c in commands if c]
+
+
+def _names_pytest(word: str) -> bool:
+    return word.rsplit("/", 1)[-1] in PYTEST_PROGRAMS or word == "-mpytest"
+
+
+def pytest_arguments(script: str, depth: int = 0) -> list[str]:
+    """The words a shell script passes to pytest: in each simple command, the words after the first that names pytest
+    (PYTEST_PROGRAMS by its last path component, so pytest, .venv/bin/pytest, py.test, python -m pytest, and pytest
+    behind a runner or wrapper that names it: uv run pytest, timeout 600 pytest, coverage run -m pytest); the value of
+    a PYTEST_ADDOPTS it sets, split as pytest splits it, whatever command it is set for; and the same of a script
+    quoted in it (sh -c '...', bash -lc "..."), a few levels deep. A wrapper that runs pytest without naming it (make
+    test, tox, nox, a script file) hands it nothing seen here: pytest's own config files are compared whatever the
+    command (guard.pytest_config_changed). A word that names pytest as another program's argument (pip install pytest
+    -c constraints.txt) counts too: a file compared for nothing costs a review, a file missed lets a weakening
+    through."""
+    out: list[str] = []
+    for words in _commands(script):
+        for w in words:
+            var, eq, value = w.partition("=")
+            if eq and re.fullmatch(r"[A-Za-z_]\w*", var):
+                if var == "PYTEST_ADDOPTS":
+                    try:
+                        out += shlex.split(value)
+                    except ValueError:  # pytest stops on it
+                        out += value.split()
+                    continue
+                w = value
+            if depth < 3 and any(c.isspace() for c in w):
+                out += pytest_arguments(w, depth + 1)
+        at = next((i for i, w in enumerate(words) if _names_pytest(w)), None)
+        if at is not None:
+            out += words[at + 1:]
+    return out
+
+
 def handed(cmd: str) -> tuple[list[str], list[str]]:
-    """(the configs, the arguments files) a check command hands pytest to read: a config with -c or --config-file, an
-    arguments file with @ (pytest 8.2), in the command, a script quoted in it (sh -c '...') or a variable it sets
-    (PYTEST_ADDOPTS), as written (relative to where the command runs). Words are split as the shell splits them
-    (_shell_words). Which program a word belongs to is not decided: a path given to another program is only compared
-    for nothing. The files an arguments file names in turn are read by the guard (guard.files_handed)."""
-    words = _shell_words(cmd)
-    for w in list(words):  # a quoted script (sh -c '...') or a variable's value (PYTEST_ADDOPTS='-c x.ini')
-        if re.fullmatch(r"[A-Za-z_]\w*=.*\s.*", w, re.DOTALL):
-            words += _shell_words(w.partition("=")[2])
-        elif any(c.isspace() for c in w):
-            words += _shell_words(w)
-    return named_in(words)
+    """(the configs, the arguments files) a check command hands pytest to read (named_in of pytest_arguments): a
+    config with -c or --config-file, an arguments file with @ (pytest 8.2), as written (relative to where the command
+    runs). The files an arguments file names in turn are read by the guard (guard.files_handed)."""
+    return named_in(pytest_arguments(cmd))
 
 
 def files_named(cmd: str) -> list[str]:
@@ -162,7 +260,7 @@ def addopts_in(name: str, text: str) -> list[str]:
     the file does not parse."""
     try:
         part = pytest_part(name, text)
-    except (ValueError, configparser.Error):
+    except ValueError:
         return []
     out: list[str] = []
     for table in part or ():
@@ -196,9 +294,38 @@ def _pyproject(data: dict[str, Any]) -> dict[str, Any] | None:
     return None
 
 
+def _native(name: str, data: dict[str, Any]) -> bool:
+    """Whether pytest reads the options of a parsed .toml file as TOML values: a [pytest] table, or a [tool.pytest]
+    table without ini_options (whose values it reads as ini strings)."""
+    if name != "pyproject.toml":
+        return True
+    tool = data.get("tool")
+    table = tool.get("pytest") if isinstance(tool, dict) else None
+    return isinstance(table, dict) and "ini_options" not in table
+
+
+def _refused(options: dict[str, Any], native: bool) -> bool:
+    """Whether pytest stops on one of its own options (SPLIT_OPTIONS, LIST_OPTIONS): in a table it reads natively, a
+    value that is not a list of strings; elsewhere, a string with an unclosed quote."""
+    for key in LIST_OPTIONS if native else SPLIT_OPTIONS:
+        value = options.get(key)
+        if value is None:
+            continue
+        if native:
+            if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+                return True
+        elif isinstance(value, str):
+            try:
+                shlex.split(value)
+            except ValueError:
+                return True
+    return False
+
+
 def find(read: Callable[[str], str | None]) -> Config:
     """The config pytest reads at the root: read(name) gives a root file's text, None when there is none; it raises
-    OSError or UnicodeDecodeError for a file pytest cannot read, which stops pytest there."""
+    OSError or UnicodeDecodeError for a file pytest cannot read, which stops pytest there. unreadable also where pytest
+    refuses the file (iniconfig's rules for an ini file, _ini_sections) or one of its options (_refused)."""
     for name in CONFIG_NAMES:
         try:
             text = read(name)
@@ -224,7 +351,9 @@ def find(read: Callable[[str], str | None]) -> Config:
                 options = _ini(text, "pytest")
                 if options is None and name in DEDICATED:
                     options = {}
-        except (tomllib.TOMLDecodeError, configparser.Error, ValueError, OSError):  # UnicodeDecodeError included
+            if options is not None and _refused(options, native=name.endswith(".toml") and _native(name, data)):
+                raise ValueError("pytest refuses an option")
+        except (tomllib.TOMLDecodeError, ValueError, OSError):  # UnicodeDecodeError included
             return Config(name, unreadable=True)
         if options is not None:
             return Config(name, options)

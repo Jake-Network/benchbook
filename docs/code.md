@@ -42,9 +42,11 @@ else a local `main` or `master`:
 - When none of the `testpaths` of the pytest config in pyproject.toml (or `tox.ini`, `setup.cfg`) exists, nor any other test file, no unit check is proposed and init says
   so. A `pytest.toml`, `.pytest.toml`, `pytest.ini` or `.pytest.ini`, which pytest reads instead, or options that collect
   files of other names in that same config (`python_files`, `--doctest-modules` in `addopts`) keep the proposal.
-- No pytest check is proposed, and init says why, when the config pytest reads does not parse (pytest stops on it)
-  or the `--ignore` and `--ignore-glob` options of its `addopts` leave out every test file (pytest collects nothing):
-  such a check would fail on every commit.
+- No pytest check is proposed, and init says why, when pytest stops on the config it reads, or the `--ignore` and
+  `--ignore-glob` options of its `addopts` leave out every test file (pytest collects nothing): such a check would
+  fail on every commit. pytest stops on a file that does not parse as iniconfig (pytest's ini reader) or TOML reads
+  it, a section or an option given twice included, and on one of its own options it cannot read: an unclosed quote
+  in one it splits (`addopts`, `testpaths`, `python_files`), a TOML string where it needs a list.
 - A pytest check without a runner (no `uv.lock` or `poetry.lock`) names `python`, or `python3` when only that is on
   PATH where init runs (Debian, Ubuntu and macOS outside a virtual environment): a check that cannot start fails
   with exit 127, which the re-run can only report as an environment failure (docs/code-verify.md).
