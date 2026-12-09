@@ -45,6 +45,27 @@ Code hooks reference (https://code.claude.com/docs/en/hooks, read on 2026-12-07)
 `NotebookEdit` is not read: the reference does not name its path field. A failed call (`is_error` on its
 `tool_result`) changed nothing and is not counted.
 
+## Claude Code: whose report it is
+
+The automatic re-run gives each report its own verdict and reads when the reporting agent's run started from that
+agent's transcript ([code-verify](code-verify.md#a-done-at-a-commit-the-report-did-not-make)), so it needs the agent's
+id. SubagentStop sends it as `agent_id` (quoted above). The lead's PostToolUse for an `Agent` call carries
+`agent_id` only for the agent the hook fires in: Claude Code hooks reference (https://code.claude.com/docs/en/hooks,
+read on 2026-12-08), "Common input fields": "`agent_id` | Unique identifier for the subagent or in-process teammate
+the hook fires in", and the `Agent` tool's `tool_response` is not documented there.
+
+`tool_response.agentId` is therefore an exception to quoting the documentation: it is undocumented, and benchbook
+reads it because Claude Code 2.1.330 sent it (`post_tool_use_agent_async.json`, where it equals the `agent_id` of
+the agent's SubagentStop, `subagent_stop_background.json`). With it, the transcript is
+`<transcript_path without .jsonl>/subagents/agent-<agentId>.jsonl`. A PostToolUse without it is still the same
+report as the agent's SubagentStop with the same type and text: SubagentStop leaves its proof of the queued re-run
+both under the id and without one, so a PostToolUse that comes second queues nothing; one that comes first queues a
+re-run without the id, and the SubagentStop after it queues its re-run under the same report, so the lead reads
+one verdict line for it. The PostToolUse's run has no start, so when the SubagentStop brings one, its run gives the
+line and decides the claim, and the PostToolUse's run, unless it decided before the SubagentStop came, decides
+nothing ([code-verify](code-verify.md#a-done-at-a-commit-the-report-did-not-make)). Two agents of one type that send
+the same text are told apart only by the id.
+
 ## How the hook learns its harness
 
 The manifest's command carries it: `benchbook hook bash-result --harness codex` (also `--harness=codex`). Without

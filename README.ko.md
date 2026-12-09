@@ -1,91 +1,120 @@
-# benchbook: 에이전트 swarm을 위한 Postgres 원장
+# benchbook
+
+<!-- mcp-name: io.github.Jake-Network/benchbook -->
+
+**코딩 에이전트의 DONE을 말만 듣고 믿지 마세요.** benchbook은 코딩 subagent가 done이라고 보고한 커밋에서 테스트를
+다시 돌리고, 그 판정을 리드 에이전트에게 전달한다.
 
 [![PyPI](https://img.shields.io/pypi/v/benchbook)](https://pypi.org/project/benchbook/)
 [![Python](https://img.shields.io/pypi/pyversions/benchbook)](https://pypi.org/project/benchbook/)
 [![License](https://img.shields.io/pypi/l/benchbook)](https://github.com/Jake-Network/benchbook/blob/main/LICENSE)
 
-subagent의 결과는 리드 에이전트의 context가 아니라 데이터베이스로 가고, subagent의 "done"은 믿기 전에 다시 실행해
-확인한다. SWE-bench Verified에서 Claude Code가 done이라고 보고한 완료 39건 중 7건(17.9%)이 다시 실행하면 benchmark
-테스트에 실패했다.
+<p align="center"><img src="https://raw.githubusercontent.com/Jake-Network/benchbook/main/docs/assets/demo.gif" width="800" alt="subagent가 테스트를 돌리지 않고 DONE을 보고하고, benchbook이 그 커밋에서 테스트를 다시 돌려 보고가 틀렸음을 보여 준다"></p>
 
-**benchbook은 subagent가 done이라고 보고한 커밋을 깨끗한 worktree에서 다시 실행해 확인한 뒤에야 완료로 센다. Claude
-Code plugin에서는 저절로, 다른 하네스에서는 `benchbook check verify`로 한다. agent가 기록한 실험과 hook이 본 검사
-실행, 완료 보고는 Postgres 원장 한곳에 남고, 리드는 subagent의 보고 대신 SQL로 꺼내 읽는다.**
-
-수십 개의 subagent에게 일을 나눠 주는 리드 에이전트는 모든 결과를 자연어 텍스트로 돌려받는다. worker가 많아지면 그
-보고가 context window를 채우고, 다음 compaction이나 세션에서 그 내용은 사라진다. benchbook은 저장소 옆에 원장을 둔다.
-worker는 실험, 검사 실행, 완료 보고를 끝나는 즉시 기록하고 record id만 돌려주며, 리드는 필요한 것을 원장에서 꺼내 쓴다.
+코딩 에이전트가 done이라고 보고하기 전에 테스트를 돌리는지는 릴리스마다 달라진다. SWE-bench Verified에서 같은 모델,
+테스트 명령까지 적어 준 같은 프롬프트로, Claude Code 2.1.330 구현자 39명 중 36명은 테스트를 한 번도 돌리지 않고 done이라고
+보고했고, 2주 뒤 Claude Code 2.1.337 구현자는 모두 돌렸다(같은 프롬프트로 59명 중 59명, 그 프롬프트에서 한 문장을 뺀
+프롬프트로 60명 중 60명)
+([1차 배치](https://github.com/Jake-Network/benchbook/blob/main/bench/results/2026-11-23-swe-verified/README.md),
+[2차 배치](https://github.com/Jake-Network/benchbook/blob/main/bench/results/2026-12-08-false-done-v2/README.md)). benchbook은 어느 쪽에도 기대지 않는다.
+프로젝트의 검사가 잡을 수 있는 것을 잡는다. subagent가 보고 끝에 `DONE <sha>`를 쓰면, 프로젝트가 선언한 검사를 그 커밋에서 깨끗한 worktree로, 백그라운드에서
+다시 돌린다. 판정은 재실행이 끝난 뒤 리드의 다음 프롬프트나 도구 결과와 함께 전달되고, Claude Code plugin에서는 리드가
+그 커밋을 `git merge`나 `git cherry-pick`하면 판정을 기다린다.
 
 ## 시작
 
 ```bash
-uv tool install --python 3.13 benchbook   # Docker 불필요
-benchbook install --no-cli --mcp   # Claude Code plugin: hook, MCP 서버, worker 에이전트
+uvx --python 3.13 benchbook install   # benchbook CLI와 Claude Code hook plugin; Docker 불필요
+cd your-repo && benchbook init        # 저장소의 테스트와 lint 명령을 다시 돌릴 검사로 제안한다
 ```
 
-`--python 3.13`은 빼지 않는다. 빼면 uv가 free-threaded Python을 고를 수 있고, 그러면 설치가 `pixeltable-pgserver`에서
-"no wheels with a free-threading compatible ABI tag" 오류로 멈춘다.
+그다음은 하던 대로 일하면 된다. 약속은 하나다. subagent는 보고 끝에 `DONE <sha>`를 쓴다. Codex, Cursor, Gemini CLI,
+OpenCode, Pi에서는 리드가 직접 `benchbook check verify <piece> <sha>`로 다시 돌린다
+([하네스](https://github.com/Jake-Network/benchbook/blob/main/docs/harnesses.md)).
 
-**코딩 swarm.** `cd your-repo && benchbook init`은 저장소의 테스트와 lint 명령을 검사로 제안한다. 그다음은 하던 대로
-일하면 되고, 약속은 하나다. 구현자는 보고 끝에 `DONE <sha>`를 쓴다.
+<details>
+<summary>첫 재실행이 시작되지 않으면</summary>
 
-**실험 swarm.** `benchbook init --goal "Minimise validation loss" --metric val_loss --direction min` 다음 Claude
-Code에서 `/benchbook-mcp:benchbook-lead Minimise val_loss of train.py; 3 rounds, 4 workers`, 지켜보려면
-`benchbook serve`(http://127.0.0.1:7466).
+- `--python 3.13`은 빼지 않는다. 빼면 uv가 free-threaded Python을 고를 수 있고, 그러면 설치가 `pixeltable-pgserver`에서
+  "no wheels with a free-threading compatible ABI tag" 오류로 멈춘다.
+- Claude Code가 PATH에서 `benchbook`을 찾을 수 있어야 한다. `uv tool update-shell`이 uv의 tool 폴더를 PATH에 넣는다.
+- `benchbook init`이 선언할 검사를 하나 이상 찾았어야 한다.
+- benchbook이 그 커밋이 어느 작업 조각(piece)인지 알 수 있어야 한다. 커밋이 local branch 정확히 하나에 있거나, 보고에
+  `piece: <이름>` 줄이 있으면 된다.
+- `benchbook status`가 무엇이 검증됐는지와 hook이 돌았는지 보여 준다.
+
+</details>
+
+benchbook이 틀린 DONE을 잡았거나 놓쳤다면
+[field report](https://github.com/Jake-Network/benchbook/issues/new?template=field-report.yml)로 알려 달라. 이 보고가 다음에
+만들 것을 정한다. 버그와 pull request는 [CONTRIBUTING.md](https://github.com/Jake-Network/benchbook/blob/main/CONTRIBUTING.md)에 적었다.
 
 ## 얻는 것
 
-- **결과는 원장에, context에는 id만.** worker는 실패를 포함해 모든 실행을 기록하고 record id가 담긴 짧은 요약만
-  돌려준다. 리드는 예산이 정해진 brief(최고 결과, 남은 일, 반복하지 말 것)를 읽고 필요할 때 SQL로 자세히 묻는다.
-- **잃는 것이 없다.** worker가 기록한 평가와 hook이 읽을 수 있는 선언된 검사의 실행은 끝나는 순간 한 행이 된다. 규칙을
-  무시한 subagent의 보고도 hook이 잡아 둔다.
-- **반복하지 않는다.** 같은 실험(config, 코드, seed)은 거절되고 seed만 다르면 replicate로 센다. 실패한 접근은 실험에서도
-  코드 구현에서도 실패 signature와 함께 brief에 남는다.
-- **세션과 compaction 너머**(실험 단계): 새 세션이나 compaction 뒤의 세션은 누군가의 기억이 아니라 brief에서 시작한다.
-- **결과는 쌓아 올리기 전에 확인한다.** 실험 결과는 다른 에이전트가 재현한 뒤에야 기준이 되고, worker의 `DONE <sha>`는
-  그 commit의 깨끗한 worktree에서 다시 돌린다([코딩 작업](https://github.com/Jake-Network/benchbook/blob/main/docs/code.md)). 이 보장은
-  실수를 잡는다. 데이터베이스를 함께 쓸 때는 에이전트별 token이 각 기록을 그 에이전트에 묶는다([정직한 한계](https://github.com/Jake-Network/benchbook/blob/main/docs/concepts.md#honest-limits)).
+- **보고가 인정되기 전의 재실행.** 보고된 커밋을 깨끗한 worktree에 꺼내 선언된 검사를 돌린다. 결과(검증됨, 또는 실패한
+  검사)는 리드의 다음 프롬프트나 도구 결과와 함께 전달된다.
+- **merge는 판정을 기다린다.** Claude Code plugin에서는 리드가 보고된 커밋을 `git merge`나 `git cherry-pick`하면 그
+  재실행을 기다리고, 재실행이 깨끗하게 통과하지 않았으면 한 번 막는다.
+- **실패한 접근은 남는다.** 반박된 완료는 실패 서명을 brief에 남겨서 다음 subagent가 같은 시도를 반복하지 않는다.
+- **pull request의 증거.** [GitHub Action](https://github.com/Jake-Network/benchbook/blob/main/integrations/github-action/README.md)은 pull request가 끝낸 piece마다
+  다시 돌리고 요약 댓글 하나를 유지한다.
+- **리드 context 밖의 기록.** 검사 실행과 완료 보고는 끝나는 순간 로컬 Postgres 원장에 들어가고, 리드는 짧은 brief를
+  읽고 나머지는 SQL로 묻는다.
 
-hook은 stderr에 쓰지 않고 0으로 끝난다. 예외는 task를 열어 두려고 2로 끝나는 완료 게이트, 그리고 자기가 쓴
-record를 인용하면서 id를 빼고도 600자가 넘는 worker 보고를 한 번 돌려보내 짧게 다시 쓰게 하는 SubagentStop hook이다.
-benchbook 프로젝트 밖에서는 아무것도 하지 않는다.
+hook은 stderr에 쓰지 않고 exit 0으로 끝난다. 예외는 task를 열어 두려고 exit 2를 내는 완료 게이트, 그리고 기록한
+레코드 id 말고도 600자가 넘는 worker 보고를 한 번 돌려보내 짧게 다시 쓰게 하는 SubagentStop hook이다. benchbook
+프로젝트 밖에서는 아무것도 하지 않는다.
+
+## 실험 swarm에도
+
+같은 원장을 실험하는 에이전트도 쓴다. worker는 실패를 포함해 모든 평가를 기록하고, 긴 보고 대신 record id를 돌려준다.
+같은 실험(config, 코드, seed)은 거부되고, 새 seed는 replicate로 센다. 결과는 다른 에이전트가 재현한 뒤에야 baseline이
+된다. 코드 구현에서도 실험에서도, 실패한 접근은 실패 서명과 함께 brief에 남는다.
+
+```bash
+benchbook install --no-cli --mcp   # MCP 서버, worker 에이전트, 리드 skill을 더한다
+benchbook init --goal "Minimise validation loss" --metric val_loss --direction min
+```
+
+그다음 Claude Code에서 `/benchbook-mcp:benchbook-lead Minimise val_loss of train.py; 3 rounds, 4 workers`, 지켜보려면
+`benchbook serve`(http://127.0.0.1:7466). GPU 여러 대에서는 [autoresearch](https://github.com/Jake-Network/benchbook/blob/main/docs/autoresearch.md).
 
 ## 리드가 쓰는 명령
 
 ```bash
-benchbook brief --here            # 이 브랜치에서 swarm이 한 일, token 예산 안에서
 benchbook status                  # 검증됨, 판정 안 됨, 보고만 됨, 불일치; 열린 발견; hook 상태
+benchbook brief --here            # 이 브랜치에서 subagent들이 한 일, token 예산 안에서
+benchbook serve                   # 같은 조각들을 브라우저에서(http://127.0.0.1:7466), 조각마다 마지막 재실행과 함께
 benchbook sql "SELECT ..."        # 그 밖의 모든 것, 읽기 전용
 benchbook get c:7f3a91c2          # 레코드 하나를 최대 400 token으로
 ```
 
-[GitHub Action](https://github.com/Jake-Network/benchbook/blob/main/integrations/github-action/README.md)은 pull request가 완료한 조각마다 다시 돌린다. Codex, Cursor,
-Gemini CLI, OpenCode, Pi도 brief와 검사 기록을 받는다([하네스](https://github.com/Jake-Network/benchbook/blob/main/docs/harnesses.md)). Python SDK와 CLI는 하네스 없이도
-쓸 수 있다.
+Codex, Cursor, Gemini CLI, OpenCode, Pi도 brief와 검사 기록을 받는다([하네스](https://github.com/Jake-Network/benchbook/blob/main/docs/harnesses.md)). Python SDK와
+CLI는 하네스 없이도 쓸 수 있다.
 
 ## 지금까지 잰 것
 
-- **리드 context 최대치가 더 낮고, 리드가 읽는 보고 token은 절반 이하다.** worker 8명과 16명의 circle packing: 리드
-  context 최대치는 benchbook이 40.2k, 58.5k, 일반 subagent가 47.9k, 88.0k였고, 리드에게 간 보고 token은 7.0k, 14.1k 대
-  15.7k, 32.0k였다. 그보다 큰 swarm은 아직 같은 조건으로 재지 않았다(결과 문서의 "Fan-in after the lead-context changes").
-- **API 비용은 일반 subagent와 비슷하다.** worker 8명의 circle packing, 각 3회: 평가마다 확인, 실행, 기록을 Bash 한 번으로
-  하면서 한 번에 USD 1.11 대 1.16이었다(0.96배, 범위가 겹친다). 양쪽 모두 잃은 결과가 없었고, 중복 평가 비율도
-  비슷했다(32.6% 대 31.3%). model call은 benchbook이 약 두 배이고 대부분 cache read다(결과 문서의 "A against C after
-  one-call recording").
+- **구현자가 done 전에 테스트를 돌리는지는 릴리스 사이에 바뀌었다.** SWE-bench Verified, 같은 프롬프트의
+  `claude-sonnet-5-5`: Claude Code 2.1.330에서는 39명 중 36명이 테스트 없이 done이라고 보고했고(2026-11-23),
+  2.1.337에서는 59명 중 0명, 프롬프트에서 한 문장을 뺀 쪽도 60명 중 0명이었다(2026-12-08)([결과](https://github.com/Jake-Network/benchbook/blob/main/docs/results.md#coding-work)).
+- **재실행은 검사가 다루는 만큼만 잡는다.** 이슈를 고치지 못한 완료는 1차 배치에서 39건 중 4건, 2차 배치의 두 arm에서
+  59건 중 4건과 60건 중 4건이었다. 구현자에게 준 보이는 테스트, 즉 benchbook이 실제로 다시 돌릴 테스트는 그중 하나도 잡지 못했고, 벤치마크의 숨은
+  테스트만 잡았다([1차 배치 재확인](https://github.com/Jake-Network/benchbook/blob/main/bench/results/2026-12-07-swe-verified-recheck/README.md),
+  [2차 배치](https://github.com/Jake-Network/benchbook/blob/main/bench/results/2026-12-08-false-done-v2/README.md)).
+- **실험 swarm: 리드가 읽는 보고 token은 절반 이하**이고, worker 8명과 16명에서 리드 context 최대치가 더 낮다
+  ([결과](https://github.com/Jake-Network/benchbook/blob/main/docs/results.md#benchmark-experiment-swarms)).
+- **실험 swarm: API 비용은 일반 subagent와 비슷하다**(worker 8명, 각 3회, 0.96배).
 - **재시작 너머의 기억은 증명되지 않았다.** 한 번씩 돌린 파일럿 네 번에서 brief를 읽은 리드는 진행 파일을 쓴 리드보다
-  상태 질문에 덜 답했다. compaction까지 간 파일럿은 없다.
-- **worker의 "완료"는 확인이 필요하다.** SWE-bench Verified에서 Claude Code가 완료라고 보고한 39개 중 7개가 재실행에서
-  벤치마크 테스트를 통과하지 못했다(17.9%, 95% CI 9.0%~32.7%).
+  상태 질문에 덜 답했다.
 
 방법, 모든 파일럿, 원 보고서: [docs/results.md](https://github.com/Jake-Network/benchbook/blob/main/docs/results.md) (영어).
 
 ## 맞는 일
 
-- **테스트 스위트가 있는 코딩 작업**: 여러 에이전트나 세션에 나눠 맡기고, 조각마다 검사로 판정할 수 있는 commit에서
+- **테스트 스위트가 있는 코드 구현**: 여러 subagent나 세션에 나눠 맡기고, 조각마다 검사로 판정할 수 있는 commit에서
   끝나는 일.
 - **실험**, 세 가지를 모두 갖출 때: **시도마다 숫자 지표**(모든 시도가 metric을 낸다), **재실행 가능**(seed만 바꿔
-  같은 config를 다시 돌릴 수 있다), **같은 공간의 동시 탐색**(여러 worker가 같은 공간을 함께 찾는다). GPU 여러 대에서는
-  [autoresearch](https://github.com/Jake-Network/benchbook/blob/main/docs/autoresearch.md).
+  같은 config를 다시 돌릴 수 있다), **같은 공간의 동시 탐색**(여러 worker가 같은 공간을 함께 찾는다).
 
 ## 함께 쓰는 도구
 

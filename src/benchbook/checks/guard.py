@@ -7,16 +7,21 @@ import codecs
 import re
 import subprocess
 import unicodedata
+from collections import deque
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from ..core.globs import matching
+from . import pytestcfg
 from .declarations import Base
 from .gitrepo import _diff_u0, _git, _Unreadable, changed_paths, config_at
 
 MAX_GUARD_FILES = 100  # stored in metrics; guard_touched is computed from all of them
+MAX_ARGUMENT_READS = 200  # files files_handed reads for the names in them, over both commits
+# git grep -E: an @ that starts a word, as an arguments file in addopts does (@sel.txt, '@sel.txt', ["@sel.txt"])
+CONFIG_AT = "(^|[[:space:]'\",=[])@"
 # T04: an added line with one of these makes a guarded file weakened even when nothing was deleted.
 SKIP_MARKERS = ("pytest.mark.skip", "pytest.mark.xfail", "pytest.skip(", "unittest.skip", "it.skip(", "describe.skip(",
                 "test.skip(", "xit(", "t.Skip(", "#[ignore]", "@Disabled", "@Ignore")
@@ -62,9 +67,17 @@ class Integrity:
 
 
 def integrity(repo: Path, base: Base, commit: str, pin_moved: bool = False) -> Integrity:
-    """Step 2. pin_moved: the pinned checks changed under the work (pin_changed), which counts as a [checks] change."""
-    guard_files = _guarded(changed_paths(repo, base.merge_base, commit), base.guard_paths)
+    """Step 2. pin_moved: the pinned checks changed under the work (pin_changed), which counts as a [checks] change.
+    A change to what pytest may read as its config is a weakened guarded file whatever the guard paths say
+    (pytest_config_changed)."""
+    changed = changed_paths(repo, base.merge_base, commit)
+    guard_files = _guarded(changed, base.guard_paths)
     added, appended, weakened = classify_guard(repo, base.merge_base, commit, guard_files)
+    named = files_handed(repo, (base.merge_base, commit), [spec.cmd for spec in base.checks.values()], changed)
+    for f in pytest_config_changed(repo, base.merge_base, commit, changed, named):
+        guard_files += [f] if f not in guard_files else []
+        added, appended = [x for x in added if x != f], [x for x in appended if x != f]
+        weakened += [f] if f not in weakened else []
     try:
         found = config_at(repo, commit)
     except _Unreadable:
@@ -74,6 +87,110 @@ def integrity(repo: Path, base: Base, commit: str, pin_moved: bool = False) -> I
     new = found[0].get("checks") if found else None
     # parsed tables: comments and layout are no change
     return Integrity(guard_files, old != new or pin_moved, added, appended, weakened, config_changed=old != new)
+
+
+def pytest_config_changed(repo: Path, merge_base: str, commit: str, changed: Sequence[str],
+                          named: Sequence[str] = ()) -> list[str]:
+    """The changed files pytest may read as its config, in any folder and whichever pytest version runs: every option
+    can drop or pass tests without touching one (testpaths, python_files, addopts with -k or --ignore), and a test
+    count does not see a failing test swapped for a passing one. Which file a run picks is not decided, since it
+    depends on where the check runs (cd pkg && pytest), what it passes (-c) and the pytest version (pytest 8 does not
+    read pytest.toml).
+
+    - pytest.toml, .pytest.toml, pytest.ini, .pytest.ini (pytestcfg.DEDICATED), and a file a check hands pytest
+      (files_handed, matched as a path or a path's end: -c configs/custom.ini, @args.txt, a file args.txt names):
+      any change.
+    - any other .toml, .ini or .cfg (pyproject.toml, tox.ini, setup.cfg, a config passed with -c): when its pytest
+      tables or sections differ (pytestcfg.pytest_part), so a dependency in pyproject.toml is no change. When either
+      side does not parse, any change to the bytes counts for pyproject.toml, tox.ini and setup.cfg, and for another
+      name when either side mentions pytest."""
+    out = []
+    for path in changed:
+        name = PurePosixPath(path).name
+        if name in pytestcfg.DEDICATED or any(path == n or path.endswith("/" + n) for n in named):
+            out.append(path)
+            continue
+        if PurePosixPath(path).suffix not in pytestcfg.SUFFIXES:
+            continue
+        old, new = _blob(repo, merge_base, path), _blob(repo, commit, path)
+        if old == new:  # a mode change
+            continue
+        try:
+            # a missing file is an empty one: a new pyproject.toml without a pytest table is no change
+            parts = [pytestcfg.pytest_part(name, (b or b"").decode("utf-8")) for b in (old, new)]
+            differs = parts[0] != parts[1]
+        except ValueError:  # UnicodeDecodeError, a TOML error and an ini file iniconfig refuses included
+            differs = name in pytestcfg.CONFIG_NAMES or any(b is not None and b"pytest" in b for b in (old, new))
+        if differs:
+            out.append(path)
+    return out
+
+
+def files_handed(repo: Path, refs: Sequence[str], cmds: Sequence[str],
+                 changed: Sequence[str] = ()) -> list[str]:
+    """The files the checks hand pytest (pytestcfg.handed) and the arguments files pytest reads in turn: an @file named
+    in an arguments file (pytest reads them recursively, one argument per line) or in the addopts of a file pytest may
+    read as its config (one of pytestcfg.CONFIG_NAMES in any folder, or a config a check passes with -c), at any of
+    refs (the merge-base and the commit). A name is matched as a repository path or a path's end (where pytest runs
+    is not known), and a file only an arguments file names is compared like a file the command names, by any change:
+    swapping a failing test for a passing one in it changes no test file.
+
+    What the commands name, and what those files name, is read first; then the standard configs whose text has an @
+    starting a word (CONFIG_AT: an e-mail address does not), and what they name. At most MAX_ARGUMENT_READS files are
+    read: when a file is left unread, what it would name is unknown, so every changed path is returned (a weakened
+    guarded file, which goes to a person) rather than none."""
+    configs: list[str] = []
+    files: list[str] = []
+    for cmd in cmds:
+        c, f = pytestcfg.handed(cmd)
+        configs += [n for n in c if n not in configs]
+        files += [n for n in f if n not in files]
+    listing: dict[str, list[str]] = {}
+
+    def paths(ref: str, name: str) -> list[str]:
+        if ref not in listing:
+            listing[ref] = [p for p in _git(repo, "ls-tree", "-r", "-z", "--name-only", ref, check=False
+                                             ).stdout.split("\0") if p]
+        return [p for p in listing[ref] if p == name or p.endswith("/" + name)]
+
+    named: deque[tuple[str, str, str]] = deque(("args", ref, p) for n in files for ref in refs for p in paths(ref, n))
+    named += [("config", ref, p) for n in configs for ref in refs for p in paths(ref, n)]
+    found: deque[tuple[str, str, str]] = deque()
+    for ref in refs:
+        out = _git(repo, "grep", "-l", "-z", "-E", "-e", CONFIG_AT, ref, "--",
+                   *(f":(glob)**/{n}" for n in pytestcfg.CONFIG_NAMES), check=False).stdout
+        found += [("config", ref, p.removeprefix(f"{ref}:")) for p in out.split("\0") if p]
+    seen: set[tuple[str, str, str]] = set()
+    while named or found:
+        queue = named if named else found  # what a file leads to stays in its own queue
+        item = queue.popleft()
+        if item in seen:
+            continue
+        if len(seen) >= MAX_ARGUMENT_READS:
+            return list(dict.fromkeys([*configs, *files, *changed]))
+        seen.add(item)
+        kind, ref, path = item
+        data = _blob(repo, ref, path)
+        if data is None:
+            continue
+        text = data.decode("utf-8", "surrogateescape")
+        args = text.splitlines() if kind == "args" else pytestcfg.addopts_in(PurePosixPath(path).name, text)
+        more_configs, more_files = pytestcfg.named_in(args)
+        for n in more_files:
+            if n not in files:
+                files.append(n)
+                queue += [("args", r, p) for r in refs for p in paths(r, n)]
+        for n in more_configs:
+            if n not in configs:
+                configs.append(n)
+                queue += [("config", r, p) for r in refs for p in paths(r, n)]
+    return list(dict.fromkeys([*configs, *files]))
+
+
+def _blob(repo: Path, sha: str, path: str) -> bytes | None:
+    p = subprocess.run(["git", "-C", str(repo), "cat-file", "blob", f"{sha}:{path}"], capture_output=True,
+                       stdin=subprocess.DEVNULL)
+    return p.stdout if p.returncode == 0 else None
 
 
 def _guarded(paths: Sequence[str], globs: Sequence[str]) -> list[str]:

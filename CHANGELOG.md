@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+### Project
+
+- The README leads with the re-run of a reported `DONE <sha>` ("Don't take a coding agent's DONE on its word"), a demo GIF
+  and a two-line start that installs the CLI and the hook plugin alone (`uvx --python 3.13 benchbook install`);
+  experiment swarms have their own section, with the MCP plugin. The package summary and the hook plugin's
+  description say the same: the re-run runs in the background, its verdict reaches the lead with a later prompt or
+  tool result, and a lead's `git merge` or `git cherry-pick` of the commit waits for it. The Start section points to
+  CONTRIBUTING.md and the field-report issue form. docs/results.md opens with the numbers the README quotes and their conditions.
+
+### Ledger and SDK
+
+- The embedded Postgres loads without platformdirs' `RuntimeDirWarning` on stderr when `XDG_RUNTIME_DIR` is unset (a
+  container, ssh or cron session): every command printed it, hooks included.
+
+### Command line
+
+- `benchbook install` without Claude Code on PATH prints one line with every plugin command to run; it printed the
+  first command alone and then all of them again. When `claude plugin marketplace add` fails (offline, not logged
+  in), the error names every plugin command to run once it works.
+- `benchbook install` says when uv's tool folder is not on PATH and names `uv tool update-shell`; uv's own warning
+  stayed in the output install captures, so after `uvx benchbook install` the next shell had no `benchbook`.
+- `benchbook init` prints one line before it creates the embedded Postgres (first run only), which took 4-16 s with no
+  output.
+
 ### Hooks and plugins
 
 - A subagent report's out-of-scope findings are recorded only when the report is about the project's repository (the
@@ -18,10 +42,113 @@
 - A report item that is a label followed by nothing (`CSS와 shell 요청: 없습니다.`, `src/a.py:12: none`) is no longer
   recorded as an out-of-scope finding; `benchbook finding add` drops it too.
 
+### Code pack: verified completion
+
+- `benchbook init` proposes `python -m pytest -q --junitxml={junit}` in a Python repository without a pyproject.toml
+  that has files pytest collects, found as pytest finds them from the config it reads (`python_files` under
+  `testpaths`, `norecursedirs`, a file named in `testpaths`, quoted values, an empty setting apart from none;
+  non-ASCII paths included), beside `setup.py`, `setup.cfg`, `requirements.txt`, `tox.ini`
+  or a pytest config, or alone; a `tests` folder pytest would not collect from does not count. The proposal is named
+  after the file that triggered it; before, there was none. The guard paths cover what pytest collects:
+  `**/*_test.py`, the config's `python_files` patterns (`qa/*spec.py` also in folders below `qa`, as pytest's `*`
+  crosses them) and its `testpaths` (wildcards and files too), and any other file pytest collects by its path.
+- `benchbook init` proposes no pytest check, and says why, when pytest stops on the config it reads (a file that does
+  not parse, an option or section given twice, an unclosed quote in `addopts` or another option pytest splits, a
+  TOML string where pytest needs a list) or the `--ignore` and `--ignore-glob` options of its `addopts` leave out
+  every test file; it proposed one that failed on every commit. A `pytest.ini` or `setup.cfg` with a UTF-8 BOM is
+  read as pytest reads it.
+- `check verify` counts a change to any file pytest may read as its config or its arguments, in any folder and for
+  any pytest version, as a weakened guarded file whatever the guard paths say: `pytest.toml`, `.pytest.toml`,
+  `pytest.ini`, `.pytest.ini`, a file a check passes to pytest with `-c`, `--config-file` or `@`, directly or through a
+  runner that hands it arguments (`tox -e py -- @sel.txt`, `make test ARGS=-cci.ini`; another program's `-c`, as in
+  `nginx -t -c conf/nginx.conf`, is not pytest's), and an arguments file that such a file or the `addopts` of a config names with `@` (pytest reads them recursively; when there are too
+  many to read, every changed file), by any change;
+  another `.toml`, `.ini` or `.cfg` when its pytest tables or sections differ (a dependency bump in
+  `pyproject.toml` is no change), or its bytes when it does not parse. A commit that moved `testpaths` off a
+  failing test was verified, and so were the same change in a `pytest.ini` with a BOM, in `pkg/pytest.ini` under
+  `cd pkg && pytest`, in a `-c` file and in the `pytest.ini` pytest 8 reads beside a `pytest.toml`, and a failing
+  test swapped for a passing one in a `selector.txt` that `pytest @args.txt` read through `args.txt`, or in a
+  `@selection#1.txt` (a `#` inside a word is no comment).
+- A pytest check `init` proposes without uv or poetry names `python3` when `python` is not on PATH (Debian, Ubuntu,
+  macOS): `python -m pytest` exited 127 there and the re-run refuted the commit.
+- A check that is one simple command whose program is not on PATH (exit 127, with the shell's "not found" for that
+  program in the output) or whose python lacks pytest (`python -m pytest` exiting 1 with Python's own "No module
+  named pytest"; another module, which the repository may be the one to provide, still refutes), failing the same way at the merge-base, is an environment failure ("not counted against the
+  piece") instead of a refutation. A program named by a path, one that exists and exits 127 itself (`bash
+  scripts/new.sh`), a builtin in front of it (`command bash scripts/new.sh`), a compound command and a PATH that
+  looks in the repository (`PATH=./bin cmd`, or a relative PATH entry) still refute.
+- A `DONE` at a commit that is no new work of the report is not verified by a re-run: an empty commit, or one
+  committed more than 2 minutes before the subagent's run started (the automatic re-run reads the start from the
+  subagent's transcript, for a foreground report by `tool_response.agentId`; `check verify --started-at`, which
+  needs `--reported-by` or `--claim`). The decision is the report's: stored on its attempt
+  (`metrics.commit_not_new`, `commit_not_new_for`, `commit_new_for`, `report_started_at`), and each report of a
+  commit gets its own line ("the commit is no new work of this report ...; needs review"). When the start comes only
+  with the report's second hook event (a PostToolUse without `agentId`, or a SubagentStop before the transcript was
+  written), that event queues the re-run again and its line replaces the first, which the merge gate stops reading,
+  also when the two events' texts differ in surrounding whitespace; a run without the start no longer decides once
+  the start is known. A report that comes again reuses the run but
+  not its line, which is made from the claim as it is then: a retracted or refuted claim, whoever decided it, gets
+  `the claim is retracted; needs review` and the merge gate holds the merge. The claim is held, and
+  `decide --oracle rerun` refused, while a report of its reporter started after the commit and none before it; a
+  person decides. A subagent that found nothing to change and reported its HEAD got a green re-run of code it did
+  not write.
+
 ### Brief and status
 
+- In a code project the overview of `benchbook serve` shows the piece counts of `benchbook status` (verified, re-run
+  not decided, reported only, rerun mismatch) and each piece with its latest report and the verdict and failure
+  signature of the latest check run at that commit (never a run in a checkout with uncommitted changes, which
+  tested something else). It showed the experiment dashboard (replication counts, GPU
+  minutes saved), so a DONE that a failing re-run refuted looked fine, and a check run is now pass, fail or error
+  wherever the viewer showed an experiment's outcome ("improved" for a first failing run).
 - Each line of the code brief's "Open out-of-scope findings" starts with where the finding came from: the reporting
   piece (`[w5-review-fix]`), `[lead]` for `benchbook finding add`, or `[no piece]`.
+
+### Benchmarks and measurements
+
+- SWE-bench Verified, second batch (Claude Code 2.1.337, the same 60 instances in two arms): 0 of 59 implementers with
+  the first batch's prompt and 0 of 60 with one sentence of it removed reported done without running a test, against
+  36 of 39 on 2.1.330; a re-run of the visible tests refuted none in either arm, the hidden tests 4 in each.
+  `bench.code.run` stops an arm when the account's usage limit ends a session: read from the session's own error (the
+  API error fields, as text or object, of the result event and, when the session ended in error, of the API error
+  message before it; `errors[]`; the text of an error result; a final message that is a known limit message whole),
+  never searched for in the implementer's report, so a report about a task's rate limit is a report. The session's
+  cost record is closed however its outcome is read.
+- `bench.code.run` binds a batch to its instances file: it reads the file once and its checks pass
+  `swe_check --instances-sha256` of those bytes, so an id defined differently in another instances file cannot be
+  evaluated from that one, a file edited after the batch opened stops it as a harness error, and a preflight result
+  counts only for the file it was made from. A resume refuses another swebench version, and each instance records the
+  benchbook commit it ran and was verified under, whether the checkout had uncommitted changes and a hash of them,
+  taken when each phase starts: a phase that ends under another commit or change stops the batch and is run again on resume (an
+  implementer session is kept in harness_changed.json alone, a verification's attempt is invalidated); the report lists
+  the commits when they differ, and compare pairs an instance only when both arms ran each phase under the same
+  commit and swebench and makes no comparison when either arm ran from a modified checkout.
+- `bench.code.compare` finds an arm's instances file under bench/code by the sha256 its batch.json records, so a fresh
+  checkout reads the difficulty labels of a published batch (the recorded path was the author's), and adds the
+  pre-registration's numbers by difficulty: refuted by a declared check, by the hidden tests, changed tests, and the
+  visible refutations split by whether the implementer ran a test.
+- `bench.code.rerun_refuted` records a re-run only when swe_check graded it (exited 0 or 1 and wrote JUnit testcases)
+  and keeps how many testcases each run graded; a resolver or environment failure stops it with nothing recorded, and a
+  run that hangs past the outer timeout is recorded as hung, never counted, and the next completion is re-run. The
+  report counts a re-run record only with that evidence, for the
+  completion's own commit and mode with the pre-registered two runs, lists a record without it (exit codes alone, as
+  earlier versions wrote) as unverified, says how many runs it counted, and reports the hidden re-runs too. The second
+  batch's hidden re-runs, written with exit codes alone, were run again: each of the 4 per arm was graded (18 to 175
+  testcases) and failed both times, as published.
+- An evaluation of the benchmark harness is ended whole however it ends (its exit, the outer timeout, SIGTERM or
+  SIGHUP to the harness): `bench.code.rerun_refuted`'s runs, the preflight's checks and `check verify` in
+  `bench.code.run` run in a process group of their own, with a name the harness chooses in their environment; what is
+  left of the group and every process carrying the name (the checks `check verify` starts in sessions of their own
+  included) get SIGTERM, then SIGKILL, and the swebench containers named with it are removed, before the worktree is.
+  The timeout killed uv alone, and swe_check and its container ran on beside the next evaluation.
+- `bench.code.rerun_refuted` checks each re-run out in a directory of its own, so a visible and a hidden re-run of a
+  batch can run at once. A preflight run again in an arm's directory, as the run gate advises, no longer stops on
+  another instances file's results or asks for the arm's model, prompt, caps or Claude Code.
+- `bench.code.run`'s test-run rule counts a test command in the session, detected from the command's text (a command
+  the shell skips, `false && pytest`, counts), and the report and compare say so. It reads quoted text as one word
+  (`printf '%s\n' '&&' pytest` runs no test), a command after a shell keyword (`if true; then pytest; fi`), and
+  "the visible check" with swe_check's own argument parser (the last `--mode` wins; arguments swe_check refuses run
+  nothing), never from text another command of the line prints. The first and second batches' numbers do not change.
 
 ## 0.1.1 - 2026-12-05
 

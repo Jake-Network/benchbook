@@ -64,6 +64,20 @@ def test_embedded_server_in_a_data_dir_with_a_space(tmp_path: Path) -> None:
                            capture_output=True, check=False)
 
 
+def test_the_embedded_server_loads_without_a_warning_when_xdg_runtime_dir_is_unset() -> None:
+    """In a container every command printed platformdirs' RuntimeDirWarning, hooks included, which must not write to
+    stderr: the package falls back to the temp directory by itself."""
+    env = {k: v for k, v in os.environ.items() if k not in ("XDG_RUNTIME_DIR", "PYTHONWARNINGS")}
+
+    def stderr(code: str) -> str:
+        return subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True,
+                              timeout=60).stderr
+
+    if sys.platform == "linux":  # only platformdirs' XDG code warns; macOS has its own runtime folder
+        assert "RuntimeDirWarning" in stderr("import pixeltable_pgserver.postgres_server")
+    assert stderr("from benchbook.db import conn; conn._import_pgserver()") == ""
+
+
 def test_start_failure_is_readable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from pixeltable_pgserver import postgres_server
 

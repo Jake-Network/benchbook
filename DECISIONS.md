@@ -7,21 +7,36 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
 
 ## Positioning
 
-- **A ledger for agent swarms, opened by the two problems people search for.** The README's title presents benchbook
-  as a Postgres ledger for agent swarms. The package summary, the GitHub description and the plugin descriptions lead
-  with who it is for (Claude Code subagents, agent swarms) and both problems: results go to the ledger instead of the
-  lead's context, and a subagent's "done" is re-run before it counts. Why: the name can be read as a benchmark tool,
-  and someone or some agent searching for a multi-agent setup uses those words, not "Postgres ledger"; the package
-  keywords and the GitHub topics carry the same search terms. The README opens with that sentence and the strongest
-  measurement (17.9% of reported completions failed a re-run, SWE-bench Verified), then a bold lede that names the
-  limits: the re-run happens on its own only with the Claude Code plugin, by `check verify` in other harnesses. A
-  lede that promises more than a harness does is the first claim a user tests. The README states H5 as measured:
-  report tokens to the lead fell by more than half and peak lead context fell at 8 and 16 workers; wider swarms are
-  not measured like for like. The README's scope section is "Works with": it names what benchbook sits beside (your
-  orchestrator, your tests and reviewers, agent memory and tracing) instead of a list of what it is not. Why: a
-  list of negatives reads as a list of shortcomings, while the same facts said as how it fits keep the scope and
-  the names people and agents compare it with (mem0, Letta, orchestrators). The limits stay where they apply: a
-  re-run checks only the declared checks, and the guarantees catch mistakes (concepts.md, "Honest limits").
+- **The pitch is the re-run of a reported DONE; the ledger is how it works.** The README opens with "Don't take a
+  coding agent's DONE on its word", a demo of a false DONE caught by a re-run, the SWE-bench Verified finding that
+  whether Claude Code implementers test before reporting done changed between releases (36 of 39 ran no test on
+  2.1.330; 0 of 59 on 2.1.337 with the same model and prompt, 0 of 60 with one sentence of the prompt removed), and a
+  two-line start. The package summary and the hook
+  plugin's description lead with the same claim. The pitch until the second batch, "Don't build on a DONE nobody
+  tested", rested on the first: two weeks later every implementer tested, and a claim about whether agents test goes
+  stale with a release. "On its word" holds either way: the agent's own test run is part of its report, while the
+  re-run is independent of the release, recorded in the ledger, and catches what a report cannot show, such as a DONE
+  at a commit with no new work. Why the re-run leads at all: the re-run is what a new
+  user can try in a minute and see work, and most users run one to three subagents, not a swarm; "a Postgres ledger
+  for agent swarms", the title until 0.1.1, names the implementation rather than a value. Experiment swarms (the
+  ledger, refused duplicates, replication, lead context, cost) have their own section below the coding part, and
+  their numbers sit there. Numbers are quoted under the conditions the product works in: a re-run catches what the
+  declared checks catch, so the visible-check refutations (2 of 39 under a stable clock, both caused by the check; none
+  in either arm of the second batch) are reported apart from the completions that did not fix their issue (4 of 39;
+  4 of 59 and 4 of 60, per arm, since the arms ran the same instances,
+  caught only by the benchmark's hidden tests), and a hidden-test rate is never presented as what benchbook catches. The search terms people and agents use (agent swarms, multi-agent, subagents) stay in the
+  package keywords and the GitHub topics. The README's scope section is "Works with": it names what benchbook sits
+  beside (your orchestrator, your tests and reviewers, agent memory and tracing) instead of a list of what it is not,
+  because a list of negatives reads as a list of shortcomings. The limits stay where they apply: a re-run checks only
+  the declared checks, and the guarantees catch mistakes (concepts.md, "Honest limits").
+- **The first install is the hook plugin alone.** The README's start is `uvx --python 3.13 benchbook install` (the
+  CLI and the `benchbook@benchbook` hook plugin) and `benchbook init`; the `benchbook-mcp` plugin is named in the
+  experiment swarm's start only. Why: the re-run of a reported `DONE <sha>` needs only the hooks (SubagentStop and
+  PostToolUse on Agent queue it, the lead's next prompt or tool result delivers the verdict), the CLI and the ledger
+  `init` starts; the MCP server, the worker agent and the lead skill serve experiment swarms, and their tool
+  definitions are in every prompt. A separate `--light` install was not added: without `--mcp` the install already
+  is the light one, and a third plugin with a subset of the hooks would double-fire next to the full one. Postgres
+  stays: the verdict is an experiment and a claim, and the merge gate reads them.
 
 ## Name
 
@@ -299,6 +314,17 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   `tsconfig.json` and, outside CI, installs missing type packages, so a commit broken there passed. Restoring the file and
   setting `CI=1` stops that, but then a commit without its type packages fails in `prepare`, which counts as the
   environment and not against the commit; the command also needs what `next.config` needs. That is the owner's choice.
+  Python tests without a pyproject.toml (beside `setup.py`, `setup.cfg` or `requirements.txt`, or alone) get
+  `python -m pytest`, since a repository with tests and no check gets nothing verified. It is looked for last: a
+  Makefile, a package.json test script, go.mod or Cargo.toml says more about how the suite runs, and a Node repository
+  with a Python script named `test_*.py` keeps `npm test`. Without a runner the command names `python`, or `python3`
+  when only that is on PATH at init: in a clean Debian container `python -m pytest` exited 127, and the re-run refuted
+  the commit for its environment, the false "not done" this product must not produce. Which files pytest collects is
+  read from its config by one module that follows pytest's own code (`checks/pytestcfg.py`: the config file's order,
+  `testpaths` globbed, `python_files`, `norecursedirs`, `--ignore` and `--ignore-glob` in `addopts`, a file named in
+  `testpaths`), and its tests compare it with pytest's own `--collect-only` on each layout: three review rounds found
+  a rule written from pytest's documentation missing one more case each time. init itself never runs pytest: collection imports the project's test modules and
+  conftest files, which is running its code.
 - **Worktrees.** With no `.benchbook/config.toml` upward, the main worktree's copy is used
   (`git rev-parse --git-common-dir`). A `[verify] copy` file that a linked worktree lacks is taken from the main worktree
   too: an ignored `.env` exists only there, and a subagent's report is re-run from the subagent's worktree. The linked
@@ -348,6 +374,39 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   is missing or at or past the commit under test is skipped, as it would fail every run or empty the guard. The record
   is a commit, not a ref resolved at run time, so nobody moves it by moving a branch; the lead records again when the
   piece below moves.
+- **Every file pytest may read as its config is compared, for every guard.** Three reviews of PR #67 found init's
+  guard missing what pytest collects: the `python_files` patterns, then `*_test.py` and the `testpaths` folders, then
+  a pattern with a folder (`qa/spec_*.py`), a wildcard `testpaths` and the config file itself, whose `testpaths` a
+  commit moved off a failing test and was verified. Each fix added paths to a list written once at init, and the
+  config can change under it, so `check verify` compared the config pytest reads at the root, chosen and parsed as
+  pytest 9 does. A fourth review got past that four ways: a `pytest.ini` with a UTF-8 BOM (the parser failed at both
+  commits, and two failures compared equal), `cd pkg && pytest`, `pytest -c configs/custom.ini`, and pytest 8, which
+  does not read the `pytest.toml` pytest 9 picks first. Emulating which file a run picks needs where the check runs,
+  what it passes and the pytest version, none of which a declaration shows (`make test` hides all three). So nothing
+  is picked: a changed file that any pytest could read as its config, in any folder, is a weakened guarded file when
+  what pytest can take from it differs. `pytest.toml`, `.pytest.toml`, `pytest.ini` and `.pytest.ini` count by
+  their bytes, as does a file a check hands pytest (`-c`, `--config-file`, `@args` after the word that names pytest
+  or a runner that can hand pytest its arguments without naming it (tox, nox, hatch, make, just, poetry, pdm, uv),
+  or in a `PYTEST_ADDOPTS` a command sets; another program's `nginx -c conf/nginx.conf` is not pytest's, and a word
+  that names pytest or a runner as another program's argument still counts, since guarding too much costs a review
+  and too little lets a weakening through) and
+  an arguments file named with `@` inside such a file or in a config's `addopts`, followed as pytest follows them
+  (recursively, at both commits): a selector file two `@` away decides which tests run as much as the command does.
+  What the checks name, and what those files name, is read before the configs found by an `@` in them, so a config
+  with an e-mail address cannot spend the reads; past a bounded number of reads every changed file counts as
+  weakened, since what an unread file names is unknown and unknown must not read as no change. Any other `.toml`, `.ini` or `.cfg` (the suffixes pytest reads a `-c` file by) counts
+  by its `[pytest]` and `[tool.pytest]` tables or `[pytest]` and `[tool:pytest]` sections, parsed, so a dependency
+  bump in `pyproject.toml` stays no change. A file that does not parse on either side counts when its bytes differ, for
+  `pyproject.toml`, `tox.ini` and `setup.cfg` always and for another name when it mentions pytest. Every option can
+  drop or pass tests without touching one (`testpaths`, `addopts` with `-k` or `--ignore`), and a test count does
+  not see a failing test swapped for a passing one. The cost is a review for a config pytest does not read (a
+  sub-project's `pyproject.toml` with its own pytest table). The comparison holds whatever the declared checks run:
+  a `make test`, tox or a script runs pytest without naming it, so leaving out a check that does not name pytest
+  (`test -f impl.txt`) could miss one that runs it. Not followed: a module `-p` loads, which is code like a
+  conftest.py and is found through `sys.path`, and options a script or Makefile passes to pytest without a file.
+  Not chosen: guarding the files by name only, since `pyproject.toml` is also the manifest and a dependency bump
+  would go to a person. init still guards the test files the config names (`python_files` anywhere, `testpaths`
+  whole).
 - **The guard diff uses `--no-renames`,** so a test moved out of a guarded folder shows as the deletion it is.
 - **Added tests are not weakened tests (T04).** A piece usually adds tests, so the guard splits changed guarded files
   into added and weakened (table in docs/code-verify.md, "Added tests and weakened tests"); only a weakening or a
@@ -413,6 +472,41 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   in a partial run still blocks; a partial pass is not linked and does not make a full failure "disagree".
 - **Integrity flags and failures are sticky per commit.** Any valid finished attempt at the commit that failed, weakened
   tests or changed `[checks]` keeps the rerun oracle out, cited or not; invalidating it is the way back.
+- **A DONE at a commit the report did not make is a person's call.** In the SWE-bench second batch an implementer
+  that found the bug already fixed reported `DONE <HEAD>`; a re-run of the base passed and would have verified work
+  nobody did (the hidden tests showed the bug was not fixed). `check verify` decides for each report whether its
+  commit is new work: not when the commit is empty, or was committed more than 2 minutes before the reporting agent's
+  run started (from the subagent's transcript, or `--started-at` with `--reported-by` or `--claim`). The decision
+  is stored on the attempt that report's re-run records, with the start, and the lead's line for that report says
+  it, so a merge waits. The claim is held (neither `check verify` nor `decide --oracle rerun` verifies it) while
+  some report of its reporter started after the commit and none before it; an empty commit holds every claim.
+  The decision is the report's, not the commit's or the reporter name's, because both of those are shared: the first
+  version marked the commit for every claim, so a reviewer reporting the implementer's commit would have held the
+  implementer's work; the second named the reporter, but a reporter is an agent type, which two agents share, and
+  the hook kept one verdict line per commit. A latecomer of the implementer's type reporting first held the
+  implementer's claim and line, reporting second got the implementer's clean line, and a mark read only from valid
+  finished attempts was lost when the first run failed in its environment and `check verify --claim` ran again;
+  `--started-at` without a reporter marked the commit for everyone. Patching the key again would leave the next
+  shared thing to leak, so each report keeps its own decision and line, and the claim reads every report's
+  decision. A report's start can come only with its second hook event (a PostToolUse without `agentId` before the
+  SubagentStop, a SubagentStop before the transcript is written), so a line made without the start is provisional:
+  the event with the start queues the re-run again under the same report and withdraws that line, pending or
+  delivered, and from then on a run without the start decides nothing and leaves no line: it checks just before it
+  decides, and again under the notes lock before it writes its line. The lock is not held while it decides, since
+  the lead's hooks wait for that lock and a slow database would stall them. Keying the report was not enough
+  because its line was still written once, by whichever run finished first: a line without the start cleared the
+  merge of a commit the start showed was not the report's work. Verified is final, so a run without the start that
+  decided before the start came, or while it decided, leaves the claim verified; the new line says so and the merge
+  gate names a person's retraction. A finished run is reused for a report that shares it (the same report's other
+  event, another report of the agent type whose start says the same), but never its line: the line is made again
+  from the stored attempt and the claim as it is then, and a retracted or refuted claim needs review
+  whatever the re-run says. Keying the cached line more finely (per commit, then per report and start) was not
+  enough, because the claim the line summarised could change after it was made: after a person retracted the claim,
+  the same report from another session got the cached `checked: re-run` line and the merge went through. Not a diff against the base, as the
+  first version did: the base ref is read when a queued re-run runs, and a piece merged into it by then has an empty
+  diff. Committer time, not author time (a rebase or amend by the
+  subagent makes a new one), with 2 minutes of slack, the hooks' clock skew: this machine's clock stepped about a
+  minute. Not a refutation: the commit may be right, and the report may say why nothing changed.
 - **Disagreement is inconclusive in either direction; a lone failing re-run decides nothing,** because `refuted` is
   final and flakes exist.
 - **A retried verification finishes from the attempt it recorded.** The spool's receipt is the attempt id; when it is
@@ -432,6 +526,22 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
 
 ### Environment failures (T03)
 
+- **A check whose program is not on the machine is the environment's.** Exit 127 from a check that is one simple
+  command whose first word is not found on PATH (`python` where only `python3` exists) and which the shell's own
+  message names as not found, failing the same way at the merge-base, is an environment failure without a pass
+  elsewhere. Why: a clean Debian container refuted a correct commit this way (2026-12-07), and a false refutation is
+  the costliest error for a tool whose claim is catching false completions. Left out, because what is missing may be
+  the piece's to add: a program named by a path (`./scripts/test.sh`), a program that exists and exits 127 itself
+  (`bash scripts/new.sh`, which a first version of this rule excused), and compound commands. The shell's message is
+  required, not a list of builtins to skip: `command bash scripts/new.sh` passed a rule that looked the first word up
+  on PATH (`command` is a builtin, so not found there) and lost a real refutation; a list of wrappers is never
+  complete, while the message names the word that did not start. A PATH the command sets or a relative PATH entry
+  (`PATH=./bin cmd`) is left out too: it looks in the repository. `python -m pytest` exiting 1 with Python's own
+  "No module named pytest" counts the same: init proposes `python3 -m pytest` without a pyproject.toml, and a
+  machine whose python has no pytest would otherwise refute every correct commit. Only pytest: a first version took
+  any module, and `python3 -m bb_review_piece_tests`, a module the piece was to write, failed at the merge-base and
+  at the commit with that message and was not refuted (review of PR #67). Whether a module is the repository's to
+  provide cannot be read from a tree that lacks it, so the rule names the runner init proposes instead.
 - **An environment failure needs a pass elsewhere, or only missing type declarations.** A goal check fails at the
   merge-base by design, so "fails the same way at the merge-base" alone would never refute a commit that leaves it
   failing. Either the implementer's own clean run of the commit passed it (passing there and failing in the clean
@@ -776,6 +886,65 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   swebench 5 evaluates from) and checks princeton-nlp's ids, labels and base commits against it. The visible check is
   the hidden eval script without the test patch, on the PASS_TO_PASS tests that exist before it (`instances.json`); a
   preflight confirms it, including that the reference fix passes it, and replaces failures from same-repo reserves.
+  A batch's checks name its instances file by sha256 (`--instances-sha256`), not by path, so the evaluation reads the
+  definitions the batch was preflighted on and the implementer's command points at no file; each preflight result
+  records that hash, and a result of another file is checked again. The hash is of the bytes the batch read once (its
+  run list is parsed from them) and swe_check hashes and parses one read too, so a file edited after the batch opened
+  is found by no check and stops it as a harness error. The first binding hashed the file again at each use, so an
+  edit after the preflight gave the old run list with the new file's hash: a hash names bytes only when it is taken
+  from the bytes used. Each check of a resume applies to what it is about: a preflight result's
+  `--preflight-gold-visible` setting conflicts only with results of the same file, and a preflight (Docker alone) in
+  an arm's directory is held to the batch's file, swebench and database, not to the implementer's model, prompt, caps
+  or Claude Code. Twice the run gate's advice, run the preflight again, ended in a stop, because a check applied to
+  every record or every command. A resume refuses another swebench version (the evaluator), and each instance records the
+  benchbook commit it ran and was verified under, whether that checkout had uncommitted changes and a hash of them
+  (`git diff HEAD`), since a resume may run a later one (the second batch resumed under the usage-limit stop). The
+  record is taken when each phase starts and checked when it ends, the hash so that an edit to a checkout already
+  modified is seen; a phase that ends under another one stops the batch and runs again on resume, as a phase
+  under a stepping clock does (an implementer session is kept for the record alone, a verification's attempt is
+  invalidated). The record was first taken at the phase's end, so a phase started at one commit and ended at a clean
+  other was stored as run under the second, and compare paired it as equal conditions. compare pairs an instance only when both arms
+  ran each phase under the same commit and swebench, and makes no comparison when either arm ran from a modified
+  checkout: its commit does not say what ran.
+- **A re-run of a refuted completion counts when its record shows it was graded, for its commit, mode and count.**
+  `bench.code.rerun_refuted` keeps a run only when swe_check exited 0 or 1 and wrote JUnit testcases, and stores per
+  run how many it graded; anything else (uv unable to resolve swebench offline exits 1, like a failing test) stops it
+  with nothing recorded. A run hung past the outer timeout is recorded as hung and the script goes on: the hang is the
+  instance's, and stopping there kept every later invocation from reaching the completions after it. Each record names its commit, mode and count, and one
+  rule (`rerun_refuted.valid`) decides for the script's cache and for report.py which records count: it needs the
+  grading evidence for every run, and the report also the pre-registered two runs. A record without the evidence is
+  listed as unverified, a hung one as hung, and the report states the run count of the records it counted. The third review of PR #67
+  found the cache reusing a record of another commit and fixed the cache's key alone; the external review then found
+  the report counting a single failing run of an earlier commit as the re-check, because the reader had its own,
+  looser test of the same file. That fix checked grading only when a run was written, so records from before it (exit
+  codes alone, the second batch's) and a hung run stored as 124 still counted: the evidence is now in the record and
+  the one rule reads it, so a record that cannot show it was graded does not count, whoever wrote it.
+- **"Ran a test" is read from the implementer's commands by a shell tokenizer** (`runs_tests` in bench/code/run.py,
+  pre-registered for the second batch). Three reviews each found commands it misread (heredoc bodies, lookups such as
+  `--version`, runner calls inside strings) and each was patched; a fourth found `printf '%s\n' '&&' pytest` counted as
+  a run, because `shlex` with `punctuation_chars` returns a quoted `&&` as the same token as the operator, and
+  "ran the visible check" was a substring test on the whole command line, so `echo '... swe_check.py --mode visible';
+  pytest` counted as a visible run. The rule now has its own tokenizer, which keeps a quoted word a word whatever it
+  holds, and reads "visible" from the arguments of the runner it found, never from the command's text. A fifth found
+  `if true; then pytest; fi` missed, `--mode=visible --mode=hidden` read as visible, and `false && pytest` counted:
+  each a place where a reimplementation of the shell or of swe_check's command line disagrees with the real one. So
+  the visible mode is read by swe_check's own parser (the same `argparse` setup, its errors meaning no run), shell
+  keywords before a command are skipped, and the metric is named for what text can show: a test command in the
+  session, detected, not a confirmed run. Whether the shell reached it would need the tool results, which the
+  pre-registration does not read.
+- **An arm stops when the account's limit, not the task, ended a session; that is read from the session's error.**
+  `bench.code.run.account_limit` reads the API error fields of the terminal result and, when the session ended in
+  error, of its last assistant message if that is an API error message (a generic error result can follow it), as a
+  string or an object (`{"type": ...}`, `{"error": {"type": ...}}`); then the error's own text. A final message
+  counts only when it is a known limit message whole: "You've hit your" with up to four words before "limit" and
+  nothing after it but what Claude Code appends after a separator ("· resets 4:10am", ". Resets 5pm"), "Claude AI
+  usage limit reached|<epoch>", "API Error: 429 {...}". It is checked against the 373 sessions the limit ended in the
+  second batch (all flagged) and its 120 kept sessions (none flagged). The implementer's report is never searched.
+  The first version searched for phrases, so a report about a task's rate limiting stopped the arm; the next matched
+  a message's first words and read the fields only as strings on the result event, so a report starting "You've hit
+  your" stopped the arm, an object field raised TypeError and left the session's cost open, and a limit error
+  followed by a generic error result was a report without DONE. The rule now reads structure first and text only where the error is, and
+  matches a known message whole.
 - **A harness error is not a false completion.** `swe_check` exits 3, the attempt is invalidated, and the batch stops
   until the harness is fixed. "Reported done" that cannot be verified (missing commit, history that does not descend
   from the declarations) is listed beside the rate.

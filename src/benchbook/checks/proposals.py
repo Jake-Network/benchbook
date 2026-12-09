@@ -1,17 +1,25 @@
 """The checks `benchbook init` proposes for a code project (T07): the test and lint commands a repository already
-declares in a Makefile, pyproject.toml, package.json, go.mod or Cargo.toml, with the guard paths of those languages,
-the base branch and what a clean worktree needs first ([verify]). Standard library only; nothing is run."""
+declares in a Makefile, pyproject.toml, package.json, go.mod or Cargo.toml (pytest for Python tests without a
+pyproject.toml), with the guard paths of those languages, the base branch and what a clean worktree needs first
+([verify]). Standard library only; nothing is run."""
 from __future__ import annotations
 
+import glob
+import itertools
 import json
+import os
 import re
 import shlex
+import shutil
 import subprocess
 import tomllib
 from collections.abc import Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from ..core.globs import escape, matching
+from . import pytestcfg
 
 NPM_DEFAULT_TEST = "no test specified"
 PYTHON_TESTS = ("**/tests/**", "**/conftest.py", "**/test_*.py")
@@ -116,24 +124,135 @@ def _ruff(data: dict[str, Any]) -> str:
 PYTEST_CONFIGS = ("pytest.toml", ".pytest.toml", "pytest.ini", ".pytest.ini")
 
 
-def _missing_testpaths(root: Path, data: dict[str, Any]) -> list[str]:
-    """pytest's testpaths in pyproject.toml when none of them exists (a release tree without its tests)."""
-    table = data.get("tool", {}).get("pytest", {})
-    options = {**table, **table.get("ini_options", {})} if isinstance(table, dict) else {}
-    paths = options.get("testpaths") or []
-    paths = paths.split() if isinstance(paths, str) else [str(p) for p in paths]
-    try:  # Path.glob fails on "." before Python 3.13
-        found = any((root / p).exists() or ("*" in p or "?" in p or "[" in p) and any(root.glob(p)) for p in paths)
-    except (ValueError, NotImplementedError):  # not a relative pattern
-        return []
-    return [] if found else paths
+def _missing_testpaths(root: Path) -> str | None:
+    """The testpaths of the pytest config and its file when none of them exists (a release tree without its tests),
+    unless the same config makes pytest collect files of other names (python_files, or a --doctest-... option in
+    addopts), which _python_test_files does not count."""
+    cfg = pytestcfg.find_on_disk(root)
+    paths = cfg.args("testpaths") or []
+    if (cfg.args("python_files") is not None
+            or any(a.startswith("--doctest-") for a in cfg.args("addopts") or [])):
+        return None
+    return f"{', '.join(paths)} in {cfg.name}" if paths and not pytestcfg.testpaths_found(root, cfg) else None
+
+
+def _python_cmd() -> str:
+    """The interpreter of a pytest check with no runner (uv, poetry): python where it is on PATH now, else python3,
+    which is all Debian, Ubuntu and macOS have outside a virtual environment. A check that cannot start (exit 127, or
+    no pytest module for that python) is only ever an environment failure of the re-run, never a verified piece."""
+    return "python3" if shutil.which("python") is None and shutil.which("python3") is not None else "python"
+
+
+def _python_files(root: Path) -> list[str]:
+    """The .py files git lists: tracked and untracked ones it does not ignore, read with -z since git quotes a path
+    with non-ASCII characters (tests/한글/test_smoke.py) in its plain output."""
+    p = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--",
+                        "*.py"], capture_output=True, text=True, encoding="utf-8", errors="surrogateescape")
+    return [f for f in dict.fromkeys(p.stdout.split("\0")) if f]
+
+
+def _python_test_files(root: Path) -> list[str]:
+    """The test files pytest collects in the repository (pytestcfg.collected) among those git lists."""
+    return pytestcfg.collected(root, _python_files(root), pytestcfg.find_on_disk(root))
+
+
+def _pytest_runs_nothing(root: Path) -> str | None:
+    """init's note when pytest would run no test here: the config pytest reads does not parse (pytest stops on it),
+    when that file is pytest's own (pytest.ini and the like) or the repository has any Python file, since what the
+    unreadable config would collect cannot be known; or the --ignore and --ignore-glob options of its addopts leave
+    out every file it would collect without them (pytest collects nothing and exits 5). A check proposed then would
+    fail on every commit."""
+    cfg = pytestcfg.find_on_disk(root)
+    paths, globs = pytestcfg.ignore_options(cfg)
+    if not cfg.unreadable and not paths and not globs:
+        return None
+    files = _python_files(root)
+    if cfg.unreadable:
+        if cfg.name in pytestcfg.DEDICATED or files:
+            return f"no unit check proposed: pytest cannot read {cfg.name} and stops there; fix it and run init again"
+        return None
+    if pytestcfg.collected(root, files, cfg):
+        return None
+    plain = pytestcfg.Config(cfg.name, {k: v for k, v in cfg.options.items() if k != "addopts"})
+    if not pytestcfg.collected(root, files, plain):
+        return None
+    opts = " ".join([*(f"--ignore={p}" for p in paths), *(f"--ignore-glob={g}" for g in globs)])
+    return f"no unit check proposed: the addopts of {cfg.name} ({opts}) leave out every test file pytest would collect"
+
+
+def _python_guard(root: Path) -> list[str]:
+    """The guard paths of Python tests: the usual ones, the python_files patterns of the pytest config (its default
+    test_*.py and *_test.py otherwise) anywhere, as pytest matches them (_python_files_globs), and the config's
+    testpaths, wildcards included: a folder whole, since its fixtures and helpers are test material too, and a file as
+    itself. A file pytest collects now that none of those matches is added by its path (pytest matches a pattern with
+    a folder against the absolute path, so a folder above the repository can match). The pytest config itself needs no
+    guard path: check verify compares every file pytest may read as its config (guard.pytest_config_changed)."""
+    cfg = pytestcfg.find_on_disk(root)
+    patterns = cfg.args("python_files")
+    files = [g for pat in (pytestcfg.DEFAULT_PYTHON_FILES if patterns is None else patterns)
+             if pat and not pat.startswith("/") for g in _python_files_globs(pat)]
+    tops = []
+    for t in cfg.args("testpaths") or []:
+        path = t.removeprefix("./").strip("/")
+        if path in ("", ".") or os.path.isabs(t) or ".." in path.split("/"):
+            continue
+        found = [root / p for p in glob.glob(t, root_dir=root, recursive=True)]
+        if any(p.is_file() for p in found):
+            tops.append(path)
+        if not found or any(p.is_dir() for p in found):
+            tops.append(f"{path}/**")
+    out = list(dict.fromkeys([*PYTHON_TESTS, *files, *tops]))
+    collected = _python_test_files(root)
+    covered = set(matching(collected, out))
+    return out + [escape(f) for f in collected if f not in covered]
+
+
+def _python_files_globs(pattern: str) -> list[str]:
+    """Guard globs that match every repository path pytest matches with a python_files pattern (fnmatch_ex): one
+    without a '/' against the file name, anywhere; one with a '/' against the path's end, where fnmatch's '*' and '?'
+    also cross '/', so a segment holding one can stand for several: qa/*spec.py matches qa/nested/example_spec.py.
+    Each such segment is taken as it is or opened to head*/**/*tail (what comes before its first wildcard and after
+    its last), which matches more than pytest does, never less."""
+    if "/" not in pattern:
+        return [f"**/{pattern}"]
+    options = []
+    for seg in (s for s in pattern.split("/") if s):
+        wild = [i for i, c in enumerate(seg) if c in "*?"]
+        options.append([seg, f"{seg[:wild[0]]}*/**/*{seg[wild[-1] + 1:]}"] if wild else [seg])
+    return ["**/" + "/".join(c) for c in itertools.product(*options)]
 
 
 def _has_python_tests(root: Path) -> bool:
-    """A test file anywhere in the repository, as pytest names them by default."""
-    p = subprocess.run(["git", "-C", str(root), "ls-files", "--cached", "--others", "--exclude-standard", "--",
-                        "*test_*.py", "*_test.py"], capture_output=True, text=True)
-    return bool(p.stdout.strip())
+    """A test file anywhere in the repository that pytest collects (_python_test_files)."""
+    return bool(_python_test_files(root))
+
+
+# The files that make a repository without pyproject.toml a Python project, in the order init names them
+PYTHON_PROJECT_FILES = ("setup.py", "setup.cfg", "requirements.txt", "tox.ini", *PYTEST_CONFIGS)
+
+
+def _python_without_pyproject(root: Path, prop: Proposal) -> None:
+    """A repository without a pyproject.toml (setup.py, setup.cfg, requirements.txt, tox.ini or a pytest config, or
+    test files alone) that has Python tests: pytest, named after the file that says so. It comes after the other
+    languages' files, which say more about how the tests run: a Node repository with a Python script named test_*.py
+    keeps its npm test."""
+    if "unit" in prop.checks or _read(root / "pyproject.toml"):
+        return
+    if why := _pytest_runs_nothing(root):
+        prop.no_tests = why
+        return
+    files = _python_test_files(root)
+    project = next((name for name in PYTHON_PROJECT_FILES if (root / name).is_file()), None)
+    # only files pytest collects count: a tests folder it does not collect from (outside testpaths, or of other
+    # names than python_files) would make it collect nothing and exit 5 on every commit
+    if project and files:
+        source = project
+    elif files:  # the folder of the first test file, or the file itself at the root
+        source = f"{Path(files[0]).parent.as_posix()}/" if "/" in files[0] else files[0]
+    else:
+        return
+    prop.add("unit", f"{_python_cmd()} -m pytest -q --junitxml={{junit}}", source)
+    prop.guard(*_python_guard(root))
 
 
 def _python(root: Path, prop: Proposal) -> None:
@@ -142,20 +261,21 @@ def _python(root: Path, prop: Proposal) -> None:
         return
     try:
         data: dict[str, Any] = tomllib.loads(text)
-    except tomllib.TOMLDecodeError:
+    except tomllib.TOMLDecodeError:  # pytest stops on it too
+        prop.no_tests = "no unit or lint check proposed from pyproject.toml: it does not parse as TOML"
         return
     uv = (root / "uv.lock").is_file()
     run = "uv run " if uv else "poetry run " if (root / "poetry.lock").is_file() else ""
     own_config = any((root / name).is_file() for name in PYTEST_CONFIGS)
     has_tests = own_config or (root / "tests").is_dir() or any(root.glob("test_*.py"))
-    # python_files and the --doctest-... options make pytest collect files of other names
-    if (not own_config and not re.search("python_files|--doctest-", text)
-            and (missing := _missing_testpaths(root, data)) and not _has_python_tests(root)):
-        prop.no_tests = (f"no unit check proposed: pytest's testpaths in pyproject.toml ({', '.join(missing)}) does "
+    if why := _pytest_runs_nothing(root):
+        prop.no_tests = why
+    elif not own_config and (missing := _missing_testpaths(root)) and not _has_python_tests(root):
+        prop.no_tests = (f"no unit check proposed: pytest's testpaths ({missing}) does "
                          "not exist here, and there is no other test file")
     elif "pytest" in text or ("pytest" in data.get("tool", {})) or has_tests:
-        prop.add("unit", f"{run or 'python -m '}pytest -q --junitxml={{junit}}", "pyproject.toml")
-        prop.guard(*PYTHON_TESTS)
+        prop.add("unit", f"{run or _python_cmd() + ' -m '}pytest -q --junitxml={{junit}}", "pyproject.toml")
+        prop.guard(*_python_guard(root))
     if "ruff" in text:
         prop.add("lint", _ruff(data) if uv else f"{run}ruff check", "pyproject.toml")
 
@@ -255,9 +375,9 @@ def _make(root: Path, prop: Proposal) -> None:
             prop.guard("Makefile")
             prop.make_runs_node |= _NODE_TOOL.search(text) is not None
     if prop.checks.get("unit") == "make test" and re.search(r"\b(?:tox|nox)\b", text):
-        prop.guard(*PYTHON_TESTS)
+        prop.guard(*_python_guard(root))
     if prop.checks.get("unit") == "make test" and "pytest" in text:
-        prop.guard(*PYTHON_TESTS)
+        prop.guard(*_python_guard(root))
         prop.notes.append("make test writes no JUnit report: for the failing tests' names and the test count, make the "
                           "unit check a pytest command with --junitxml={junit} and junit = true")
 
@@ -288,7 +408,7 @@ def base_branch(root: Path) -> str | None:
 
 def propose(root: Path) -> Proposal:
     prop = Proposal()
-    for find in (_make, _python, _node, _go_rust):
+    for find in (_make, _python, _node, _go_rust, _python_without_pyproject):
         find(root, prop)
     prop.base = base_branch(root)
     if prop.no_tests and "unit" not in prop.checks:

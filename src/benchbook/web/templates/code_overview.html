@@ -1,0 +1,32 @@
+{% extends "base.html" %}{% block content %}
+<p class="goal">{{ project.goal }}</p>
+<section class="cards">
+  <div class="card"><div class="k">verified</div><div class="v">{{ counts.verified }}</div>
+    <div class="muted">a re-run passed and a lead decided</div></div>
+  <div class="card"><div class="k">re-run not decided</div><div class="v">{{ counts.rerun_undecided }}</div>
+    <div class="muted">re-run, nobody decided yet</div></div>
+  <div class="card"><div class="k">reported only</div><div class="v">{{ counts.reported_only }}</div>
+    <div class="muted">DONE reported, never re-run</div></div>
+  <div class="card{{ ' bad' if counts.rerun_mismatch }}"><div class="k">rerun mismatch</div><div class="v">{{ counts.rerun_mismatch }}</div>
+    <div class="muted">a re-run failed or disagreed with the report</div></div>
+  <div class="card"><div class="k">open findings</div><div class="v">{{ findings }}</div>
+    <div class="muted">out-of-scope, not decided</div></div>
+</section>
+<h3>pieces{% if total > pieces|length %} <span class="muted">{{ pieces|length }} of {{ total }} shown</span>{% endif %}</h3>
+<table class="t pieces"><thead><tr><th>piece</th><th>state</th><th>reported</th><th>latest check run</th><th>failure signature</th></tr></thead><tbody>
+{% for p in pieces %}<tr class="st-{{ p.state }}" onclick="location='/r/{{ short('claim', p.completion) }}'">
+<td>{{ p.piece }}</td><td>{{ p.label }}</td>
+<td><a href="/r/{{ short('claim', p.completion) }}">{{ short('claim', p.completion) }}</a> <span class="cfg">{{ p.commit[:12] }}</span>
+  <span class="muted">{{ p.reported_by }} · {{ age(p.reported_at, now) }}</span></td>
+<td>{% if p.run %}<a href="/r/{{ short('experiment', p.run) }}" class="v-{{ p.verdict }}">{{ p.verdict }}</a>{% if p.checks %} {{ p.checks }} checks{% endif %}{% if p.note %} ({{ p.note }}){% endif %}
+  <span class="muted">{{ p.run_by }} · {{ age(p.run_at, now) }}</span>{% else %}<span class="muted">not run at this commit</span>{% endif %}</td>
+<td class="cfg">{{ p.signature or '' }}</td></tr>
+{% else %}<tr><td class="muted" colspan="5">No completions yet. An implementer ends its report with DONE &lt;sha&gt;, and benchbook check verify re-runs the declared checks on that commit.</td></tr>{% endfor %}
+</tbody></table>
+<h3>recent activity</h3>
+<table class="t"><tbody>
+{% for a in activity %}<tr><td class="muted">{{ age(a.created_at, now) }}</td><td>{{ a.kind }}</td>
+<td>{% if a.kind in ('experiment','claim','decision','source','link') %}<a href="/r/{{ a.id }}">{{ short(a.kind, a.id) }}</a>{% endif %}</td>
+<td>{{ a.agent or '' }}</td><td>{{ a.summary }}</td></tr>{% else %}<tr><td class="muted">nothing yet</td></tr>{% endfor %}
+</tbody></table>
+{% endblock %}

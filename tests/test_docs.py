@@ -109,3 +109,41 @@ def test_worker_instructions_prefer_exp_run_and_keep_the_mcp_pair() -> None:
         assert "exp run --config '<json>' --seed <n>" in text, rel
         assert text.index("exp run") < text.index("benchbook_record_experiment"), rel
     assert "## Check, run and record in one command" in (root / "docs/sdk.md").read_text()
+
+
+FORM_TYPES = {"markdown", "textarea", "input", "dropdown", "checkboxes"}
+
+
+@pytest.mark.parametrize("form", sorted((Path(__file__).resolve().parent.parent / ".github" / "ISSUE_TEMPLATE")
+                                        .glob("*.yml")), ids=lambda p: p.name)
+def test_issue_forms_follow_githubs_schema(form: Path) -> None:
+    """Review of PR #67: bug.yml's description that starts with a backtick did not parse, and field-report.yml's
+    checkbox label Yes was read as a boolean. GitHub's issue-form syntax: top-level name, description and body; each
+    body item a known type with attributes (markdown: value; others: label and a unique id); dropdown options
+    strings; checkbox options with a string label; every one of these a string where GitHub asks for one."""
+    import yaml  # the dev group's PyYAML
+    data = yaml.safe_load(form.read_text(encoding="utf-8"))
+    assert isinstance(data, dict) and isinstance(data["name"], str) and isinstance(data["description"], str)
+    labels = data.get("labels", [])
+    assert isinstance(labels, str) or all(isinstance(x, str) for x in labels)
+    assert isinstance(data["body"], list) and data["body"]
+    ids = []
+    for item in data["body"]:
+        assert item["type"] in FORM_TYPES, item
+        attrs = item["attributes"]
+        if item["type"] == "markdown":
+            assert isinstance(attrs["value"], str) and "id" not in item, item
+            continue
+        assert isinstance(item["id"], str) and re.fullmatch(r"[A-Za-z0-9_-]+", item["id"]), item
+        ids.append(item["id"])
+        assert isinstance(attrs["label"], str), item
+        for key in ("description", "placeholder", "value", "render"):
+            assert key not in attrs or isinstance(attrs[key], str), (key, item)
+        if item["type"] == "dropdown":
+            assert attrs["options"] and all(isinstance(o, str) for o in attrs["options"]), item
+            assert len(set(attrs["options"])) == len(attrs["options"]), item
+        if item["type"] == "checkboxes":
+            assert attrs["options"] and all(isinstance(o["label"], str) for o in attrs["options"]), item
+        required = item.get("validations", {}).get("required", False)
+        assert isinstance(required, bool), item
+    assert len(ids) == len(set(ids))

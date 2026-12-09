@@ -1171,7 +1171,8 @@ class Ledger:
                 return None
             st = conn.execute("SELECT status FROM benchbook.v_claim_status WHERE id=%s", (cid,)).fetchone()
             return {**info, "implementers": sorted(info["implementers"]), "status": st["status"],
-                    "attempts": self._attempts(conn, info["piece"], info["commit"])}
+                    "attempts": self._attempts(conn, info["piece"], info["commit"]),
+                    "not_new": self._not_new(conn, info)}
 
     def _completion(self, conn: psycopg.Connection[Any], claim_id: UUID) -> dict[str, Any] | None:
         row = conn.execute(
@@ -1194,7 +1195,8 @@ class Ledger:
                 " AND ((c.payload ->> 'piece' = %s AND c.payload ->> 'commit' = %s) OR c.tags @> %s)",
                 (self.project_id, claim_id, piece, commit, [f"piece:{piece}", f"commit:{commit}"])).fetchall()
             impl |= {reporter_of(r["author"], r["author_role"], r["reported_by"]) for r in others}
-        return {"piece": piece, "commit": commit, "implementers": impl}
+        return {"piece": piece, "commit": commit, "implementers": impl,
+                "reporter": reporter_of(row["author"], row["author_role"], payload.get("reported_by"))}
 
     def _attempts(self, conn: psycopg.Connection[Any], piece: Any, commit: Any) -> list[dict[str, Any]]:
         rows = conn.execute(
@@ -1204,6 +1206,27 @@ class Ledger:
             " AND metrics -> 'worktree_dirty' IS DISTINCT FROM 'true'::jsonb ORDER BY created_at, id",
             (self.project_id, piece, commit)).fetchall()
         return [attempt_summary(r["id"], r["author"], r["metrics"]) for r in rows]
+
+    def _not_new(self, conn: psycopg.Connection[Any], info: dict[str, Any]) -> str | None:
+        """Why the claim's commit is no new work of its reports, None when it may be: from the decisions check verify
+        stored on each report's attempt (verify._not_new), in every attempt of the piece at the commit, valid or
+        not and finished or not: the decision is the report's, not the run's, so a run that failed in its
+        environment keeps it, and a later run that knows no start (check verify --claim) does not drop it.
+        An empty commit is no one's work. Otherwise the claim is held when one of its reporter's reports started
+        after the commit and none started before it: agents of one type share a reporter name and so a claim, and
+        one that made the commit is the claim's implementer, whoever else of that type reported it later."""
+        rows = conn.execute(
+            "SELECT metrics FROM benchbook.experiments WHERE project_id = %s AND config ->> 'piece' = %s"
+            " AND code_ref = %s AND (metrics ? 'commit_not_new' OR metrics ? 'commit_new_for')"
+            " ORDER BY created_at, id", (self.project_id, info["piece"], info["commit"])).fetchall()
+        marks: list[tuple[str | None, Any, Any]] = [
+            (why if isinstance(why := m.get("commit_not_new"), str) and why else None, m.get("commit_not_new_for"),
+             m.get("commit_new_for")) for r in rows if isinstance(m := r["metrics"], dict)]
+        if empty := next((why for why, holds_for, _ in marks if why and holds_for is None), None):
+            return empty
+        if any(new_for == info["reporter"] for _, _, new_for in marks):
+            return None
+        return next((why for why, holds_for, _ in marks if why and holds_for == info["reporter"]), None)
 
     def _check_not_implementer(self, conn: psycopg.Connection[Any], claim_id: UUID) -> None:
         info = self._completion(conn, claim_id)
@@ -1249,6 +1272,9 @@ class Ledger:
             raise InvalidTransition(f"the commit of {at} {what} (attempt "
                                     f"{', '.join(short('experiment', a['id']) for a in touched)}): a re-run cannot "
                                     f"verify it, however green; {human}")
+        if why_not := self._not_new(conn, info):
+            raise InvalidTransition(f"the commit of {at} is no new work of the report ({why_not}): a re-run cannot "
+                                    f"show that the reported work was done, however green; {human}")
         if failed := [a for a in attempts if not a["passed"]]:
             raise InvalidTransition(
                 "not every attempt of " + at + " passed: " + ", ".join(

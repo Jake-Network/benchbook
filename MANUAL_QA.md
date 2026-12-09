@@ -1,6 +1,6 @@
 # Manual QA
 
-Checks that need a real Claude Code session, another harness, a GPU or paid model calls. CI covers the rest:
+Checks that need a clean machine, a real Claude Code session, another harness, a GPU or paid model calls. CI covers the rest:
 `scripts/qa_first_experiment.sh` (scenario 1), `tests/test_scenarios.py` (scenario 3) and the hooks with stored inputs
 (`tests/fixtures/hooks/`). Anything marked paid needs the owner's approval (CLAUDE.md, "Paid runs").
 
@@ -9,6 +9,69 @@ run a checkout's plugins with `claude --plugin-dir /abs/path/to/benchbook/integr
 /abs/path/to/benchbook/integrations/claude-code-mcp` (absolute paths: the session starts in the scratch repository).
 `--plugin-dir` installs nothing, so `benchbook doctor`'s `claude code plugin` line fails there; check that line only
 with an installed plugin.
+
+## First-run checklist
+
+Before a release, follow README.md's "Start" as a new user would, in a clean container with only uv and git and no
+Claude Code, once from PyPI and once from a wheel of the release commit (`uv build`, then mount `dist/`):
+
+```bash
+docker run --rm -it -v "$PWD/dist:/dist:ro" ghcr.io/astral-sh/uv:debian bash
+uv tool install --python 3.13 benchbook            # or /dist/benchbook-<version>-py3-none-any.whl
+benchbook --version
+benchbook install --no-cli --mcp
+git config --global user.email qa@example.com && git config --global user.name qa
+mkdir -p /work/sample && cd /work/sample && git init -q -b main
+uv init -q --lib --name sample . && uv add -q --dev pytest
+mkdir tests && printf 'from sample import hello\n\n\ndef test_hello():\n    assert hello()\n' > tests/test_hello.py
+git add -A && git commit -qm init
+benchbook init
+benchbook --agent lead piece start feat --paths 'src/**'
+git switch -qc feat && printf '\n\ndef bye() -> str:\n    return "bye"\n' >> src/sample/__init__.py && git commit -qam bye
+benchbook --agent lead check verify feat "$(git rev-parse HEAD)" --reported-by impl
+benchbook status
+benchbook doctor
+```
+
+Expected, with nothing on stderr at any step (the image sets no `XDG_RUNTIME_DIR`):
+
+- The install takes seconds and `benchbook --version` names the release (the wheel's version for the wheel).
+- `install --no-cli --mcp` exits 0 with one `run yourself (claude not found): claude plugin marketplace add ... &&
+  claude plugin install benchbook@benchbook && claude plugin install benchbook-mcp@benchbook` line and `next: cd <your
+  repository> && benchbook init`.
+- `init` is the slow step, up to about 20 s, since it creates and starts the embedded Postgres. Its first line says so
+  (`benchbook: creating a local Postgres for the ledger in ... (first run only, a few seconds)`); then `checks: unit
+  from pyproject.toml`, writes `cmd = "uv run pytest -q --junitxml={junit}"` to `.benchbook/config.toml` and pins it.
+  Later commands take about a second.
+- `check verify` prints `unit ok`, `checks 1/1 passed` and `decision: verified`, and exits 0; `status` shows `pieces
+  1 verified`; every `doctor` line is `ok`, `claude code` with "connection checks skipped".
+- A repository with only `requirements.txt` and `tests/test_a.py` gets `checks: unit from requirements.txt` and
+  `python3 -m pytest -q --junitxml={junit}`, since the image has `python3` and no `python`.
+
+As a non-root user (`useradd -m dev`, then `su - dev`: a login shell, which leaves `UV_TOOL_BIN_DIR` unset; the image
+points it at `/usr/local/bin`), uv warns that `~/.local/bin` is not on PATH; the rest is the same.
+
+The Quickstart through uvx, as root and as that user:
+
+```bash
+uvx --python 3.13 benchbook install                  # PyPI
+cd your-repo && benchbook init                       # in a new shell
+```
+
+To try a wheel this way, build it with a release version (`SETUPTOOLS_SCM_PRETEND_VERSION=X.Y.Z uv build`) and run
+`UV_FIND_LINKS=/dist uvx --python 3.13 --from /dist/benchbook-X.Y.Z-py3-none-any.whl benchbook install`: install
+installs the CLI again as `benchbook==X.Y.Z`, which only that folder has. A development build has no source to install
+from, so install prints "kept the current benchbook CLI" and leaves none behind. Expected:
+
+- `ran: uv tool install --python /usr/bin/python3.13 benchbook==X.Y.Z`, one `run yourself (claude not found): claude
+  plugin marketplace add Jake-Network/benchbook && claude plugin install benchbook@benchbook` line and `next: cd <your
+  repository> && benchbook init`, exit 0, in about 10 s. uv's `Installed 48 packages` is on stderr.
+- As root `benchbook` is in `/usr/local/bin` at once. As the non-root user install adds `note: benchbook is in
+  /home/dev/.local/bin, which is not on PATH: run uv tool update-shell, then open a new shell`: it is not on PATH in
+  that shell or in a new `bash`, only in a login shell (Debian's `~/.profile` adds the folder when it exists).
+  After `uv tool update-shell` a new interactive shell finds it.
+- The first `benchbook init` in a new shell prints the local Postgres line first and takes 8-15 s, with nothing on
+  stderr; a second one takes about a second.
 
 ## Code-mode session
 

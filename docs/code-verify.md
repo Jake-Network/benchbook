@@ -147,6 +147,16 @@ of an environment difference: a failing check is an environment failure only whe
      runner's or a linter's that found no error. The piece changed neither the importing file nor the imported one, nor
      a file that decides what an import finds (`package.json`, a lockfile, a `.d.ts`, any path with `config` in it).
      Step 2 must give the same whole output, line numbers included, or
+   - its program is not on this machine: the check is one simple command, it exited 127, its first word is not found
+     on PATH, and the shell's own message in the output names that word (`sh: 1: python: not found`, `python:
+     command not found`), such as `python` where only `python3` is installed. A program named by a path
+     (`./scripts/test.sh`), one that exists and exits 127 itself (`bash scripts/new.sh`), a builtin or keyword in
+     front of the program (`command bash scripts/new.sh`, `exec ...`, `time ...`: the shell's message names
+     another word), a compound command (`cd sub && ./run.sh`) and a PATH that looks in the repository
+     (`PATH=./bin cmd`, or a relative entry of the re-run's PATH) do not count, since what is missing can be the
+     piece's to add. A python without pytest counts the same way: the check is `python -m pytest` (`python3`,
+     `python3.12`), it exited 1, and Python's own `<python>: No module named pytest` is in the output. Any other
+     module (`python -m mypkg.checks`) does not count: the repository may be the one to provide it. The message names the check and says to install the program or change the check's `cmd`, or
    - the implementer's own run of this commit passed it: an attempt of the piece at the commit with `via` set and a
      clean checkout, from `benchbook check run` or the Bash hook, whose author is one of the piece's reporters (or,
      for the Bash hook, whose `metrics.run_by` names one: the agent type it saw), and which ran the same definition
@@ -180,9 +190,10 @@ A piece usually adds tests. `check verify` splits the guarded files a commit cha
 | any other line deleted or changed (an imported name removed, renamed or re-aliased; an import changed in a file that is not Python or does not parse), a file deleted, a binary change | `guard_weakened_files` | yes |
 | an added line with a skip marker (`pytest.mark.skip`, `pytest.mark.xfail`, `pytest.skip(`, `unittest.skip`, `it.skip(`, `describe.skip(`, `test.skip(`, `xit(`, `t.Skip(`, `#[ignore]`, `@Disabled`, `@Ignore`) | `guard_weakened_files` | yes |
 | any other change to a `conftest.py` (an autouse fixture or hook can weaken every test) | `guard_weakened_files` | yes |
+| a change to a file pytest may read as its config, in any folder, whatever `[guard] paths` says: any change to a `pytest.toml`, `.pytest.toml`, `pytest.ini` or `.pytest.ini`, or to a file a check passes to pytest (`-c`, `--config-file`, `@args.txt` after the word that names pytest, `uv run pytest` or `python -m pytest` included, or a runner that hands pytest its arguments, such as `tox -e py -- @sel.txt` or `make test ARGS=@args.txt`, or in a `PYTEST_ADDOPTS` the check sets) or to an arguments file one of those or a config's `addopts` names with `@`, followed as pytest follows them; in another `.toml`, `.ini` or `.cfg` (`pyproject.toml`, `tox.ini`, `setup.cfg`, a config passed with `-c`), a difference in its `[pytest]` or `[tool.pytest]` tables or its `[pytest]` or `[tool:pytest]` sections, compared parsed (a comment, or a dependency in `pyproject.toml`, is no change), or in its bytes when it does not parse (for another name than those three, only when it mentions pytest) | `guard_weakened_files` | yes |
 | a JUnit check ran fewer testcases than it did at the merge-base (each check against its own count) | `fewer_tests_checks`, `tests_before`, `tests_after` (sums) | yes |
 
-`guard_weakened` is true for the last four. The all_pass rule, `check verify`'s decision and the PR summary block
+`guard_weakened` is true for the last five. The all_pass rule, `check verify`'s decision and the PR summary block
 on `guard_weakened` and `checks_changed`, not on `guard_touched`, which keeps its meaning (any guarded file
 changed); an attempt without `guard_weakened` is read by `guard_touched`. The testcase counts come from a fresh
 merge-base run of the JUnit checks in the same environment as the candidate (after the candidate's, or beside it
@@ -272,6 +283,59 @@ Record the base before the piece starts. Attempts are append-only, so a run reco
 it was recorded with: if it counted the pieces below as weakened, a person decides that completion. When the piece
 below moves (review commits, a rebase) and the piece is moved onto it, record the base again: the record is a commit,
 so the changes the piece below made since count as the piece's own until then.
+
+### A DONE at a commit the report did not make
+
+A re-run checks the commit it is given. When that commit holds none of the reported work, a green re-run verifies
+code someone else wrote: a subagent that finds the bug already fixed, or changes nothing, and ends with
+`DONE <HEAD>`. `check verify` records the attempt as usual and adds `metrics.commit_not_new`, the reason, when:
+
+- the commit is empty: one parent and the same tree (`git commit --allow-empty`); no one's work; or
+- it was committed more than 2 minutes before the reporting agent's run started ("... was committed at ..., before
+  the reporting agent's run started"), with `metrics.commit_not_new_for` naming that reporter. The hook's automatic
+  re-run takes the start from the earliest timestamp of the subagent's own transcript; `check verify --started-at
+  <ISO 8601>` gives it by hand (no offset: local time). The 2 minutes cover a clock that steps and git's whole
+  seconds; a HEAD committed less than 2 minutes before the subagent started is not caught.
+
+Without a start, a commit the base already has is verified as before: the base ref is read when the re-run runs, so
+a piece merged into it by then, or committed onto the base branch, has no diff to it and is still real work.
+
+`--started-at` needs `--reported-by` or `--claim`: a start is one reporter's, and `check verify` refuses one
+without a reporter.
+
+The decision is the report's. It is stored on the attempt that report's re-run records, with the start
+(`metrics.report_started_at`) and, when the commit is newer than the start, `metrics.commit_new_for` naming the
+reporter. The lead's line for that report says what was decided for it: `..., tests not weakened; the commit is no
+new work of this report (...); needs review`, so a merge of it waits as for a weakened test, whatever another report
+of the same commit got. A failing re-run of it still refutes.
+
+The completion claim is the reporter's (piece, commit, reporter), and agents of one type share a reporter name, so
+the all_pass rule reads the decisions stored for the claim's reporter on every attempt of the piece at the commit,
+valid or not, finished or not:
+
+- an empty commit holds every claim of it;
+- a commit no report of the reporter started before, and some report started after, holds the claim: `check verify`
+  decides nothing for it and names `decide --as human`, and `decide --oracle rerun` is refused;
+- one report that started before the commit clears it: that agent made the commit, whoever of its type reported the
+  same commit later. A reviewer of another type reports under its own claim and does not hold the implementer's.
+
+A run that knows no start (`check verify --claim`, or a retry after an environment failure) decides nothing about
+the report and leaves the stored decisions as they are. A claim already verified stays verified.
+
+The automatic re-run of a report can know its start only from its second hook event: a PostToolUse without
+`agentId` comes before the agent's SubagentStop, or a SubagentStop comes before the subagent's transcript is written
+and the PostToolUse after it finds the transcript. The two events are one report when their texts differ only in
+the whitespace around them. The second event queues the report's re-run again with the start,
+and the line of the run without it is withdrawn, pending or delivered, so the merge gate waits for the new line and
+the lead reads it. From then on a run of that report without the start decides nothing and leaves no line, checked
+just before it would decide. A run without the start that decided before the start came, or while it decided,
+leaves its claim verified, since verified is final: the new line adds `the claim was already verified`, and the
+merge gate's message names a person's `decide <claim> retracted`.
+
+A finished run is reused for the same report's other hook event and for another report of the same agent type whose
+start says the same, but its line is not: each request rebuilds the run from the attempt it stored and makes the line
+from the claim as it is then. A retracted or refuted claim is final, whoever decided it, so a passing re-run adds
+`the claim is retracted; needs review` (or `refuted`) and the merge gate holds the merge once.
 
 ## The implementer's runs: `benchbook check run`
 

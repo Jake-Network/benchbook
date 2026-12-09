@@ -6,6 +6,7 @@ import os
 import subprocess
 import tomllib
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -108,6 +109,22 @@ def path_prefixes(paths: Sequence[str], limit: int = MAX_SCOPE_PATHS) -> list[st
         depth = max(p.rstrip("/").count("/") for p in found)
         found = reduce({_parent(p) if p.rstrip("/").count("/") == depth else p for p in found})
     return found
+
+
+def commit_time(repo: Path, commit: str) -> datetime | None:
+    """The commit's committer time (a rebase or an amend makes a new one), None when git cannot say."""
+    out = _git(repo, "show", "-s", "--format=%ct", commit, check=False).stdout.strip()
+    return datetime.fromtimestamp(int(out), UTC) if out.isdigit() else None
+
+
+def empty_commit(repo: Path, commit: str) -> bool:
+    """A commit with one parent and the same tree as it (`git commit --allow-empty`): it changes nothing itself. A
+    root or merge commit is not."""
+    parents = _git(repo, "rev-list", "--parents", "-n", "1", commit, check=False).stdout.split()
+    if len(parents) != 2:
+        return False
+    trees = _git(repo, "rev-parse", f"{commit}^{{tree}}", f"{commit}^1^{{tree}}", check=False).stdout.split()
+    return len(trees) == 2 and trees[0] == trees[1]
 
 
 def changed_paths(repo: Path, merge_base: str, commit: str) -> list[str]:

@@ -96,12 +96,29 @@ def test_install_runs_uv_and_the_claude_plugin_commands(path_with_fakes: Path, m
     monkeypatch.setattr(install, "version", lambda: "0.1.0")
     plan = install.install()
     calls = path_with_fakes.read_text().splitlines()
-    assert calls == [" ".join([*UV, "benchbook==0.1.0"]),
+    assert calls == [" ".join([*UV, "benchbook==0.1.0"]), "uv tool dir --bin",
                      "claude plugin marketplace add Jake-Network/benchbook",
                      "claude plugin install benchbook@benchbook"]
     assert any("benchbook init" in s for s in plan.done)
     install.install(mcp=True, cli=False)
     assert path_with_fakes.read_text().splitlines()[-1] == "claude plugin install benchbook-mcp@benchbook"
+
+
+@pytest.mark.parametrize("on_path", [True, False])
+def test_install_says_when_the_tool_folder_is_not_on_path(path_with_fakes: Path, tmp_path: Path,
+                                                         monkeypatch: pytest.MonkeyPatch, on_path: bool) -> None:
+    """uvx benchbook install as a container's non-root user: uv's own warning stayed in the captured output, and the
+    next shell had no benchbook."""
+    tools = tmp_path / "home" / ".local" / "bin"
+    uv = tmp_path / "bin" / "uv"
+    uv.write_text(f'#!/bin/sh\n[ "$*" = "tool dir --bin" ] && echo "{tools}"\nexit 0\n')
+    if on_path:
+        monkeypatch.setenv("PATH", f"{tools}/:{os.environ['PATH']}")
+    monkeypatch.setattr(install, "version", lambda: "0.1.0")
+    notes = [s for s in install.install().done if "not on PATH" in s]
+    assert notes == ([] if on_path else [f"note: benchbook is in {tools}, which is not on PATH: run uv tool "
+                                         "update-shell, then open a new shell"])
+    assert not [s for s in install.install(dry_run=True).done if "not on PATH" in s]
 
 
 def git_source(commit: str) -> dict[str, object]:
@@ -204,9 +221,22 @@ def test_without_claude_every_plugin_command_is_printed(tmp_path: Path, monkeypa
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     plan = install.install(mcp=True, cli=False)
-    [line] = [s for s in plan.done if s.startswith("run yourself: ")]
-    assert line == ("run yourself: claude plugin marketplace add Jake-Network/benchbook && claude plugin install "
-                    "benchbook@benchbook && claude plugin install benchbook-mcp@benchbook")
+    # in a clean container the first command came alone and then again with the others
+    [line] = [s for s in plan.done if s.startswith("run yourself")]
+    assert line == ("run yourself (claude not found): claude plugin marketplace add Jake-Network/benchbook && claude "
+                    "plugin install benchbook@benchbook && claude plugin install benchbook-mcp@benchbook")
+
+
+def test_a_failed_marketplace_add_names_every_plugin_command(path_with_fakes: Path,
+                                                             monkeypatch: pytest.MonkeyPatch) -> None:
+    """/code-review of PR #67: offline, install said only that the marketplace add failed."""
+    from benchbook.errors import BenchbookError
+
+    bin_claude = path_with_fakes.parent / "bin" / "claude"
+    bin_claude.write_text("#!/bin/sh\necho offline >&2\nexit 1\n")
+    with pytest.raises(BenchbookError, match="run yourself: claude plugin marketplace add .* && claude plugin "
+                                             "install benchbook@benchbook"):
+        install.install(cli=False)
 
 
 def test_the_hook_cli_check_asks_for_an_install_only_when_benchbook_is_missing(
@@ -544,7 +574,8 @@ FIELD = {
                                "packages/a/tests\n\tuv run pytest packages/b/tests\n\tuv run pytest tests\n\n"
                                "lint:\n\tuv run ruff check .\n\tuv run ruff format --check .\n"},
                   {"checks": {"unit": {"cmd": "make test"}, "lint": {"cmd": "make lint"}},
-                   "guard": ["Makefile", "**/tests/**", "**/conftest.py", "**/test_*.py", ".benchbook/config.toml"]}),
+                   "guard": ["Makefile", "**/tests/**", "**/conftest.py", "**/test_*.py", "**/*_test.py",
+                             ".benchbook/config.toml"]}),
     # a release tree without its tests, with ruff pinned outside what uv run installs
     "release tree": ({"pyproject.toml": "[project]\nname = 'x'\n[tool.pytest.ini_options]\ntestpaths = ['tests']\n"
                                         "[tool.ruff]\nrequired-version = '==0.6.9'\n", "uv.lock": ""},
@@ -699,6 +730,133 @@ def test_a_proposal_leaves_out_tables_the_config_has(tmp_path: Path) -> None:
                                             "checks": {"unit": {"cmd": "npm test"}}}
 
 
+PYTEST = {"unit": "python -m pytest -q --junitxml={junit}"}
+
+
+@pytest.mark.parametrize(("files", "want", "source"), [
+    ({"requirements.txt": "pytest\n", "tests/test_a.py": ""}, PYTEST, "requirements.txt"),
+    ({"setup.py": "from setuptools import setup\nsetup()\n", "tests/test_a.py": ""}, PYTEST, "setup.py"),
+    # the review's cases (2026-12-07): pytest would collect nothing and exit 5 on every commit
+    ({"setup.py": "from setuptools import setup\nsetup()\n", "tests/conftest.py": ""}, {}, None),
+    ({"requirements.txt": "", "tests/a.spec.js": ""}, {}, None),
+    ({"requirements.txt": "", "scripts/latest_release.py": "", "tools/run_test_suite.py": ""}, {}, None),
+    ({"pytest.ini": "[pytest]\npython_files = check_*.py\n", "tests/check_a.py": ""}, PYTEST, "pytest.ini"),
+    ({"setup.cfg": "[metadata]\nname = x\n", "src/pkg/test_a.py": ""}, PYTEST, "setup.cfg"),
+    ({"pkg/tests/test_a.py": ""}, PYTEST, "pkg/tests/"),  # test files alone: their folder
+    # the review's cases (PR #67): git quotes a non-ASCII path, and a config names other files and folders
+    ({"tests/한글/test_smoke.py": ""}, PYTEST, "tests/한글/"),
+    ({"requirements.txt": "", "tests/한글/test_smoke.py": ""}, PYTEST, "requirements.txt"),
+    ({"pytest.ini": "[pytest]\ntestpaths = qa\npython_files = spec_*.py\n", "qa/spec_smoke.py": ""}, PYTEST,
+     "pytest.ini"),
+    ({"tox.ini": "[pytest]\npython_files = spec_*.py\n", "qa/spec_smoke.py": ""}, PYTEST, "tox.ini"),
+    ({"setup.cfg": "[tool:pytest]\npython_files = spec_*.py check_*.py\n", "qa/check_a.py": ""}, PYTEST,
+     "setup.cfg"),
+    ({"pytest.toml": "[pytest]\npython_files = ['spec_*.py']\n", "qa/spec_smoke.py": ""}, PYTEST, "pytest.toml"),
+    # pytest collects neither: a test file outside testpaths, or one python_files does not name
+    ({"pytest.ini": "[pytest]\ntestpaths = qa\n", "qa/helpers.py": "", "tools/test_gen.py": ""}, {}, None),
+    ({"requirements.txt": "", "setup.cfg": "[tool:pytest]\npython_files = spec_*.py\n", "pkg/test_a.py": ""}, {},
+     None),
+    # the third review's case (PR #67): testpaths has no test, and pytest does not look in tests/ outside it
+    ({"pytest.ini": "[pytest]\ntestpaths = qa\n", "qa/README": "", "tests/test_a.py": ""}, {}, None),
+    ({"test_a.py": ""}, PYTEST, "test_a.py"),
+    ({"requirements.txt": "", "pyproject.toml": "", "tests/test_a.py": ""}, PYTEST, "requirements.txt"),
+    ({"requirements.txt": "requests\n"}, {}, None),  # no tests
+    ({"requirements.txt": "", "pyproject.toml": "[tool", "tests/test_a.py": ""}, {}, None),  # pytest stops on it
+    # the other languages' files say more about how the tests run
+    ({"package.json": json.dumps({"scripts": {"test": "vitest run"}}), "tools/test_gen.py": ""},
+     {"unit": "npm test"}, "package.json"),
+    ({"Makefile": "test:\n\t./run-tests\n", "requirements.txt": "", "tests/test_a.py": ""},
+     {"unit": "make test"}, "Makefile"),
+])
+def test_python_tests_without_a_pyproject_get_pytest(tmp_path: Path, files: dict[str, str], want: dict[str, str],
+                                                     source: str | None) -> None:
+    """A repository with requirements.txt or setup.py and a tests folder got no check from init."""
+    for name, text in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text)
+    git(tmp_path, "init", "-q", "-b", "main")
+    prop = proposals.propose(tmp_path)
+    assert (prop.checks, prop.found_in) == (want, [source] if source else [])
+    assert ("**/tests/**" in prop.guard_paths) is (want == PYTEST)
+
+
+def test_the_guard_covers_what_pytest_collects_by_default_and_its_testpaths(tmp_path: Path) -> None:
+    """The third review of PR #67: pytest collects qa/math_test.py (*_test.py is a default pattern), and the guard
+    left it out."""
+    (tmp_path / "pytest.ini").write_text("[pytest]\ntestpaths = qa\n")
+    (tmp_path / "qa").mkdir()
+    (tmp_path / "qa" / "math_test.py").write_text("")
+    git(tmp_path, "init", "-q", "-b", "main")
+    prop = proposals.propose(tmp_path)
+    assert prop.checks == PYTEST and {"**/*_test.py", "qa/**"} <= set(prop.guard_paths)
+
+
+@pytest.mark.parametrize(("files", "want"), [
+    # the review of PR #67: a pattern with a folder, and helpers beside the tests of a wildcard testpaths
+    ({"pytest.ini": "[pytest]\npython_files = qa/spec_*.py\n", "qa/spec_a.py": ""}, ["**/qa/spec_*.py"]),
+    ({"pytest.ini": "[pytest]\ntestpaths = packages/*/checks\n", "packages/a/checks/test_a.py": ""},
+     ["packages/*/checks/**"]),
+    ({"pytest.ini": "[pytest]\ntestpaths = qa/check.py\n", "qa/check.py": ""}, ["qa/check.py"]),
+    ({"pytest.ini": '[pytest]\ntestpaths = "my tests" ./qa/\n', "my tests/test_a.py": ""}, ["my tests/**", "qa/**"]),
+    ({"pyproject.toml": "[tool.pytest]\ntestpaths = ['qa']\npython_files = ['check_*.py']\n"},
+     ["qa/**", "**/check_*.py"]),
+])
+def test_the_guard_covers_the_files_the_pytest_config_makes_tests(tmp_path: Path, files: dict[str, str],
+                                                                  want: list[str]) -> None:
+    for name, text in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text)
+    assert set(want) <= set(proposals._python_guard(tmp_path))
+
+
+def test_a_scalar_ini_options_is_no_pytest_config(tmp_path: Path) -> None:
+    """/code-review of PR #67: init stopped with a TypeError."""
+    (tmp_path / "pyproject.toml").write_text('[tool.pytest]\nini_options = "x"\n')
+    git(tmp_path, "init", "-q", "-b", "main")
+    assert "unit" in proposals.propose(tmp_path).checks
+
+
+def test_the_guard_covers_the_test_files_the_pytest_config_names(tmp_path: Path) -> None:
+    (tmp_path / "pytest.ini").write_text("[pytest]\ntestpaths = qa\npython_files = spec_*.py\n")
+    (tmp_path / "qa").mkdir()
+    (tmp_path / "qa" / "spec_smoke.py").write_text("")
+    git(tmp_path, "init", "-q", "-b", "main")
+    assert "**/spec_*.py" in proposals.propose(tmp_path).guard_paths
+
+
+@pytest.mark.parametrize(("on_path", "python"), [
+    ({"python", "python3"}, "python"), ({"python3"}, "python3"), ({"python"}, "python"), (set(), "python")])
+@pytest.mark.parametrize("files", [{"pyproject.toml": "[project]\nname = 'x'\n", "tests/test_a.py": ""},
+                                   {"requirements.txt": "", "tests/test_a.py": ""}])
+def test_a_pytest_check_without_a_runner_names_the_python_on_path(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, files: dict[str, str], on_path: set[str], python: str) -> None:
+    """In a clean Debian container python -m pytest exited 127 (Debian has python3 only), and check verify refuted
+    the commit for it."""
+    for name, text in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text)
+    git(tmp_path, "init", "-q", "-b", "main")
+    monkeypatch.setattr(proposals.shutil, "which", lambda name: f"/usr/bin/{name}" if name in on_path else None)
+    assert proposals.propose(tmp_path).checks == {"unit": f"{python} -m pytest -q --junitxml={{junit}}"}
+    if "pyproject.toml" in files:  # a runner's form stays as it is
+        (tmp_path / "uv.lock").write_text("")
+        assert proposals.propose(tmp_path).checks == {"unit": "uv run pytest -q --junitxml={junit}"}
+
+
+def test_init_names_the_file_its_pytest_check_comes_from(tmp_path: Path, db_url: str) -> None:
+    import uuid
+
+    (tmp_path / "requirements.txt").write_text("pytest\n")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_a.py").write_text("def test_a(): pass\n")
+    git(tmp_path, "init", "-q", "-b", "main")
+    p = subprocess.run([sys.executable, "-m", "benchbook.cli", "init", "--yes", "--project",
+                        f"t-{uuid.uuid4().hex[:10]}"], cwd=tmp_path, capture_output=True, text=True, timeout=120,
+                       env={**os.environ, "BENCHBOOK_DATABASE_URL": db_url, "XDG_STATE_HOME": str(tmp_path / "state")})
+    assert p.returncode == 0, p.stderr
+    assert "checks: unit from requirements.txt" in p.stdout
+
+
 def test_python_guard_covers_tests_folders_below_the_root(tmp_path: Path) -> None:
     # A field repository keeps its tests in src/<pkg>/modules/<mod>/tests/ with fixture data beside them: the guard
     # init proposes saw the test_*.py files there but not the fixtures or helper modules.
@@ -716,3 +874,157 @@ def test_python_guard_covers_tests_folders_below_the_root(tmp_path: Path) -> Non
     for guarded in ("src/pkg/tests/fixtures/case.json", "src/pkg/tests/helpers.py", "tests/data.json"):
         assert match_any(guarded, paths), guarded
     assert not match_any("src/pkg/core.py", paths)
+
+
+T = "def test_x():\n    pass\n"
+
+
+def pytest_collects(root: Path, ok: tuple[int, ...] = (0, 5)) -> set[str]:
+    """The files pytest itself collects at root without arguments (run in this test only: init runs nothing)."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTEST_", "PYTHON"))}
+    p = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider"], cwd=root,
+                       env={**env, "PYTHONDONTWRITEBYTECODE": "1"}, capture_output=True, text=True)
+    assert p.returncode in ok, p.stdout
+    return {line.split("::")[0] for line in p.stdout.splitlines() if "::" in line}
+
+
+@pytest.mark.parametrize("files", [
+    # the review of PR #67: a folder norecursedirs leaves out, an empty python_files, a file in testpaths
+    {"pytest.ini": "[pytest]\nnorecursedirs = tests\n", "tests/test_a.py": T},
+    {"pytest.ini": "[pytest]\npython_files =\n", "tests/test_a.py": T},
+    {"pytest.ini": "[pytest]\ntestpaths = qa/check.py\n", "qa/check.py": T, "tests/test_b.py": T},
+    # a quoted path, a set but empty config and none, pytest's default norecursedirs and a virtual environment
+    {"pytest.ini": '[pytest]\ntestpaths = "my tests"\n', "my tests/test_a.py": T, "other/test_b.py": T},
+    {"pytest.ini": "[pytest]\n", "tests/test_a.py": T, "x_test.py": T},
+    {"tests/test_a.py": T, "build/test_b.py": T, ".hidden/test_c.py": T, "node_modules/p/test_d.py": T,
+     "env/pyvenv.cfg": "", "env/test_e.py": T},
+    # testpaths a norecursedirs folder (only folders below it are left out), a wildcard, a recursive glob, none found
+    {"pytest.ini": "[pytest]\ntestpaths = build\n", "build/test_a.py": T, "build/dist/test_b.py": T},
+    {"pytest.ini": "[pytest]\ntestpaths = packages/*/checks\n", "packages/a/checks/test_a.py": T, "tests/test_b.py": T},
+    {"pytest.ini": "[pytest]\ntestpaths = src/**/tests\n", "src/a/b/tests/test_a.py": T, "tests/test_b.py": T},
+    {"pytest.ini": "[pytest]\ntestpaths = nothere\n", "tests/test_a.py": T},
+    # python_files with a folder, and the config file pytest picks
+    {"pytest.ini": "[pytest]\npython_files = qa/spec_*.py\n", "qa/spec_a.py": T, "sub/qa/spec_b.py": T,
+     "spec_c.py": T, "qa/test_d.py": T},
+    {"tox.ini": "[pytest]\npython_files = check_*.py\n", "setup.cfg": "[tool:pytest]\ntestpaths = nothere\n",
+     "qa/check_a.py": T, "tests/test_b.py": T},
+    {"pyproject.toml": "[tool.pytest]\ntestpaths = ['qa']\n", "tox.ini": "[pytest]\ntestpaths = tests\n",
+     "qa/test_a.py": T, "tests/test_b.py": T},
+    {"pyproject.toml": "[project]\nname = 'x'\n", "tox.ini": "[pytest]\ntestpaths = tests\n",
+     "qa/test_a.py": T, "tests/test_b.py": T},
+    # the fourth review: --ignore in addopts leaving out the only tests (pytest collects nothing), the forms of
+    # --ignore and --ignore-glob, which pytest does not apply to a testpaths entry, and a pytest.ini with a BOM
+    {"pytest.ini": "[pytest]\naddopts = --ignore=qa\n", "qa/test_a.py": T},
+    {"pytest.ini": "[pytest]\naddopts = --ignore qa/test_a.py --ignore=./other/\n", "qa/test_a.py": T,
+     "other/test_b.py": T, "tests/test_c.py": T},
+    {"pytest.ini": "[pytest]\naddopts = --ignore-glob=qa* --ignore-glob=*_c.py\n", "qa/test_a.py": T,
+     "tests/test_b.py": T, "tests/test_c.py": T},
+    {"pytest.ini": "[pytest]\ntestpaths = qa\naddopts = --ignore=qa\n", "qa/test_a.py": T},
+    {"pytest.ini": "\ufeff[pytest]\npython_files = check_*.py\n", "qa/check_a.py": T, "qa/test_b.py": T},
+])
+def test_init_finds_the_test_files_pytest_collects(tmp_path: Path, files: dict[str, str]) -> None:
+    """init's reading of the pytest config against pytest's own collection of the same repository."""
+    for name, text in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text)
+    git(tmp_path, "init", "-q", "-b", "main")
+    found = set(proposals._python_test_files(tmp_path))
+    assert found == pytest_collects(tmp_path)
+    if "pyproject.toml" not in files:
+        assert ("unit" in proposals.propose(tmp_path).checks) is bool(found)
+
+
+@pytest.mark.parametrize(("files", "note"), [
+    # the fourth review of PR #67: init proposed pytest for a config pytest stops on, and for addopts that leave out
+    # every test file (pytest collects nothing and exits 5)
+    ({"pytest.ini": b"[pytest\ntestpaths = tests\n"}, "pytest cannot read pytest.ini"),
+    ({"pytest.ini": b"[pytest]\ntestpaths = \xff\n", "requirements.txt": b""}, "pytest cannot read pytest.ini"),
+    ({"pyproject.toml": b"[project]\nname = 'x'\n", "tox.ini": b"[pytest\n"}, "pytest cannot read tox.ini"),
+    ({"pytest.ini": b"[pytest]\naddopts = --ignore=tests\n"},
+     "the addopts of pytest.ini (--ignore=tests) leave out every test file"),
+    ({"pyproject.toml": b"[tool.pytest.ini_options]\naddopts = '--ignore-glob=*/test_*'\n"},
+     "the addopts of pyproject.toml (--ignore-glob=*/test_*) leave out every test file"),
+    # the review of PR #67 (growth-launch): iniconfig, pytest's ini reader, refuses a name or a section given twice
+    # and a line with neither '=' nor ':'; pytest refuses an unclosed quote in an option it splits, and a string where
+    # a TOML table it reads natively needs a list. configparser read them all.
+    ({"pytest.ini": b"[pytest]\naddopts = -q\naddopts = -v\n"}, "pytest cannot read pytest.ini"),
+    ({"pyproject.toml": b"[project]\nname = 'x'\n",
+      "tox.ini": b"[pytest]\ntestpaths = tests\n\n[pytest]\naddopts = -q\n"}, "pytest cannot read tox.ini"),
+    ({"pytest.ini": b"[pytest]\ntestpaths = tests\nstray line\n"}, "pytest cannot read pytest.ini"),
+    ({"pytest.ini": b'[pytest]\naddopts = -k "test_a\n'}, "pytest cannot read pytest.ini"),
+    ({"setup.cfg": b"[tool:pytest]\npython_files = 'test_*.py\n"}, "pytest cannot read setup.cfg"),
+    ({"pyproject.toml": b"[tool.pytest.ini_options]\naddopts = \"-k 'test_a\"\n"}, "pytest cannot read pyproject.toml"),
+    ({"pytest.toml": b"[pytest]\naddopts = '-q'\n"}, "pytest cannot read pytest.toml"),
+    ({"pyproject.toml": b"[tool.pytest]\ntestpaths = 'tests'\n"}, "pytest cannot read pyproject.toml"),
+])
+def test_init_proposes_no_pytest_check_that_cannot_run(tmp_path: Path, files: dict[str, bytes], note: str) -> None:
+    for name, data in {**files, "tests/test_a.py": T.encode()}.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_bytes(data)
+    git(tmp_path, "init", "-q", "-b", "main")
+    assert pytest_collects(tmp_path, ok=(0, 1, 4, 5)) == set()
+    prop = proposals.propose(tmp_path)
+    assert "unit" not in prop.checks and any(note in n for n in prop.notes), prop.notes
+
+
+def test_an_unreadable_pytest_config_gets_no_check_whatever_it_names(tmp_path: Path) -> None:
+    """/code-review: pytest.ini does not parse and names python_files = check_*.py, so pytest's default collection
+    finds no test file; init proposed pyproject.toml's pytest check, which stops on the ini on every commit."""
+    (tmp_path / "pyproject.toml").write_text("[project]\nname = 'x'\n")
+    (tmp_path / "pytest.ini").write_text("[pytest\npython_files = check_*.py\n")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "check_api.py").write_text(T)
+    git(tmp_path, "init", "-q", "-b", "main")
+    prop = proposals.propose(tmp_path)
+    assert "unit" not in prop.checks
+    assert any("pytest cannot read pytest.ini" in n for n in prop.notes), prop.notes
+
+
+@pytest.mark.parametrize(("folder", "files"), [
+    # the fourth review of PR #67: fnmatch's '*' crosses '/', so qa/*spec.py collects qa/nested/example_spec.py
+    ("repo", {"pytest.ini": "[pytest]\npython_files = qa/*spec.py\n", "qa/nested/example_spec.py": T,
+              "qa/a_spec.py": T}),
+    ("repo", {"pytest.ini": "[pytest]\npython_files = sub*/check_*.py\n", "sub/deep/x/check_a.py": T,
+              "subway/check_b.py": T}),
+    # a folder above the repository named as the pattern's: pytest matches the absolute path
+    ("qa/repo", {"pytest.ini": "[pytest]\npython_files = qa/*_spec.py\n", "x_spec.py": T}),
+])
+def test_the_guard_covers_every_file_pytest_collects(tmp_path: Path, folder: str, files: dict[str, str]) -> None:
+    from benchbook.core.globs import match_any
+
+    root = tmp_path / folder
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+    git(root, "init", "-q", "-b", "main")
+    collected = pytest_collects(root)
+    assert collected and set(proposals._python_test_files(root)) == collected
+    guard = proposals.propose(root).guard_paths
+    assert [f for f in sorted(collected) if not match_any(f, guard)] == []
+
+
+def test_a_doctest_option_in_the_config_pytest_reads_keeps_the_proposal(tmp_path: Path) -> None:
+    """/code-review of PR #67: --doctest-modules in setup.cfg, read by pytest since pyproject.toml has no pytest table,
+    collects the package's doctests though its testpaths does not exist; init said there were no tests."""
+    (tmp_path / "pyproject.toml").write_text("[project]\nname = 'x'\n\n[project.optional-dependencies]\n"
+                                             "test = ['pytest']\n")
+    (tmp_path / "setup.cfg").write_text("[tool:pytest]\ntestpaths = tests\naddopts = --doctest-modules\n")
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "mod.py").write_text('def one():\n    """\n    >>> one()\n    1\n    """\n    return 1\n')
+    git(tmp_path, "init", "-q", "-b", "main")
+    prop = proposals.propose(tmp_path)
+    assert "unit" in prop.checks and prop.no_tests is None
+
+
+@pytest.mark.parametrize(("files", "name"), [
+    ({"pyproject.toml": b"[tool.pytest.ini_options]\ntestpaths = ['\xff']\n", "tox.ini": b"[pytest]\n"},
+     "pyproject.toml"),
+    ({"pytest.ini": b"[pytest]\ntestpaths = \xff\n"}, "pytest.ini"),
+])
+def test_a_config_that_is_not_utf8_is_unreadable(tmp_path: Path, files: dict[str, bytes], name: str) -> None:
+    """/code-review of PR #67: pytest stops on it, and init read it as empty (or went on to the next file)."""
+    from benchbook.checks import pytestcfg
+
+    for n, data in files.items():
+        (tmp_path / n).write_bytes(data)
+    assert pytestcfg.find_on_disk(tmp_path) == pytestcfg.Config(name, unreadable=True)

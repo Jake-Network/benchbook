@@ -10,6 +10,8 @@ from benchbook import Ledger
 from benchbook.db.conn import notification_channel
 from benchbook.errors import BenchbookError
 from benchbook.web.app import NotifyHub, allowed_hosts, create_app
+from tests.conftest import make_project
+from tests.test_code_brief import _verify, agent, attempt
 
 MCP_INIT = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
     "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}}
@@ -42,6 +44,85 @@ def test_pages(lead: Ledger, worker: Ledger) -> None:
         assert client.get("/static/htmx.min.js").status_code == 200
         init = client.post("/mcp", json=MCP_INIT, headers=MCP_HEADERS)
         assert init.status_code == 200 and "benchbook" in init.text
+
+
+def test_code_project_overview_shows_pieces_as_status_does(db_url: str) -> None:
+    """The README demo's state (2026-12-07): one DONE refuted by a failing re-run. The overview showed the experiment
+    dashboard (0 verified, 0 refuted, GPU minutes saved) and the failing run as "improved", the outcome the ledger
+    stores for a first scored run; benchbook status said 1 rerun mismatch."""
+    from benchbook.code import status as code_status
+    from benchbook.packs import load_pack
+
+    defaults = load_pack("code").project_defaults
+    name = make_project(db_url, metric=defaults["metric"], direction=defaults["direction"], pack="code",
+                        settings=dict(defaults["settings"]))
+    impl, lead = agent(db_url, name, "impl-1"), agent(db_url, name, "lead", "harness")
+    sha = "7e3e2268" + "0" * 32
+    done = impl.propose_claim("completion", f"feature is complete at {sha[:12]}",
+                              payload={"piece": "feature", "commit": sha}, tags=["piece:feature", f"commit:{sha}"])
+    signature = "unit:tests.test_calc::test_mul_zero:AssertionError"
+    run = lead.record_experiment(  # as check verify records its re-run (checks/verify.py Verification.metrics)
+        {"piece": "feature", "checks": ["unit"]},
+        {"checks_passed": 0, "checks_total": 1, "checks": {"unit": "fail"}, "checks_declared": ["unit"],
+         "failure_signature": signature, "guard_touched": False, "checks_changed": False, "guard_weakened": False},
+        code_ref=sha, notes="check verify: base main")
+    lead.link(run.id, "refutes", done.id)
+    # a newer pass in the implementer's own checkout decides nothing and does not hide the refuting re-run
+    attempt(impl, "feature", status="ok", sha=sha)
+    _verify(db_url, name, "other", "1" * 40)
+    impl.propose_claim("completion", "untested is complete", payload={"piece": "untested", "commit": "2" * 40})
+    [row] = lead.sql_internal("SELECT outcome FROM benchbook.experiments WHERE id = %s", (run.id,))
+    assert row["outcome"] == "improved"  # what the page must not repeat
+    assert code_status.counts(lead) == {"verified": 1, "rerun_undecided": 0, "reported_only": 1, "rerun_mismatch": 1,
+                                        "open_findings": 0}
+
+    with TestClient(create_app(name, with_mcp=False), base_url="http://127.0.0.1:7466") as client:
+        page = client.get("/").text
+        runs = client.get("/experiments").text
+        record = client.get(f"/r/e:{str(run.id)[:8]}").text
+        assert client.get("/lineage").status_code == 404
+        filtered = client.get("/experiments?outcome=improved").text
+    for label, n in (("verified", 1), ("re-run not decided", 0), ("reported only", 1), ("rerun mismatch", 1)):
+        assert f'<div class="k">{label}</div><div class="v">{n}</div>' in page
+    for experiment_only in ("improved", "GPU", "replication", "best-so-far", "Lineage", "Knobs"):
+        assert experiment_only not in page
+    rows = page.split("<h3>pieces</h3>")[1].split("<h3>recent activity</h3>")[0]
+    assert rows.index("<td>feature</td>") < rows.index("<td>untested</td>") < rows.index("<td>other</td>")
+    feature = rows.split("<td>feature</td>")[1].split("</tr>")[0]
+    assert "rerun mismatch" in feature and 'class="v-fail">fail</a> 0/1 checks' in feature and signature in feature
+    assert "pass" not in feature
+    assert "not run at this commit" in rows.split("<td>untested</td>")[1].split("</tr>")[0]
+    assert f"check run of feature at {sha[:12]}: fail 0/1 checks: {signature}" in page  # the activity line
+    assert "improved" not in runs and "<td>fail</td>" in runs and "<td>pass</td>" in runs
+    assert "<td>fail</td>" in filtered and "<td>pass</td>" in filtered  # the outcome filter is not applied
+    assert f"check run: fail 0/1 checks: {signature}" in record and "improved" not in record
+
+
+def test_a_pass_in_a_dirty_checkout_is_not_shown_beside_the_reported_commit(db_url: str) -> None:
+    """Review of PR #67: a test passed only in the implementer's checkout with uncommitted changes, never at the
+    reported SHA, and the overview showed "pass 1/1" beside that SHA. A dirty run tested something else."""
+    from benchbook.code import status as code_status
+    from benchbook.packs import load_pack
+
+    defaults = load_pack("code").project_defaults
+    name = make_project(db_url, metric=defaults["metric"], direction=defaults["direction"], pack="code",
+                        settings=dict(defaults["settings"]))
+    impl = agent(db_url, name, "impl-1")
+    dirty_only, mixed = "a" * 40, "b" * 40
+    for piece, sha in (("dirty-only", dirty_only), ("mixed", mixed)):
+        impl.propose_claim("completion", f"{piece} is complete at {sha[:12]}", payload={"piece": piece, "commit": sha})
+    attempt(impl, "dirty-only", status="ok", sha=dirty_only, dirty=True)
+    clean = attempt(impl, "mixed", status="fail", sha=mixed)
+    attempt(impl, "mixed", status="ok", sha=mixed, dirty=True)  # newer, and decides nothing
+    rows = {r["piece"]: r for r in code_status.pieces(impl)}
+    assert rows["dirty-only"]["run"] is None and rows["dirty-only"]["verdict"] is None
+    assert rows["mixed"]["run"] == clean.experiment_id and rows["mixed"]["verdict"] == "fail"
+    with TestClient(create_app(name, with_mcp=False), base_url="http://127.0.0.1:7466") as client:
+        page = client.get("/").text
+    pieces = page.split("<h3>pieces</h3>")[1].split("<h3>recent activity</h3>")[0]
+    dirty_row = pieces.split("<td>dirty-only</td>")[1].split("</tr>")[0]
+    assert "not run at this commit" in dirty_row and "pass" not in dirty_row
+    assert "pass" not in pieces.split("<td>mixed</td>")[1].split("</tr>")[0]
 
 
 def test_host_header_is_checked(lead: Ledger) -> None:

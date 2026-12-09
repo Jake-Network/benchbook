@@ -1,99 +1,125 @@
-# benchbook: a Postgres ledger for agent swarms
+# benchbook
 
 <!-- mcp-name: io.github.Jake-Network/benchbook -->
+
+**Don't take a coding agent's DONE on its word.** benchbook re-runs your tests on the commit a coding subagent reports as
+done and gives your lead agent the verdict.
 
 [![PyPI](https://img.shields.io/pypi/v/benchbook)](https://pypi.org/project/benchbook/)
 [![Python](https://img.shields.io/pypi/pyversions/benchbook)](https://pypi.org/project/benchbook/)
 [![License](https://img.shields.io/pypi/l/benchbook)](https://github.com/Jake-Network/benchbook/blob/main/LICENSE)
 
-Subagents' results go to a database, not your lead agent's context, and their "done" is re-run before you trust it. On
-SWE-bench Verified, 7 of 39 completions Claude Code reported as done failed the benchmark's tests on re-run (17.9%).
+<p align="center"><img src="https://raw.githubusercontent.com/Jake-Network/benchbook/main/docs/assets/demo.gif" width="800" alt="A subagent reports DONE without running the tests; benchbook re-runs them on that commit and the report does not hold"></p>
 
-**benchbook re-runs the commit a subagent reports as done, in a clean worktree, before the report counts: on its own
-with the Claude Code plugin, by `benchbook check verify` elsewhere. The experiments agents record and the check runs
-and completions its hooks see go into one Postgres ledger, which the lead reads by SQL instead of from the subagents'
-reports.**
-
-A lead agent that fans work out to dozens of subagents gets every result back as natural-language text. With enough
-workers those reports fill its context window, and what they said is lost at the next compaction or session.
-benchbook keeps a ledger beside your repository: each worker records its experiments, check runs and completions the
-moment they end and hands back only record ids, and the lead pulls what it needs from the ledger.
+Whether a coding agent runs the tests before it reports done changes from release to release. On SWE-bench Verified,
+with the same model and the same prompt, which gave the test command, 36 of 39 Claude Code 2.1.330 implementers
+reported done without running a single test; two weeks later every Claude Code 2.1.337 implementer ran them, 59 of
+59 with the same prompt and 60 of 60 with one sentence of it removed
+([first batch](https://github.com/Jake-Network/benchbook/blob/main/bench/results/2026-11-23-swe-verified/README.md),
+[second batch](https://github.com/Jake-Network/benchbook/blob/main/bench/results/2026-12-08-false-done-v2/README.md)). benchbook does not depend on either. It
+catches what your own checks can catch: when a subagent ends its report with `DONE <sha>`, it re-runs the checks your project declares on
+that commit, in a clean worktree and in the background. The verdict reaches the lead with its next prompt or tool
+result once the re-run ends, and with the Claude Code plugin the lead's `git merge` or `git cherry-pick` of that
+commit waits for it.
 
 ## Start
 
 ```bash
-uv tool install --python 3.13 benchbook   # no Docker needed
-benchbook install --no-cli --mcp   # Claude Code plugins: the hooks, plus the MCP server and the worker agent
+uvx --python 3.13 benchbook install   # the benchbook CLI and its Claude Code hook plugin; no Docker
+cd your-repo && benchbook init        # proposes your test and lint commands as the checks to re-run
 ```
 
-Keep `--python 3.13`: without it uv may pick a free-threaded Python, and the install stops at `pixeltable-pgserver` with
-"no wheels with a free-threading compatible ABI tag".
+Then work as usual. The one convention: a subagent ends its report with `DONE <sha>`. In Codex, Cursor, Gemini CLI,
+OpenCode and Pi the lead runs the re-run itself, `benchbook check verify <piece> <sha>`
+([harnesses](https://github.com/Jake-Network/benchbook/blob/main/docs/harnesses.md)).
 
-**A coding swarm.** `cd your-repo && benchbook init` proposes your test and lint commands as checks. Then work as
-usual; the one convention is that an implementer ends its report with `DONE <sha>`.
+<details>
+<summary>If the first re-run does not start</summary>
 
-**An experiment swarm.** `benchbook init --goal "Minimise validation loss" --metric val_loss --direction min`, then in
-Claude Code `/benchbook-mcp:benchbook-lead Minimise val_loss of train.py; 3 rounds, 4 workers`, and `benchbook serve`
-to watch at http://127.0.0.1:7466.
+- Keep `--python 3.13`: without it uv may pick a free-threaded Python, and the install stops at
+  `pixeltable-pgserver` with "no wheels with a free-threading compatible ABI tag".
+- Claude Code must find `benchbook` on its PATH; `uv tool update-shell` adds uv's tool folder.
+- `benchbook init` must have found at least one check to declare.
+- benchbook must tell which piece of work the commit belongs to: the commit is on exactly one local branch, or the
+  report has a `piece: <name>` line.
+- `benchbook status` shows what was verified and whether the hooks ran.
+
+</details>
+
+Did benchbook catch a DONE that did not hold, or miss one? A
+[field report](https://github.com/Jake-Network/benchbook/issues/new?template=field-report.yml) decides what gets built
+next; [CONTRIBUTING.md](https://github.com/Jake-Network/benchbook/blob/main/CONTRIBUTING.md) covers bugs and pull requests.
 
 ## What you get
 
-- **Results in the ledger, ids in the context.** Workers record every run, failures included, and hand back a
-  short summary with record ids. The lead reads a budgeted brief (best result, open work, what not to repeat) and
-  queries details by SQL when it needs them.
-- **Nothing lost.** Every evaluation a worker records, and every run of a declared check the hooks can read, is a
-  row the moment it ends. A hook keeps a subagent's report even when the agent ignored the rules.
-- **Nothing repeated.** The same experiment (config, code and seed) is refused, and a new seed counts as a
-  replicate. A failed approach, in code implementation as in experiments, stays in the brief with its failure
-  signature.
-- **Across sessions and compaction** (experimental): a new or compacted session starts from the brief, not from
-  what someone remembered.
-- **Results are checked before they are built on.** An experiment result becomes the baseline only after other
-  agents replicate it, and a worker's `DONE <sha>` is re-run on that commit in a clean worktree
-  ([coding work](https://github.com/Jake-Network/benchbook/blob/main/docs/code.md)). These guarantees catch mistakes;
-  on a shared database, per-agent tokens bind each write to its agent ([honest limits](https://github.com/Jake-Network/benchbook/blob/main/docs/concepts.md#honest-limits)).
+- **A re-run before the report counts.** The reported commit is checked out in a clean worktree and your declared
+  checks run on it. The verdict (verified, or the failing check) reaches the lead with its next prompt or tool result.
+- **Merges wait for the verdict.** With the Claude Code plugin, a lead's `git merge` or `git cherry-pick` of a
+  reported commit waits for its re-run and is held once unless the re-run passed cleanly.
+- **Failed approaches stay visible.** A refuted completion leaves its failure signature in the brief, so the next
+  subagent does not repeat it.
+- **Evidence on the pull request.** The [GitHub Action](https://github.com/Jake-Network/benchbook/blob/main/integrations/github-action/README.md) re-runs each piece a
+  pull request completes and keeps one summary comment on it.
+- **A record outside the lead's context.** Check runs and completion reports go to a local Postgres ledger the
+  moment they end; the lead reads a short brief and queries the rest by SQL.
 
 Hooks never write to stderr and exit 0, except the completion gate, which exits 2 to keep a task open, and a worker's
 report with over 600 characters besides the ids of records it wrote, which the SubagentStop hook sends back once for a
 shorter rewrite; outside a benchbook project they do nothing.
 
+## Also for experiment swarms
+
+The same ledger serves agents that run experiments: each worker records every evaluation, failures included, and
+hands back record ids instead of a long report. The same experiment (config, code and seed) is refused, a new seed
+counts as a replicate, and a result becomes the baseline only after other agents replicate it. In code implementation
+as in experiments, a failed approach stays in the brief with its failure signature.
+
+```bash
+benchbook install --no-cli --mcp   # adds the MCP server, the worker agent and the lead skill
+benchbook init --goal "Minimise validation loss" --metric val_loss --direction min
+```
+
+Then in Claude Code `/benchbook-mcp:benchbook-lead Minimise val_loss of train.py; 3 rounds, 4 workers`, and
+`benchbook serve` to watch at http://127.0.0.1:7466. On many GPUs: [autoresearch](https://github.com/Jake-Network/benchbook/blob/main/docs/autoresearch.md).
+
 ## Commands for the lead
 
 ```bash
-benchbook brief --here            # what the swarm has done on this branch, in a token budget
 benchbook status                  # verified, undecided, reported only, mismatched; open findings; hook health
+benchbook brief --here            # what the subagents have done on this branch, in a token budget
+benchbook serve                   # the same pieces in a browser (http://127.0.0.1:7466), each with its latest re-run
 benchbook sql "SELECT ..."        # anything else, read-only
 benchbook get c:7f3a91c2          # one record in at most 400 tokens
 ```
 
-The [GitHub Action](https://github.com/Jake-Network/benchbook/blob/main/integrations/github-action/README.md) re-runs each piece a pull request completes. Codex,
-Cursor, Gemini CLI, OpenCode and Pi get the brief and the check recording ([harnesses](https://github.com/Jake-Network/benchbook/blob/main/docs/harnesses.md)); a
-Python SDK and the CLI work without any harness.
+Codex, Cursor, Gemini CLI, OpenCode and Pi get the brief and the check recording
+([harnesses](https://github.com/Jake-Network/benchbook/blob/main/docs/harnesses.md)); a Python SDK and the CLI work without any harness.
 
 ## Measured so far
 
-- **The lead's peak context is lower, and it reads less than half the report tokens.** Circle packing at 8 and 16
-  workers: peak lead context was 40.2k against 47.9k and 58.5k against 88.0k with plain subagents; 7.0k and 14.1k
-  report tokens reached the lead, against 15.7k and 32.0k. Wider swarms are not yet measured like for like ("Fan-in
-  after the lead-context changes" in the results).
-- **About the same API cost as plain subagents.** Circle packing at 8 workers, 3 runs each: USD 1.11 against 1.16 per
-  run (0.96x, the ranges overlap), with each evaluation checked, run and recorded in one Bash call. Neither side lost
-  a result, and the share of duplicate evaluations was similar (32.6% against 31.3%). benchbook made about twice the
-  model calls, mostly cache reads ("A against C after one-call recording" in the results).
+- **Whether implementers test before reporting done changed between releases.** SWE-bench Verified,
+  `claude-sonnet-5-5` with the same prompt: 36 of 39 Claude Code 2.1.330 implementers reported done without running
+  a test (2026-11-23), 0 of 59 on Claude Code 2.1.337, and 0 of 60 with one sentence of the prompt removed (2026-12-08) ([results](https://github.com/Jake-Network/benchbook/blob/main/docs/results.md#coding-work)).
+- **A re-run catches only what your checks cover.** Completions that did not fix their issue: 4 of 39 in the first
+  batch, 4 of 59 and 4 of 60 in the two arms of the second. The visible tests the implementers were given, which are what benchbook would re-run,
+  caught none of them; only the benchmark's hidden tests did
+  ([first batch, re-checked](https://github.com/Jake-Network/benchbook/blob/main/bench/results/2026-12-07-swe-verified-recheck/README.md),
+  [second batch](https://github.com/Jake-Network/benchbook/blob/main/bench/results/2026-12-08-false-done-v2/README.md)).
+- **Experiment swarms: the lead reads less than half the report tokens**, and its peak context is lower at 8 and 16
+  workers ([results](https://github.com/Jake-Network/benchbook/blob/main/docs/results.md#benchmark-experiment-swarms)).
+- **Experiment swarms: about the same API cost as plain subagents** (0.96x at 8 workers, 3 runs each).
 - **Memory across restarts is not proven.** In four one-trial pilots a lead reading the brief answered fewer state
-  questions than one keeping progress files. No pilot reached compaction.
-- **Workers' "done" needs checking.** On SWE-bench Verified, 7 of 39 completions Claude Code reported done failed the
-  benchmark's tests on re-run (17.9%, 95% CI 9.0% to 32.7%).
+  questions than one keeping progress files.
 
 Methods, every pilot and the raw reports: [docs/results.md](https://github.com/Jake-Network/benchbook/blob/main/docs/results.md).
 
 ## What it fits
 
-- **Coding work with a test suite**, split across many agents or sessions, each piece ending at a commit the checks
-  can judge.
+- **Code implementation with a test suite**, split across subagents or sessions, each piece ending at a commit the
+  checks can judge.
 - **Experiments** that are all three: **A number per attempt** (every attempt yields a metric), **Re-runnable** (the
   same config runs again with only the seed changed) and **One space, explored together** (several workers search
-  it at once). On many GPUs: [autoresearch](https://github.com/Jake-Network/benchbook/blob/main/docs/autoresearch.md).
+  it at once).
 
 ## Works with
 

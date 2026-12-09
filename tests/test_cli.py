@@ -103,6 +103,29 @@ def test_code_init_points_to_the_code_commands(cli, tmp_path: Path) -> None:  # 
     assert "exp record" not in r.stdout
 
 
+def test_init_says_it_creates_the_embedded_postgres_only_the_first_time(
+        cli, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
+    """A first init in a clean container was silent for 4 to 16 s while initdb ran."""
+    from benchbook.cli.main import first_run_notice
+
+    for name in ("BENCHBOOK_DATABASE_URL", "ASSAY_DATABASE_URL"):
+        monkeypatch.delenv(name, raising=False)
+    pg = tmp_path / "pg"
+    monkeypatch.setenv("BENCHBOOK_DATA_DIR", str(pg))
+    assert first_run_notice() == (f"benchbook: creating a local Postgres for the ledger in {pg} (first run only, a "
+                                  "few seconds)")
+    (pg / "base").mkdir(parents=True)
+    (pg / "global").mkdir()
+    (pg / "PG_VERSION").write_text("16\n")
+    (pg / "global" / "pg_control").write_bytes(b"")
+    assert first_run_notice() is None  # a cluster is there
+    (pg / "PG_VERSION").unlink()
+    monkeypatch.setenv("BENCHBOOK_DATABASE_URL", "postgresql://elsewhere/db")
+    assert first_run_notice() is None  # a server of its own
+    r = cli("init", "--project", f"cli-{uuid.uuid4().hex[:6]}", "--metric", "loss", "--direction", "min")
+    assert r.returncode == 0 and "local Postgres" not in r.stdout + r.stderr
+
+
 def test_init_with_another_pack_refuses_an_existing_project(cli, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
     """A project made as core (the assay days) cannot become a code project: init --pack code said "using existing
     project ... (pack core)" and exited 0, leaving the code pack's rules out of reach without a word."""

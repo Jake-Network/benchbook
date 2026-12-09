@@ -1,0 +1,34 @@
+name: Field report
+description: benchbook caught (or missed) a subagent's DONE that did not hold
+labels: [field-report]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks. These reports decide what gets built next. Leave out anything private.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What happened?
+      options:
+        - benchbook re-ran a reported DONE and it failed (a catch)
+        - a DONE passed benchbook's re-run but was still wrong (a miss)
+        - benchbook flagged a DONE that was actually fine (a false alarm)
+    validations:
+      required: true
+  - type: textarea
+    id: story
+    attributes:
+      label: What was the task, what did the subagent report, and what did the re-run show?
+    validations:
+      required: true
+  - type: input
+    id: setup
+    attributes:
+      label: Harness, model and number of subagents
+      placeholder: e.g. Claude Code, Sonnet 5.5, 3 subagents
+  - type: checkboxes
+    id: share
+    attributes:
+      label: May we quote this (anonymised) in the README?
+      options:
+        - label: "Yes"

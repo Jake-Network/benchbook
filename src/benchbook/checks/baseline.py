@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import functools
 import json
+import os
 import posixpath
 import re
+import shlex
+import shutil
 import threading
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
@@ -261,18 +264,62 @@ def lacks_only_declarations(r: CheckResult, cmd: str, own: Collection[str], trac
     return True
 
 
+# The modules a check runs with python -m that only the machine provides: pytest, which init proposes as python -m
+# pytest without a pyproject.toml. "No module named <other>" may name the module the piece was to write.
+RUNNER_MODULES = frozenset({"pytest"})
+
+
+def missing_program(r: CheckResult, cmd: str, path: str | None = None) -> bool:
+    """The check is one simple command whose program is not on PATH, and the shell said so: exit 127, shutil.which
+    finds nothing, and a line of the output is the shell's "<program>: not found" (dash) or "<program>: command not
+    found" (bash) for the command's first word. The machine lacks it (python where only python3 is installed),
+    whatever the piece did. Or the command is `python -m <module>` (python3, python3.12 too) for a module of
+    RUNNER_MODULES, it exited 1, and Python's own "<python>: No module named <module>" is a line of the output: that
+    python has no pytest, which is the machine's too. Not this, since the missing part may be the piece's to add: any
+    other module (python -m mypkg.checks, which the repository may be the one to provide), a program named by a path
+    (./scripts/test.sh), a program that exists and exits 127 itself (bash scripts/new.sh, npm test calling a missing
+    binary), a builtin or keyword in front of the program (command bash scripts/new.sh, whose first word is not on
+    PATH either, but the shell's message names the script), a compound command (cd sub && ./run.sh), and a PATH the
+    command sets or a relative entry of the run's PATH (PATH=./bin cmd), which look in the repository."""
+    if r.exit_code not in (1, 127) or re.search(r"&&|\|\||[;|&`<>]|\$\(", cmd):
+        return False
+    try:
+        words = shlex.split(cmd)
+    except ValueError:
+        return False
+    assigned = [w for i, w in enumerate(words) if all(re.match(r"[A-Za-z_]\w*=", x) for x in words[:i + 1])]
+    words = words[len(assigned):]
+    # a PATH the command sets (PATH=./bin cmd) or a relative entry of the run's PATH looks in the repository, where
+    # the missing program may be the piece's to add
+    if any(a.startswith("PATH=") for a in assigned) or any(
+            not os.path.isabs(d) for d in (path if path is not None else os.environ.get("PATH", "")).split(os.pathsep)):
+        return False
+    if r.exit_code == 1:
+        if (len(words) < 3 or not re.fullmatch(r"python(?:\d+(?:\.\d+)?)?", words[0]) or words[1] != "-m"
+                or words[2] not in RUNNER_MODULES):
+            return False
+        no_module = re.compile(rf"^\S*{re.escape(words[0])}: No module named {re.escape(words[2])}$")
+        return any(no_module.search(line.rstrip()) for line in r.tail.splitlines())
+    if not words or "/" in words[0] or shutil.which(words[0], path=path) is not None:
+        return False
+    said = re.compile(rf"(?:^|: ){re.escape(words[0])}: (?:command )?not found$")
+    return any(said.search(line.rstrip()) for line in r.tail.splitlines())
+
+
 def classify_environment(repo: Path, b: Base, results: list[CheckResult], env: dict[str, str] | None,
                          elsewhere: set[str], own: Collection[str] = ()
                          ) -> tuple[str | None, str | None, BaseException | None]:
     """T03: a failing check is an environment failure when it fails the same way at the merge-base, which is then
     re-run, and something says the piece did not cause or have to fix it: the implementer's own clean run of this
-    commit passed it (elsewhere), or only type declarations are missing (lacks_only_declarations) and the whole output
-    is the merge-base's, line numbers included. Any other check that fails at the merge-base can do so by design (the
-    piece's goal), whichever file its failure is in, and stays the piece's failure. Returns (the reason when every
-    failing check is an environment failure, the merge-base's signature of those checks, an interruption of the
-    baseline run)."""
+    commit passed it (elsewhere), its program is missing from the machine (missing_program), or only type
+    declarations are missing (lacks_only_declarations) and the whole output is the merge-base's, line numbers included.
+    Any other check that fails at the merge-base can do so by design (the piece's goal), whichever file its failure is
+    in, and stays the piece's failure. Returns (the reason when every failing check is an environment failure, the
+    merge-base's signature of those checks, an interruption of the baseline run)."""
     failing = [r for r in results if r.status in ("fail", "timeout")]
-    undeclared = [r for r in failing if r.name not in elsewhere]
+    path = (env or {}).get("PATH", os.environ.get("PATH"))
+    missing = {r.name for r in failing if r.name in b.checks and missing_program(r, b.checks[r.name].cmd, path)}
+    undeclared = [r for r in failing if r.name not in elsewhere and r.name not in missing]
     if not failing or not all(r.tsc_output for r in undeclared):
         return None, None, None
     if undeclared:
@@ -287,14 +334,17 @@ def classify_environment(repo: Path, b: Base, results: list[CheckResult], env: d
     runs, interrupted = baseline(repo, b, [b.checks[r.name] for r in failing], env)
     for r in failing:
         r.environment = r.name in runs and same_failure(r, runs[r.name]) and (
-            r.name in elsewhere or r.tsc_output == runs[r.name].tsc_output)
+            r.name in elsewhere or r.name in missing or r.tsc_output == runs[r.name].tsc_output)
     if interrupted is not None or not all(r.environment for r in failing):
         return None, None, interrupted
     names = ", ".join(r.name for r in failing)
     sig = signature.combine((r.name, runs[r.name].signature) for r in failing)
-    why = (f" ({', '.join(r.name for r in undeclared)}: image or CSS module imports without type declarations, in "
-           "files the piece did not change; have [verify] copy or prepare provide the .d.ts, such as Next.js's "
-           "next-env.d.ts)"
-           if undeclared else "")
+    parts = ([f"{', '.join(r.name for r in undeclared)}: image or CSS module imports without type declarations, in "
+              "files the piece did not change; have [verify] copy or prepare provide the .d.ts, such as Next.js's "
+              "next-env.d.ts"] if undeclared else [])
+    parts += ([f"{', '.join(sorted(missing))}: the check's program is not on this machine's PATH, or its python "
+               "lacks the module it runs; install it or change the check's cmd in .benchbook/config.toml"]
+              if missing else [])
+    why = f" ({'; '.join(parts)})" if parts else ""
     return (f"{names} {'fails' if len(failing) == 1 else 'fail'} the same way at the merge-base "
             f"{b.merge_base[:12]}{why}", sig, None)

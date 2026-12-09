@@ -260,6 +260,7 @@ def decide(data: dict[str, Any], wait: float = WAIT) -> dict[str, Any] | None:
 _CLAIM = re.compile(r"\((c:[0-9a-f]+)")
 _FAILED_RUN = re.compile(r"failed run (e:[0-9a-f]+)")
 _RUNS = re.compile(r"runs (e:[0-9a-f]+), (e:[0-9a-f]+)")
+_FINAL = re.compile(r"; the claim is (retracted|refuted)\b")
 
 
 def _verify(piece: str, commit: str | None, rec: dict[str, Any]) -> str:
@@ -286,6 +287,13 @@ def next_step(line: str, piece: str, commit: str | None, rec: dict[str, Any]) ->
               "<attempt ids> --rationale \"...\"`; `benchbook get " + claim + "` lists the attempts)")
     if "tests weakened or check declarations changed" in line:
         return f"a test or [checks] changed, so a re-run cannot verify it; {person}."
+    if "the claim was already verified" in line:  # verified is final: neither verified nor refuted can follow
+        return ("another report, or a run that did not know this report's start, verified the claim, and verified is "
+                "final: if the commit is not the work the claim reports, a person retracts it (`benchbook decide "
+                f"{claim} retracted --oracle human --as human --rationale \"...\"`).")
+    if final := _FINAL.search(line):  # neither a re-run nor verified|refuted can change it
+        return (f"the claim of this report is {final[1]}, which is final: the implementer fixes it and reports a new "
+                "commit.")
     if "then passed on a retry" in line and (failed := _FAILED_RUN.search(line)):
         return (f"the runs disagree. If the failure is not the piece's (a flaky test, the machine), invalidate the "
                 f"failed run and re-run it yourself, which decides: {_invalidate(failed[1])}, then "

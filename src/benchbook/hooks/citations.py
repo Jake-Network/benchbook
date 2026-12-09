@@ -205,14 +205,8 @@ def scan_transcript(data: dict[str, Any], fired_at: datetime) -> tuple[
     """One read of this subagent's own transcript: the run start and the receipts of its successful benchbook writes
     (_run_receipts), and the files its successful Edit and Write calls changed, which tell
     where the subagent worked (hooks.subagent._capture_findings)."""
-    candidates: list[Path] = []
     edited: dict[str, None] = {}
-    if data.get("agent_transcript_path"):
-        candidates.append(Path(str(data["agent_transcript_path"])))
-    if data.get("transcript_path") and data.get("agent_id"):
-        tp = Path(str(data["transcript_path"]))
-        candidates.append(tp.with_suffix("") / "subagents" / f"agent-{data['agent_id']}.jsonl")
-    for path in candidates:
+    for path in _agent_transcripts(data):
         start: datetime | None = None
         calls: dict[str, tuple[str, str | None, bool]] = {}
         edits: dict[str, str] = {}
@@ -242,6 +236,48 @@ def scan_transcript(data: dict[str, Any], fired_at: datetime) -> tuple[
         if receipts:
             return start, receipts, tuple(edited)
     return None, {}, tuple(edited)
+
+
+def _agent_transcripts(data: dict[str, Any]) -> list[Path]:
+    """Where this subagent's own transcript can be: SubagentStop's agent_transcript_path, or the lead transcript's
+    subagents folder by agent_id."""
+    candidates: list[Path] = []
+    if data.get("agent_transcript_path"):
+        candidates.append(Path(str(data["agent_transcript_path"])))
+    if data.get("transcript_path") and data.get("agent_id"):
+        tp = Path(str(data["transcript_path"]))
+        candidates.append(tp.with_suffix("") / "subagents" / f"agent-{data['agent_id']}.jsonl")
+    return candidates
+
+
+_AGENT_ID = re.compile(r"[A-Za-z0-9_-]{1,100}")
+
+
+def agent_of(data: dict[str, Any]) -> str | None:
+    """The id of the subagent whose report this is: SubagentStop's agent_id, or for the foreground PostToolUse:Agent,
+    whose agent_id would be the caller's, tool_response.agentId (docs/harnesses.md, "Claude Code: whose report it
+    is"). None when the input names none."""
+    if data.get("hook_event_name") == "SubagentStop":
+        value = data.get("agent_id")
+    else:
+        response = data.get("tool_response")
+        value = response.get("agentId") if isinstance(response, dict) else None
+    return value if isinstance(value, str) and _AGENT_ID.fullmatch(value) else None
+
+
+def run_start(data: dict[str, Any]) -> datetime | None:
+    """When this subagent's run started: the earliest timestamp of its transcript up to now (as scan_transcript reads
+    it: a row stamped during a clock step is not the start), None without a readable one. A commit older than that
+    is no work of this run (checks.verify._not_new). PostToolUse:Agent names the subagent only in tool_response, so
+    its transcript is found in the lead transcript's subagents folder by that id."""
+    limit = datetime.now(UTC) + CLOCK_SKEW
+    if data.get("hook_event_name") != "SubagentStop" and (agent := agent_of(data)) is not None:
+        data = {"transcript_path": data.get("transcript_path"), "agent_id": agent}
+    for path in _agent_transcripts(data):
+        times = [t for row in _transcript_lines(path) if (t := _ts(row.get("timestamp"))) is not None and t <= limit]
+        if times:
+            return min(times)
+    return None
 
 
 def _cites_own_record(lg: Any, text: str, data: dict[str, Any], fired_at: datetime) -> bool:
