@@ -1157,3 +1157,37 @@ def test_a_retracted_claim_is_not_cleared_by_a_cached_verdict(late_start: bool, 
     assert _claim_status(db_url, code, sha) == "retracted"
     # the run was reused, not repeated
     assert len(lead.sql_internal("SELECT id FROM benchbook.experiments WHERE project_id = %s", (code,))) == attempts
+
+
+@pytest.mark.parametrize("case", ["no-agent-id", "late-transcript"])
+def test_a_report_with_other_surrounding_whitespace_is_the_same_report(case: str, code: str, env: Path, db_url: str,
+                                                                        capsys: pytest.CaptureFixture[str],
+                                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    """Second external review of PR #67: the hook told the two events of one report apart by the stripped text but
+    keyed the verdict by the hash of the raw text. A PostToolUse and a SubagentStop whose texts differed only in
+    surrounding whitespace were one report to the first and two to the second, so the line of the event with the
+    start did not replace the pass of the event without it, and the lead read both."""
+    from benchbook.hooks import merge_gate, session_notes, spooler
+
+    repo = make_repo(env / "repo", CONFIG.replace('project = "ignored"', f'project = "{code}"'))
+    piece(repo, "media-upload", {"impl.txt": "fixed\n"})
+    sha = _backdated(repo, "media-upload", 2)
+    monkeypatch.setattr(spooler, "start_processor", lambda *args: None)
+    report = f"Nothing to change.\npiece: media-upload\nDONE {sha}"
+    started = time.time() - 60  # two hours after the commit: not this report's work
+    if case == "no-agent-id":
+        first = _report_event("post-tool-use", repo, env, "alate", started, report + "\n\n")
+        del first["tool_response"]["agentId"]
+    else:
+        first = _report_event("subagent-stop", repo, env, "alate", started, report + "\n")
+        Path(first["agent_transcript_path"]).unlink()  # not written yet when SubagentStop ran
+    session = first["session_id"]
+    run("agent-result", first, capsys, monkeypatch)
+    assert spooler.replay_now(spooler._spool_dir()).recorded == 1  # its pass waits for the lead's next hook
+    kind, text = ("subagent-stop", "  " + report) if case == "no-agent-id" else ("post-tool-use", "\n" + report)
+    out = run("agent-result", _report_event(kind, repo, env, "alate", started, text), capsys, monkeypatch)
+    spooler.replay_now(spooler._spool_dir())
+    given = (context(out, "PostToolUse") if out else "") + "\n" + session_notes.deliver(session)
+    verdicts = [line for line in given.splitlines() if line.startswith(f"benchbook: media-upload {sha[:7]}:")]
+    assert len(verdicts) == 1, given  # the later verdict replaced the pass
+    assert "the commit is no new work of this report" in verdicts[0] and not merge_gate.clean(verdicts[0]), given

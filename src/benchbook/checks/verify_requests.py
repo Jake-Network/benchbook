@@ -79,7 +79,9 @@ def enqueue(data: dict[str, Any]) -> str:
             isinstance(response, dict) and response.get("status") == "async_launched"):
         return ""
     session = data.get("session_id", "")
-    report = citations.extract_text(data)
+    # One report's two events can differ in the whitespace around its text: the report is the stripped text, for
+    # telling the events apart (text_key) and for keying its verdict (report_sha256) alike.
+    report = citations.extract_text(data).strip()
     if reported_ref(report) is None or session_notes.notes_dir(session) is None:
         return ""
     where = boundary_hooks.where(data)
@@ -106,7 +108,7 @@ def enqueue(data: dict[str, Any]) -> str:
     try:
         with spooler._lock(notes, blocking=True):
             target_spool = spooler._spool_dir()
-            text_key = [name, target_spool.name, reporter, report.strip()]
+            text_key = [name, target_spool.name, reporter, report]
 
             def marker(kind: str, *extra: str) -> Path:
                 return notes / f"{kind}-{hashlib.sha256(json.dumps([*text_key, *extra]).encode()).hexdigest()}.request"

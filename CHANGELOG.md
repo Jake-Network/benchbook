@@ -77,8 +77,9 @@
   (`metrics.commit_not_new`, `commit_not_new_for`, `commit_new_for`, `report_started_at`), and each report of a
   commit gets its own line ("the commit is no new work of this report ...; needs review"). When the start comes only
   with the report's second hook event (a PostToolUse without `agentId`, or a SubagentStop before the transcript was
-  written), that event queues the re-run again and its line replaces the first, which the merge gate stops reading;
-  a run without the start no longer decides once the start is known. A report that comes again reuses the run but
+  written), that event queues the re-run again and its line replaces the first, which the merge gate stops reading,
+  also when the two events' texts differ in surrounding whitespace; a run without the start no longer decides once
+  the start is known. A report that comes again reuses the run but
   not its line, which is made from the claim as it is then: a claim a person retracted or refuted gets
   `the claim is retracted; needs review` and the merge gate holds the merge. The claim is held, and
   `decide --oracle rerun` refused, while a report of its reporter started after the commit and none before it; a

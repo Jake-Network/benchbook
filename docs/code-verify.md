@@ -324,7 +324,8 @@ the report and leaves the stored decisions as they are. A claim already verified
 
 The automatic re-run of a report can know its start only from its second hook event: a PostToolUse without
 `agentId` comes before the agent's SubagentStop, or a SubagentStop comes before the subagent's transcript is written
-and the PostToolUse after it finds the transcript. The second event queues the report's re-run again with the start,
+and the PostToolUse after it finds the transcript. The two events are one report when their texts differ only in
+the whitespace around them. The second event queues the report's re-run again with the start,
 and the line of the run without it is withdrawn, pending or delivered, so the merge gate waits for the new line and
 the lead reads it. From then on a run of that report without the start decides nothing and leaves no line, checked
 just before it would decide. A run without the start that decided before the start came, or while it decided,
