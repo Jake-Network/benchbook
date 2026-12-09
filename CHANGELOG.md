@@ -55,13 +55,16 @@
 - `benchbook init` proposes no pytest check, and says why, when the config pytest reads does not parse or the
   `--ignore` and `--ignore-glob` options of its `addopts` leave out every test file; it proposed one that failed on
   every commit. A `pytest.ini` or `setup.cfg` with a UTF-8 BOM is read as pytest reads it.
-- `check verify` counts a change to any file pytest may read as its config, in any folder and for any pytest
-  version, as a weakened guarded file whatever the guard paths say: `pytest.toml`, `.pytest.toml`, `pytest.ini`,
-  `.pytest.ini` and a file a check passes with `-c`, `--config-file` or `@` by any change; another `.toml`,
-  `.ini` or `.cfg` when its pytest tables or sections differ (a dependency bump in `pyproject.toml` is no change),
-  or its bytes when it does not parse. A commit that moved `testpaths` off a failing test was verified, and so were
-  the same change in a `pytest.ini` with a BOM, in `pkg/pytest.ini` under `cd pkg && pytest`, in a `-c` file and
-  in the `pytest.ini` pytest 8 reads beside a `pytest.toml`.
+- `check verify` counts a change to any file pytest may read as its config or its arguments, in any folder and for
+  any pytest version, as a weakened guarded file whatever the guard paths say: `pytest.toml`, `.pytest.toml`,
+  `pytest.ini`, `.pytest.ini`, a file a check passes with `-c`, `--config-file` or `@`, and an arguments file
+  that such a file or the `addopts` of a config names with `@` (pytest reads them recursively), by any change;
+  another `.toml`, `.ini` or `.cfg` when its pytest tables or sections differ (a dependency bump in
+  `pyproject.toml` is no change), or its bytes when it does not parse. A commit that moved `testpaths` off a
+  failing test was verified, and so were the same change in a `pytest.ini` with a BOM, in `pkg/pytest.ini` under
+  `cd pkg && pytest`, in a `-c` file and in the `pytest.ini` pytest 8 reads beside a `pytest.toml`, and a failing
+  test swapped for a passing one in a `selector.txt` that `pytest @args.txt` read through `args.txt`, or in a
+  `@selection#1.txt` (a `#` inside a word is no comment).
 - A pytest check `init` proposes without uv or poetry names `python3` when `python` is not on PATH (Debian, Ubuntu,
   macOS): `python -m pytest` exited 127 there and the re-run refuted the commit.
 - A check that is one simple command whose program is not on PATH (exit 127, with the shell's "not found" for that

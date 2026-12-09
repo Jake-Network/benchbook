@@ -1707,3 +1707,42 @@ def test_a_file_a_check_hands_pytest_is_guarded(tmp_path: Path, vtmp: Path, lead
     sha = piece(repo, "p", {"impl.txt": "fixed\n", name: "-k not_fixed\n" if name.endswith(".txt") else "[x]\n"})
     v, _ = checks.verify(lead_lg, "media", sha, repo=repo, reported_by="impl")
     assert v.integrity.guard_weakened_files == [name]
+
+
+@pytest.mark.parametrize(("args", "files", "change"), [
+    # the review of PR #67 (growth-launch): pytest @args.txt, and args.txt reads @selector.txt
+    ("@args.txt", {"args.txt": "-q\n@selector.txt\n", "selector.txt": "tests/test_impl.py\n"},
+     {"selector.txt": "tests/test_extra.py\n"}),
+    # a '#' inside a word is part of the name for the shell and pytest
+    ("@selection#1.txt", {"selection#1.txt": "tests/test_impl.py\n"}, {"selection#1.txt": "tests/test_extra.py\n"}),
+    # an arguments file the addopts of pytest's config names
+    ("", {"pytest.ini": "[pytest]\naddopts = @ci/sel.txt\n", "ci/sel.txt": "tests/test_impl.py\n"},
+     {"ci/sel.txt": "tests/test_extra.py\n"}),
+])
+def test_a_file_pytest_reads_its_arguments_from_is_guarded(tmp_path: Path, vtmp: Path, lead_lg: Ledger, args: str,
+                                                           files: dict[str, str], change: dict[str, str]) -> None:
+    """The review of PR #67: a failing test swapped for a passing one in an arguments file that another arguments
+    file (or a config's addopts) names, or whose name has a '#', was no guarded change; pytest passed."""
+    repo = make_repo(tmp_path / "repo", CONFIG.replace(" tests --junitxml=", f" {args} --junitxml="))
+    for name, text in files.items():
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text(text)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "args")
+    sha = piece(repo, "p", change)
+    v, _ = checks.verify(lead_lg, "media", sha, repo=repo, reported_by="impl")
+    assert v.all_passed  # the failing test is no longer run
+    assert v.integrity.guard_weakened_files == [*change]
+
+
+@pytest.mark.parametrize(("cmd", "named"), [
+    # the review of PR #67: the shell and pytest read the whole word, shlex stopped at the '#'
+    ("pytest @selection#1.txt", ["selection#1.txt"]),
+    ("pytest -q  # -c ci/pt.ini", []),
+    ("pytest -k 'a #b' @ci/args.txt;# @old.txt", ["ci/args.txt"]),
+    ('pytest "#x" -c ci/pt.ini', ["ci/pt.ini"]),
+])
+def test_a_hash_starts_a_comment_only_at_the_start_of_a_word(cmd: str, named: list[str]) -> None:
+    from benchbook.checks import pytestcfg
+
+    assert pytestcfg.files_named(cmd) == named

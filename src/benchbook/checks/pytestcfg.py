@@ -14,7 +14,7 @@ import os
 import re
 import shlex
 import tomllib
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -72,37 +72,110 @@ def pytest_part(name: str, text: str) -> Any:
     return None
 
 
-def files_named(cmd: str) -> list[str]:
-    """The files a check command hands pytest to read: a config with -c or --config-file, an arguments file with @
-    (pytest 8.2), in the command, a script quoted in it (sh -c '...') or a variable it sets (PYTEST_ADDOPTS), as
-    written (relative to where the command runs). Words are split as the shell splits them, its operators and
-    redirections included (`@args.txt; status=$?`, `-c x.ini>log`). Which program a word belongs to is not decided: a
-    path given to another program is only compared for nothing."""
-    def split(text: str) -> list[str]:
-        lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
-        lexer.whitespace_split = True
-        try:
-            return list(lexer)
-        except ValueError:  # an unclosed quote
-            return re.split(r"[\s;&|<>()]+", text)
+def _shell_text(script: str) -> str:
+    """script without the comments the shell drops: from a '#' that starts a word (after a blank or an operator),
+    outside quotes, to the end of its line. A '#' inside a word is part of it (@selection#1.txt), where shlex's own
+    rule would end the word there."""
+    out: list[str] = []
+    quote = ""
+    i = 0
+    while i < len(script):
+        c = script[i]
+        if quote:
+            if c == "\\" and quote == '"':
+                out.append(script[i:i + 2])
+                i += 2
+                continue
+            quote = "" if c == quote else quote
+        elif c == "\\":
+            out.append(script[i:i + 2])
+            i += 2
+            continue
+        elif c in "'\"":
+            quote = c
+        elif c == "#" and (not out or len(out[-1]) == 1 and (out[-1].isspace() or out[-1] in "();<>|&")):
+            while i < len(script) and script[i] != "\n":
+                i += 1
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out)
 
-    words = split(cmd)
+
+def _shell_words(script: str) -> list[str]:
+    """The words of a shell script as the shell splits them, its operators and redirections included
+    (`@args.txt; status=$?`, `-c x.ini>log`), its comments left out (_shell_text)."""
+    lexer = shlex.shlex(_shell_text(script), posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    try:
+        return list(lexer)
+    except ValueError:  # an unclosed quote
+        return re.split(r"[\s;&|<>()]+", script)
+
+
+def named_in(args: Sequence[str]) -> tuple[list[str], list[str]]:
+    """(the configs, the arguments files) pytest arguments name: -c, --config-file and @, as written (relative to where
+    pytest runs), a path outside the repository left out. pytest (8.2) reads an @file with argparse's
+    fromfile_prefix_chars: one argument per line, as written, an @ in it naming a further file."""
+    configs: list[str] = []
+    files: list[str] = []
+    for i, w in enumerate(args):
+        if w in ("-c", "--config-file"):
+            configs.append(args[i + 1] if i + 1 < len(args) else "")
+        elif w.startswith("--config-file="):
+            configs.append(w.partition("=")[2])
+        elif w.startswith("-c") and not w.startswith("--"):
+            configs.append(w[2:])
+        elif w.startswith("@"):
+            files.append(w[1:])
+
+    def paths(names: list[str]) -> list[str]:
+        return list(dict.fromkeys(n for p in names if (n := p.removeprefix("./").strip("/")) and not os.path.isabs(p)))
+
+    return paths(configs), paths(files)
+
+
+def handed(cmd: str) -> tuple[list[str], list[str]]:
+    """(the configs, the arguments files) a check command hands pytest to read: a config with -c or --config-file, an
+    arguments file with @ (pytest 8.2), in the command, a script quoted in it (sh -c '...') or a variable it sets
+    (PYTEST_ADDOPTS), as written (relative to where the command runs). Words are split as the shell splits them
+    (_shell_words). Which program a word belongs to is not decided: a path given to another program is only compared
+    for nothing. The files an arguments file names in turn are read by the guard (guard.files_handed)."""
+    words = _shell_words(cmd)
     for w in list(words):  # a quoted script (sh -c '...') or a variable's value (PYTEST_ADDOPTS='-c x.ini')
         if re.fullmatch(r"[A-Za-z_]\w*=.*\s.*", w, re.DOTALL):
-            words += split(w.partition("=")[2])
+            words += _shell_words(w.partition("=")[2])
         elif any(c.isspace() for c in w):
-            words += split(w)
-    out = []
-    for i, w in enumerate(words):
-        if w in ("-c", "--config-file"):
-            out.append(words[i + 1] if i + 1 < len(words) else "")
-        elif w.startswith("--config-file="):
-            out.append(w.partition("=")[2])
-        elif w.startswith("-c") and not w.startswith("--"):
-            out.append(w[2:])
-        elif w.startswith("@"):
-            out.append(w[1:])
-    return list(dict.fromkeys(n for p in out if (n := p.removeprefix("./").strip("/")) and not os.path.isabs(p)))
+            words += _shell_words(w)
+    return named_in(words)
+
+
+def files_named(cmd: str) -> list[str]:
+    """Every file handed names, configs first."""
+    configs, files = handed(cmd)
+    return list(dict.fromkeys([*configs, *files]))
+
+
+def addopts_in(name: str, text: str) -> list[str]:
+    """The addopts of every pytest table or section of a file (pytest_part), split as pytest splits a string; [] when
+    the file does not parse."""
+    try:
+        part = pytest_part(name, text)
+    except (ValueError, configparser.Error):
+        return []
+    out: list[str] = []
+    for table in part or ():
+        for t in (table, table.get("ini_options")) if isinstance(table, dict) else ():
+            value = t.get("addopts") if isinstance(t, dict) else None
+            if isinstance(value, list):
+                out += [str(v) for v in value]
+            elif isinstance(value, str):
+                try:
+                    out += shlex.split(value)
+                except ValueError:
+                    out += value.split()
+    return out
 
 
 def _pyproject(data: dict[str, Any]) -> dict[str, Any] | None:

@@ -386,7 +386,9 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   is picked: a changed file that any pytest could read as its config, in any folder, is a weakened guarded file when
   what pytest can take from it differs. `pytest.toml`, `.pytest.toml`, `pytest.ini` and `.pytest.ini` count by
   their bytes, as does a file a check hands pytest (`-c`, `--config-file`, `@args`, in the command or a
-  `PYTEST_ADDOPTS` it sets); any other `.toml`, `.ini` or `.cfg` (the suffixes pytest reads a `-c` file by) by its
+  `PYTEST_ADDOPTS` it sets) and an arguments file named with `@` inside such a file or in a config's `addopts`,
+  followed as pytest follows them (recursively, at both commits, a bounded number of reads): a selector file two
+  `@` away decides which tests run as much as the command does; any other `.toml`, `.ini` or `.cfg` (the suffixes pytest reads a `-c` file by) by its
   `[pytest]` and `[tool.pytest]` tables or `[pytest]` and `[tool:pytest]` sections, parsed, so a dependency bump in
   `pyproject.toml` stays no change. A file that does not parse on either side counts when its bytes differ, for
   `pyproject.toml`, `tox.ini` and `setup.cfg` always and for another name when it mentions pytest. Every option can
