@@ -872,6 +872,29 @@ def test_an_evaluation_is_ended_whole_however_it_ends(tmp_path: Path, monkeypatc
     assert gone(signalled)
 
 
+def test_a_rerun_whose_process_outlived_sigkill_keeps_its_worktree(tmp_path: Path,
+                                                                   monkeypatch: pytest.MonkeyPatch,
+                                                                   capsys: pytest.CaptureFixture[str]) -> None:
+    """The review of the fix that ends an evaluation whole: when a process of the run outlived SIGKILL, rerun() still
+    removed the worktree it reads."""
+    from bench.code import rerun_refuted as rr
+
+    calls: list[tuple[str, ...]] = []
+    monkeypatch.setattr(rr, "git", lambda repo, *a, check=True: calls.append(a) or subprocess.CompletedProcess(a, 0))
+
+    def outlived(argv: list[str], **kw: Any) -> None:
+        raise code_run.Outlived("process group 1 outlived SIGKILL; end it before the next evaluation")
+
+    monkeypatch.setattr(rr, "run_bounded", outlived)
+    o = {"instance_id": "i", "commit": "c", "repo": "o/r", "outcome": "verified", "checks": {"visible": "fail"}}
+    monkeypatch.setattr(rr, "refuted", lambda out, mode: [dict(o)])
+    assert rr.main([str(tmp_path)]) == 1
+    assert not any(c[:2] == ("worktree", "remove") for c in calls)
+    [tree] = list((tmp_path / "rerun").iterdir())
+    assert f"its worktree {tree} is kept" in capsys.readouterr().err
+    assert code_run.read_json(tmp_path / "refuted_reruns.json") is None
+
+
 def test_a_visible_and_a_hidden_rerun_run_at_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The second external review of PR #67: run at once, the visible and the hidden re-run shared DIR/rerun/<id>,
     and one removed the other's active worktree."""

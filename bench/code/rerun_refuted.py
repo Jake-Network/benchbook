@@ -13,12 +13,13 @@ A run counts only when swe_check graded the change: it exited 0 or 1 and wrote i
 (the tests, or the change's own failure to apply or to produce results). A run that hangs past the outer timeout is
 recorded as hung, with the runs before it, and never counted; its processes and its container are ended before its
 worktree is removed (run.run_bounded), and the script goes on to the next completion and runs it again next time. A
-process or container that cannot be ended stops the script. Any other end, a resolver that could not install
-swebench offline among them, stops the script with nothing recorded for the instance. Each record names the commit,
-the mode and the count it was made for, and keeps per run the number of testcases swe_check graded (graded) as the
-evidence; valid() counts only a record that has it for every run, so a record written before it was kept (an exit
-code alone) is never counted. report.py counts a valid record of the completion's own commit and mode with at least
-RERUNS runs, and lists the others of that commit as unverified, or as hung."""
+process or container that cannot be ended stops the script (the worktree of a process that outlived SIGKILL stays).
+Any other end, a resolver that could not install swebench offline among them, stops the script with nothing recorded
+for the instance. Each record names the commit, the mode and the count it was made for, and keeps per run the number
+of testcases swe_check graded (graded) as the evidence; valid() counts only a record that has it for every run, so a
+record written before it was kept (an exit code alone) is never counted. report.py counts a valid record of the
+completion's own commit and mode with at least RERUNS runs, and lists the others of that commit as unverified, or as
+hung."""
 from __future__ import annotations
 
 import argparse
@@ -38,6 +39,7 @@ from .run import (
     SWE_CHECK,
     SWEBENCH,
     ClockWatch,
+    Outlived,
     Stop,
     evaluation_id,
     git,
@@ -81,15 +83,21 @@ def rerun(out: Path, o: dict[str, Any], times: int, mode: str = "visible") -> tu
     graded: list[int] = []
     # the batch's own instances file, as its checks name it (bench.code.run, Batch.check_argv)
     digest = (read_json(out / "batch.json") or {}).get("instances_sha256")
+    keep = False
     try:
         _rerun(o, times, mode, mirror, tree, codes, graded, digest)
     except Hung as e:
         e.codes, e.graded = codes, graded
         raise
+    except Outlived as e:  # a process of the run may still read its worktree: it stays until the process is ended
+        keep = True
+        e.args = (f"{e}; its worktree {tree} is kept until then",)
+        raise
     finally:
-        git(mirror, "worktree", "remove", "--force", "--force", str(tree), check=False)
-        shutil.rmtree(tree, ignore_errors=True)
-        git(mirror, "worktree", "prune", check=False)
+        if not keep:
+            git(mirror, "worktree", "remove", "--force", "--force", str(tree), check=False)
+            shutil.rmtree(tree, ignore_errors=True)
+            git(mirror, "worktree", "prune", check=False)
     return codes, graded
 
 
