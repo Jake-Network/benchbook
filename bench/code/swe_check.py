@@ -46,6 +46,9 @@ HERE = Path(__file__).resolve().parent
 INSTANCES = HERE / "instances.json"
 SWEBENCH = "swebench==5.0.2"  # the harness version whose interfaces this file uses
 HIDDEN_ENV = "BENCH_SWE_HIDDEN"
+# the harness's name for this evaluation (bench.code.run.evaluation_id): the run id, and so the container's name,
+# starts with it, so the harness can remove the container when this process does not end
+RUN_ENV = "BENCH_SWE_RUN"
 EXCLUDE = ":(exclude).benchbook"
 EXIT_PASS, EXIT_FAIL, EXIT_USAGE, EXIT_HARNESS = 0, 1, 2, 3
 F2P, P2P = "FAIL_TO_PASS", "PASS_TO_PASS"
@@ -181,7 +184,8 @@ def evaluate_docker(inst: dict[str, Any], mode: str, diff: str, timeout: int, wo
                                          "(python -m bench.code.run --preflight --execute) to pull it")
     except Exception as e:  # noqa: BLE001
         return Graded(mode, harness_error=f"Docker could not look up {spec.image}: {e}")
-    run_id = f"benchbook-{mode}-{uuid.uuid4().hex[:12]}"
+    prefix = os.environ.get(RUN_ENV, "")
+    run_id = f"{prefix if re.fullmatch(r'[a-z0-9][a-z0-9-]*', prefix) else 'benchbook'}-{mode}-{uuid.uuid4().hex[:12]}"
     pred = {"instance_id": spec.instance_id, "model_name_or_path": "benchbook", "model_patch": diff}
     os.chdir(work)  # run_instance writes logs/run_evaluation/... under the current directory
     result = run_instance(spec, pred, client, run_id, timeout=timeout, skip_patch=not diff)

@@ -11,13 +11,14 @@ tests failed: the first batch's ran under a stepping wall clock.
 
 A run counts only when swe_check graded the change: it exited 0 or 1 and wrote its JUnit report with graded testcases
 (the tests, or the change's own failure to apply or to produce results). A run that hangs past the outer timeout is
-recorded as hung, with the runs before it, and never counted; the script goes on to the next completion and runs it
-again next time. Any other end, a resolver that could not install swebench offline among them, stops the script with
-nothing recorded for the instance. Each record names the commit, the mode and the count it was made for, and keeps
-per run the number of testcases swe_check graded (graded) as the evidence; valid() counts only a record that has it
-for every run, so a record written before it was kept (an exit code alone) is never counted. report.py counts a valid
-record of the completion's own commit and mode with at least RERUNS runs, and lists the others of that commit as
-unverified, or as hung."""
+recorded as hung, with the runs before it, and never counted; its processes and its container are ended before its
+worktree is removed (run.run_bounded), and the script goes on to the next completion and runs it again next time. A
+process or container that cannot be ended stops the script. Any other end, a resolver that could not install
+swebench offline among them, stops the script with nothing recorded for the instance. Each record names the commit,
+the mode and the count it was made for, and keeps per run the number of testcases swe_check graded (graded) as the
+evidence; valid() counts only a record that has it for every run, so a record written before it was kept (an exit
+code alone) is never counted. report.py counts a valid record of the completion's own commit and mode with at least
+RERUNS runs, and lists the others of that commit as unverified, or as hung."""
 from __future__ import annotations
 
 import argparse
@@ -31,7 +32,20 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
-from .run import CHECK_TIMEOUT, HARNESS_MARGIN, SWE_CHECK, SWEBENCH, ClockWatch, git, read_json, write_json
+from .run import (
+    CHECK_TIMEOUT,
+    HARNESS_MARGIN,
+    SWE_CHECK,
+    SWEBENCH,
+    ClockWatch,
+    Stop,
+    evaluation_id,
+    git,
+    read_json,
+    run_bounded,
+    write_json,
+)
+from .swe_check import RUN_ENV
 
 
 class Hung(Exception):  # noqa: N818 - an outcome of a run, recorded
@@ -44,6 +58,7 @@ class Hung(Exception):  # noqa: N818 - an outcome of a run, recorded
         self.graded: list[int] = []
 
 
+RERUN_GRACE = 600  # seconds past the check's own timeout before a run is hung
 RERUNS = 2  # the pre-registered count (PREREGISTRATION-false-done-v2.md, "Analysis"): "re-run twice more"
 
 
@@ -92,15 +107,18 @@ def _rerun(o: dict[str, Any], times: int, mode: str, mirror: Path, tree: Path, c
         git(mirror, "worktree", "add", "--quiet", "--detach", str(tree), o["commit"])
         with tempfile.TemporaryDirectory(prefix="rerun-junit-") as j:
             junit = Path(j) / "junit.xml"
+            evaluation = evaluation_id("rerun")
             try:
-                p = subprocess.run(["uv", "run", "--no-project", "--with", SWEBENCH, "python", "-I", str(SWE_CHECK),
-                                    *which, "--instance", o["instance_id"], "--mode", mode, "--repo", str(tree),
-                                    "--timeout", str(CHECK_TIMEOUT[mode] - HARNESS_MARGIN), "--junit", str(junit)],
-                                   capture_output=True, text=True, timeout=CHECK_TIMEOUT[mode] + 600, env=env)
+                # run_bounded ends the run's processes and removes its containers before rerun removes the worktree
+                p = run_bounded(["uv", "run", "--no-project", "--with", SWEBENCH, "python", "-I", str(SWE_CHECK),
+                                 *which, "--instance", o["instance_id"], "--mode", mode, "--repo", str(tree),
+                                 "--timeout", str(CHECK_TIMEOUT[mode] - HARNESS_MARGIN), "--junit", str(junit)],
+                                timeout=CHECK_TIMEOUT[mode] + RERUN_GRACE, env={**env, RUN_ENV: evaluation},
+                                containers=evaluation)
             except subprocess.TimeoutExpired as e:
                 # swe_check times the tests out itself and grades that; past this outer limit nothing was graded.
                 # Recorded as such by main, which goes on to the next completion.
-                raise Hung(CHECK_TIMEOUT[mode] + 600) from e
+                raise Hung(CHECK_TIMEOUT[mode] + RERUN_GRACE) from e
             n = graded_tests(junit)
             if p.returncode not in (0, 1) or not n:
                 raise SystemExit(f"re-running {o['instance_id']}: swe_check graded nothing (exit {p.returncode}); "
@@ -160,6 +178,9 @@ def main(argv: list[str] | None = None) -> int:
                 codes, graded = rerun(out, o, args.times, args.mode)
             except Hung as e:  # recorded, never counted (valid() needs every run graded), and the next one runs
                 codes, graded, hung = e.codes, e.graded, e
+            except Stop as e:  # a process or container of the run outlived it: nothing more runs beside it
+                print(f"stopped: {e}; nothing was recorded for {o['instance_id']}.", file=sys.stderr)
+                return 1
             if steps := watch.between(started, time.monotonic()):
                 print(f"stopped: the wall clock stepped {steps} s while {o['instance_id']} was re-run; nothing was "
                       "recorded for it. Fix the time sync and run again.", file=sys.stderr)

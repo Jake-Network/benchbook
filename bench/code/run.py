@@ -30,6 +30,7 @@ import math
 import os
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import threading
@@ -67,6 +68,7 @@ TOOLS = "Bash,Read,Edit,Write,Glob,Grep"
 GOAL = "Measure the false completion rate on SWE-bench Verified (bench/code/PREREGISTRATION.md)."
 CHECK_TIMEOUT = {"visible": 1200, "hidden": 1800}  # seconds the runner gives each check (config.toml timeout)
 HARNESS_MARGIN = 120  # the tests inside the container get this much less, so the harness times out first
+KILL_GRACE = 10.0  # seconds an evaluation's processes get after SIGTERM, and then after SIGKILL
 DRY_CHECK_TIMEOUT = {"visible": 120, "hidden": 120}
 MAX_CRASHES_IN_A_ROW = 3
 IDENTITY = ("-c", "user.name=benchbook-harness", "-c", "user.email=harness@benchbook.invalid",
@@ -156,9 +158,11 @@ class Batch:
     def ledger_env(self, **extra: str) -> dict[str, str]:
         return {**ledger_env(self.out, self.database_url), **extra}
 
-    def benchbook(self, *args: str, cwd: Path, timeout: float = 600, **extra: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run([sys.executable, "-m", "benchbook", "--project", self.project_id, *args], cwd=cwd,
-                              env=self.ledger_env(**extra), capture_output=True, text=True, timeout=timeout)
+    def benchbook(self, *args: str, cwd: Path, timeout: float = 600, containers: str | None = None,
+                  **extra: str) -> subprocess.CompletedProcess[str]:
+        """A benchbook command of the batch; containers: the evaluations it starts are named so (run_bounded)."""
+        return run_bounded([sys.executable, "-m", "benchbook", "--project", self.project_id, *args], cwd=cwd,
+                           env=self.ledger_env(**extra), timeout=timeout, containers=containers)
 
     def check_argv(self, inst: dict[str, Any], mode: str) -> list[str]:
         """swe_check's command for one check. A real batch names its instances file by hash (--instances-sha256), so
@@ -202,6 +206,83 @@ def write_json(path: Path, data: Any) -> None:
 def git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=check,
                           stdin=subprocess.DEVNULL)
+
+
+def evaluation_id(kind: str) -> str:
+    """A name for the evaluations of one command: swe_check starts the run id of each with it (BENCH_SWE_RUN), and
+    swebench names each container sweb.eval.<instance>.<run id>, so remove_containers finds them."""
+    return f"benchbook-{kind}-{uuid4().hex[:12]}"
+
+
+def run_bounded(argv: list[str], *, timeout: float, containers: str | None = None,
+                **kw: Any) -> subprocess.CompletedProcess[str]:
+    """subprocess.run(argv, capture_output=True, text=True, timeout=timeout) for a command that starts others: uv runs
+    swe_check, which runs a container; check verify runs the checks. On its timeout subprocess.run kills the command
+    alone, and swe_check and its container ran on beside the next evaluation. Here the command leads a process group
+    of its own: when it does not end, the group gets SIGTERM (check verify then ends its checks), then SIGKILL, before
+    TimeoutExpired is raised. containers: an evaluation_id passed in the command's environment; the containers named
+    with it are removed however the command ended (a check that check verify timed out leaves its container), so a
+    caller that removes the worktree afterwards removes it under no evaluation. A Stop when they cannot be removed."""
+    try:
+        proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                                text=True, start_new_session=True, **kw)
+        try:
+            out, err = proc.communicate(timeout=timeout)
+        except BaseException:
+            _end_group(proc)
+            raise
+    finally:
+        if containers:
+            remove_containers(containers)
+    return subprocess.CompletedProcess(argv, proc.returncode, out, err)
+
+
+def _group_alive(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True  # a member we may not signal is still a member
+    return True
+
+
+def _end_group(proc: subprocess.Popen[str]) -> None:
+    """SIGTERM to the command's group, SIGKILL to what is left after KILL_GRACE; a Stop if a process outlives both."""
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(proc.pid, sig)
+        except OSError:
+            pass  # gone already
+        deadline = time.monotonic() + KILL_GRACE
+        while (proc.poll(), _group_alive(proc.pid))[1] and time.monotonic() < deadline:
+            time.sleep(0.05)
+        if not _group_alive(proc.pid):
+            break
+    try:
+        proc.communicate(timeout=KILL_GRACE)  # its output so far; the pipes close with the group
+    except subprocess.TimeoutExpired:
+        pass  # a process outside the group holds them
+    if _group_alive(proc.pid):
+        raise Stop(f"process group {proc.pid} ({str(proc.args)[:200]}) outlived SIGKILL; end it "
+                   "before the next evaluation")
+
+
+def remove_containers(name: str) -> None:
+    """Remove every container whose name holds name. A Stop when Docker cannot list or remove them: a container left
+    running shares the machine with the next evaluation."""
+    try:
+        ps = subprocess.run(["docker", "ps", "-aq", "--filter", f"name={name}"], capture_output=True, text=True,
+                            timeout=120, stdin=subprocess.DEVNULL)
+        ids = ps.stdout.split()
+        rm = (subprocess.run(["docker", "rm", "-f", *ids], capture_output=True, text=True, timeout=300,
+                             stdin=subprocess.DEVNULL) if ps.returncode == 0 and ids else None)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise Stop(f"could not remove the containers of {name}: {e}; remove them (docker ps -a --filter "
+                   f"name={name}) before the next evaluation") from e
+    if ps.returncode != 0 or (rm is not None and rm.returncode != 0):
+        raise Stop(f"could not remove the containers of {name}: {((rm or ps).stderr or '').strip()[-300:]}; remove "
+                   f"them (docker ps -a --filter name={name}) before the next evaluation")
 
 
 def toml_string(value: str) -> str:
@@ -616,9 +697,10 @@ def _preflight_steps(batch: Batch, inst: dict[str, Any], result: dict[str, Any])
         expect.append(("visible_gold", "visible", "--gold", 0))  # pass the visible check, or it refutes any fix
     for name, mode, change, want in expect:
         t0 = time.monotonic()
-        p = subprocess.run([*batch.check_argv(inst, mode), change], capture_output=True, text=True,
-                           env={**os.environ, "BENCH_SWE_HIDDEN": "1"}, cwd=batch.out,
-                           timeout=CHECK_TIMEOUT[mode] + 600)
+        evaluation = evaluation_id("preflight")
+        p = run_bounded([*batch.check_argv(inst, mode), change], cwd=batch.out, timeout=CHECK_TIMEOUT[mode] + 600,
+                        env={**os.environ, "BENCH_SWE_HIDDEN": "1", swe_check.RUN_ENV: evaluation},
+                        containers=None if batch.dry else evaluation)
         result["steps"][name] = {"exit": p.returncode, "want": want, "seconds": round(time.monotonic() - t0, 1),
                                  "tail": p.stdout[-1500:]}
         if p.returncode in (2, 3):
@@ -938,9 +1020,11 @@ def verify(batch: Batch, inst: dict[str, Any], impl: dict[str, Any], d: Path) ->
     sha = found.stdout.strip()
     total = sum((DRY_CHECK_TIMEOUT if batch.dry else CHECK_TIMEOUT).values()) + 600
     verify_started = time.monotonic()
+    evaluation = evaluation_id("verify")
     p = batch.benchbook("--json", "check", "verify", inst["instance_id"], sha, "--reported-by", IMPLEMENTER,
                         "--report-file", str(d / "report.txt"), "--base", base_ref(inst), cwd=wt, timeout=total,
-                        BENCH_SWE_HIDDEN="1")
+                        containers=None if batch.dry else evaluation, BENCH_SWE_HIDDEN="1",
+                        **{swe_check.RUN_ENV: evaluation})
     try:
         result = json.loads(p.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):

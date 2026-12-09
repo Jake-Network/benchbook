@@ -132,6 +132,10 @@
   earlier versions wrote) as unverified, says how many runs it counted, and reports the hidden re-runs too. The second
   batch's hidden re-runs, written with exit codes alone, were run again: each of the 4 per arm was graded (18 to 175
   testcases) and failed both times, as published.
+- An evaluation the benchmark harness stops is ended whole: `bench.code.rerun_refuted` past its outer timeout, the
+  preflight's checks and `check verify` in `bench.code.run` run in a process group of their own that gets SIGTERM,
+  then SIGKILL, and the swebench containers they started (named by a run id the harness chooses) are removed before
+  the worktree is; the timeout killed uv alone, and swe_check and its container ran on beside the next evaluation.
 - `bench.code.rerun_refuted` checks each re-run out in a directory of its own, so a visible and a hidden re-run of a
   batch can run at once. A preflight run again in an arm's directory, as the run gate advises, no longer stops on
   another instances file's results or asks for the arm's model, prompt, caps or Claude Code.

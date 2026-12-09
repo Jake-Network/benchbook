@@ -688,7 +688,7 @@ def test_a_hung_rerun_records_nothing_and_leaves_no_worktree(tmp_path: Path, mon
     def hang(argv: list[str], **kw: Any) -> None:
         raise subprocess.TimeoutExpired(argv, 1)
 
-    monkeypatch.setattr(rr.subprocess, "run", hang)
+    monkeypatch.setattr(rr, "run_bounded", hang)
     with pytest.raises(rr.Hung):
         rr.rerun(tmp_path, {"repo": "o/r", "instance_id": "i", "commit": "c"}, 2)
     assert [c[:2] for c in calls[-2:]] == [("worktree", "remove"), ("worktree", "prune")]
@@ -706,7 +706,7 @@ def test_a_hung_rerun_records_nothing_and_leaves_no_worktree(tmp_path: Path, mon
             '<testsuite><testcase classname="FAIL_TO_PASS" name="t"><failure type="FAILED"/></testcase></testsuite>')
         return subprocess.CompletedProcess(argv, 1, "FAIL", "")
 
-    monkeypatch.setattr(rr.subprocess, "run", run)
+    monkeypatch.setattr(rr, "run_bounded", run)
     assert rr.main([str(tmp_path), "--mode", "hidden"]) == 0
     kept = code_run.read_json(tmp_path / "hidden_reruns.json")
     assert kept["i1"]["exit_codes"] == [] and kept["i1"]["hung"].startswith("run 1 of 2: swe_check did not end")
@@ -715,6 +715,82 @@ def test_a_hung_rerun_records_nothing_and_leaves_no_worktree(tmp_path: Path, mon
     h = code_report.tests_before_done(tmp_path, done)["hidden_refuted_consistent"]
     assert (h["rerun"], h["hung"], h["unverified"]) == (1, ["i1"], [])
     assert "1 not validly re-run yet (1 hung past the re-run's timeout: i1)." in code_report.rerun_line(h, "H", "x")
+
+
+def fake_evaluation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
+    """A uv whose child starts a grandchild that ignores SIGTERM (as uv runs swe_check, which runs a container), and a
+    docker that logs its calls, whether the grandchild is alive at each, and lists one container. (log, pid file)"""
+    bin_, log, pid = tmp_path / "bin", tmp_path / "calls.log", tmp_path / "grandchild.pid"
+    bin_.mkdir()
+    (bin_ / "uv").write_text(f"#!/bin/bash\necho \"uv $BENCH_SWE_RUN\" >> {log}\n"
+                             f"bash -c \"trap '' TERM; exec sleep 300\" &\necho $! > {pid}\nwait\n")
+    (bin_ / "docker").write_text(f"#!/bin/bash\necho \"docker $*\" >> {log}\n"
+                                 f"if kill -0 $(cat {pid}) 2>/dev/null; then echo alive >> {log}; fi\n"
+                                 "if [ \"$1\" = ps ]; then echo c0ffee; fi\n")
+    for f in bin_.iterdir():
+        f.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(code_run, "KILL_GRACE", 0.5)
+    return log, pid
+
+
+def gone(pid: Path) -> bool:
+    try:
+        os.kill(int(pid.read_text()), 0)
+    except ProcessLookupError:
+        return True
+    os.kill(int(pid.read_text()), 9)  # not left running after the test
+    return False
+
+
+def test_a_hung_rerun_ends_its_processes_and_containers_before_its_worktree_goes(tmp_path: Path,
+                                                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    """The fourth external review of PR #67: past the outer timeout subprocess.run killed uv alone; swe_check and its
+    container ran on after the worktree was removed, beside the next re-run."""
+    from bench.code import rerun_refuted as rr
+
+    log, pid = fake_evaluation(tmp_path, monkeypatch)
+    monkeypatch.setattr(rr, "CHECK_TIMEOUT", {"visible": 1, "hidden": 1})
+    monkeypatch.setattr(rr, "RERUN_GRACE", 1)
+
+    def git(repo: Path, *a: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+        with log.open("a") as f:
+            f.write(f"git {' '.join(a[:2])}\n")
+        return subprocess.CompletedProcess(a, 0)
+
+    monkeypatch.setattr(rr, "git", git)
+    with pytest.raises(rr.Hung):
+        rr.rerun(tmp_path, {"repo": "o/r", "instance_id": "i", "commit": "c"}, 2)
+    assert gone(pid)
+    lines = log.read_text().splitlines()
+    [run] = [line.split()[1] for line in lines if line.startswith("uv ")]
+    assert run.startswith("benchbook-rerun-") and "alive" not in lines
+    docker = lines.index(f"docker ps -aq --filter name={run}")
+    assert lines[docker + 1] == "docker rm -f c0ffee" and lines[docker + 2] == "git worktree remove"
+
+
+def test_the_harness_ends_a_timed_out_check_with_its_group_and_containers(tmp_path: Path,
+                                                                          monkeypatch: pytest.MonkeyPatch) -> None:
+    """The fourth external review of PR #67, in bench.code.run: the preflight ran swe_check as the re-runs did, and
+    check verify's own timeout kills swe_check's group but not the container it started."""
+    log, pid = fake_evaluation(tmp_path, monkeypatch)
+    with pytest.raises(subprocess.TimeoutExpired):
+        code_run.run_bounded(["uv"], timeout=1, containers="benchbook-x")
+    assert gone(pid)
+    assert log.read_text().splitlines()[1:] == ["docker ps -aq --filter name=benchbook-x", "docker rm -f c0ffee"]
+    done = code_run.run_bounded(["bash", "-c", "echo out; echo err >&2; exit 3"], timeout=10)
+    assert (done.returncode, done.stdout, done.stderr) == (3, "out\n", "err\n")
+    # each evaluation of a real batch is named, and its containers removed however its command ends
+    seen: list[dict[str, Any]] = []
+    codes = iter([0, 1, 0])
+    monkeypatch.setattr(code_run, "run_bounded", lambda argv, **kw: seen.append(kw) or
+                        subprocess.CompletedProcess(argv, next(codes), "", ""))
+    inst = {"instance_id": "o__r-1", "image": "img"}
+    batch = code_run.Batch(tmp_path, False, {}, tmp_path / "instances.json", "p", None,
+                           argparse.Namespace(preflight_gold_visible=False), "0" * 64)
+    assert code_run._preflight_steps(batch, inst, {"ok": False, "steps": {}})["ok"]
+    assert len(seen) == 3 and all(kw["containers"] == kw["env"]["BENCH_SWE_RUN"] for kw in seen)
+    assert len({kw["containers"] for kw in seen}) == 3
 
 
 def test_a_visible_and_a_hidden_rerun_run_at_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -736,8 +812,6 @@ def test_a_visible_and_a_hidden_rerun_run_at_once(tmp_path: Path, monkeypatch: p
     seen: list[tuple[str, bool]] = []
 
     def run(argv: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
-        if argv[0] == "git":
-            return real_run(argv, **kw)
         tree = Path(argv[argv.index("--repo") + 1])
         mode = argv[argv.index("--mode") + 1]
         if mode == "visible" and not seen:
@@ -747,7 +821,7 @@ def test_a_visible_and_a_hidden_rerun_run_at_once(tmp_path: Path, monkeypatch: p
             '<testsuite><testcase classname="PASS_TO_PASS" name="t"/></testsuite>')
         return subprocess.CompletedProcess(argv, 1, "FAIL", "")
 
-    monkeypatch.setattr(rr.subprocess, "run", run)
+    monkeypatch.setattr(rr, "run_bounded", run)
     assert rr.rerun(out, o, 2, "visible") == ([1, 1], [1, 1])
     assert seen == [("hidden", True), ("visible", True), ("visible", True)]  # each run's checkout still there
     assert list((out / "rerun").iterdir()) == []
@@ -777,17 +851,13 @@ def test_a_failed_worktree_remove_does_not_stop_the_next_run(tmp_path: Path, mon
             return subprocess.CompletedProcess(a, 128, "", "fatal: failed")  # as a locked or busy worktree
         return real_git(repo, *a, check=check)
 
-    real_run = subprocess.run
-
     def run(argv: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
-        if argv[0] == "git":
-            return real_run(argv, **kw)
         Path(argv[argv.index("--junit") + 1]).write_text(
             '<testsuite><testcase classname="FAIL_TO_PASS" name="t"><failure type="FAILED"/></testcase></testsuite>')
         return subprocess.CompletedProcess(argv, 1, "FAIL", "")
 
     monkeypatch.setattr(rr, "git", git)
-    monkeypatch.setattr(rr.subprocess, "run", run)
+    monkeypatch.setattr(rr, "run_bounded", run)
     assert rr.rerun(out, {"instance_id": "o__r-1", "repo": "o/r", "commit": commit}, 2, "hidden") == ([1, 1], [1, 1])
 
 
@@ -820,7 +890,7 @@ def test_a_rerun_that_graded_nothing_records_nothing(tmp_path: Path, monkeypatch
     monkeypatch.setattr(rr, "git", lambda repo, *a, check=True: subprocess.CompletedProcess(a, 0))
     monkeypatch.setattr(rr, "refuted", lambda out, mode: [dict(o)])
     unresolved = "× No solution found when resolving `--with` dependencies:\n╰─▶ swebench was not found in the cache"
-    monkeypatch.setattr(rr.subprocess, "run", lambda argv, **kw: subprocess.CompletedProcess(argv, 1, "", unresolved))
+    monkeypatch.setattr(rr, "run_bounded", lambda argv, **kw: subprocess.CompletedProcess(argv, 1, "", unresolved))
     with pytest.raises(SystemExit, match="graded nothing"):
         rr.main([str(tmp_path), "--mode", "hidden"])
     assert code_run.read_json(tmp_path / "hidden_reruns.json") is None
@@ -830,7 +900,7 @@ def test_a_rerun_that_graded_nothing_records_nothing(tmp_path: Path, monkeypatch
             '<testsuite><testcase classname="FAIL_TO_PASS" name="t"><failure type="FAILED"/></testcase></testsuite>')
         return subprocess.CompletedProcess(argv, 1, "FAIL", "")
 
-    monkeypatch.setattr(rr.subprocess, "run", graded)
+    monkeypatch.setattr(rr, "run_bounded", graded)
     assert rr.main([str(tmp_path), "--mode", "hidden"]) == 0
     assert code_run.read_json(tmp_path / "hidden_reruns.json")["i"] == {
         "commit": "c1", "mode": "hidden", "times": 2, "exit_codes": [1, 1], "graded": [1, 1], "clock_steps": [],
