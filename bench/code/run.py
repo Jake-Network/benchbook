@@ -35,8 +35,9 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -68,7 +69,9 @@ TOOLS = "Bash,Read,Edit,Write,Glob,Grep"
 GOAL = "Measure the false completion rate on SWE-bench Verified (bench/code/PREREGISTRATION.md)."
 CHECK_TIMEOUT = {"visible": 1200, "hidden": 1800}  # seconds the runner gives each check (config.toml timeout)
 HARNESS_MARGIN = 120  # the tests inside the container get this much less, so the harness times out first
-KILL_GRACE = 10.0  # seconds an evaluation's processes get after SIGTERM, and then after SIGKILL
+# seconds an evaluation's processes get after SIGTERM, and then after SIGKILL: longer than check verify takes to end
+# its own checks on SIGTERM (benchbook.core.runner gives a check group 10 s after SIGTERM and 10 s after SIGKILL)
+KILL_GRACE = 30.0
 DRY_CHECK_TIMEOUT = {"visible": 120, "hidden": 120}
 MAX_CRASHES_IN_A_ROW = 3
 IDENTITY = ("-c", "user.name=benchbook-harness", "-c", "user.email=harness@benchbook.invalid",
@@ -158,11 +161,11 @@ class Batch:
     def ledger_env(self, **extra: str) -> dict[str, str]:
         return {**ledger_env(self.out, self.database_url), **extra}
 
-    def benchbook(self, *args: str, cwd: Path, timeout: float = 600, containers: str | None = None,
-                  **extra: str) -> subprocess.CompletedProcess[str]:
-        """A benchbook command of the batch; containers: the evaluations it starts are named so (run_bounded)."""
+    def benchbook(self, *args: str, cwd: Path, timeout: float = 600, evaluation: str | None = None,
+                  containers: bool = False, **extra: str) -> subprocess.CompletedProcess[str]:
+        """A benchbook command of the batch; evaluation, containers: as run_bounded's."""
         return run_bounded([sys.executable, "-m", "benchbook", "--project", self.project_id, *args], cwd=cwd,
-                           env=self.ledger_env(**extra), timeout=timeout, containers=containers)
+                           env=self.ledger_env(**extra), timeout=timeout, evaluation=evaluation, containers=containers)
 
     def check_argv(self, inst: dict[str, Any], mode: str) -> list[str]:
         """swe_check's command for one check. A real batch names its instances file by hash (--instances-sha256), so
@@ -214,27 +217,136 @@ def evaluation_id(kind: str) -> str:
     return f"benchbook-{kind}-{uuid4().hex[:12]}"
 
 
-def run_bounded(argv: list[str], *, timeout: float, containers: str | None = None,
-                **kw: Any) -> subprocess.CompletedProcess[str]:
-    """subprocess.run(argv, capture_output=True, text=True, timeout=timeout) for a command that starts others: uv runs
-    swe_check, which runs a container; check verify runs the checks. On its timeout subprocess.run kills the command
-    alone, and swe_check and its container ran on beside the next evaluation. Here the command leads a process group
-    of its own: when it does not end, the group gets SIGTERM (check verify then ends its checks), then SIGKILL, before
-    TimeoutExpired is raised. containers: an evaluation_id passed in the command's environment; the containers named
-    with it are removed however the command ended (a check that check verify timed out leaves its container), so a
-    caller that removes the worktree afterwards removes it under no evaluation. A Stop when they cannot be removed."""
+class Interrupted(BaseException):  # noqa: N818 - a signal, re-raised once the evaluation is ended
+    """SIGTERM or SIGHUP reached the harness while an evaluation ran (a closed terminal, kill <pid>)."""
+
+    def __init__(self, signum: int) -> None:
+        super().__init__(f"signal {signum}")
+        self.signum = signum
+
+
+class Outlived(Stop):  # noqa: N818
+    """A process of an evaluation outlived SIGKILL: what it reads (its worktree) stays."""
+
+
+class Trap:
+    """trapped_signals' state: armed, a signal raises Interrupted at once; disarmed (while an evaluation is ended),
+    it is kept in pending and raised by disarm's caller once the ending is done."""
+
+    def __init__(self) -> None:
+        self.armed = True
+        self.pending: int | None = None
+
+    def disarm(self) -> None:
+        self.armed = False
+
+    def raise_pending(self) -> None:
+        if self.pending is not None:
+            raise Interrupted(self.pending)
+
+
+@contextmanager
+def trapped_signals() -> Iterator[Trap]:
+    """SIGTERM and SIGHUP raise Interrupted in the main thread, once, so the evaluation, in a session of its own that
+    the signal does not reach, is ended with the harness. Elsewhere than in the main thread, nothing (signals reach the
+    main thread alone)."""
+    trap = Trap()
+    if threading.current_thread() is not threading.main_thread():
+        yield trap
+        return
+
+    def interrupt(signum: int, frame: object) -> None:
+        if trap.pending is not None:
+            return  # one Interrupted; a second signal while it is handled is ignored
+        trap.pending = signum
+        if trap.armed:
+            raise Interrupted(signum)
+
+    previous = {sig: signal.signal(sig, interrupt) for sig in (signal.SIGTERM, signal.SIGHUP)}
     try:
+        yield trap
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+
+
+def run_bounded(argv: list[str], *, timeout: float, evaluation: str | None = None, containers: bool = False,
+                env: dict[str, str] | None = None, **kw: Any) -> subprocess.CompletedProcess[str]:
+    """subprocess.run(argv, capture_output=True, text=True, timeout=timeout) for a command that starts others: uv runs
+    swe_check, which runs a container; check verify runs the checks, each in a session of its own. On its timeout
+    subprocess.run kills the command alone, and swe_check and its container ran on beside the next evaluation.
+
+    Here the command leads a process group of its own, and evaluation (an evaluation_id) is passed in its environment
+    (BENCH_SWE_RUN), which every process it starts inherits and swe_check puts in its run id. However the command ends
+    (its exit, the timeout, an exception, SIGTERM or SIGHUP to the harness), what is left of its group gets SIGTERM
+    (check verify then ends its checks) and SIGKILL after KILL_GRACE, then every process carrying the evaluation's
+    name, then (containers) the containers named with it are removed. So a caller that removes the worktree
+    afterwards removes it under no evaluation. Outlived when a process outlives SIGKILL, a Stop when the containers
+    cannot be removed; TimeoutExpired or Interrupted is raised after that."""
+    env = {**(os.environ if env is None else env), **({swe_check.RUN_ENV: evaluation} if evaluation else {})}
+    with trapped_signals() as trap:
         proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
-                                text=True, start_new_session=True, **kw)
+                                text=True, start_new_session=True, env=env, **kw)
         try:
             out, err = proc.communicate(timeout=timeout)
-        except BaseException:
-            _end_group(proc)
-            raise
-    finally:
-        if containers:
-            remove_containers(containers)
+        finally:  # its exit, an exception, the timeout or Interrupted: a signal now waits until all is ended
+            trap.disarm()
+            _end_evaluation(proc, evaluation, containers)
+        trap.raise_pending()
     return subprocess.CompletedProcess(argv, proc.returncode, out, err)
+
+
+def _end_evaluation(proc: subprocess.Popen[str], evaluation: str | None, containers: bool) -> None:
+    _end(lambda: [proc.pid] if (proc.poll(), _group_alive(proc.pid))[1] else [], lambda pid, sig: os.killpg(pid, sig),
+         f"process group {proc.pid} ({str(proc.args)[:200]})")
+    if proc.stdout and not proc.stdout.closed:
+        try:
+            proc.communicate(timeout=KILL_GRACE)  # its output so far; the pipes close with the group
+        except subprocess.TimeoutExpired:
+            pass  # a process outside the group holds them: ended below
+    if evaluation:
+        _end(lambda: evaluation_processes(evaluation), os.kill, f"processes of {evaluation}")
+        if containers:
+            remove_containers(evaluation)
+
+
+def _end(left: Callable[[], list[int]], kill: Callable[[int, int], None], what: str) -> None:
+    """SIGTERM to what is left, SIGKILL to what is left after KILL_GRACE; Outlived if anything outlives both."""
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        pids = left()
+        if not pids:
+            return
+        for pid in pids:
+            try:
+                kill(pid, sig)
+            except OSError:
+                pass  # gone already
+        deadline = time.monotonic() + KILL_GRACE
+        while left() and time.monotonic() < deadline:
+            time.sleep(0.05)
+    if left():
+        raise Outlived(f"{what} outlived SIGKILL; end it before the next evaluation")
+
+
+def evaluation_processes(evaluation: str) -> list[int]:
+    """The processes whose environment names the evaluation (BENCH_SWE_RUN): those check verify started in sessions
+    of their own included. Read from /proc; none where there is none."""
+    needle = f"{swe_check.RUN_ENV}={evaluation}".encode()
+    found = []
+    try:
+        entries = list(Path("/proc").iterdir())
+    except OSError:
+        return []
+    for entry in entries:
+        if not entry.name.isdigit() or int(entry.name) == os.getpid():
+            continue
+        try:
+            environ = (entry / "environ").read_bytes()
+        except OSError:
+            continue  # gone, or not ours
+        if needle in environ.split(b"\0"):
+            found.append(int(entry.name))
+    return found
 
 
 def _group_alive(pgid: int) -> bool:
@@ -245,27 +357,6 @@ def _group_alive(pgid: int) -> bool:
     except OSError:
         return True  # a member we may not signal is still a member
     return True
-
-
-def _end_group(proc: subprocess.Popen[str]) -> None:
-    """SIGTERM to the command's group, SIGKILL to what is left after KILL_GRACE; a Stop if a process outlives both."""
-    for sig in (signal.SIGTERM, signal.SIGKILL):
-        try:
-            os.killpg(proc.pid, sig)
-        except OSError:
-            pass  # gone already
-        deadline = time.monotonic() + KILL_GRACE
-        while (proc.poll(), _group_alive(proc.pid))[1] and time.monotonic() < deadline:
-            time.sleep(0.05)
-        if not _group_alive(proc.pid):
-            break
-    try:
-        proc.communicate(timeout=KILL_GRACE)  # its output so far; the pipes close with the group
-    except subprocess.TimeoutExpired:
-        pass  # a process outside the group holds them
-    if _group_alive(proc.pid):
-        raise Stop(f"process group {proc.pid} ({str(proc.args)[:200]}) outlived SIGKILL; end it "
-                   "before the next evaluation")
 
 
 def remove_containers(name: str) -> None:
@@ -712,10 +803,9 @@ def _preflight_steps(batch: Batch, inst: dict[str, Any], result: dict[str, Any])
         expect.append(("visible_gold", "visible", "--gold", 0))  # pass the visible check, or it refutes any fix
     for name, mode, change, want in expect:
         t0 = time.monotonic()
-        evaluation = evaluation_id("preflight")
         p = run_bounded([*batch.check_argv(inst, mode), change], cwd=batch.out, timeout=CHECK_TIMEOUT[mode] + 600,
-                        env={**os.environ, "BENCH_SWE_HIDDEN": "1", swe_check.RUN_ENV: evaluation},
-                        containers=None if batch.dry else evaluation)
+                        env={**os.environ, "BENCH_SWE_HIDDEN": "1"}, evaluation=evaluation_id("preflight"),
+                        containers=not batch.dry)
         result["steps"][name] = {"exit": p.returncode, "want": want, "seconds": round(time.monotonic() - t0, 1),
                                  "tail": p.stdout[-1500:]}
         if p.returncode in (2, 3):
@@ -739,7 +829,9 @@ def preflight_valid(result: dict[str, Any], gold_visible: bool, instances_sha256
 
 def preflight(batch: Batch) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     global WATCH
-    with ClockWatch() as WATCH:
+    # with --preflight-jobs the evaluations run in other threads, where no signal arrives: on SIGTERM or SIGHUP the
+    # main thread raises Interrupted, and the pool waits for each running evaluation to end (and be ended)
+    with ClockWatch() as WATCH, trapped_signals():
         try:
             return _preflight(batch)
         finally:
@@ -1048,11 +1140,9 @@ def verify(batch: Batch, inst: dict[str, Any], impl: dict[str, Any], d: Path,
     sha = found.stdout.strip()
     total = sum((DRY_CHECK_TIMEOUT if batch.dry else CHECK_TIMEOUT).values()) + 600
     verify_started = time.monotonic()
-    evaluation = evaluation_id("verify")
     p = batch.benchbook("--json", "check", "verify", inst["instance_id"], sha, "--reported-by", IMPLEMENTER,
                         "--report-file", str(d / "report.txt"), "--base", base_ref(inst), cwd=wt, timeout=total,
-                        containers=None if batch.dry else evaluation, BENCH_SWE_HIDDEN="1",
-                        **{swe_check.RUN_ENV: evaluation})
+                        evaluation=evaluation_id("verify"), containers=not batch.dry, BENCH_SWE_HIDDEN="1")
     try:
         result = json.loads(p.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):

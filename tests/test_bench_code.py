@@ -7,8 +7,10 @@ import argparse
 import json
 import os
 import random
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -818,7 +820,7 @@ def test_the_harness_ends_a_timed_out_check_with_its_group_and_containers(tmp_pa
     check verify's own timeout kills swe_check's group but not the container it started."""
     log, pid = fake_evaluation(tmp_path, monkeypatch)
     with pytest.raises(subprocess.TimeoutExpired):
-        code_run.run_bounded(["uv"], timeout=1, containers="benchbook-x")
+        code_run.run_bounded(["uv"], timeout=1, evaluation="benchbook-x", containers=True)
     assert gone(pid)
     assert log.read_text().splitlines()[1:] == ["docker ps -aq --filter name=benchbook-x", "docker rm -f c0ffee"]
     done = code_run.run_bounded(["bash", "-c", "echo out; echo err >&2; exit 3"], timeout=10)
@@ -832,8 +834,42 @@ def test_the_harness_ends_a_timed_out_check_with_its_group_and_containers(tmp_pa
     batch = code_run.Batch(tmp_path, False, {}, tmp_path / "instances.json", "p", None,
                            argparse.Namespace(preflight_gold_visible=False), "0" * 64)
     assert code_run._preflight_steps(batch, inst, {"ok": False, "steps": {}})["ok"]
-    assert len(seen) == 3 and all(kw["containers"] == kw["env"]["BENCH_SWE_RUN"] for kw in seen)
-    assert len({kw["containers"] for kw in seen}) == 3
+    assert len(seen) == 3 and all(kw["containers"] is True for kw in seen)
+    assert len({kw["evaluation"] for kw in seen}) == 3
+
+
+def test_an_evaluation_is_ended_whole_however_it_ends(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The review of the fix above: check verify starts each check in a session of its own, which the group's signals
+    do not reach (and its own clean-up took as long as the harness's grace); a member left in the group after a
+    normal exit ran on; and SIGTERM to the harness did not reach the evaluation's session at all."""
+    from benchbook.core import runner
+
+    assert code_run.KILL_GRACE > 2 * runner._KILL_GRACE_S  # check verify ends its checks first
+    monkeypatch.setattr(code_run, "KILL_GRACE", 0.5)
+    other = tmp_path / "other-session.pid"
+    with pytest.raises(subprocess.TimeoutExpired):
+        code_run.run_bounded(["bash", "-c", f"setsid bash -c \"trap '' TERM; exec sleep 300\" & echo $! > {other}; "
+                              "wait"], timeout=1, evaluation="benchbook-t-1")
+    assert gone(other)
+    member, outside = tmp_path / "member.pid", tmp_path / "outside.pid"
+    done = code_run.run_bounded(["bash", "-c", f"sleep 300 >/dev/null 2>&1 & echo $! > {member}; "
+                                 f"setsid sleep 300 >/dev/null 2>&1 & echo $! > {outside}; exit 0"],
+                                timeout=10, evaluation="benchbook-t-2")
+    assert done.returncode == 0 and gone(member) and gone(outside)
+    signalled = tmp_path / "signalled.pid"
+    harness = subprocess.Popen([sys.executable, "-c", "import sys; from bench.code import run\n"
+                                "run.KILL_GRACE = 0.5\n"
+                                f"run.run_bounded(['bash', '-c', 'sleep 300 & echo $! > {signalled}; wait'], "
+                                "timeout=60, evaluation='benchbook-t-3')"],
+                               cwd=ROOT, stderr=subprocess.PIPE, text=True)
+    for _ in range(200):
+        if signalled.is_file() and signalled.read_text().strip():
+            break
+        time.sleep(0.05)
+    harness.send_signal(signal.SIGTERM)
+    _, err = harness.communicate(timeout=30)
+    assert harness.returncode != 0 and "Interrupted: signal 15" in err
+    assert gone(signalled)
 
 
 def test_a_visible_and_a_hidden_rerun_run_at_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

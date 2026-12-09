@@ -45,7 +45,6 @@ from .run import (
     run_bounded,
     write_json,
 )
-from .swe_check import RUN_ENV
 
 
 class Hung(Exception):  # noqa: N818 - an outcome of a run, recorded
@@ -107,14 +106,13 @@ def _rerun(o: dict[str, Any], times: int, mode: str, mirror: Path, tree: Path, c
         git(mirror, "worktree", "add", "--quiet", "--detach", str(tree), o["commit"])
         with tempfile.TemporaryDirectory(prefix="rerun-junit-") as j:
             junit = Path(j) / "junit.xml"
-            evaluation = evaluation_id("rerun")
             try:
                 # run_bounded ends the run's processes and removes its containers before rerun removes the worktree
                 p = run_bounded(["uv", "run", "--no-project", "--with", SWEBENCH, "python", "-I", str(SWE_CHECK),
                                  *which, "--instance", o["instance_id"], "--mode", mode, "--repo", str(tree),
                                  "--timeout", str(CHECK_TIMEOUT[mode] - HARNESS_MARGIN), "--junit", str(junit)],
-                                timeout=CHECK_TIMEOUT[mode] + RERUN_GRACE, env={**env, RUN_ENV: evaluation},
-                                containers=evaluation)
+                                timeout=CHECK_TIMEOUT[mode] + RERUN_GRACE, env=env, evaluation=evaluation_id("rerun"),
+                                containers=True)
             except subprocess.TimeoutExpired as e:
                 # swe_check times the tests out itself and grades that; past this outer limit nothing was graded.
                 # Recorded as such by main, which goes on to the next completion.
