@@ -494,7 +494,7 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   decided before the start came, or while it decided, leaves the claim verified; the new line says so and the merge
   gate names a person's retraction. A finished run is reused for a report that shares it (the same report's other
   event, another report of the agent type whose start says the same), but never its line: the line is made again
-  from the stored attempt and the claim as it is then, and a claim a person retracted or refuted needs review
+  from the stored attempt and the claim as it is then, and a retracted or refuted claim needs review
   whatever the re-run says. Keying the cached line more finely (per commit, then per report and start) was not
   enough, because the claim the line summarised could change after it was made: after a person retracted the claim,
   the same report from another session got the cached `checked: re-run` line and the merge went through. Not a diff against the base, as the

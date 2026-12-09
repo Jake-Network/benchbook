@@ -86,7 +86,7 @@
   written), that event queues the re-run again and its line replaces the first, which the merge gate stops reading,
   also when the two events' texts differ in surrounding whitespace; a run without the start no longer decides once
   the start is known. A report that comes again reuses the run but
-  not its line, which is made from the claim as it is then: a claim a person retracted or refuted gets
+  not its line, which is made from the claim as it is then: a retracted or refuted claim, whoever decided it, gets
   `the claim is retracted; needs review` and the merge gate holds the merge. The claim is held, and
   `decide --oracle rerun` refused, while a report of its reporter started after the commit and none before it; a
   person decides. A subagent that found nothing to change and reported its HEAD got a green re-run of code it did

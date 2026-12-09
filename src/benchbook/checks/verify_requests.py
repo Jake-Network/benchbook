@@ -198,7 +198,8 @@ def report_key(key: str, request: dict[str, Any]) -> str:
 def _result_line(run: Verification, record: Recorded, oracle: str | None = None, role: str | None = None,
                  status: str | None = None) -> str:
     """role: the re-running agent's; when nothing decided the claim, the line says why the rest of it does not.
-    status: the claim's now; one a person retracted or refuted is final, and a passing re-run does not clear it."""
+    status: the claim's now; a retracted or refuted claim is final whoever decided it (a person, or `decide --oracle
+    rerun`), and a passing re-run does not clear it."""
     from ..core.ids import short
     from ..core.ledger import DECIDERS
     from ..core.lookup import checked

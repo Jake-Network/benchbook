@@ -297,3 +297,15 @@ def test_an_already_verified_claim_is_retracted_whatever_the_re_run_said(result:
             "e:22222222; failed run e:11111111)")
     step = merge_gate.next_step(line, "media-upload", "1a2b3c4" + "0" * 33, {"reporter": "impl"})
     assert "retracted --oracle human" in step and "invalidated" not in step and "verified|refuted" not in step, step
+
+
+@pytest.mark.parametrize("status", ["retracted", "refuted"])
+def test_a_final_claim_holds_a_passing_re_run_whoever_decided_it(status: str) -> None:
+    """Review of the reused re-run: the line names the claim's status, not who decided it (a person, or an
+    orchestrator's `decide --oracle rerun`); either way the claim is final, so the merge is held and the step names
+    no decision that cannot follow."""
+    line = (f"benchbook: media-upload 1a2b3c4: re-run passed (2 checks, 0.4s), tests not weakened; the claim is "
+            f"{status}; needs review, checked: none (c:1a2b3c4d)")
+    assert not merge_gate.clean(line)
+    step = merge_gate.next_step(line, "media-upload", "1a2b3c4" + "0" * 33, {"reporter": "impl"})
+    assert f"is {status}, which is final" in step and "verified|refuted" not in step and "person" not in step, step

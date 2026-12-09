@@ -334,7 +334,7 @@ merge gate's message names a person's `decide <claim> retracted`.
 
 A finished run is reused for the same report's other hook event and for another report of the same agent type whose
 start says the same, but its line is not: each request rebuilds the run from the attempt it stored and makes the line
-from the claim as it is then. A claim a person retracted or refuted is final, so a passing re-run adds
+from the claim as it is then. A retracted or refuted claim is final, whoever decided it, so a passing re-run adds
 `the claim is retracted; needs review` (or `refuted`) and the merge gate holds the merge once.
 
 ## The implementer's runs: `benchbook check run`

@@ -249,7 +249,7 @@ The reason ends with what the lead can run, by verdict:
 | `re-run failed, and again on a retry` | the implementer fixes it and reports a new commit, or a person decides |
 | `re-run failed` (no retry: the retry could not run, or a verdict from before it) | the implementer fixes it; if the failure is not the piece's, invalidate the failed run and run that `check verify`; or a person decides |
 | `tests weakened ... needs review` | a person decides (`benchbook decide <claim> verified\|refuted --oracle human --as human --evidence <attempt ids> --rationale "..."`) |
-| `the claim is retracted` or `refuted` (a person decided it, and it is final) | the implementer fixes it and reports a new commit |
+| `the claim is retracted` or `refuted` (final, whoever decided it) | the implementer fixes it and reports a new commit |
 
 ### `benchbook hook bash-result` (PostToolUse and PostToolUseFailure on Bash)
 
