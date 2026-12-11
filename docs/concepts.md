@@ -124,6 +124,17 @@ The server computes each experiment's outcome when it is recorded, against the c
 invalidated runs): `improved` (beyond `improve_epsilon`), `no_change`, `worse`, `failed` (run_status not ok) or
 `unscored` (no primary metric). Authors cannot set it.
 
+## Partitions
+
+A project can keep results apart by a config key. Set `partition_key` to that key (`benchbook init --partition-key
+split`, or later `benchbook settings set partition_key split --as lead`) and record each run's partition in its
+config, for example `{"retriever": "bm25", "split": "holdout"}`. Then the best value, outcomes, the leaderboard,
+duplicate checks and rerun baselines are computed per partition: a holdout run is compared with the best holdout
+run, not with the best dev result. Without it, every run competes with every other, and holdout runs, which usually
+score lower, are recorded as `worse`. `settings.partitions.<value>.epsilon` sets a partition's own improve
+epsilon. Changing `partition_key` in a project that already has experiments re-splits the views at once; the
+outcomes already recorded keep the value they were computed with, and `settings set` says so.
+
 ## Duplicates and replicates
 
 `dedup_key = sha256(canonical config without ignored keys + code_ref)`. The same key with the same seed and an ok
@@ -135,7 +146,9 @@ run spoiled by its environment is measured again with the same seed; in refuse m
 that original exists. After fixing an evaluator, change `code_ref` instead. `v_tried.summary_outcome` of a
 config with two or more seeds compares its mean with the best mean of the other configs in its partition, so
 one lucky seed does not keep it labelled `improved`; briefs mark a single-seed improvement as unreplicated.
-Ignored keys may be nested: `optimizer.log_every`. Seed `NULL` and seed `-1` are different runs.
+Ignored keys may be nested: `optimizer.log_every`. Seed `NULL` and seed `-1` are different runs. A deterministic
+configuration (BM25 has no randomness) still replicates: runs with other seeds by other agents meet the rerun rule
+and show that the value does not depend on who ran it.
 
 Whether an exact duplicate is refused is the pack's choice: `dedup_mode` in its `pack.toml`.
 

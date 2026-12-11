@@ -30,6 +30,11 @@
 
 ### Command line
 
+- `benchbook settings` prints the project settings and `benchbook settings set KEY VALUE --as lead` changes one
+  (orchestrator or human; kept in `settings_events`), so `lease_seconds` and `partition_key` no longer need the
+  Python SDK. A key benchbook does not read is saved with a warning, and changing `partition_key` in a project with
+  experiments says that recorded outcomes stay as they were. `benchbook init --partition-key KEY` sets it on a new
+  project; on an existing one with another value it points to `settings set`.
 - `benchbook exp run` renews the lease on its task while the command runs (a heartbeat a third of the way to expiry,
   at most every 5 minutes), so an evaluation longer than `settings.lease_seconds` no longer loses its task. A lease
   lost anyway does not stop the run: the experiment is recorded under the task it started under, with a note on stderr

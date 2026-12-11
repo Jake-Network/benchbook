@@ -35,7 +35,8 @@ Workers:
 
 Orchestrator / human only (`PermissionDenied` otherwise): `create_tasks([...], shared=None)` (`shared`: spec keys
 every task has, merged into each task's spec, the task's own keys winning), `cancel_task(id, reason)`,
-`update_settings(patch)` (JSON merge patch, audited in `settings_events`),
+`update_settings(patch)` (JSON merge patch, audited in `settings_events`; from a shell, `benchbook settings` prints the
+settings and `benchbook settings set KEY VALUE --as lead` changes one, warning about a key benchbook does not read),
 `decide(target, new_status, oracle, rationale, evidence_ids, oracle_detail=None, force=False, baseline_ids=None)`.
 `force` allows a transition outside the claim graph. `baseline_ids` (a claim's `verified` by oracle `rerun` under
 the replication rule only) names the runs of the configuration the claim beats; the reruns must beat their mean

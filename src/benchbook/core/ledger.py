@@ -81,6 +81,13 @@ _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 _SHORT_RE = re.compile(r"^(?:([ectsdl]):)?([0-9a-f-]{4,36})$")
 
 
+# The settings benchbook reads (docs/schema.md, projects.settings). update_settings stores any key; the CLI warns about
+# others, since a typo such as lease_second is otherwise kept silently and read by nothing.
+KNOWN_SETTINGS = ("config_schema", "lease_seconds", "max_lease_seconds", "worker_intents", "partition_key",
+                  "partitions", "rerun_min_seeds", "rerun_min_authors", "blob_max_bytes", "outcome_baseline",
+                  "epsilon_floor", "replicates", "knob_ignore", "ar_partition_aliases", "last_knobs", "last_code_hash",
+                  "last_code_hashes")
+
 # No 'expired' event since the task's last 'claimed' one (task id: %(t)s), so a lease expires once
 # (Ledger._mark_expired).
 _NO_EXPIRY_SINCE_CLAIM = """NOT EXISTS (
@@ -285,6 +292,28 @@ class Ledger:
                          " VALUES (%s,%s,%s,%s)", (self.project_id, self.agent, Jsonb(patch), Jsonb(new)))
         self.refresh()
         return new
+
+    def settings_notes(self, patch: dict[str, Any]) -> list[str]:
+        """What someone changing settings should know before the patch is applied: keys benchbook does not read,
+        and a partition_key change in a project that already has experiments (the views re-split at once, the
+        outcomes recorded so far do not)."""
+        notes: list[str] = []
+        if unknown := sorted(k for k in patch if k not in KNOWN_SETTINGS):
+            notes.append(f"{', '.join(unknown)}: not a setting benchbook reads (a typo?); saved anyway. Known: "
+                         + ", ".join(KNOWN_SETTINGS))
+        if "partition_key" in patch:
+            with self._conn() as conn:
+                row = conn.execute(
+                    "SELECT p.settings->>'partition_key' AS pk, (SELECT count(*) FROM benchbook.experiments e"
+                    " WHERE e.project_id = p.id) AS n FROM benchbook.projects p WHERE p.id=%s",
+                    (self.project_id,)).fetchone()
+            new = patch["partition_key"]
+            if row is not None and row["n"] and new != row["pk"]:
+                notes.append(f"partition_key {row['pk'] or '(none)'} -> {new or '(none)'}: the best value, the "
+                             "leaderboard, duplicate checks and rerun baselines split by it from now on, but the "
+                             f"outcomes (improved, no_change, worse) of the {row['n']} experiments already recorded "
+                             "stay as they were computed")
+        return notes
 
     # ------------------------------------------------------------------ blobs (C2)
 

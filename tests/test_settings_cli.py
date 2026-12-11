@@ -1,0 +1,109 @@
+"""benchbook settings / settings set and init --partition-key: the settings a swarm's lead needs (lease_seconds,
+partition_key) were reachable only from the Python SDK, so a SciFact lead could neither lengthen the 900 s lease nor
+keep 13 holdout runs from being compared with the best dev result."""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import uuid
+from pathlib import Path
+
+import pytest
+
+from benchbook import Ledger
+from benchbook.core.ledger import KNOWN_SETTINGS
+
+
+@pytest.fixture
+def cli(tmp_path: Path, db_url: str):  # type: ignore[no-untyped-def]
+    env = {**os.environ, "BENCHBOOK_DATABASE_URL": db_url}
+    env.pop("BENCHBOOK_PROJECT", None)
+    env.pop("BENCHBOOK_AGENT", None)
+
+    def run(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([sys.executable, "-m", "benchbook.cli", *args], capture_output=True, text=True,
+                              cwd=tmp_path, env=env, timeout=60)
+    return run
+
+
+def _init(cli, *extra: str) -> str:  # type: ignore[no-untyped-def]
+    pid = f"st-{uuid.uuid4().hex[:6]}"
+    r = cli("init", "--project", pid, "--metric", "score", "--direction", "max", *extra)
+    assert r.returncode == 0, r.stderr
+    return pid
+
+
+def test_settings_set_and_show(cli, db_url: str) -> None:  # type: ignore[no-untyped-def]
+    pid = _init(cli)
+    r = cli("settings", "set", "lease_seconds", "1800", "--as", "lead")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() == "lease_seconds = 1800" and r.stderr == ""
+    assert json.loads(cli("settings", "--json").stdout) == {"lease_seconds": 1800}
+    assert cli("settings", "set", "partition_key", "split", "--as", "lead").stdout.strip() == 'partition_key = "split"'
+    assert cli("settings", "set", "lease_seconds", "null", "--as", "lead").stdout.strip() == "lease_seconds removed"
+    assert json.loads(cli("settings", "--json").stdout) == {"partition_key": "split"}
+    lead = Ledger.open(project=pid, agent="lead", database_url=db_url)
+    assert lead.lease_default() == 900
+    events = lead.sql_internal("SELECT agent_id, patch FROM benchbook.settings_events WHERE project_id=%s ORDER BY id",
+                               (pid,))
+    assert [(e["agent_id"], e["patch"]) for e in events] == [
+        ("lead", {"lease_seconds": 1800}), ("lead", {"partition_key": "split"}), ("lead", {"lease_seconds": None})]
+
+
+def test_a_worker_cannot_change_settings(cli) -> None:  # type: ignore[no-untyped-def]
+    _init(cli)
+    r = cli("--agent", "w1", "settings", "set", "lease_seconds", "60")
+    assert r.returncode == 1 and "only orchestrator or human" in r.stderr
+    r = cli("settings", "set", "lease_seconds", "60", "--as", "w1")
+    assert r.returncode == 1 and "--as is an agent name, not a role" in r.stderr
+    assert json.loads(cli("settings", "--json").stdout) == {}
+
+
+def test_an_unknown_key_is_saved_with_a_warning(cli) -> None:  # type: ignore[no-untyped-def]
+    _init(cli)
+    r = cli("settings", "set", "lease_second", "3600", "--as", "lead")
+    assert r.returncode == 0
+    assert r.stderr.startswith("note: lease_second: not a setting benchbook reads (a typo?); saved anyway. Known: ")
+    assert "lease_seconds" in r.stderr
+    r = cli("--json", "settings", "set", "lease_second", "null", "--as", "lead")
+    assert r.stderr == "" and json.loads(r.stdout)["notes"][0].startswith("lease_second: not a setting")
+
+
+def test_changing_partition_key_says_recorded_outcomes_stay(cli, db_url: str) -> None:  # type: ignore[no-untyped-def]
+    pid = _init(cli)
+    Ledger.open(project=pid, agent="w1", database_url=db_url).record_experiment({"split": "dev"}, {"score": 1.0})
+    r = cli("settings", "set", "partition_key", "split", "--as", "lead")
+    assert r.returncode == 0
+    assert ("note: partition_key (none) -> split: the best value, the leaderboard, duplicate checks and rerun "
+            "baselines split by it from now on, but the outcomes (improved, no_change, worse) of the 1 experiments "
+            "already recorded stay as they were computed") in r.stderr
+    assert cli("settings", "set", "partition_key", "split", "--as", "lead").stderr == ""  # no change, no note
+
+
+def test_init_partition_key(cli, db_url: str) -> None:  # type: ignore[no-untyped-def]
+    pid = _init(cli, "--partition-key", "split")
+    assert json.loads(cli("settings", "--json").stdout) == {"partition_key": "split"}
+    r = cli("init", "--project", pid, "--metric", "score", "--direction", "max", "--partition-key", "fold")
+    assert r.returncode == 0
+    assert (f"note: project {pid} exists with partition_key split; init does not change settings: benchbook settings "
+            "set partition_key fold --as lead") in r.stderr
+    assert json.loads(cli("settings", "--json").stdout) == {"partition_key": "split"}
+    assert cli("init", "--project", pid, "--metric", "score", "--direction", "max",
+               "--partition-key", "split").stderr == ""
+    # holdout runs are compared within their own partition, not with the best dev run
+    w1 = Ledger.open(project=pid, agent="w1", database_url=db_url)
+    assert w1.record_experiment({"m": "a", "split": "dev"}, {"score": 0.9}).outcome == "improved"
+    assert w1.record_experiment({"m": "a", "split": "holdout"}, {"score": 0.7}).outcome == "improved"
+    assert w1.record_experiment({"m": "b", "split": "holdout"}, {"score": 0.6}).outcome == "worse"
+    other = _init(cli)
+    w2 = Ledger.open(project=other, agent="w2", database_url=db_url)
+    w2.record_experiment({"m": "a", "split": "dev"}, {"score": 0.9})
+    assert w2.record_experiment({"m": "a", "split": "holdout"}, {"score": 0.7}).outcome == "worse"  # the swarm's case
+
+
+def test_every_known_setting_is_documented() -> None:
+    schema = (Path(__file__).resolve().parent.parent / "docs" / "schema.md").read_text(encoding="utf-8")
+    row = next(line for line in schema.splitlines() if line.startswith("| `projects` |"))
+    assert [k for k in KNOWN_SETTINGS if f"`{k}`" not in row] == []

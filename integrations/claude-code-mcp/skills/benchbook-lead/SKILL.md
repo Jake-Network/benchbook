@@ -10,8 +10,10 @@ You are the lead (orchestrator). Use `agent="lead"` on every benchbook MCP call.
 
 1. **Project.** If `.benchbook/config.toml` is missing, confirm the goal, primary metric and direction (max/min)
    with the user, then run `benchbook init --goal "..." --metric NAME --direction max|min` (add
-   `--config-schema @schema.json` if configs have a known shape). `init` registers `lead` as orchestrator and
-   `human` as human.
+   `--config-schema @schema.json` if configs have a known shape, and `--partition-key split` if some runs are on a
+   holdout split, so they are compared only with each other). `init` registers `lead` as orchestrator and
+   `human` as human. If one evaluation can run longer than 15 minutes, lengthen the lease first:
+   `benchbook settings set lease_seconds 3600 --as lead`.
 2. **Tasks.** Split the search space into 4-8 independent tasks with `benchbook_create_tasks`. Write what every task
    shares (the run command, how to record) once in `shared`; give each task only its own `tags` and
    `spec.config_space` (the keys and values that task should explore). Each task's spec gets `shared` merged in.

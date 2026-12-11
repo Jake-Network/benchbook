@@ -320,6 +320,13 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   timeout, 128+N on signal, 2 for a duplicate, 1 for a failed write. Extra commands: `get`, `search`,
   `task heartbeat|cancel|show|claim <id>`, `db stop|url`. `python -m benchbook` and `python -m benchbook.cli` dispatch
   through one module, so there is one global state.
+- **Settings from the CLI, not MCP.** `benchbook settings set KEY VALUE` (orchestrator or human) is the shell path to
+  `update_settings`; the SciFact lead could not change `lease_seconds` or `partition_key` without Python. There is no
+  MCP tool for it: the lead has Bash, settings change once or twice per project, and every tool definition is read
+  with every prompt. `update_settings` still stores any key (packs and integrations add their own), but the CLI warns
+  about a key outside `KNOWN_SETTINGS`, since a typo such as `lease_second` was otherwise kept and read by nothing.
+  `init --partition-key` sets the key only on a new project; on an existing one it points to `settings set`, so
+  re-running init never changes how recorded results are compared.
 - **MCP.** `mcp` 2.x (`MCPServer`), pinned `mcp>=2.3,<3`. Expected failures are raised as `ToolError` so the model sees
   the message (other exceptions are masked). stdio MCP advertises its tools before opening the project, so
   `benchbook init` works in the same session. `benchbook serve` mounts the HTTP MCP at `/mcp` with the SDK's Host-header
