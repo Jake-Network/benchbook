@@ -197,7 +197,7 @@ class _LeaseKeeper:
         self.lost = False
         self.unknown = False  # the lease could not be read when the run ended
         self._deadline: float | None = None  # time.monotonic() when the lease runs out, at the last reading
-        self._fails = 0  # failed readings in a row
+        self._fails = 0  # failed readings and renewals since the last renewal that worked (or was not needed)
         self._said = threading.Lock()
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._loop, name="benchbook-lease", daemon=True)
@@ -236,7 +236,6 @@ class _LeaseKeeper:
         except Exception:  # noqa: BLE001 - a database hiccup must not break the run; try again soon
             self._fails += 1
             return None
-        self._fails = 0
         left = max(left or 0.0, 0.0)
         self._deadline = time.monotonic() + left
         return left
@@ -256,14 +255,19 @@ class _LeaseKeeper:
         while not self._stop.wait(self._interval(left)):
             try:
                 left = self._read()
-                if left is None or left > self.lg.lease_default():
-                    continue  # unreadable (try again soon), or longer than a renewal would make it
+                if left is None:
+                    continue  # unreadable: try again, backing off
+                if left > self.lg.lease_default():
+                    self._fails = 0
+                    continue  # longer than a renewal would make it
                 self.lg.heartbeat(self.task, attempt=self.attempt, extend=True, lock_wait=_LOCK_WAIT)
+                self._fails = 0
                 left = self._read()
             except LeaseLost:
                 self._lose()
                 return
-            except Exception:  # noqa: BLE001 - as above, a lock wait that timed out included
+            except Exception:  # noqa: BLE001 - as above, a lock wait that timed out or a refused renewal included
+                self._fails += 1  # a renewal refused every time backs off too, not 10 tries a second
                 left = None
 
 

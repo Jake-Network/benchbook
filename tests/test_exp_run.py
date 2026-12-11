@@ -445,8 +445,9 @@ def test_the_keeper_does_not_renew_a_later_claim_of_the_task(tmp_path: Path, lea
 class _FakeLedger:
     """lease_left answers from a list (an exception is raised), heartbeat counts its calls."""
 
-    def __init__(self, lefts: list[Any], default: int = 900):
+    def __init__(self, lefts: list[Any], default: int = 900, refuse: bool = False):
         self.lefts, self.default, self.beats = lefts, default, []  # type: list[dict[str, Any]]
+        self.refuse = refuse
 
     def lease_left(self, task: Any, attempt: int | None = None) -> float | None:
         left = self.lefts.pop(0) if len(self.lefts) > 1 else self.lefts[0]
@@ -459,6 +460,8 @@ class _FakeLedger:
 
     def heartbeat(self, task: Any, **kw: Any) -> None:
         self.beats.append(kw)
+        if self.refuse:
+            raise RuntimeError("refused")
 
 
 def _keep(lg: _FakeLedger, seconds: float) -> None:
@@ -507,6 +510,15 @@ def test_the_keeper_retries_a_failed_first_reading_in_time() -> None:
     lg = _FakeLedger([RuntimeError("connection reset"), 1.0], default=1)
     _keep(lg, 0.8)
     assert lg.beats
+
+
+
+def test_a_renewal_refused_every_time_backs_off() -> None:
+    """Review: a heartbeat that always failed after a good reading (a guard_task refusal, say) was retried every 0.1 s
+    for the whole run. Failed renewals count in the backoff like failed readings."""
+    lg = _FakeLedger([3.0], refuse=True)  # a renewal after 1 s, then 0.2 s, 0.4 s, 0.8 s (it was 0.1 s each)
+    _keep(lg, 2.0)
+    assert 1 <= len(lg.beats) <= 5, len(lg.beats)
 
 
 def test_an_unreadable_lease_at_the_end_is_reported_as_unknown(capsys: pytest.CaptureFixture[str]) -> None:

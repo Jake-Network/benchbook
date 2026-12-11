@@ -257,7 +257,8 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   tries), so a takeover after the last renewal is reported, and a lease that cannot be read then is reported as
   unknown (`lease_unknown`). The keeper never holds up the run: a renewal waits at most 5 s for the task locks
   (`heartbeat(lock_wait=)`, a `lock_timeout`), a failed reading is retried with a backoff from 0.2 s kept within the
-  time the lease had left at the last reading, and the end of the run waits at most 1 s for a renewal in flight. Two
+  time the lease had left at the last reading (failed renewals count too: one refused every time was retried ten times a
+  second), and the end of the run waits at most 1 s for a renewal in flight. Two
   review rounds found a keeper that held things up (a 1 s minimum wait, a 10 s wait after an error, then a renewal
   queued on the task locks that kept a finished run from being recorded); each wait now has a bound instead. A `complete_task` summary is at most 1,000 characters: details belong in records.
 - **Dedup mode is the pack's:** `refuse` (default) or `notify`. In notify mode a repeat is stored with `duplicate_of`,
