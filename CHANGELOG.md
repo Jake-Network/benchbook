@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Ledger and SDK
+
+- `complete_task` after the lease ran out, with nobody having taken the task, completes it and marks it late
+  (`Task.late`, `late` and `expired_at` on the event, `late: true` from MCP and `task done --json`) instead of
+  passing silently; a heartbeat that finds its lease run out records the expiry. A lease's `expired` event is written
+  once, whichever of takeover, exhaustion, heartbeat or late completion notices it. `LeaseLost` says whether the
+  lease ran out with nobody taking the task (complete or re-claim it), another agent took it over (stop, record
+  without `task_id`) or the task is finished; the MCP heartbeat description and the worker agent say the same,
+  where they told workers to stop work on any lost lease.
+
 ### Command line
 
 - `benchbook exp run` renews the lease on its task while the command runs (a heartbeat a third of the way to expiry,

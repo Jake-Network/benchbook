@@ -31,11 +31,15 @@ class InvalidAgentToken(PermissionDenied):
 
 
 class LeaseLost(BenchbookError):
-    def __init__(self, task_id: str):
-        super().__init__(
+    """message says which case it is (Ledger._lease_lost): the lease ran out with nobody taking the task, another
+    agent took it over, or the task is finished."""
+
+    def __init__(self, task_id: str, message: str | None = None):
+        self.task_id = task_id
+        super().__init__(message or (
             f"lease lost on task {task_id}: another agent holds it or it is finished. "
             "Do not discard results: record experiments without task_id."
-        )
+        ))
 
 
 class InvalidTransition(BenchbookError):

@@ -80,6 +80,14 @@ _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 _SHORT_RE = re.compile(r"^(?:([ectsdl]):)?([0-9a-f-]{4,36})$")
 
 
+# No 'expired' event since the task's last 'claimed' one (task id: %(t)s), so a lease expires once
+# (Ledger._mark_expired).
+_NO_EXPIRY_SINCE_CLAIM = """NOT EXISTS (
+    SELECT 1 FROM benchbook.task_events x WHERE x.task_id = %(t)s AND x.event = 'expired'
+      AND x.id > coalesce((SELECT max(c.id) FROM benchbook.task_events c
+                           WHERE c.task_id = %(t)s AND c.event = 'claimed'), 0))"""
+
+
 def jsonable(v: Any) -> Any:
     if isinstance(v, (bytes, memoryview)):
         import base64
@@ -413,6 +421,42 @@ class Ledger:
                 self._event(conn, r["id"], "created", {})
         return ids
 
+    def _mark_expired(self, conn: psycopg.Connection[Any], task_id: UUID, owner: str | None, reason: str) -> bool:
+        """Write the 'expired' event of the task's current lease, in its holder's name, unless one was written since
+        the last 'claimed'. Every path that notices a run-out lease comes here (the exhaustion CTE in next_task
+        inlines the same condition, _NO_EXPIRY_SINCE_CLAIM), so one lease expires once, whichever path saw it
+        first: a takeover, exhaustion, the holder's heartbeat or its late complete_task. Callers hold the intent
+        lock, so event ids follow the order of these writes."""
+        row = conn.execute(
+            "INSERT INTO benchbook.task_events(project_id,task_id,event,agent_id,detail)"
+            " SELECT %(p)s, %(t)s, 'expired', %(owner)s, %(detail)s WHERE " + _NO_EXPIRY_SINCE_CLAIM + " RETURNING id",
+            {"p": self.project_id, "t": task_id, "owner": owner, "detail": Jsonb({"reason": reason})}).fetchone()
+        return row is not None
+
+    def _lease_lost(self, conn: psycopg.Connection[Any], task_id: UUID) -> LeaseLost:
+        """The LeaseLost for a heartbeat or complete_task that found no live lease of this agent, saying which case
+        it is. When the lease ran out and nobody took the task, the expiry is recorded here (the caller must commit
+        before raising). Intents keep the general message: their release and renewal have their own rules."""
+        ref = short("task", task_id)
+        t = conn.execute("SELECT status, lease_owner, lease_expires_at, 'intent' = ANY(tags) AS intent"
+                         " FROM benchbook.tasks WHERE project_id=%s AND id=%s", (self.project_id, task_id)).fetchone()
+        if t is None or t["intent"]:
+            return LeaseLost(ref)
+        if t["status"] == "claimed" and t["lease_owner"] == self.agent:
+            self._mark_expired(conn, task_id, self.agent, "lease expired")
+            at = t["lease_expires_at"]
+            return LeaseLost(ref, f"lease on {ref} ran out at {at:%Y-%m-%d %H:%M:%S %Z}; nobody has taken it: "
+                                  f"complete_task still records your summary (marked late), or claim_task {ref} to "
+                                  "take it back")
+        if t["status"] == "claimed":
+            ev = conn.execute("SELECT created_at FROM benchbook.task_events WHERE task_id=%s AND event='claimed'"
+                              " ORDER BY id DESC LIMIT 1", (task_id,)).fetchone()
+            when = f" at {ev['created_at']:%Y-%m-%d %H:%M:%S %Z}" if ev else ""
+            return LeaseLost(ref, f"{ref} was taken over by {t['lease_owner']}{when} after your lease ran out; stop "
+                                  "work on it. Do not discard results: record them without task_id")
+        return LeaseLost(ref, f"lease lost on {ref}: the task is {t['status']}. Do not discard results: record them "
+                              "without task_id")
+
     def _event(self, conn: psycopg.Connection[Any], task_id: UUID, event: str, detail: dict[str, Any],
                agent: str | None = None) -> None:
         conn.execute(
@@ -462,8 +506,10 @@ class Ledger:
                        AND attempts >= max_attempts
                      RETURNING id, lease_owner)
                    INSERT INTO benchbook.task_events(project_id, task_id, event, agent_id, detail)
-                   SELECT %(p)s, id, e.event, lease_owner, '{"reason":"lease expired, attempts exhausted"}'
-                   FROM f CROSS JOIN (VALUES ('expired'), ('failed')) e(event)""",
+                   SELECT %(p)s, f.id, e.event, f.lease_owner, '{"reason":"lease expired, attempts exhausted"}'
+                   FROM f CROSS JOIN (VALUES ('expired'), ('failed')) e(event)
+                   WHERE e.event = 'failed' OR """ + _NO_EXPIRY_SINCE_CLAIM.replace("%(t)s", "f.id") + """
+                   ORDER BY f.id, e.event = 'failed'""",
                 {"p": self.project_id},
             )
             row = conn.execute(
@@ -501,7 +547,7 @@ class Ledger:
                 return None
             prev_status, prev_owner = row.pop("prev_status"), row.pop("prev_owner")
             if prev_status == "claimed":
-                self._event(conn, row["id"], "expired", {"reason": "lease expired"}, agent=prev_owner)
+                self._mark_expired(conn, row["id"], prev_owner, "lease expired")
             self._event(conn, row["id"], "claimed", {"lease_seconds": lease_seconds, "attempt": row["attempts"]})
             return Task(**row)
 
@@ -638,7 +684,8 @@ class Ledger:
         return [Task(**r) for r in rows]
 
     def heartbeat(self, task_id: str | UUID, lease_seconds: int | None = None) -> datetime:
-        """Extend your live lease. LeaseLost once it has run out, even if nobody took the task since."""
+        """Extend your live lease. LeaseLost once it has run out, even if nobody took the task since; its message says
+        whether someone took the task over, and a run-out lease nobody took is recorded as expired."""
         tid = self._rid(task_id, "task")
         assert tid is not None
         if lease_seconds is not None and lease_seconds <= 0:
@@ -652,11 +699,12 @@ class Ledger:
                 " AND lease_expires_at > clock_timestamp() RETURNING lease_expires_at",
                 (lease_seconds, self.project_id, tid, self.agent),
             ).fetchone()
-            if row is None:
-                raise LeaseLost(short("task", tid))
-            self._event(conn, tid, "heartbeat", {})
-            expires: datetime = row["lease_expires_at"]
-            return expires
+            if row is not None:
+                self._event(conn, tid, "heartbeat", {})
+                expires: datetime = row["lease_expires_at"]
+                return expires
+            lost = self._lease_lost(conn, tid)  # commits the expiry it may record; raising inside would roll it back
+        raise lost
 
     def lease_left(self, task_id: str | UUID) -> float | None:
         """Seconds left on this agent's lease of the task by the database clock (negative once it ran out), None when
@@ -671,6 +719,9 @@ class Ledger:
         return None if row is None or row["left"] is None else float(row["left"])
 
     def complete_task(self, task_id: str | UUID, status: str = "done", summary: str = "") -> Task:
+        """Finish a task you hold. A lease that ran out with nobody taking the task over still completes it: the
+        expiry is recorded, the done/failed event says late, and the returned Task has late=True, so the work's
+        summary is kept (DECISIONS.md, "Leases"). LeaseLost once another agent took it over or it is finished."""
         tid = self._rid(task_id, "task")
         assert tid is not None
         with self._intent_transaction() as conn:
@@ -681,15 +732,26 @@ class Ledger:
             raise BenchbookError("status must be done or failed")
         if len(summary) > 1000:
             raise ValidationFailed(["summary: at most 1000 characters; details belong in records"])
+        cur = conn.execute(
+            "SELECT lease_expires_at, lease_expires_at <= clock_timestamp() AS ran_out, 'intent' = ANY(tags) AS intent"
+            " FROM benchbook.tasks WHERE project_id=%s AND id=%s AND status='claimed' AND lease_owner=%s FOR UPDATE",
+            (self.project_id, task_id, self.agent)).fetchone()
+        if cur is None:
+            raise self._lease_lost(conn, task_id)  # not this agent's lease: nothing to record
+        late = bool(cur["ran_out"]) and not cur["intent"]
+        if late:
+            self._mark_expired(conn, task_id, self.agent, "lease expired")
         row = conn.execute(
             "UPDATE benchbook.tasks SET status=%s, summary=%s, lease_expires_at=NULL, updated_at=clock_timestamp()"
-            " WHERE project_id=%s AND id=%s AND status='claimed' AND lease_owner=%s RETURNING *",
-            (status, summary or None, self.project_id, task_id, self.agent),
+            " WHERE project_id=%s AND id=%s RETURNING *",
+            (status, summary or None, self.project_id, task_id),
         ).fetchone()
-        if row is None:
-            raise LeaseLost(short("task", task_id))
-        self._event(conn, task_id, status, {"summary": summary})
-        return Task(**row)
+        assert row is not None  # the row is locked above
+        detail: dict[str, Any] = {"summary": summary}
+        if late:
+            detail.update(late=True, expired_at=cur["lease_expires_at"].isoformat())
+        self._event(conn, task_id, status, detail)
+        return Task(**row, late=late)
 
     def cancel_task(self, task_id: str | UUID, reason: str) -> Task:
         self._require_decider()

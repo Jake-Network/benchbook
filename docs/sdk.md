@@ -17,7 +17,7 @@ Workers:
 |---|---|
 | `next_task(tags=None, lease_seconds=None, spec_match=None, task_id=None)` | `Task` or `None`; the lease defaults to `settings.lease_seconds` (900); skips tasks whose `spec.exclude_agents` lists you, and a task with `spec.distinct_agents_for = "<key>"` when you already claimed one with the same `spec[<key>]`; `spec_match` keeps tasks whose spec contains that JSON; `task_id` claims that one task if it is claimable |
 | `claim_task(task_id, lease_seconds=None)` | `Task`; raises `Conflict` when that task is not claimable by you |
-| `heartbeat(task_id, lease_seconds=None)` | new expiry (default lease as above); raises `LeaseLost` (also once the lease has run out) |
+| `heartbeat(task_id, lease_seconds=None)` | new expiry (default lease as above); raises `LeaseLost` (also once the lease has run out), whose message says whether the lease ran out with nobody taking the task (recorded as `expired`), another agent took it over, or the task is finished |
 | `brief(task_id=None, budget_tokens=2000, partition=None, tags=None, repo=None, max_chars=None)` | markdown; `tags`, `repo` and `max_chars` are for the code pack's brief ([code-brief.md](code-brief.md#the-brief)) |
 | `check_tried(config, code_ref=None)` | `TriedResult(exact, replicates, best_value, dedup_key)`; the check before running, so `exact` and `invalidated` hold the 20 latest runs each: read every row with `experiments` |
 | `experiments(config, code_ref=None, include_invalidated=False)` | every run of that config and code_ref by seed, then recording time, with no limit: `ExperimentRecord(id, author, seed, run_status, outcome, primary_value, metrics, notes, trace_ref, duplicate_of, invalidated, created_at)`; invalidated runs only with `include_invalidated=True`; unlike `check_tried` it is not counted as a repeat-check match |
@@ -25,7 +25,7 @@ Workers:
 | `propose_claim(kind, statement, payload=None, tags=None, task_id=None, evidence=[(id, "supports")])` | `ClaimResult(id, duplicate_of)` |
 | `link(src, relation, dst, note=None)` | link id |
 | `add_source(uri, title=None, locator=None, sha256=None)` | source id |
-| `complete_task(task_id, status="done", summary="")` | `Task`; raises `LeaseLost` |
+| `complete_task(task_id, status="done", summary="")` | `Task`; a lease that ran out with nobody taking the task still completes (`Task.late` is `True`, the `done`/`failed` event has `late` and `expired_at`); raises `LeaseLost` once another agent took it over or it is finished |
 | `create_intent(title, spec=None, tags=None, lease_seconds=900, exclusive=(), exclusive_paths=())` | a task already claimed by you, tagged `intent` (needs `settings.worker_intents` for workers; under a token the database enforces it too, and caps every lease at `settings.max_lease_seconds`, default 86400); `Conflict` when a live intent has the same value for an `exclusive` spec field, or when an `exclusive_paths` spec field (a list of path globs) overlaps the same field of a live intent |
 | `update_intent(task_id, spec_patch, lease_seconds=None, exclusive=(), exclusive_paths=())`, `my_intents()` | your live intents |
 | `put_blob(data, media_type)`, `get_blob(uri)` | `benchbook://blob/<sha256>`; bytes |

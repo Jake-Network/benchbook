@@ -119,8 +119,10 @@ def build(project: str | None = None, toolset: str = "all") -> MCPServer:
 
     @tool
     async def benchbook_heartbeat(agent: str, task_id: str) -> dict[str, Any]:
-        """Call every 5 minutes while working on a task to keep your lease. 'lease lost' means stop working on
-        the task; record results without task_id."""
+        """Call every 5 minutes while working on a task to keep your lease (exp run keeps it while it runs). An
+        error says which case a lost lease is: if it ran out and nobody has taken the task, finish the work and call
+        complete_task (recorded as late); if another agent took it over or it is finished, stop work on it and
+        record what is left without task_id."""
         exp = await _run(lambda: srv.lg(agent).heartbeat(task_id))
         return {"lease_expires_at": exp.isoformat()}
 
@@ -183,7 +185,7 @@ def build(project: str | None = None, toolset: str = "all") -> MCPServer:
         """Call when you finish a task. status: done|failed. summary: a short summary, at most 1000
         characters; details are in the records."""
         t = await _run(lambda: srv.lg(agent).complete_task(task_id, status, summary))
-        return {"ok": True, "task": t.short_id, "status": t.status}
+        return {"ok": True, "task": t.short_id, "status": t.status, **({"late": True} if t.late else {})}
 
     @tool
     async def benchbook_get(agent: str, id: str) -> dict[str, Any]:

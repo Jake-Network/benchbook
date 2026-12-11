@@ -823,6 +823,74 @@ def test_i8_task_changes_are_tied_to_the_holder(db_url: str) -> None:
     assert w1.complete_task(lab.task, "done", "finished by its holder").status == "done"
 
 
+def _events(lg: Ledger, task: Any) -> list[tuple[str, str]]:
+    return [(e["event"], e["agent_id"]) for e in lg.get(task)["events"]]
+
+
+def test_a_late_complete_keeps_the_summary_and_records_the_expiry_once(db_url: str) -> None:
+    """SciFact: a worker whose lease ran out (nobody took the task) completed it, and the ledger showed no expiry.
+    The completion is kept, marked late, and the lease's expiry is one event."""
+    pid = make_project(db_url)
+    lead = Ledger.open(project=pid, agent="lead", database_url=db_url)
+    a = Ledger.open(project=pid, agent="a", database_url=db_url)
+    [t] = lead.create_tasks([{"title": "x"}])
+    assert a.next_task() is not None
+    _run_out_lease(db_url, t)
+    done = a.complete_task(t, "done", "found it")
+    assert done.status == "done" and done.late is True and done.summary == "found it"
+    assert _events(lead, t) == [("created", "lead"), ("claimed", "a"), ("expired", "a"), ("done", "a")]
+    detail = lead.get(t)["events"][-1]["detail"]
+    assert detail["late"] is True and detail["summary"] == "found it" and detail["expired_at"]
+    # a completion in time is not late
+    [u] = lead.create_tasks([{"title": "y"}])
+    assert a.next_task() is not None and a.complete_task(u, "done", "").late is False
+    assert "late" not in lead.get(u)["events"][-1]["detail"]
+
+
+def test_one_lease_expires_once_whichever_path_sees_it(db_url: str) -> None:
+    """The holder's heartbeat, a takeover and exhaustion each notice a run-out lease; it is one 'expired' event."""
+    pid = make_project(db_url)
+    lead = Ledger.open(project=pid, agent="lead", database_url=db_url)
+    a = Ledger.open(project=pid, agent="a", database_url=db_url)
+    b = Ledger.open(project=pid, agent="b", database_url=db_url)
+    [t] = lead.create_tasks([{"title": "x", "max_attempts": 2}])
+    assert a.next_task() is not None
+    _run_out_lease(db_url, t)
+    ref = lead.get_task(t).short_id
+    for _ in range(2):  # the second heartbeat finds the expiry already recorded
+        with pytest.raises(LeaseLost, match=f"lease on {ref} ran out at .*nobody has taken it: complete_task"):
+            a.heartbeat(t)
+    assert b.next_task() is not None  # the takeover
+    with pytest.raises(LeaseLost, match=f"{ref} was taken over by b at .*stop work on it"):
+        a.heartbeat(t)
+    with pytest.raises(LeaseLost, match="taken over by b"):
+        a.complete_task(t, "done", "too late")
+    _run_out_lease(db_url, t)
+    with pytest.raises(LeaseLost, match="ran out"):
+        b.heartbeat(t)
+    assert a.next_task() is None and lead.get_task(t).status == "failed"  # exhausted
+    assert _events(lead, t) == [("created", "lead"), ("claimed", "a"), ("expired", "a"), ("claimed", "b"),
+                                ("expired", "b"), ("failed", "b")]
+    with pytest.raises(LeaseLost, match=f"lease lost on {ref}: the task is failed"):
+        b.heartbeat(t)
+
+
+def test_a_late_complete_and_a_lost_heartbeat_work_with_tokens(db_url: str) -> None:
+    """The holder writes the expiry in its own name, which the token trigger allows."""
+    pid = make_project(db_url)
+    lead = token_ledger(db_url, pid, "lead")
+    a = token_ledger(db_url, pid, "a", "worker")
+    [t, u] = lead.create_tasks([{"title": "x"}, {"title": "y"}])
+    assert a.claim_task(t) is not None and a.claim_task(u) is not None
+    _run_out_lease(db_url, t)
+    _run_out_lease(db_url, u)
+    with pytest.raises(LeaseLost, match="nobody has taken it"):
+        a.heartbeat(t)
+    assert a.complete_task(t, "done", "").late and a.complete_task(u, "failed", "").late
+    assert _events(lead, t)[-2:] == [("expired", "a"), ("done", "a")]
+    assert _events(lead, u)[-2:] == [("expired", "a"), ("failed", "a")]
+
+
 def _run_out_lease(db_url: str, task: Any) -> None:
     with psycopg.connect(db_url) as conn:
         conn.execute("UPDATE benchbook.tasks SET lease_expires_at = clock_timestamp() - interval '1 second'"

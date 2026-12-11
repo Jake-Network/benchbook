@@ -198,6 +198,18 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   `clock_timestamp()`, since `now()` can be older than the lock. `lease_expires_at` tells expiry from release
   (`complete_task` and `cancel_task` clear it), so no new column is needed. A `LeaseLost` renewal without `--paths`
   restores the paths only if the intent ran out; after a release or a takeover it asks for `--paths`.
+- **A run-out lease nobody took still completes.** `complete_task` by the holder after expiry, with no takeover, is
+  accepted and marked late (`late` and `expired_at` on the `done`/`failed` event, `late: true` in the MCP and CLI
+  answers): the work was done and its summary is worth more than the lease's bookkeeping. Refusing it, as a heartbeat
+  is refused, made workers in the SciFact swarm drop finished tasks. Once another agent took the task over,
+  `complete_task` raises `LeaseLost`, whose message says which case it is (run out / taken over / finished), because
+  the old one-size message ("stop work on that task") told workers to abandon tasks nobody else held. Intents keep
+  their own rules (pieces release them; no late marking).
+- **One lease expires once.** Four paths notice a run-out lease: a takeover (`next_task`), exhaustion (the same
+  query's CTE), the holder's heartbeat and its late `complete_task`. All write `expired` through one condition, no
+  `expired` since the last `claimed` (`Ledger._mark_expired`, the CTE inlines the same SQL), so whichever path is
+  first writes it and the others skip it. Each path checking on its own would let one forgotten check bring the
+  duplicate back.
 - **Task linkage.** `record_experiment` without `task_id` links the one non-intent task the agent holds a live lease on
   (with several, the CLI warns). `exp run` settles the task before the command starts and passes it explicitly, so a
   lease lost during the run does not unlink the experiment. While the command runs, `exp run` renews the lease

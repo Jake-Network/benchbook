@@ -113,7 +113,8 @@ On a connection made as `benchbook_writer` (or a member of it):
   cancelling need an orchestrator or human token. Roles cannot change.
 - Task leases: only the holder heartbeats or completes, and a heartbeat renews only a live lease (SDK); a task is
   claimed only in the claimer's own name. The `expired` event written when a lease is taken over may name only the
-  previous holder. A worker creates an
+  previous holder; a holder that finds its own lease run out (a heartbeat, a late `complete_task`) writes it in its
+  own name. A worker creates an
   intent only when the project's `settings.worker_intents` is `true`, and no lease (an intent, a renewal, a claim)
   may run past `settings.max_lease_seconds` (default 86400 seconds) from now.
 - How: `benchbook.authenticate(project, token)` (SECURITY DEFINER) checks the token against `agents.token_hash` and

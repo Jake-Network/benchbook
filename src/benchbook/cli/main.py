@@ -421,7 +421,8 @@ def task_heartbeat(id: str, lease: Annotated[int | None, typer.Option()] = None)
 
 def _finish(id: str, status: str, summary: str) -> None:
     t = ledger().complete_task(id, status, summary)
-    emit({"ok": True, "task": t.model_dump()}, task_line(t))
+    late = "  (late: the lease had run out; nobody took the task, so it is recorded)" if t.late else ""
+    emit({"ok": True, "task": t.model_dump(), **({"late": True} if t.late else {})}, task_line(t) + late)
 
 
 @task_app.command("done")
