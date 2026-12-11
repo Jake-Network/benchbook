@@ -677,3 +677,152 @@ def test_bash_hook_for_a_command_that_is_not_a_check_finishes_within_50ms(harnes
         times.append(float(elapsed))
     assert min(times) < 0.05, f"bash-result ({harness}) took {min(times) * 1000:.1f} ms"
     assert not (tmp_path / "state").exists()
+
+
+# REPL-mode transcripts (docs/harnesses.md, "Claude Code: REPL mode transcripts") ---------------------------------
+# Reduced from two SciFact worker transcripts (Claude Code 2.1.345): every tool call the worker's REPL scripts made is
+# a pair of isVirtual rows with a repl_ id, an empty tool_result content and the output in the row's toolUseResult;
+# every exp run was "cd '<dir>' && benchbook ... exp run ...". Statements, outputs and paths are removed.
+REPL_TRANSCRIPTS = Path(__file__).parent / "fixtures" / "transcripts"
+REPL_RECEIPTS = {
+    "repl_worker_a.jsonl": ("worker-4", ["e:3a3dccab", "e:70a4b5f8", "e:2e78ad65", "e:5934945c", "e:0266f4fa",
+                                         "e:5908dea0", "e:dbb03ff1", "e:711ff4f1", "e:702dd511", "e:64f98e17",
+                                         "e:ae0a0f79", "e:1ae67253", "c:98813afa", "c:e44807fe", "c:2e498b42"]),
+    # two exp runs failed (is_error, an error text in content): no receipt
+    "repl_worker_b.jsonl": ("worker-3", ["e:54d45a01", "e:75932794", "e:53f322f5", "e:76113f60", "e:bbbf6928",
+                                         "e:b8544a3d", "e:bcbc55e4", "e:f3e9c843", "e:0cb2db59", "e:1a6f269e",
+                                         "c:21db3622", "c:e088eb59", "c:93763223"]),
+}
+
+
+@pytest.mark.parametrize("name", sorted(REPL_RECEIPTS))
+def test_receipts_of_repl_mode_tool_calls_are_read(name: str) -> None:
+    """All 14 SciFact notes were captured although each report cited the worker's own records: no receipt was read."""
+    from benchbook.hooks import citations
+
+    agent, refs = REPL_RECEIPTS[name]
+    start, receipts, edited = citations.scan_transcript(
+        {"agent_transcript_path": str(REPL_TRANSCRIPTS / name)}, datetime(2026, 12, 12, tzinfo=UTC))
+    assert start is not None and start.date().isoformat() == "2026-12-11"
+    assert receipts == dict.fromkeys(refs, agent)
+    if name.endswith("a.jsonl"):  # the virtual Write of the worker's component still tells where it worked
+        assert edited == ("/work/retrieval-swarm/components/worker4_hybrid.py",)
+
+
+def test_a_repl_mode_report_citing_its_own_records_is_not_captured(repo: Path, worker: Ledger) -> None:
+    """End to end: the swarm's transcript, with its ids and agent swapped for records of this test's worker and its
+    clock moved to now."""
+    e = worker.record_experiment({"a": 8}, {"score": 1})
+    c = worker.propose_claim("observation", "a=8 scores 1")
+    mine = {"e:3a3dccab": f"e:{str(e.id)[:8]}", "c:98813afa": f"c:{str(c.id)[:8]}", "worker-4": worker.agent}
+    text = (REPL_TRANSCRIPTS / "repl_worker_a.jsonl").read_text(encoding="utf-8")
+    for old, new in mine.items():
+        text = text.replace(old, new)
+    rows = [json.loads(line) for line in text.splitlines()]
+    last = max(datetime.fromisoformat(r["timestamp"]) for r in rows if "timestamp" in r)
+    shift = datetime.now(UTC) - timedelta(seconds=30) - last
+    for r in rows:
+        if "timestamp" in r:
+            r["timestamp"] = (datetime.fromisoformat(r["timestamp"]) + shift).isoformat()
+    path = repo / "repl.jsonl"
+    path.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+    report = (f"Hybrid BM25 + dense: RRF k=60 scored lower than dense alone ({mine['e:3a3dccab']}); "
+              f"claim {mine['c:98813afa']}. ") * 8
+    assert process("subagent-stop", _stop(repo, report, agent_transcript_path=str(path))) == "cited"
+
+
+@pytest.mark.parametrize(("command", "write"), [
+    ("cd '/work/swarm' && benchbook --agent w exp run --config '{}' -- python e.py", True),
+    ("cd /work/swarm && benchbook --agent w exp run --config '{}' -- python e.py 2>&1", True),
+    ("benchbook --agent w exp run --config '{}' -- python e.py 2>&1", True),
+    ("benchbook --agent w exp run --config '{}' -- 'make eval && cat score'", True),  # the && is the command's own
+    ("cd /work/swarm && benchbook --agent w exp run --config '{}' -- python e.py | tail -3", False),
+    ("cd /work/swarm; benchbook --agent w exp run --config '{}' -- python e.py", False),
+    ("cd /a && cd /b && benchbook --agent w exp run --config '{}' -- python e.py", False),
+    ("cd /work/swarm && benchbook --agent w exp run --config '{}' -- python e.py && echo done", False),
+    ("benchbook --agent w exp run --config '{}' -- python e.py 2>&1 >/dev/null", False),
+])
+def test_an_exp_run_after_cd_or_before_2_to_1_is_a_write(command: str, write: bool) -> None:
+    from benchbook.hooks import citations
+
+    got = citations._write_tool({"type": "tool_use", "id": "x", "name": "Bash", "input": {"command": command}})
+    assert got == (("e", "w", False, True) if write else None)
+
+
+
+@pytest.mark.parametrize("stdout", ["e:1a2b3c4d improved  ★ new best",
+                                    '{"ok": true, "id": "e:1a2b3c4d", "outcome": "x"}'])
+def test_a_repl_mode_receipt_is_read_from_stdout_alone(stdout: str) -> None:
+    """Review: exp record with two leases prints its receipt on stdout and a warning on stderr; the REPL row's
+    toolUseResult has both, and stdout + stderr was no receipt, as text or --json."""
+    from benchbook.hooks import citations
+
+    row = {"toolUseResult": {"stdout": stdout + "\n", "stderr": "warning: you hold 2 tasks (t:1, t:2); pass --task"}}
+    text = citations._result_text(row, {"type": "tool_result", "content": ""})
+    assert citations._receipt(text, "e", False) == "e:1a2b3c4d"
+
+
+def test_the_author_is_read_from_benchbook_arguments_only() -> None:
+    """Review: an evaluation command with its own --agent after -- named the author instead of benchbook's --agent."""
+    from benchbook.hooks import citations
+
+    cmd = "benchbook --agent worker-3 exp run --config '{}' --seed 0 -- python eval.py --agent baseline"
+    got = citations._write_tool({"type": "tool_use", "id": "x", "name": "Bash", "input": {"command": cmd}})
+    assert got == ("e", "worker-3", False, True)
+
+
+
+@pytest.mark.parametrize("stdout", ["warning: you hold 2 tasks (t:1, t:2); pass --task\ne:1a2b3c4d improved",
+                                    'warning: you hold 2 tasks\n{"ok": true, "id": "e:1a2b3c4d", "outcome": "x"}',
+                                    "e:1a2b3c4d improved\nnotice: recorded as a repeat of e:00000000"])
+def test_a_receipt_is_read_past_benchbooks_own_notes(stdout: str) -> None:
+    """Review: a REPL-mode shell merges the command's stderr into stdout (every recorded Bash toolUseResult has an
+    empty stderr), so benchbook's warning and notice lines sit next to the receipt there."""
+    from benchbook.hooks import citations
+
+    text = citations._result_text({"toolUseResult": {"stdout": stdout, "stderr": ""}}, {"content": ""})
+    assert citations._receipt(text, "e", False) == "e:1a2b3c4d"
+
+
+
+@pytest.mark.parametrize("json_out", [False, True])
+def test_a_receipt_is_read_past_the_directory_cd_prints(json_out: bool) -> None:
+    """Review: under CDPATH, 'cd DIR && benchbook ... exp record ...' prints the directory before the receipt, and the
+    worker's report was captured again. The receipt is the last receipt-shaped line; who wrote the output is settled by
+    the command line, which still refuses any other command."""
+    from benchbook.hooks import citations
+
+    cmd = "cd swarm && benchbook --agent w exp record --config '{}' --metrics '{\"score\": 1}'"
+    if json_out:
+        cmd = cmd.replace("exp record", "--json exp record")
+    assert citations._write_tool({"type": "tool_use", "id": "x", "name": "Bash", "input": {"command": cmd}}) \
+        == ("e", "w", False, False)
+    receipt = '{"ok": true, "id": "e:1a2b3c4d", "outcome": "improved"}' if json_out else "e:1a2b3c4d improved"
+    assert citations._receipt(f"/work/swarm\n{receipt}", "e", False) == "e:1a2b3c4d"
+    for other in ("cd swarm && echo e:1a2b3c4d improved",
+                  "cd swarm && benchbook --agent w exp record --config '{}'; echo e:1a2b3c4d improved",
+                  "cd swarm && benchbook --agent w exp record --config '{}' && echo e:1a2b3c4d improved"):
+        assert citations._write_tool({"type": "tool_use", "id": "x", "name": "Bash", "input": {"command": other}}) \
+            is None
+    assert citations._receipt("/work/swarm\nduplicate of e:1a2b3c4d: same config", "e", False) is None
+
+
+
+@pytest.mark.parametrize("json_out", [False, True])
+def test_an_exp_run_receipt_is_never_taken_from_the_evaluations_output(json_out: bool) -> None:
+    """Review: an exp run that could not record its run printed no 'benchbook: ' line, and the line scan took a
+    receipt-shaped line the evaluation command had printed. An exp run's receipt is benchbook's last line only, and an
+    error of exp run itself means none."""
+    from benchbook.hooks import citations
+
+    cmd = "cd swarm && benchbook --agent w exp run --config '{}' -- python eval.py"
+    write = citations._write_tool({"type": "tool_use", "id": "x", "name": "Bash", "input": {"command": cmd}})
+    assert write == ("e", "w", False, True)
+    if json_out:
+        text = ('{"ok": true, "ran": true, "id": "e:1a2b3c4d"}\n'
+                '{"ok": false, "error": "the command ran (ok, exit code 0) but could not be recorded: x"}')
+    else:
+        text = ("e:1a2b3c4d improved\nbenchbook: recorded e:1a2b3c4d improved (ok, 0.1s)\n"
+                "error: the command ran (ok, exit code 0) but could not be recorded: x")
+    assert citations._receipt(text, "e", False, exp_run=True) is None
+    assert citations._receipt("e:1a2b3c4d improved\nscore: 1", "e", False, exp_run=True) is None

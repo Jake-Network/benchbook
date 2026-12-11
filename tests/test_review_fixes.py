@@ -35,7 +35,7 @@ def test_c1_rerun_that_does_not_reproduce_is_not_verified(db_url: str) -> None:
               c.record_experiment({"lr": 2}, {"val_loss": 2.97}, seed=2).id]
     claim = a.propose_claim("observation", "lr=2 beats lr=1", evidence=[(orig, "supports")])
     lead.decide(claim.id, "supported", "metric", "first run", [orig])  # type: ignore[list-item]
-    with pytest.raises(InvalidTransition, match="do not reproduce"):
+    with pytest.raises(InvalidTransition, match="verified needs the reruns to beat the baseline"):
         lead.decide(claim.id, "verified", "rerun", "three runs", [orig, *reruns])  # type: ignore[list-item]
 
 

@@ -17,7 +17,7 @@ Workers:
 |---|---|
 | `next_task(tags=None, lease_seconds=None, spec_match=None, task_id=None)` | `Task` or `None`; the lease defaults to `settings.lease_seconds` (900); skips tasks whose `spec.exclude_agents` lists you, and a task with `spec.distinct_agents_for = "<key>"` when you already claimed one with the same `spec[<key>]`; `spec_match` keeps tasks whose spec contains that JSON; `task_id` claims that one task if it is claimable |
 | `claim_task(task_id, lease_seconds=None)` | `Task`; raises `Conflict` when that task is not claimable by you |
-| `heartbeat(task_id, lease_seconds=None)` | new expiry (default lease as above); raises `LeaseLost` (also once the lease has run out) |
+| `heartbeat(task_id, lease_seconds=None, *, attempt=None, extend=False)` | new expiry (default lease as above); raises `LeaseLost` (also once the lease has run out), whose message says whether the lease ran out with nobody taking the task (recorded as `expired`), another agent took it over, or the task is finished. `attempt` renews only the lease of that claim (`Task.attempts`), not a later claim of the task; `extend` never moves the expiry earlier; `lock_wait` gives up (`LockNotAvailable`) after that many seconds waiting for the task locks |
 | `brief(task_id=None, budget_tokens=2000, partition=None, tags=None, repo=None, max_chars=None)` | markdown; `tags`, `repo` and `max_chars` are for the code pack's brief ([code-brief.md](code-brief.md#the-brief)) |
 | `check_tried(config, code_ref=None)` | `TriedResult(exact, replicates, best_value, dedup_key)`; the check before running, so `exact` and `invalidated` hold the 20 latest runs each: read every row with `experiments` |
 | `experiments(config, code_ref=None, include_invalidated=False)` | every run of that config and code_ref by seed, then recording time, with no limit: `ExperimentRecord(id, author, seed, run_status, outcome, primary_value, metrics, notes, trace_ref, duplicate_of, invalidated, created_at)`; invalidated runs only with `include_invalidated=True`; unlike `check_tried` it is not counted as a repeat-check match |
@@ -25,19 +25,24 @@ Workers:
 | `propose_claim(kind, statement, payload=None, tags=None, task_id=None, evidence=[(id, "supports")])` | `ClaimResult(id, duplicate_of)` |
 | `link(src, relation, dst, note=None)` | link id |
 | `add_source(uri, title=None, locator=None, sha256=None)` | source id |
-| `complete_task(task_id, status="done", summary="")` | `Task`; raises `LeaseLost` |
+| `complete_task(task_id, status="done", summary="")` | `Task`; a lease that ran out with nobody taking the task still completes (`Task.late` is `True`, the `done`/`failed` event has `late` and `expired_at`); raises `LeaseLost` once another agent took it over or it is finished |
 | `create_intent(title, spec=None, tags=None, lease_seconds=900, exclusive=(), exclusive_paths=())` | a task already claimed by you, tagged `intent` (needs `settings.worker_intents` for workers; under a token the database enforces it too, and caps every lease at `settings.max_lease_seconds`, default 86400); `Conflict` when a live intent has the same value for an `exclusive` spec field, or when an `exclusive_paths` spec field (a list of path globs) overlaps the same field of a live intent |
 | `update_intent(task_id, spec_patch, lease_seconds=None, exclusive=(), exclusive_paths=())`, `my_intents()` | your live intents |
 | `put_blob(data, media_type)`, `get_blob(uri)` | `benchbook://blob/<sha256>`; bytes |
 | `baseline(partition=None)` | `(value, epsilon)` that the next outcome is compared with |
-| `check_rerun(claim, evidence_ids)`, `completion_attempts(claim)` | what `decide(claim, "verified", "rerun", ...)` would check, without writing (raises `InvalidTransition`); a completion's piece, commit, implementers, status and attempts ([code.md](code.md#verified-completion)) |
+| `check_rerun(claim, evidence_ids, baseline_ids=None)`, `completion_attempts(claim)` | what `decide(claim, "verified", "rerun", ...)` would check, without writing (raises `InvalidTransition`); a completion's piece, commit, implementers, status and attempts ([code.md](code.md#verified-completion)) |
 | `get(id)`, `search(text, kind, status, tags, limit, all_tags)` (`tags`: any of them, `all_tags`: every one), `status()`, `export()` | reads |
 
 Orchestrator / human only (`PermissionDenied` otherwise): `create_tasks([...], shared=None)` (`shared`: spec keys
 every task has, merged into each task's spec, the task's own keys winning), `cancel_task(id, reason)`,
-`update_settings(patch)` (JSON merge patch, audited in `settings_events`),
-`decide(target, new_status, oracle, rationale, evidence_ids, oracle_detail=None, force=False)`.
-`force` allows a transition outside the claim graph. The oracle and evidence requirements still apply. Oracle
+`update_settings(patch)` (JSON merge patch, audited in `settings_events`; from a shell, `benchbook settings` prints the
+settings and `benchbook settings set KEY VALUE --as lead` changes one, warning about a key benchbook does not read;
+a known key with a value benchbook cannot use, such as `lease_seconds` 0 or a `partition_key` that is no string, is
+refused and nothing is stored),
+`decide(target, new_status, oracle, rationale, evidence_ids, oracle_detail=None, force=False, baseline_ids=None)`.
+`force` allows a transition outside the claim graph. `baseline_ids` (a claim's `verified` by oracle `rerun` under
+the replication rule only) names the runs of the configuration the claim beats; the reruns must beat their mean
+([concepts.md](concepts.md#claim-lifecycle)). The oracle and evidence requirements still apply. Oracle
 `environment` (the run's environment spoiled it) only invalidates an experiment; on a claim it raises `ValidationFailed`.
 `sql(query)` (read-only, `v_*` views) is open to every role in the SDK; the MCP server offers it in the orchestrator
 tool set only.
@@ -112,6 +117,20 @@ benchbook exp run --config '{"lr": 3e-4}' --seed 0 --code-ref v3 -- python eval.
   its output. `trace_ref` holds `cmd` and `exit_code` (merged with `--trace-ref`), `duration_ms` the wall clock.
   The other options are those of `exp record`: `--code-ref`, `--notes`, `--task` (default: the one task you hold a
   lease on), `--artifacts`, `--tokens`, `--cost-usd`; the agent is `--agent` or `BENCHBOOK_AGENT`.
+- **The task** is settled when the command starts: `--task`, or the one task you hold a lease on then. With no lease
+  or several, the experiment is recorded with no task, even if you hold exactly one when it ends.
+- **The lease** on that task is renewed while the command runs, so an evaluation longer than `settings.lease_seconds`
+  keeps its task: `exp run` looks at the time left (by the database clock) after a third of it has passed (at least
+  0.1 s, at most 5 minutes), and sends a heartbeat once that time is within `settings.lease_seconds`, which each
+  heartbeat extends it to. A renewal never moves the expiry earlier, so a lease claimed for longer is not cut short,
+  and it renews only the claim the run started under, not a later claim of the same task. If the lease is lost anyway
+  (another agent took the task after it ran out), the command still runs to the end and the experiment is recorded
+  under the task it started under; stderr gets `note: lease on t:… lost at …` and `--json` adds
+  `"lease_lost": true`, also when the record is refused as a duplicate. The lease is read again when the command
+  ends, so a takeover after the last renewal is reported too; if it cannot be read then, `--json` has
+  `"lease_unknown": true` and stderr says so. The renewals never hold up the run: one waits at most 5 s for the task
+  locks, and the end of the command at most 1 s for one in flight. Only a lease the agent itself holds is renewed: `--task`
+  naming someone else's task links the experiment without touching the lease.
 - **Output**: after the command's own output, one line on stdout that starts with `benchbook: `, for example
   `benchbook: recorded e:1a2b3c4d improved sum_radii=2.63  ★ new best (ok, 1.2s)`, or `benchbook: not run:
   duplicate of e:...`. With `--json` that last line is one JSON object (`ok`, `ran`, `id`, `outcome`,

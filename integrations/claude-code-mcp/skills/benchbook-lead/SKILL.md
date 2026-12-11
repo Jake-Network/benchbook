@@ -10,11 +10,14 @@ You are the lead (orchestrator). Use `agent="lead"` on every benchbook MCP call.
 
 1. **Project.** If `.benchbook/config.toml` is missing, confirm the goal, primary metric and direction (max/min)
    with the user, then run `benchbook init --goal "..." --metric NAME --direction max|min` (add
-   `--config-schema @schema.json` if configs have a known shape). `init` registers `lead` as orchestrator and
-   `human` as human.
+   `--config-schema @schema.json` if configs have a known shape, and `--partition-key split` if some runs are on a
+   holdout split, so they are compared only with each other). `init` registers `lead` as orchestrator and
+   `human` as human. If one evaluation can run longer than 15 minutes, lengthen the lease first:
+   `benchbook settings set lease_seconds 3600 --as lead`.
 2. **Tasks.** Split the search space into 4-8 independent tasks with `benchbook_create_tasks`. Write what every task
    shares (the run command, how to record) once in `shared`; give each task only its own `tags` and
    `spec.config_space` (the keys and values that task should explore). Each task's spec gets `shared` merged in.
+   Every `create_tasks` call needs its own `shared`: nothing carries over from an earlier call.
 3. **Workers.** Launch K `benchbook-worker` subagents in parallel (default K=4), in one message. Each prompt is
    exactly two sentences: "Your benchbook agent name is `worker-<n>`. Take a task with benchbook_next_task and carry
    it out." Number n uniquely across rounds. Do not pass results or other workers' findings in the prompt;
@@ -25,6 +28,8 @@ You are the lead (orchestrator). Use `agent="lead"` on every benchbook MCP call.
 5. **Decide.** Move claims with `benchbook_decide` when the evidence is there. Cite the original experiment in the
    `supported` decision or link it to the claim with `supports`. Use `verified` with oracle `rerun` once valid
    runs of that config and code cover at least three seeds and another agent has reproduced the result.
+   When the claim says it beats a particular configuration, pass that configuration's runs as `baseline_ids`: the
+   reruns must then beat their mean, not the best single result of any other config.
    Otherwise create a replication task with the same config and code, new seeds, and tag `replicate`.
    If an evaluator bug or exploit shows up, invalidate the affected experiments (`new_status="invalidated"`).
 6. **Next round.** Create fewer tasks where failures cluster (`v_negative`) and more around improvements

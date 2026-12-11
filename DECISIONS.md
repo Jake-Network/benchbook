@@ -180,13 +180,45 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   successful runs of the same configuration and code as an original run cited by a supported decision or support link:
   three distinct seeds and two authors by default (`rerun_min_seeds`, `rerun_min_authors`), including an independent
   author. The mean of all evidence runs and the mean of the independent re-runs must both beat a baseline by epsilon,
-  the test the autoresearch referee applies. Baseline: `payload.baseline` if numeric, else the best earlier ok result of
-  another dedup_key in the original's partition; none means refusal, except for `payload.measurement: true` claims
+  the test the autoresearch referee applies. Baseline, first to last: the runs the decision names (`baseline_ids`,
+  their mean), `payload.baseline` if numeric, else the best mean of another dedup_key with `rerun_min_seeds`
+  distinct seeds among the valid ok runs in the original's partition recorded before the original, else the best such
+  single run; none means refusal, except for `payload.measurement: true` claims
   (calibration included), which state the evidence mean in `payload.mean` as result claims do. Epsilon is the larger of
   the partition epsilon and `payload.epsilon`, re-read inside the decision transaction. Force applies only to graph
   transitions. (P4)
+  - *Why the lead names the baseline when it decides.* A claim says what it beats, and the claim's author fixed
+    `payload.baseline` before anyone reproduced it. In the SciFact swarm three claims beat the HyDE first stage on
+    every seed (+0.013 to +0.036) and were refused against single runs of other configurations (0.82191, 0.82695).
+    `baseline_ids` takes ids, not a number, so a decision shows which runs it beat (`benchbook get`, the viewer)
+    and a weak baseline is visible. The ids must be valid ok runs of one other dedup_key in the original's partition.
+    The same-seed comparison (`paired`) is stored for the reader but does not decide: with three or four seeds it
+    adds little over the two means, and a second test would need its own threshold.
+  - *Why the default baseline is a replicated configuration.* A claim needs `rerun_min_seeds` seeds to be verified,
+    so what blocks it should be an established result too, not one lucky seed. (This is a new rule, not the one
+    `v_tried.summary_outcome` uses: that view also takes one-seed configurations as candidates.) Seeds are counted
+    distinct, so repeats in notify mode do not make a configuration look replicated, and its mean is the mean of its
+    per-seed means, so they do not weight it either. A run without a seed is in neither its n nor its mean (both are
+    over the same seeded runs; a mean that took it in once let n=3 stand for four runs) and can still be the best single
+    run. The default reads the candidate runs once and averages them in Python with the function the evidence mean
+    uses (`_mean`), so equal scores give equal means and the verdict cannot come from arithmetic: averaging in SQL
+    first overflowed (`avg` of float8 near the float limit), and its numeric fix rounded (float8 to numeric keeps 15
+    digits), which verified a claim whose runs equalled the baseline's. Only runs recorded before the
+    original count: counting later runs would make the verdict depend on when the lead decides (in the swarm,
+    `c:5df8add0` would then be blocked by the sentence-window configuration, replicated after it, mean 0.81598). With no replicated configuration the best
+    single run stays the baseline, with `baseline_n: 1` shown. A better single run of an unreplicated configuration is
+    kept as `set_aside` and shown, because a weak replicated configuration (a deterministic BM25 run under three
+    seeds) could otherwise hide it. In the swarm this verifies two of the three refused claims; `c:153a3ce0`, whose
+    original ran before the first stage had its third seed, still needs `baseline_ids`. `c:21db3622`, verified
+    against 0.76098, is unchanged.
 - **One lock for claims and experiments.** Claim transitions, experiment appends and invalidations share the project
   transaction lock. The latest decision's evidence controls `evidence_invalidated` (support links when it has none).
+  A verified decision by rerun also rests on its baseline: `rerun_check.baseline_runs` lists the runs the baseline
+  came from (named, replicated or the single best), and invalidating any one of them flags the claim (revision 0011),
+  which takes it out of `v_partition_best` and so out of later outcome baselines. Any one, not all as for evidence:
+  the evidence's remaining runs still are the claim's runs, but a mean or a best run computed with a spoiled run is
+  not the comparison the verdict passed. The ids were first only readable as decision detail, which the view did not
+  read, so the claim stayed verified after its baseline was invalidated.
   Support counts and research activity views exclude invalidated experiments.
 - **Identity.** `Ledger.open` has no default agent, so a process that forgot to name itself writes nothing. CLI commands
   that only read fall back to `human`, `brief` included: its `brief_log` row records who read how much, not a claim.
@@ -198,8 +230,37 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   `clock_timestamp()`, since `now()` can be older than the lock. `lease_expires_at` tells expiry from release
   (`complete_task` and `cancel_task` clear it), so no new column is needed. A `LeaseLost` renewal without `--paths`
   restores the paths only if the intent ran out; after a release or a takeover it asks for `--paths`.
+- **A run-out lease nobody took still completes.** `complete_task` by the holder after expiry, with no takeover, is
+  accepted and marked late (`late` and `expired_at` on the `done`/`failed` event, `late: true` in the MCP and CLI
+  answers): the work was done and its summary is worth more than the lease's bookkeeping. Refusing it, as a heartbeat
+  is refused, made workers in the SciFact swarm drop finished tasks. Once another agent took the task over,
+  `complete_task` raises `LeaseLost`, whose message says which case it is (run out / taken over / finished), because
+  the old one-size message ("stop work on that task") told workers to abandon tasks nobody else held. Intents keep
+  their own rules (pieces release them; no late marking).
+- **One lease expires once.** Four paths notice a run-out lease: a takeover (`next_task`), exhaustion (the same
+  query's CTE), the holder's heartbeat and its late `complete_task`. All write `expired` through one condition, no
+  `expired` since the last `claimed` (`Ledger._mark_expired`, the CTE inlines the same SQL), so whichever path is
+  first writes it and the others skip it. Each path checking on its own would let one forgotten check bring the
+  duplicate back.
 - **Task linkage.** `record_experiment` without `task_id` links the one non-intent task the agent holds a live lease on
-  (with several, the CLI warns). A `complete_task` summary is at most 1,000 characters: details belong in records.
+  (with several, the CLI warns). `exp run` settles the task before the command starts and passes it explicitly (with
+  no task when it found none or several, `auto_task=False`), so a lease lost during the run does not unlink the
+  experiment and a lease claimed during it does not link it. While the command runs, `exp run` renews the lease
+  itself: the agent is blocked in that one tool call and cannot send heartbeats (SciFact evaluations ran up to 53
+  minutes against the 900 s default). Each renewal is a `heartbeat` of `settings.lease_seconds` (so a changed
+  setting applies at once), sent once the time left is within that length, with two conditions in the renewing
+  UPDATE itself: `extend` (the expiry never moves earlier) and `attempt` (only the claim the run started under).
+  Checking them before the heartbeat was not enough: the setting can drop between the check and the renewal, and the
+  worker can claim the task again while the run goes on. The keeper looks after a third of the time left by the
+  database clock (at least 0.1 s, at most 5 minutes); the local clock is not used to read the lease because the
+  database may be on another machine and a WSL clock steps. The lease is read again when the command ends (three
+  tries), so a takeover after the last renewal is reported, and a lease that cannot be read then is reported as
+  unknown (`lease_unknown`). The keeper never holds up the run: a renewal waits at most 5 s for the task locks
+  (`heartbeat(lock_wait=)`, a `lock_timeout`), a failed reading is retried with a backoff from 0.2 s kept within the
+  time the lease had left at the last reading (failed renewals count too: one refused every time was retried ten times a
+  second), and the end of the run waits at most 1 s for a renewal in flight. Two
+  review rounds found a keeper that held things up (a 1 s minimum wait, a 10 s wait after an error, then a renewal
+  queued on the task locks that kept a finished run from being recorded); each wait now has a bound instead. A `complete_task` summary is at most 1,000 characters: details belong in records.
 - **Dedup mode is the pack's:** `refuse` (default) or `notify`. In notify mode a repeat is stored with `duplicate_of`,
   which a trigger accepts only when it names the original ok run of the same project, dedup_key and seed. The database
   cannot read pack.toml, so which projects may store repeats is enforced by the SDK only. Every repeat points at the one
@@ -283,6 +344,21 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   timeout, 128+N on signal, 2 for a duplicate, 1 for a failed write. Extra commands: `get`, `search`,
   `task heartbeat|cancel|show|claim <id>`, `db stop|url`. `python -m benchbook` and `python -m benchbook.cli` dispatch
   through one module, so there is one global state.
+- **Settings from the CLI, not MCP.** `benchbook settings set KEY VALUE` (orchestrator or human) is the shell path to
+  `update_settings`; the SciFact lead could not change `lease_seconds` or `partition_key` without Python. There is no
+  MCP tool for it: the lead has Bash, settings change once or twice per project, and every tool definition is read
+  with every prompt. `update_settings` still stores any key (packs and integrations add their own), but the CLI warns
+  about a key outside `KNOWN_SETTINGS`, since a typo such as `lease_second` was otherwise kept and read by nothing.
+  `init --partition-key` sets the key only on a new project; on an existing one it points to `settings set`, so
+  re-running init never changes how recorded results are compared. A known key's value is checked before it is
+  stored (type and range, `settings_problems`): `partition_key` `["split"]` was saved and every scored record failed
+  after it, `lease_seconds` 0 was saved and silently read as 900, and one of 1e14 s made every claim fail on interval
+  overflow (leases are at most a year). A record is checked against `config_schema` inside its own transaction,
+  after the project lock that `update_settings` also takes, so a schema change and a record are serialized: reading
+  the schema fresh before the transaction (the first fix, for an MCP server that kept the schema it was opened with)
+  still let a record checked against the old schema commit after the new one. JSON Schema `false` is a schema that
+  refuses everything; only a missing key checks nothing. Reads of what was recorded (`experiments(config)`) do not
+  apply the current schema.
 - **MCP.** `mcp` 2.x (`MCPServer`), pinned `mcp>=2.3,<3`. Expected failures are raised as `ToolError` so the model sees
   the message (other exceptions are masked). stdio MCP advertises its tools before opening the project, so
   `benchbook init` works in the same session. `benchbook serve` mounts the HTTP MCP at `/mcp` with the SDK's Host-header
@@ -666,6 +742,20 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   `Agent` (`tool_response` text blocks).
 - **Uncited output is captured:** subagent output that cites no existing `e:/c:/t:` id. A hash of the full report gives
   idempotence while keeping distinct reports with the same opening.
+- **Write receipts are read where the transcript keeps them.** A tool result's text is its `content`, or, when that is
+  empty, the row's `toolUseResult` (a string, or a Bash object's `stdout`, into which REPL mode merges the command's
+  stderr): Claude Code's REPL mode writes each tool call a
+  script makes as virtual rows with empty content (docs/harnesses.md), and in the SciFact swarm all 14 captured notes
+  cited the worker's own records that the hook could not see. One function (`_result_text`) reads it, so the next
+  format change is one fix. A Bash line counts as a benchbook write only when it is that one command, allowing one
+  leading `cd DIR &&` (how those workers ran every `exp run`) and one trailing `2>&1`; a pipe such as `| tail` is
+  still refused, because output after the benchbook call could replace or fake the receipt line. Since the command
+  line settles who wrote the output, the receipt is the last receipt-shaped line of it, and other lines (benchbook's
+  warnings and notices, the directory `cd` prints under `CDPATH`) are passed over. Two rounds stripped one kind of
+  extra line at a time (stderr, then benchbook's note lines) and the next kind (`cd`'s output) still hid receipts.
+  `exp run` is the exception: its output is mostly the evaluation command's, so only benchbook's last line counts
+  there, and an error of `exp run` itself after the run means no receipt. The author is the
+  benchbook command's `--agent`, read up to `--`: after it, `exp run`'s evaluation command has arguments of its own.
 - **A worker's report length is held by the hook, not only asked for.** Every worker report stays in the lead's
   context: in the 16-worker H5 runs of C, 48 reports of about 530 tokens each were the second largest part of the
   lead's peak context, although the worker definition asked for "a short summary plus a list of record ids". The

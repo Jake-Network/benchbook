@@ -451,9 +451,9 @@ def test_citations_in_pre_rename_transcripts_still_count(tmp_path: Path, worker:
     """A worker that recorded its result through the old tool or command names cited its own record: no auto-captured
     note on top of it."""
     assert citations._write_tool({"name": "mcp__plugin_assay_assay__assay_propose_claim",
-                              "input": {"agent": "w"}}) == ("c", "w", True)
+                              "input": {"agent": "w"}}) == ("c", "w", True, False)
     assert citations._write_tool({"name": "Bash", "input": {
-        "command": "ASSAY_AGENT=w uv run python -m assay claim add note 'x'"}}) == ("c", "w", False)
+        "command": "ASSAY_AGENT=w uv run python -m assay claim add note 'x'"}}) == ("c", "w", False, False)
     config.write_config(tmp_path, worker.project_id)
     for n, block in enumerate((
             {"name": "mcp__plugin_assay_assay__assay_record_experiment", "input": {"agent": worker.agent}},

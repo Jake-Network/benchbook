@@ -47,6 +47,9 @@ class Task(_M):
     summary: str | None
     created_at: datetime
     updated_at: datetime
+    # Not a column: True only on the Task complete_task returns when the lease had run out before the call (the done
+    # or failed event records it as late).
+    late: bool = False
 
     @property
     def short_id(self) -> str:

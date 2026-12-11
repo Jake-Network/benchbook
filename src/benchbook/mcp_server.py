@@ -119,8 +119,10 @@ def build(project: str | None = None, toolset: str = "all") -> MCPServer:
 
     @tool
     async def benchbook_heartbeat(agent: str, task_id: str) -> dict[str, Any]:
-        """Call every 5 minutes while working on a task to keep your lease. 'lease lost' means stop working on
-        the task; record results without task_id."""
+        """Call every 5 minutes while working on a task to keep your lease (exp run keeps it while it runs). An
+        error says which case a lost lease is: if it ran out and nobody has taken the task, finish the work and call
+        complete_task (recorded as late); if another agent took it over or it is finished, stop work on it and
+        record what is left without task_id."""
         exp = await _run(lambda: srv.lg(agent).heartbeat(task_id))
         return {"lease_expires_at": exp.isoformat()}
 
@@ -183,7 +185,7 @@ def build(project: str | None = None, toolset: str = "all") -> MCPServer:
         """Call when you finish a task. status: done|failed. summary: a short summary, at most 1000
         characters; details are in the records."""
         t = await _run(lambda: srv.lg(agent).complete_task(task_id, status, summary))
-        return {"ok": True, "task": t.short_id, "status": t.status}
+        return {"ok": True, "task": t.short_id, "status": t.status, **({"late": True} if t.late else {})}
 
     @tool
     async def benchbook_get(agent: str, id: str) -> dict[str, Any]:
@@ -197,23 +199,33 @@ def build(project: str | None = None, toolset: str = "all") -> MCPServer:
                                          shared: dict[str, Any] | None = None) -> dict[str, Any]:
             """Call to split the search space into independent tasks. Each: {title, spec: {config_space: ...},
             tags, priority, depends_on}. Put what every task shares (the run command, recording instructions) in
-            shared once; each task's spec holds only its own part, such as config_space. Orchestrator only."""
-            ids = await _run(lambda: srv.lg(agent).create_tasks(tasks, shared))
-            return {"ids": [short("task", i) for i in ids]}
+            shared once; each task's spec holds only its own part, such as config_space. Every call needs its own
+            shared: nothing carries over from an earlier call (a warning says when these tasks lack its keys).
+            Orchestrator only."""
+            def create() -> tuple[list[Any], str | None]:
+                lg = srv.lg(agent)  # opening an agent's ledger can wait on the database: not on the event loop
+                warning = None if shared else lg.shared_gap(tasks)
+                return lg.create_tasks(tasks, shared), warning
+
+            ids, warning = await _run(create)
+            return {"ids": [short("task", i) for i in ids], **({"warning": warning} if warning else {})}
 
         @tool
         async def benchbook_decide(agent: str, target_id: str, new_status: str, oracle: str, rationale: str,
                                evidence_ids: list[str] | None = None,
-                               oracle_detail: dict[str, Any] | None = None) -> dict[str, Any]:
+                               oracle_detail: dict[str, Any] | None = None,
+                               baseline_ids: list[str] | None = None) -> dict[str, Any]:
             """Call when evidence settles a claim (supported|refuted|inconclusive|verified|superseded|retracted) or
             an experiment must be invalidated (oracle environment when its environment spoiled it: the machine slept,
             a usage limit, a network error; experiments only). verified needs oracle metric|rerun|pytest|lean|human
             and evidence.
             For rerun, cite the original experiment in the supported decision or link it as support. Verification
             requires valid runs of the same config and code across >=3 seeds, with a rerun by another agent.
-            Orchestrator only."""
+            The reruns must beat a baseline: when the claim says it beats a particular configuration, pass that
+            configuration's runs as baseline_ids (their mean is the baseline). Orchestrator only."""
             d = await _run(lambda: srv.lg(agent).decide(target_id, new_status, oracle, rationale,
-                                                         evidence_ids or [], oracle_detail))
+                                                         evidence_ids or [], oracle_detail,
+                                                         baseline_ids=baseline_ids))
             return {"id": short("decision", d.id), "target": short(d.target_type, d.target_id),
                     "status": d.new_status}
 

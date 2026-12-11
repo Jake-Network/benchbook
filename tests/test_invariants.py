@@ -15,6 +15,7 @@ from psycopg.conninfo import make_conninfo
 
 from benchbook import Ledger
 from benchbook.core import identity
+from benchbook.core.ids import short
 from benchbook.db.conn import notification_channel
 from benchbook.errors import InvalidTransition, LeaseLost, PermissionDenied, ValidationFailed
 
@@ -168,7 +169,8 @@ def test_rerun_evidence_matches_original_config_and_code(lead: Ledger, worker: L
     assert original and same and wrong_code and all(wrong_config)
     c = worker.propose_claim("observation", "a=1 scores 1")
     lead.decide(c.id, "supported", "metric", "original supporting run", [original])
-    with pytest.raises(InvalidTransition, match="same config and code reference"):
+    mixed = "another config or code_ref than the rest: " + short("experiment", wrong_code)
+    with pytest.raises(InvalidTransition, match=mixed):
         lead.decide(c.id, "verified", "rerun", "different code", [original, same, wrong_code], force=True)
     with pytest.raises(InvalidTransition, match="original supporting experiment"):
         lead.decide(c.id, "verified", "rerun", "different experiment", wrong_config)  # type: ignore[arg-type]
@@ -821,6 +823,156 @@ def test_i8_task_changes_are_tied_to_the_holder(db_url: str) -> None:
     assert w1.get_task(lab.task).lease_owner == "w1" and w1.get_task(spare).spec == {"exclude_agents": ["w2"]}
     assert [ev["event"] for ev in lab.owner.get(lab.task)["events"]] == ["created", "claimed"]
     assert w1.complete_task(lab.task, "done", "finished by its holder").status == "done"
+
+
+def _events(lg: Ledger, task: Any) -> list[tuple[str, str]]:
+    return [(e["event"], e["agent_id"]) for e in lg.get(task)["events"]]
+
+
+def test_a_late_complete_keeps_the_summary_and_records_the_expiry_once(db_url: str) -> None:
+    """SciFact: a worker whose lease ran out (nobody took the task) completed it, and the ledger showed no expiry.
+    The completion is kept, marked late, and the lease's expiry is one event."""
+    pid = make_project(db_url)
+    lead = Ledger.open(project=pid, agent="lead", database_url=db_url)
+    a = Ledger.open(project=pid, agent="a", database_url=db_url)
+    [t] = lead.create_tasks([{"title": "x"}])
+    assert a.next_task() is not None
+    _run_out_lease(db_url, t)
+    done = a.complete_task(t, "done", "found it")
+    assert done.status == "done" and done.late is True and done.summary == "found it"
+    assert _events(lead, t) == [("created", "lead"), ("claimed", "a"), ("expired", "a"), ("done", "a")]
+    detail = lead.get(t)["events"][-1]["detail"]
+    assert detail["late"] is True and detail["summary"] == "found it" and detail["expired_at"]
+    # a completion in time is not late
+    [u] = lead.create_tasks([{"title": "y"}])
+    assert a.next_task() is not None and a.complete_task(u, "done", "").late is False
+    assert "late" not in lead.get(u)["events"][-1]["detail"]
+
+
+def test_one_lease_expires_once_whichever_path_sees_it(db_url: str) -> None:
+    """The holder's heartbeat, a takeover and exhaustion each notice a run-out lease; it is one 'expired' event."""
+    pid = make_project(db_url)
+    lead = Ledger.open(project=pid, agent="lead", database_url=db_url)
+    a = Ledger.open(project=pid, agent="a", database_url=db_url)
+    b = Ledger.open(project=pid, agent="b", database_url=db_url)
+    [t] = lead.create_tasks([{"title": "x", "max_attempts": 2}])
+    assert a.next_task() is not None
+    _run_out_lease(db_url, t)
+    ref = lead.get_task(t).short_id
+    for _ in range(2):  # the second heartbeat finds the expiry already recorded
+        with pytest.raises(LeaseLost, match=f"lease on {ref} ran out at .*nobody has taken it: complete_task"):
+            a.heartbeat(t)
+    assert b.next_task() is not None  # the takeover
+    with pytest.raises(LeaseLost, match=f"{ref} was taken over by b at .*stop work on it"):
+        a.heartbeat(t)
+    with pytest.raises(LeaseLost, match="taken over by b"):
+        a.complete_task(t, "done", "too late")
+    _run_out_lease(db_url, t)
+    with pytest.raises(LeaseLost, match="ran out"):
+        b.heartbeat(t)
+    assert a.next_task() is None and lead.get_task(t).status == "failed"  # exhausted
+    assert _events(lead, t) == [("created", "lead"), ("claimed", "a"), ("expired", "a"), ("claimed", "b"),
+                                ("expired", "b"), ("failed", "b")]
+    with pytest.raises(LeaseLost, match=f"lease lost on {ref}: the task is failed"):
+        b.heartbeat(t)
+
+
+
+def test_lease_lost_does_not_tell_a_non_holder_it_was_taken_over(db_url: str) -> None:
+    """Review: an agent that never claimed the task was told its lease had been taken over."""
+    pid = make_project(db_url)
+    lead = Ledger.open(project=pid, agent="lead", database_url=db_url)
+    [t] = lead.create_tasks([{"title": "x"}])
+    assert Ledger.open(project=pid, agent="b", database_url=db_url).next_task() is not None
+    c = Ledger.open(project=pid, agent="c", database_url=db_url)
+    ref = lead.get_task(t).short_id
+    with pytest.raises(LeaseLost, match=f"you never claimed {ref}, so you have no lease on it: b holds it") as e:
+        c.heartbeat(t)
+    assert "taken over" not in str(e.value)
+    with pytest.raises(LeaseLost, match="you never claimed"):
+        c.complete_task(t, "done", "not mine")
+    assert _events(lead, t) == [("created", "lead"), ("claimed", "b")]
+
+
+def test_a_takeover_is_dated_when_it_happened_not_when_it_waited(db_url: str) -> None:
+    """Review: a claim that waited for the task locks was dated when its transaction began, so LeaseLost named a
+    takeover time before the takeover."""
+    pid = make_project(db_url)
+    lead = Ledger.open(project=pid, agent="lead", database_url=db_url)
+    a = Ledger.open(project=pid, agent="a", database_url=db_url)
+    b = Ledger.open(project=pid, agent="b", database_url=db_url)
+    [t] = lead.create_tasks([{"title": "x"}])
+    assert a.next_task() is not None
+    _run_out_lease(db_url, t)
+    with psycopg.connect(db_url, autocommit=True) as hold:
+        hold.execute("SELECT pg_advisory_lock(hashtext(%s))", ("intent:" + pid,))
+        claim = threading.Thread(target=b.next_task)
+        claim.start()
+        time.sleep(1.5)
+        released = hold.execute("SELECT clock_timestamp()").fetchone()[0]  # type: ignore[index]
+        hold.execute("SELECT pg_advisory_unlock(hashtext(%s))", ("intent:" + pid,))
+        claim.join(timeout=30)
+    [ev] = [e for e in lead.get(t)["events"] if e["event"] == "claimed" and e["agent_id"] == "b"]
+    from datetime import datetime
+
+    assert datetime.fromisoformat(ev["created_at"]) >= released
+
+
+
+def test_exhaustion_is_dated_when_it_happened_not_when_it_waited(db_url: str) -> None:
+    """Review: the expired and failed events of a task whose last attempt ran out were dated when the claim that found
+    it began waiting for the task locks, seconds before."""
+    from datetime import datetime
+
+    pid = make_project(db_url)
+    lead = Ledger.open(project=pid, agent="lead", database_url=db_url)
+    a = Ledger.open(project=pid, agent="a", database_url=db_url)
+    b = Ledger.open(project=pid, agent="b", database_url=db_url)
+    [t] = lead.create_tasks([{"title": "x", "max_attempts": 1}])
+    assert a.next_task() is not None
+    _run_out_lease(db_url, t)
+    with psycopg.connect(db_url, autocommit=True) as hold:
+        hold.execute("SELECT pg_advisory_lock(hashtext(%s))", ("intent:" + pid,))
+        claim = threading.Thread(target=b.next_task)
+        claim.start()
+        time.sleep(1.5)
+        released = hold.execute("SELECT clock_timestamp()").fetchone()[0]  # type: ignore[index]
+        hold.execute("SELECT pg_advisory_unlock(hashtext(%s))", ("intent:" + pid,))
+        claim.join(timeout=30)
+    ends = [e for e in lead.get(t)["events"] if e["event"] in ("expired", "failed")]
+    assert len(ends) == 2 and all(datetime.fromisoformat(e["created_at"]) >= released for e in ends)
+
+
+def test_a_late_complete_and_a_lost_heartbeat_work_with_tokens(db_url: str) -> None:
+    """The holder writes the expiry in its own name, which the token trigger allows."""
+    pid = make_project(db_url)
+    lead = token_ledger(db_url, pid, "lead")
+    a = token_ledger(db_url, pid, "a", "worker")
+    [t, u] = lead.create_tasks([{"title": "x"}, {"title": "y"}])
+    assert a.claim_task(t) is not None and a.claim_task(u) is not None
+    _run_out_lease(db_url, t)
+    _run_out_lease(db_url, u)
+    with pytest.raises(LeaseLost, match="nobody has taken it"):
+        a.heartbeat(t)
+    assert a.complete_task(t, "done", "").late and a.complete_task(u, "failed", "").late
+    assert _events(lead, t)[-2:] == [("expired", "a"), ("done", "a")]
+    assert _events(lead, u)[-2:] == [("expired", "a"), ("failed", "a")]
+
+
+def test_a_run_out_lease_with_no_attempts_left_does_not_offer_a_reclaim(db_url: str) -> None:
+    """Review: claim_task cannot take back a task with no attempts left, and the next claim by anyone marks it failed;
+    the message says to complete now."""
+    pid = make_project(db_url)
+    lead = Ledger.open(project=pid, agent="lead", database_url=db_url)
+    a = Ledger.open(project=pid, agent="a", database_url=db_url)
+    [t] = lead.create_tasks([{"title": "x", "max_attempts": 1}])
+    assert a.next_task() is not None
+    _run_out_lease(db_url, t)
+    with pytest.raises(LeaseLost) as e:
+        a.heartbeat(t)
+    assert "no attempts left" in str(e.value) and "claim_task" not in str(e.value)
+    assert "complete_task now" in str(e.value)
+    assert a.complete_task(t, "done", "kept").late
 
 
 def _run_out_lease(db_url: str, task: Any) -> None:

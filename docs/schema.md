@@ -12,7 +12,7 @@ before Alembic runs; there is no revision number for that step. See
 
 | table | what | mutable |
 |---|---|---|
-| `projects` | goal, primary metric and direction, improve epsilon, pack, settings (`config_schema`, `rerun_min_seeds`, `rerun_min_authors`, `partition_key`, `worker_intents`, `max_lease_seconds`, `partitions`, ...) | settings only, through `update_settings` |
+| `projects` | goal, primary metric and direction, improve epsilon, pack, settings (`config_schema`, `lease_seconds`, `max_lease_seconds`, `worker_intents`, `partition_key`, `partitions`, `rerun_min_seeds`, `rerun_min_authors`, `blob_max_bytes`; autoresearch: `outcome_baseline`, `epsilon_floor`, `replicates`, `knob_ignore`, `ar_partition_aliases`, `last_knobs`, `last_code_hash`, `last_code_hashes`) | settings only, through `update_settings` or `benchbook settings set` |
 | `agents` | contributor identity per project, `role` in worker / orchestrator / human / harness; `token_hash`, the SHA-256 of the agent's token when one was issued (`benchbook agent add`), never readable by `benchbook_writer` | `token_hash` only, by the owner (`benchbook agent add --rotate`, `benchbook agent revoke`) |
 | `tasks` | unit of work with a lease (`lease_owner`, `lease_expires_at`, `attempts`) | lease fields, through SDK functions only |
 | `task_events` | audit log of task changes (created, claimed, heartbeat, expired, done, failed, cancelled) | no |
@@ -27,7 +27,7 @@ before Alembic runs; there is no revision number for that step. See
 | `blobs` | small files by content (`benchbook://blob/<sha256>`), per project; 1 MB default limit (`blob_max_bytes`) | no |
 
 Partitions: when `settings.partition_key` is set, outcomes, `v_best`, `v_leaderboard`, `v_progress` and duplicate
-checks only compare experiments whose `config[partition_key]` is equal.
+checks only compare experiments whose `config[partition_key]` is equal ([concepts.md](concepts.md#partitions)).
 
 ## Roles
 
@@ -56,7 +56,7 @@ When `benchbook_reader` cannot log in, the weaker `SET ROLE` fallback needs `BEN
 | `v_claim_status` | id, kind, statement, tags, author, status, last_oracle, decided_at, n_support, n_refute, n_support_authors, evidence_invalidated |
 | `v_best` | the best valid ok experiment (one per partition when `partition_key` is set): id, author, config, metrics, primary_value, outcome, notes, partition |
 | `v_leaderboard` | top 50 valid experiments with `rank` (per partition), partition |
-| `v_tried` | per dedup_key: attempts, seeds, ok_runs, mean_value, std_value, best_value, n_improved, n_no_change, n_worse, n_failed, n_unscored, authors, summary_outcome, config, code_ref, last_id, last_notes |
+| `v_tried` | per dedup_key (one configuration and code_ref): attempts, seeds, ok_runs, mean_value and std_value (the mean and standard deviation over its seeds), best_value, n_improved, n_no_change, n_worse, n_failed, n_unscored, authors, summary_outcome, config, code_ref, last_id, last_notes |
 | `v_negative` | dedup_keys that never improved: config, attempts, seeds, n_no_change, n_worse, n_failed, notes |
 | `v_open_tasks` | claimable tasks: id, title, tags, priority, spec, attempts, expired_owner |
 | `v_progress` | best-so-far curve (per partition): id, author, created_at, primary_value, best_so_far, n, tokens_cum, partition, seed |

@@ -6,12 +6,13 @@ import json
 import math
 import re
 import threading
-from collections.abc import Iterator, Sequence
+from collections import Counter
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import date, datetime
 from decimal import Decimal
 from statistics import fmean
-from typing import Any
+from typing import Any, TypeGuard
 from uuid import UUID
 
 import psycopg
@@ -80,6 +81,55 @@ _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 _SHORT_RE = re.compile(r"^(?:([ectsdl]):)?([0-9a-f-]{4,36})$")
 
 
+# The settings benchbook reads (docs/schema.md, projects.settings). update_settings stores any key; the CLI warns about
+# others, since a typo such as lease_second is otherwise kept silently and read by nothing.
+KNOWN_SETTINGS = ("config_schema", "lease_seconds", "max_lease_seconds", "worker_intents", "partition_key",
+                  "partitions", "rerun_min_seeds", "rerun_min_authors", "blob_max_bytes", "outcome_baseline",
+                  "epsilon_floor", "replicates", "knob_ignore", "ar_partition_aliases", "last_knobs", "last_code_hash",
+                  "last_code_hashes")
+
+_LEASE_MAX = 365 * 24 * 3600  # a year: a lease of 1e14 s passed and every claim then failed on interval overflow
+
+
+def _whole(least: int, most: int | None = None) -> Callable[[Any], str | None]:
+    def ok(v: Any) -> str | None:
+        good = isinstance(v, int) and not isinstance(v, bool) and v >= least and (most is None or v <= most)
+        return None if good else f"must be a whole number >= {least}" + (f" and <= {most}" if most else "")
+    return ok
+
+
+def _of(kind: type, what: str) -> Callable[[Any], str | None]:
+    return lambda v: None if isinstance(v, kind) and not (kind is int and isinstance(v, bool)) else f"must be {what}"
+
+
+# What each known setting must hold, checked before a change is stored (settings_problems): a wrong type was saved and
+# broke later writes (partition_key ["split"] made every scored record fail), and lease_seconds 0 was saved and read
+# as the 900 s default. config_schema is checked as a JSON Schema on its own; last_* are autoresearch's state.
+_SETTING_RULES: dict[str, Callable[[Any], str | None]] = {
+    "lease_seconds": _whole(1, _LEASE_MAX), "max_lease_seconds": _whole(1, _LEASE_MAX), "rerun_min_seeds": _whole(1),
+    "rerun_min_authors": _whole(1), "blob_max_bytes": _whole(1), "replicates": _whole(0),
+    "partition_key": lambda v: None if isinstance(v, str) and v.strip() else "must be a non-empty string",
+    "worker_intents": _of(bool, "true or false"), "outcome_baseline": _of(str, "a string"),
+    "partitions": _of(dict, "an object"), "ar_partition_aliases": _of(dict, "an object"),
+    "epsilon_floor": lambda v: None if _num(v) is not None and v >= 0 else "must be a number >= 0",
+    "knob_ignore": lambda v: (None if isinstance(v, list) and all(isinstance(x, str) for x in v)
+                              else "must be a list of strings"),
+}
+
+
+def settings_problems(patch: dict[str, Any]) -> list[str]:
+    """Known settings in a patch whose value benchbook cannot use; null (removal) and unknown keys pass."""
+    return [f"{k}: {why} (got {json.dumps(v)})" for k, v in patch.items()
+            if v is not None and (rule := _SETTING_RULES.get(k)) and (why := rule(v))]
+
+# No 'expired' event since the task's last 'claimed' one (task id: %(t)s), so a lease expires once
+# (Ledger._mark_expired).
+_NO_EXPIRY_SINCE_CLAIM = """NOT EXISTS (
+    SELECT 1 FROM benchbook.task_events x WHERE x.task_id = %(t)s AND x.event = 'expired'
+      AND x.id > coalesce((SELECT max(c.id) FROM benchbook.task_events c
+                           WHERE c.task_id = %(t)s AND c.event = 'claimed'), 0))"""
+
+
 def jsonable(v: Any) -> Any:
     if isinstance(v, (bytes, memoryview)):
         import base64
@@ -124,7 +174,9 @@ class Ledger:
         self.token = token  # set: every transaction of this handle is bound to `agent` by its token (identity.py)
         self.pack: Pack = load_pack(project.pack)
         cs = project.settings.get("config_schema")
-        self._config_validator = Draft202012Validator(cs) if cs else None
+        # (schema, its validator): _config_validator re-reads the schema, since another process may change it
+        self._schema: tuple[Any, Draft202012Validator | None] = (cs, Draft202012Validator(cs) if cs is not None
+                                                                   else None)
 
     # ------------------------------------------------------------------ setup
 
@@ -227,6 +279,8 @@ class Ledger:
             raise BenchbookError("project id must be a lowercase slug: [a-z0-9][a-z0-9_-]*")
         load_pack(pack)  # unknown packs fail before anything is written
         st = dict(settings or {})
+        if problems := settings_problems(st):
+            raise ValidationFailed(problems)
         if config_schema is not None:
             try:
                 Draft202012Validator.check_schema(config_schema)
@@ -261,6 +315,8 @@ class Ledger:
         if not isinstance(patch, dict) or not patch:
             raise ValidationFailed(["patch: must be a non-empty JSON object"])
         canonical_json(patch)
+        if problems := settings_problems(patch):
+            raise ValidationFailed(problems)  # nothing stored, no settings_events row
         with self._conn() as conn:
             conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (self.project_id,))
             row = conn.execute("SELECT settings FROM benchbook.projects WHERE id=%s FOR UPDATE",
@@ -276,6 +332,28 @@ class Ledger:
                          " VALUES (%s,%s,%s,%s)", (self.project_id, self.agent, Jsonb(patch), Jsonb(new)))
         self.refresh()
         return new
+
+    def settings_notes(self, patch: dict[str, Any]) -> list[str]:
+        """What someone changing settings should know before the patch is applied: keys benchbook does not read,
+        and a partition_key change in a project that already has experiments (the views re-split at once, the
+        outcomes recorded so far do not)."""
+        notes: list[str] = []
+        if unknown := sorted(k for k in patch if k not in KNOWN_SETTINGS):
+            notes.append(f"{', '.join(unknown)}: not a setting benchbook reads (a typo?); saved anyway. Known: "
+                         + ", ".join(KNOWN_SETTINGS))
+        if "partition_key" in patch:
+            with self._conn() as conn:
+                row = conn.execute(
+                    "SELECT p.settings->>'partition_key' AS pk, (SELECT count(*) FROM benchbook.experiments e"
+                    " WHERE e.project_id = p.id) AS n FROM benchbook.projects p WHERE p.id=%s",
+                    (self.project_id,)).fetchone()
+            new = patch["partition_key"]
+            if row is not None and row["n"] and new != row["pk"]:
+                notes.append(f"partition_key {row['pk'] or '(none)'} -> {new or '(none)'}: the best value, the "
+                             "leaderboard, duplicate checks and rerun baselines split by it from now on, but the "
+                             f"outcomes (improved, no_change, worse) of the {row['n']} experiments already recorded "
+                             "stay as they were computed")
+        return notes
 
     # ------------------------------------------------------------------ blobs (C2)
 
@@ -410,13 +488,80 @@ class Ledger:
                      int(t.get("priority", 0)), deps, self.agent, int(t.get("max_attempts", 3))),
                 ).fetchone()
                 ids.append(r["id"])
-                self._event(conn, r["id"], "created", {})
+                self._event(conn, r["id"], "created", {"shared_keys": sorted(shared)} if shared else {})
         return ids
+
+    def shared_gap(self, tasks: Sequence[dict[str, Any]]) -> str | None:
+        """A warning when tasks about to be created without shared have none of the keys the last create_tasks call
+        with shared merged in (its 'created' events keep them): the SciFact lead's second call left out the run
+        command and rules, and four tasks had to be cancelled and made again. Nothing is inherited silently: old
+        rules mixed into new tasks unseen would be worse than a missing one."""
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT detail->'shared_keys' AS keys FROM benchbook.task_events WHERE project_id=%s"
+                " AND event='created' AND detail ? 'shared_keys' ORDER BY id DESC LIMIT 1",
+                (self.project_id,)).fetchone()
+        keys = [k for k in (row["keys"] if row else None) or [] if isinstance(k, str)]
+        if not keys or not tasks:
+            return None
+        specs: list[dict[str, Any]] = [s if isinstance(s := t.get("spec"), dict) else {} for t in tasks]
+        if any(k in spec for spec in specs for k in keys):
+            return None
+        return (f"the previous create_tasks call shared {', '.join(keys)}; these tasks have none of them. Each call "
+                "merges only its own shared: pass it again if these tasks need the same run command and rules")
+
+    def _mark_expired(self, conn: psycopg.Connection[Any], task_id: UUID, owner: str | None, reason: str) -> bool:
+        """Write the 'expired' event of the task's current lease, in its holder's name, unless one was written since
+        the last 'claimed'. Every path that notices a run-out lease comes here (the exhaustion CTE in next_task
+        inlines the same condition, _NO_EXPIRY_SINCE_CLAIM), so one lease expires once, whichever path saw it
+        first: a takeover, exhaustion, the holder's heartbeat or its late complete_task. Callers hold the intent
+        lock, so event ids follow the order of these writes."""
+        row = conn.execute(
+            "INSERT INTO benchbook.task_events(project_id,task_id,event,agent_id,detail,created_at)"
+            " SELECT %(p)s, %(t)s, 'expired', %(owner)s, %(detail)s, clock_timestamp() WHERE " + _NO_EXPIRY_SINCE_CLAIM
+            + " RETURNING id",
+            {"p": self.project_id, "t": task_id, "owner": owner, "detail": Jsonb({"reason": reason})}).fetchone()
+        return row is not None
+
+    def _lease_lost(self, conn: psycopg.Connection[Any], task_id: UUID) -> LeaseLost:
+        """The LeaseLost for a heartbeat or complete_task that found no live lease of this agent, saying which case
+        it is. When the lease ran out and nobody took the task, the expiry is recorded here (the caller must commit
+        before raising). Intents keep the general message: their release and renewal have their own rules."""
+        ref = short("task", task_id)
+        t = conn.execute("SELECT status, lease_owner, lease_expires_at, attempts, max_attempts,"
+                         " 'intent' = ANY(tags) AS intent FROM benchbook.tasks WHERE project_id=%s AND id=%s",
+                         (self.project_id, task_id)).fetchone()
+        if t is None or t["intent"]:
+            return LeaseLost(ref)
+        if not conn.execute("SELECT 1 FROM benchbook.task_events WHERE task_id=%s AND event='claimed' AND agent_id=%s"
+                            " LIMIT 1", (task_id, self.agent)).fetchone():
+            holder = f"{t['lease_owner']} holds it" if t["status"] == "claimed" else f"the task is {t['status']}"
+            return LeaseLost(ref, f"you never claimed {ref}, so you have no lease on it: {holder}. Do not discard "
+                                  "results: record them without task_id")
+        if t["status"] == "claimed" and t["lease_owner"] == self.agent:
+            self._mark_expired(conn, task_id, self.agent, "lease expired")
+            at = f"lease on {ref} ran out at {t['lease_expires_at']:%Y-%m-%d %H:%M:%S %Z}; nobody has taken it"
+            if t["attempts"] >= t["max_attempts"]:  # not claimable again, and the next claim marks it failed
+                return LeaseLost(ref, f"{at}, and it has no attempts left: complete_task now to record your summary "
+                                      "(marked late); the next claim in the project marks it failed")
+            return LeaseLost(ref, f"{at}: complete_task still records your summary (marked late), or claim_task "
+                                  f"{ref} to take it back")
+        if t["status"] == "claimed":
+            ev = conn.execute("SELECT created_at FROM benchbook.task_events WHERE task_id=%s AND event='claimed'"
+                              " ORDER BY id DESC LIMIT 1", (task_id,)).fetchone()
+            when = f" at {ev['created_at']:%Y-%m-%d %H:%M:%S %Z}" if ev else ""
+            return LeaseLost(ref, f"{ref} was taken over by {t['lease_owner']}{when} after your lease ran out; stop "
+                                  "work on it. Do not discard results: record them without task_id")
+        return LeaseLost(ref, f"lease lost on {ref}: the task is {t['status']}. Do not discard results: record them "
+                              "without task_id")
 
     def _event(self, conn: psycopg.Connection[Any], task_id: UUID, event: str, detail: dict[str, Any],
                agent: str | None = None) -> None:
+        # clock_timestamp(), not the transaction's start: a claim can wait for the task locks, and a takeover's time
+        # (LeaseLost) is when it happened.
         conn.execute(
-            "INSERT INTO benchbook.task_events(project_id,task_id,event,agent_id,detail) VALUES (%s,%s,%s,%s,%s)",
+            "INSERT INTO benchbook.task_events(project_id,task_id,event,agent_id,detail,created_at)"
+            " VALUES (%s,%s,%s,%s,%s,clock_timestamp())",
             (self.project_id, task_id, event, agent if agent is not None else self.agent, Jsonb(detail)),
         )
 
@@ -461,9 +606,12 @@ class Ledger:
                      WHERE project_id=%(p)s AND status='claimed' AND lease_expires_at < statement_timestamp()
                        AND attempts >= max_attempts
                      RETURNING id, lease_owner)
-                   INSERT INTO benchbook.task_events(project_id, task_id, event, agent_id, detail)
-                   SELECT %(p)s, id, e.event, lease_owner, '{"reason":"lease expired, attempts exhausted"}'
-                   FROM f CROSS JOIN (VALUES ('expired'), ('failed')) e(event)""",
+                   INSERT INTO benchbook.task_events(project_id, task_id, event, agent_id, detail, created_at)
+                   SELECT %(p)s, f.id, e.event, f.lease_owner, '{"reason":"lease expired, attempts exhausted"}',
+                          clock_timestamp()
+                   FROM f CROSS JOIN (VALUES ('expired'), ('failed')) e(event)
+                   WHERE e.event = 'failed' OR """ + _NO_EXPIRY_SINCE_CLAIM.replace("%(t)s", "f.id") + """
+                   ORDER BY f.id, e.event = 'failed'""",
                 {"p": self.project_id},
             )
             row = conn.execute(
@@ -501,7 +649,7 @@ class Ledger:
                 return None
             prev_status, prev_owner = row.pop("prev_status"), row.pop("prev_owner")
             if prev_status == "claimed":
-                self._event(conn, row["id"], "expired", {"reason": "lease expired"}, agent=prev_owner)
+                self._mark_expired(conn, row["id"], prev_owner, "lease expired")
             self._event(conn, row["id"], "claimed", {"lease_seconds": lease_seconds, "attempt": row["attempts"]})
             return Task(**row)
 
@@ -637,28 +785,64 @@ class Ledger:
                 (self.project_id, self.agent)).fetchall()
         return [Task(**r) for r in rows]
 
-    def heartbeat(self, task_id: str | UUID, lease_seconds: int | None = None) -> datetime:
-        """Extend your live lease. LeaseLost once it has run out, even if nobody took the task since."""
+    def heartbeat(self, task_id: str | UUID, lease_seconds: int | None = None, *, attempt: int | None = None,
+                  extend: bool = False, lock_wait: float | None = None) -> datetime:
+        """Extend your live lease. LeaseLost once it has run out, even if nobody took the task since; its message says
+        whether someone took the task over, and a run-out lease nobody took is recorded as expired.
+        attempt: renew only the lease of that claim (Task.attempts), not a later claim of the same task by you.
+        extend: never move the expiry earlier, so a lease claimed for longer, or a lease_seconds lowered meanwhile,
+        does not shorten it (exp run's renewals). lock_wait: seconds to wait for the task locks before giving up
+        with psycopg.errors.LockNotAvailable, so a renewal in the background cannot hang on another writer."""
         tid = self._rid(task_id, "task")
         assert tid is not None
         if lease_seconds is not None and lease_seconds <= 0:
             raise BenchbookError("lease_seconds must be positive")
-        with self._intent_transaction() as conn:
+        with self._conn() as conn:
+            if lock_wait is not None:
+                conn.execute("SELECT set_config('lock_timeout', %s, true)", (f"{max(1, int(lock_wait * 1000))}ms",))
+            self._lock_intents(conn)
             if lease_seconds is None:
                 lease_seconds = self._read_lease_default(conn)
             row = conn.execute(
-                "UPDATE benchbook.tasks SET lease_expires_at = clock_timestamp() + make_interval(secs => %s),"
-                " updated_at=clock_timestamp() WHERE project_id=%s AND id=%s AND status='claimed' AND lease_owner=%s"
-                " AND lease_expires_at > clock_timestamp() RETURNING lease_expires_at",
-                (lease_seconds, self.project_id, tid, self.agent),
+                "UPDATE benchbook.tasks SET lease_expires_at = CASE WHEN %(extend)s"
+                " THEN greatest(lease_expires_at, clock_timestamp() + make_interval(secs => %(secs)s))"
+                " ELSE clock_timestamp() + make_interval(secs => %(secs)s) END, updated_at=clock_timestamp()"
+                " WHERE project_id=%(p)s AND id=%(t)s AND status='claimed' AND lease_owner=%(me)s"
+                " AND lease_expires_at > clock_timestamp()"
+                " AND (%(attempt)s::int IS NULL OR attempts = %(attempt)s::int) RETURNING lease_expires_at",
+                {"extend": extend, "secs": lease_seconds, "p": self.project_id, "t": tid, "me": self.agent,
+                 "attempt": attempt},
             ).fetchone()
-            if row is None:
-                raise LeaseLost(short("task", tid))
-            self._event(conn, tid, "heartbeat", {})
-            expires: datetime = row["lease_expires_at"]
-            return expires
+            if row is not None:
+                self._event(conn, tid, "heartbeat", {})
+                expires: datetime = row["lease_expires_at"]
+                return expires
+            if attempt is not None and (again := conn.execute(
+                    "SELECT attempts FROM benchbook.tasks WHERE project_id=%s AND id=%s AND status='claimed'"
+                    " AND lease_owner=%s AND attempts <> %s", (self.project_id, tid, self.agent, attempt)).fetchone()):
+                ref = short("task", tid)
+                raise LeaseLost(ref, f"the lease of your claim {attempt} of {ref} is over: you hold it now by claim "
+                                     f"{again['attempts']}")
+            lost = self._lease_lost(conn, tid)  # commits the expiry it may record; raising inside would roll it back
+        raise lost
+
+    def lease_left(self, task_id: str | UUID, attempt: int | None = None) -> float | None:
+        """Seconds left on this agent's lease of the task by the database clock (negative once it ran out), None when
+        the agent holds no lease on it (or, with attempt, holds it by a later claim). exp run times its heartbeats by
+        it: the database may be on another machine, and the local clock can step."""
+        tid = self._rid(task_id, "task")
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT extract(epoch FROM lease_expires_at - clock_timestamp())::float8 AS left FROM benchbook.tasks"
+                " WHERE project_id=%s AND id=%s AND status='claimed' AND lease_owner=%s"
+                " AND (%s::int IS NULL OR attempts = %s::int)",
+                (self.project_id, tid, self.agent, attempt, attempt)).fetchone()
+        return None if row is None or row["left"] is None else float(row["left"])
 
     def complete_task(self, task_id: str | UUID, status: str = "done", summary: str = "") -> Task:
+        """Finish a task you hold. A lease that ran out with nobody taking the task over still completes it: the
+        expiry is recorded, the done/failed event says late, and the returned Task has late=True, so the work's
+        summary is kept (DECISIONS.md, "Leases"). LeaseLost once another agent took it over or it is finished."""
         tid = self._rid(task_id, "task")
         assert tid is not None
         with self._intent_transaction() as conn:
@@ -669,15 +853,26 @@ class Ledger:
             raise BenchbookError("status must be done or failed")
         if len(summary) > 1000:
             raise ValidationFailed(["summary: at most 1000 characters; details belong in records"])
+        cur = conn.execute(
+            "SELECT lease_expires_at, lease_expires_at <= clock_timestamp() AS ran_out, 'intent' = ANY(tags) AS intent"
+            " FROM benchbook.tasks WHERE project_id=%s AND id=%s AND status='claimed' AND lease_owner=%s FOR UPDATE",
+            (self.project_id, task_id, self.agent)).fetchone()
+        if cur is None:
+            raise self._lease_lost(conn, task_id)  # not this agent's lease: nothing to record
+        late = bool(cur["ran_out"]) and not cur["intent"]
+        if late:
+            self._mark_expired(conn, task_id, self.agent, "lease expired")
         row = conn.execute(
             "UPDATE benchbook.tasks SET status=%s, summary=%s, lease_expires_at=NULL, updated_at=clock_timestamp()"
-            " WHERE project_id=%s AND id=%s AND status='claimed' AND lease_owner=%s RETURNING *",
-            (status, summary or None, self.project_id, task_id, self.agent),
+            " WHERE project_id=%s AND id=%s RETURNING *",
+            (status, summary or None, self.project_id, task_id),
         ).fetchone()
-        if row is None:
-            raise LeaseLost(short("task", task_id))
-        self._event(conn, task_id, status, {"summary": summary})
-        return Task(**row)
+        assert row is not None  # the row is locked above
+        detail: dict[str, Any] = {"summary": summary}
+        if late:
+            detail.update(late=True, expired_at=cur["lease_expires_at"].isoformat())
+        self._event(conn, task_id, status, detail)
+        return Task(**row, late=late)
 
     def cancel_task(self, task_id: str | UUID, reason: str) -> Task:
         self._require_decider()
@@ -712,7 +907,9 @@ class Ledger:
 
     # ------------------------------------------------------------------ experiments
 
-    def _validate_config(self, cfg: Any) -> dict[str, Any]:
+    def _validate_config(self, cfg: Any, schema: bool = True) -> dict[str, Any]:
+        """The config as stored, checked against the pack and, with schema, settings.config_schema as stored now
+        (record_experiment checks the schema itself, inside its transaction; history reads do not check it)."""
         if not isinstance(cfg, dict):
             raise ValidationFailed(["config: must be a JSON object"])
         canonical_json(cfg)  # validates JSON values, including ignored keys
@@ -731,9 +928,25 @@ class Ledger:
             problems.append(f"config: {size} bytes serialised, limit {self.pack.config_max_bytes}")
         if problems:
             raise ValidationFailed(problems)
-        if self._config_validator is not None:
-            check(self._config_validator, stored, "config")
+        if schema:
+            with self._conn() as conn:
+                self._check_schema(conn, stored)
         return stored
+
+    def _check_schema(self, conn: psycopg.Connection[Any], cfg: dict[str, Any]) -> None:
+        """Check a config against settings.config_schema as stored now, read on conn. A long-lived handle (the MCP
+        server keeps one per agent) must not use the schema it was opened with, and record_experiment calls this
+        after taking the project lock update_settings takes, so a schema change and a record are serialized: a record
+        checked against the old schema cannot commit after the new one. JSON Schema false (nothing is valid) is a
+        schema; only a missing one checks nothing."""
+        row = conn.execute("SELECT settings->'config_schema' AS cs, settings ? 'config_schema' AS has"
+                           " FROM benchbook.projects WHERE id=%s", (self.project_id,)).fetchone()
+        cs = row["cs"] if row and row["has"] else None
+        cached = self._schema
+        if cs != cached[0] or type(cs) is not type(cached[0]):  # False == 0 and {} != None: compare types too
+            cached = self._schema = (cs, Draft202012Validator(cs) if cs is not None else None)
+        if cached[1] is not None:
+            check(cached[1], cfg, "config")
 
     def _key(self, cfg: dict[str, Any], code_ref: str | None) -> str:
         return dedup_key(cfg, code_ref, self.pack.dedup_ignore)
@@ -795,7 +1008,7 @@ class Ledger:
         """Every experiment with this config and code_ref, by seed (NULL last) then recording time, with no limit:
         check_tried is the before-running check and returns the 20 latest. Invalidated runs are left out unless
         include_invalidated. A read: nothing is logged in dedup_hits."""
-        key = self._key(self._validate_config(config), code_ref)
+        key = self._key(self._validate_config(config, schema=False), code_ref)  # a read of what was recorded
         with self._conn() as conn:
             rows = conn.execute(
                 "SELECT * FROM (SELECT e.id, e.author, e.seed, e.run_status, e.outcome, e.primary_value, e.metrics,"
@@ -811,14 +1024,17 @@ class Ledger:
                           notes: str | None = None, artifacts: list[dict[str, Any]] | None = None,
                           task_id: str | UUID | None = None, trace_ref: dict[str, Any] | None = None,
                           duration_ms: int | None = None, tokens: int | None = None,
-                          cost_usd: float | None = None, *, _receipt_id: UUID | None = None) -> RecordResult:
+                          cost_usd: float | None = None, *, auto_task: bool = True,
+                          _receipt_id: UUID | None = None) -> RecordResult:
         """Call right after every evaluation, failures included. The server computes the outcome (§6.3).
         An ok run whose config, code_ref and seed were already recorded is refused (id None) or, when the pack
         sets dedup_mode = "notify", stored with duplicate_of naming the first such run. In refuse mode a run whose
         original was invalidated is stored as its repeat too, unless a valid repeat of it exists (that repeat is
         then duplicate_of of the refusal): one valid ok run per config, code_ref and seed. The hook spool supplies
-        its receipt as the experiment id, so retries of one delivery return the first write even in notify mode."""
-        cfg = self._validate_config(config)
+        its receipt as the experiment id, so retries of one delivery return the first write even in notify mode.
+        Without task_id the experiment belongs to the one task this agent holds a lease on, if there is exactly one;
+        auto_task=False records it with no task instead (exp run settles the task before its command starts)."""
+        cfg = self._validate_config(config, schema=False)  # the schema is checked under the project lock below
         metrics = dict(metrics or {})
         problems: list[str] = []
         if run_status not in RUN_STATUSES:
@@ -842,7 +1058,7 @@ class Ledger:
                      for e in _ARTIFACTS.iter_errors(arts)]
         if problems:
             raise ValidationFailed(problems)
-        tid = self._rid(task_id, "task") if task_id is not None else self._only_lease()
+        tid = self._rid(task_id, "task") if task_id is not None else self._only_lease() if auto_task else None
         key = self._key(cfg, code_ref)
         pm, direction = self.project.primary_metric, self.project.metric_direction
         value = _num(metrics.get(pm)) if (pm and run_status == "ok") else None
@@ -854,6 +1070,7 @@ class Ledger:
             conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (self.project_id,))
             if _receipt_id is not None and (receipt := self._experiment_receipt(conn, _receipt_id)) is not None:
                 return receipt
+            self._check_schema(conn, cfg)
             if run_status == "ok":
                 original = self._original(conn, key, seed)
                 if original is not None and not notify and (held := self._refuse_target(conn, original)) is not None:
@@ -1092,11 +1309,14 @@ class Ledger:
 
     def decide(self, target: str | UUID, new_status: str, oracle: str, rationale: str,
                evidence_ids: Sequence[str | UUID] = (), oracle_detail: dict[str, Any] | None = None,
-               force: bool = False) -> Decision:
+               force: bool = False, baseline_ids: Sequence[str | UUID] | None = None) -> Decision:
         """Write a status transition (orchestrator/human only, P2). Claims: §6.1 graph. Experiments:
         only 'invalidated'. 'verified' needs a non-LLM oracle and evidence (P4); oracle 'rerun' also needs
-        the replication rule (§6.1). force=True permits a transition outside the claim state graph."""
+        the replication rule (§6.1). force=True permits a transition outside the claim state graph.
+        baseline_ids (verified by rerun, replication rule only): the runs of the configuration the claim says it
+        beats; the reruns are compared with their mean instead of payload.baseline or the default baseline."""
         self._require_decider()
+        base_ids = self._baseline_ids(baseline_ids, new_status, oracle)
         problems = []
         if oracle not in ORACLES:
             problems.append(f"oracle: must be one of {', '.join(ORACLES)}")
@@ -1105,10 +1325,18 @@ class Ledger:
         if problems:
             raise ValidationFailed(problems)
         tkind, tid = self.resolve(target, ["claim", "experiment"])
+        if base_ids and tkind != "claim":
+            raise ValidationFailed(["baseline_ids: only for a claim's verified decision by oracle rerun"])
         if oracle == "environment" and tkind != "experiment":
             raise ValidationFailed(["oracle: environment (the run's environment spoiled it) only invalidates an "
                                     "experiment; a claim needs another oracle"])
-        resolved = [self.resolve(e) for e in evidence_ids]
+        resolved, missing = self._resolve_all(evidence_ids)
+        if missing:
+            if tkind == "claim" and new_status == "verified" and oracle == "rerun":
+                with self._conn() as conn:  # every cause at once, as for evidence that resolves (W5)
+                    raise InvalidTransition(self._evidence_problems(
+                        conn, {eid for kind, eid in resolved if kind == "experiment"}, list(missing)))
+            raise NotFound("; ".join(missing.values()))
         ev = [eid for _, eid in resolved]
         if tkind == "experiment":
             if new_status != "invalidated":
@@ -1138,7 +1366,8 @@ class Ledger:
                 if new_status == "verified" and self.pack.verify.rule == "all_pass":
                     self._check_not_implementer(conn, tid)  # whatever the oracle, human included
                 if new_status == "verified" and oracle == "rerun":
-                    check = self._check_rerun(conn, tid, {eid for kind, eid in resolved if kind == "experiment"})
+                    check = self._check_rerun(conn, tid, {eid for kind, eid in resolved if kind == "experiment"},
+                                              base_ids)
                     oracle_detail = {**(oracle_detail or {}), "rerun_check": check}
             r = conn.execute(
                 "INSERT INTO benchbook.decisions(project_id,target_type,target_id,new_status,oracle,oracle_detail,"
@@ -1148,17 +1377,54 @@ class Ledger:
                  self.agent, last["created_at"] if last else None)).fetchone()
         return Decision(**{k: r[k] for k in Decision.model_fields})
 
-    def check_rerun(self, claim: str | UUID, evidence_ids: Sequence[str | UUID]) -> dict[str, Any]:
+    def check_rerun(self, claim: str | UUID, evidence_ids: Sequence[str | UUID],
+                    baseline_ids: Sequence[str | UUID] | None = None) -> dict[str, Any]:
         """What decide(claim, "verified", "rerun", evidence_ids=...) would check, without writing anything: the
         rerun_check it would store, or the InvalidTransition it would raise. check verify asks before it writes the
         'supported' step, so a refused rerun does not leave a claim half decided."""
         cid = self._rid(claim, "claim")
         assert cid is not None
-        resolved = [self.resolve(e) for e in evidence_ids]
+        base_ids = self._baseline_ids(baseline_ids, "verified", "rerun")
+        resolved, missing = self._resolve_all(evidence_ids)
         with self._conn() as conn:
             if self.pack.verify.rule == "all_pass":
                 self._check_not_implementer(conn, cid)
-            return self._check_rerun(conn, cid, {eid for kind, eid in resolved if kind == "experiment"})
+            experiments = {eid for kind, eid in resolved if kind == "experiment"}
+            if missing:
+                raise InvalidTransition(self._evidence_problems(conn, experiments, list(missing)))
+            return self._check_rerun(conn, cid, experiments, base_ids)
+
+    def _baseline_ids(self, ids: Sequence[str | UUID] | None, new_status: str, oracle: str) -> set[UUID] | None:
+        """Resolve decide's baseline_ids, which only a verified decision by oracle rerun under the replication rule
+        compares with."""
+        if ids is None:
+            return None
+        applies = new_status == "verified" and oracle == "rerun" and self.pack.verify.rule == "replication"
+        if not ids and not applies:
+            return None  # an MCP client's [] for the optional list, on a decision that compares with no baseline
+        if not applies:
+            raise ValidationFailed([f"baseline_ids: only for a claim's verified decision by oracle rerun under the "
+                                    f"replication rule (pack {self.pack.name}: rule {self.pack.verify.rule}; this "
+                                    f"decision: {new_status} by {oracle})"])
+        if not ids:
+            raise ValidationFailed(["baseline_ids: empty; leave it out (None) for the default baseline"])
+        found, missing = self._resolve_all(ids, ["experiment"])
+        if missing:
+            raise ValidationFailed([f"baseline_ids: {why}" for why in missing.values()])
+        return {i for _, i in found}
+
+    def _resolve_all(self, refs: Sequence[str | UUID], kinds: Sequence[str] | None = None) -> tuple[
+            list[tuple[str, UUID]], dict[str, str]]:
+        """Resolve every ref, keeping going past one that does not resolve: the resolved (kind, id) pairs, and each
+        ref that did not with why, so a caller can report them all at once."""
+        found: list[tuple[str, UUID]] = []
+        missing: dict[str, str] = {}
+        for ref in refs:
+            try:
+                found.append(self.resolve(ref, kinds))
+            except (NotFound, Ambiguous) as e:
+                missing[str(ref)] = str(e)
+        return found, missing
 
     def completion_attempts(self, claim: str | UUID) -> dict[str, Any] | None:
         """A completion claim's piece, commit, implementers and status, and the valid finished attempts of that piece
@@ -1235,11 +1501,125 @@ class Ledger:
                 f"{self.agent} is the implementer of this completion ({', '.join(sorted(info['implementers']))}): an "
                 "implementer cannot verify its own completion, by any oracle. Another lead or a person decides.")
 
-    def _check_rerun(self, conn: psycopg.Connection[Any], claim_id: UUID, experiment_ids: set[UUID]) -> dict[str, Any]:
+    def _check_rerun(self, conn: psycopg.Connection[Any], claim_id: UUID, experiment_ids: set[UUID],
+                     baseline_ids: set[UUID] | None = None) -> dict[str, Any]:
         """The pack's [verify] rule: all_pass for completions (code pack), replication otherwise."""
         if self.pack.verify.rule == "all_pass":
             return self._check_all_pass(conn, claim_id, experiment_ids)
-        return self._check_replication(conn, claim_id, experiment_ids)
+        return self._check_replication(conn, claim_id, experiment_ids, baseline_ids)
+
+    def _evidence_problems(self, conn: psycopg.Connection[Any], ids: set[UUID], unresolved: Sequence[str] = ()) -> str:
+        """Why rerun evidence is not one configuration's valid successful runs, by id and cause. unresolved: refs given
+        as evidence that name no record."""
+        rows = conn.execute(
+            "SELECT e.id, e.run_status, e.dedup_key, v.id IS NOT NULL AS valid FROM benchbook.experiments e"
+            " LEFT JOIN benchbook.experiments_valid v ON v.id = e.id WHERE e.project_id=%s AND e.id = ANY(%s)"
+            " ORDER BY e.created_at, e.id", (self.project_id, list(ids))).fetchall()
+        parts: list[str] = []
+        missing = [short("experiment", i) for i in ids - {r["id"] for r in rows}] + list(unresolved)
+        if missing:
+            parts.append("not experiments of this project: " + ", ".join(missing))
+        if failed := [r for r in rows if r["run_status"] != "ok"]:
+            parts.append("not successful: " + ", ".join(f"{short('experiment', r['id'])} ({r['run_status']})"
+                                                      for r in failed))
+        if invalid := [r for r in rows if not r["valid"]]:
+            parts.append("invalidated: " + ", ".join(short("experiment", r["id"]) for r in invalid))
+        usable = [r for r in rows if r["run_status"] == "ok" and r["valid"]]
+        keys = Counter(r["dedup_key"] for r in usable)
+        if len(keys) > 1:
+            top = keys.most_common(1)[0][0]
+            parts.append("another config or code_ref than the rest: "
+                         + ", ".join(short("experiment", r["id"]) for r in usable if r["dedup_key"] != top))
+        why = "; ".join(parts) if parts else "no experiment evidence given"
+        return (f"rerun evidence must be valid successful runs of one config and code_ref, the claim's original: "
+                f"{why}. Holdout and baseline runs belong in baseline_ids or the rationale, not in the evidence.")
+
+    def _default_baseline(self, conn: psycopg.Connection[Any], out: dict[str, Any], key: str, before: datetime,
+                          pk: str | None, part: str | None, maximize: bool, min_seeds: int) -> tuple[float | None, str]:
+        """The baseline when neither the decision nor the claim names one: among the other configurations' valid ok
+        runs in the original's partition recorded before the original, the best mean of a configuration with at
+        least rerun_min_seeds distinct seeds (an established result, as the claim itself must be to be verified),
+        else the best single run. Runs recorded later do not count, so deciding later cannot move the baseline.
+        A better single run of an unreplicated configuration left out is kept as set_aside (DECISIONS.md)."""
+        # The runs are read once and averaged here, with the _mean the evidence gets: averages in SQL rounded
+        # (float8 -> numeric keeps 15 digits, so a baseline equal to the claim came out lower) or overflowed (avg of
+        # float8), and per-configuration id lists re-read every candidate for each configuration.
+        rows = conn.execute(
+            "SELECT id, dedup_key, seed, primary_value FROM benchbook.experiments_valid"
+            " WHERE project_id=%(p)s AND run_status='ok' AND primary_value IS NOT NULL AND dedup_key <> %(key)s"
+            " AND created_at < %(t)s AND (%(pk)s::text IS NULL OR config ->> %(pk)s IS NOT DISTINCT FROM %(part)s)"
+            " ORDER BY created_at, id",
+            {"p": self.project_id, "key": key, "t": before, "pk": pk, "part": part}).fetchall()
+
+        def better(a: float, b: float) -> bool:
+            return a > b if maximize else a < b
+
+        configs: dict[str, dict[str, Any]] = {}
+        for r in rows:
+            v = float(r["primary_value"])
+            c = configs.setdefault(r["dedup_key"], {"best": v, "best_id": r["id"], "seeds": {}, "ids": []})
+            if better(v, c["best"]):  # the earliest run wins a tie
+                c["best"], c["best_id"] = v, r["id"]
+            if r["seed"] is not None:  # a run without a seed is in neither n nor the mean; it can be the best run
+                c["seeds"].setdefault(r["seed"], []).append(v)
+                c["ids"].append(r["id"])
+        # A configuration's mean is over its per-seed means, as its n counts seeds: a seed run several times (notify
+        # mode, a repeat of an invalidated run) counts once.
+        for c in configs.values():
+            c["n"] = len(c["seeds"])
+            c["mean"] = _mean(_mean(vs) for vs in c["seeds"].values()) if c["seeds"] else None
+
+        def top(cands: list[dict[str, Any]], field: str) -> dict[str, Any] | None:
+            best: dict[str, Any] | None = None
+            for c in cands:
+                if best is None or better(c[field], best[field]):
+                    best = c
+            return best
+
+        # A mean needs a seeded run: with a rerun_min_seeds of 0 (stored before settings were checked) a
+        # configuration without one would otherwise count as replicated, with no mean.
+        replicated = top([c for c in configs.values() if c["n"] >= min_seeds and c["mean"] is not None], "mean")
+        if replicated is None:
+            single = top(list(configs.values()), "best")
+            if single is None:
+                return None, "best earlier result"
+            out.update(baseline_n=1, baseline_id=str(single["best_id"]), baseline_runs=[str(single["best_id"])])
+            return single["best"], "best earlier result"
+        out.update(baseline_n=replicated["n"], baseline_key=next(k for k, c in configs.items() if c is replicated),
+                   baseline_runs=[str(i) for i in replicated["ids"]])
+        single = top([c for c in configs.values() if c["n"] < min_seeds], "best")
+        if single is not None and better(single["best"], replicated["mean"]):
+            out["set_aside"] = {"id": str(single["best_id"]), "value": single["best"]}
+        return replicated["mean"], "best replicated config before the original"
+
+    def _named_baseline(self, conn: psycopg.Connection[Any], ids: set[UUID], key: str, pk: str | None,
+                        part: str | None) -> list[dict[str, Any]]:
+        """The runs decide's baseline_ids names, checked: valid successful runs of one other configuration (one
+        dedup_key, not the evidence's) in the original's partition. InvalidTransition lists what does not fit."""
+        rows = conn.execute(
+            "SELECT e.id, e.dedup_key, e.seed, e.primary_value, e.run_status, e.config, v.id IS NOT NULL AS valid"
+            " FROM benchbook.experiments e LEFT JOIN benchbook.experiments_valid v ON v.id = e.id"
+            " WHERE e.project_id=%s AND e.id = ANY(%s) ORDER BY e.created_at, e.id",
+            (self.project_id, list(ids))).fetchall()
+        problems = [f"{short('experiment', r['id'])} is not a successful run with a primary value"
+                    for r in rows if r["run_status"] != "ok" or _num(r["primary_value"]) is None]
+        problems += [f"{short('experiment', r['id'])} is invalidated" for r in rows if not r["valid"]]
+        keys = Counter(r["dedup_key"] for r in rows)
+        if len(keys) > 1:
+            top = keys.most_common(1)[0][0]
+            problems.append("they are not one configuration (one config and code_ref): "
+                            + ", ".join(short("experiment", r["id"]) for r in rows if r["dedup_key"] != top)
+                            + " differ from the rest")
+        if key in keys:
+            problems.append("they are the evidence's own configuration; name the runs of the configuration the claim "
+                            "says it beats")
+        if pk:
+            problems += [f"{short('experiment', r['id'])} is in partition {partition_text(r['config'].get(pk))}, the "
+                         f"original in {part}" for r in rows
+                         if isinstance(r["config"], dict) and partition_text(r["config"].get(pk)) != part]
+        if problems:
+            raise InvalidTransition("baseline_ids: " + "; ".join(problems))
+        return [{**r, "primary_value": float(r["primary_value"])} for r in rows]
 
     def _check_all_pass(self, conn: psycopg.Connection[Any], claim_id: UUID,
                         experiment_ids: set[UUID]) -> dict[str, Any]:
@@ -1299,7 +1679,7 @@ class Ledger:
                 "runs": len(independent), "authors": sorted(authors), "attempts": len(attempts)}
 
     def _check_replication(self, conn: psycopg.Connection[Any], claim_id: UUID,
-                           experiment_ids: set[UUID]) -> dict[str, Any]:
+                           experiment_ids: set[UUID], baseline_ids: set[UUID] | None = None) -> dict[str, Any]:
         """Check the evidence mean and require independent reruns to also beat the baseline for an improvement."""
         prow = conn.execute("SELECT settings, improve_epsilon, primary_metric, metric_direction FROM benchbook.projects"
                             " WHERE id=%s", (self.project_id,)).fetchone()
@@ -1310,8 +1690,7 @@ class Ledger:
             " WHERE project_id=%s AND id=ANY(%s) AND run_status='ok'",
             (self.project_id, list(experiment_ids))).fetchall()
         if not runs or len(runs) != len(experiment_ids) or len({run["dedup_key"] for run in runs}) != 1:
-            raise InvalidTransition("rerun oracle needs valid successful experiment evidence with the same config "
-                                    "and code reference.")
+            raise InvalidTransition(self._evidence_problems(conn, experiment_ids))
         original = conn.execute(
             """WITH prior AS (
                   SELECT evidence_ids FROM benchbook.decisions
@@ -1353,6 +1732,10 @@ class Ledger:
         payload: dict[str, Any] = crow["payload"]
         measurement = payload.get("measurement") is True
         result = crow["kind"] == "result"
+        if baseline_ids and (prow["primary_metric"] is None or measurement):
+            raise ValidationFailed(["baseline_ids: this claim is not compared with a baseline ("
+                                    + ("the project has no primary metric" if prow["primary_metric"] is None
+                                       else "payload.measurement states a reproduced value") + ")"])
         if prow["primary_metric"] is None:
             if measurement or result:
                 raise InvalidTransition("a reproduced measurement needs a project primary metric")
@@ -1360,11 +1743,7 @@ class Ledger:
         if any(_num(r["primary_value"]) is None for r in runs):
             raise InvalidTransition(f"rerun oracle compares values: every evidence run needs "
                                     f"{prow['primary_metric']}")
-        try:
-            mean = fmean(r["primary_value"] for r in runs)
-            rerun_mean = fmean(r["primary_value"] for r in independent)
-        except OverflowError as e:
-            raise InvalidTransition("experiment values are too large to compare") from e
+        mean, rerun_mean = _mean(r["primary_value"] for r in runs), _mean(r["primary_value"] for r in independent)
         out.update(mean=mean, rerun_mean=rerun_mean)
         if measurement or result:
             stated_mean = _num(payload.get("mean"))
@@ -1386,15 +1765,16 @@ class Ledger:
         eps = max(partition_epsilon(st, part, prow["improve_epsilon"]), _num(payload.get("epsilon")) or 0.0)
         maximize = prow["metric_direction"] == "max"
         base, source = _num(payload.get("baseline")), "claim payload.baseline"
-        if base is None:
-            r = conn.execute(
-                "SELECT primary_value FROM benchbook.experiments_valid WHERE project_id=%(p)s AND run_status='ok'"
-                " AND primary_value IS NOT NULL AND dedup_key <> %(key)s AND created_at < %(t)s"
-                " AND (%(pk)s::text IS NULL OR config ->> %(pk)s IS NOT DISTINCT FROM %(part)s)"
-                " ORDER BY CASE WHEN %(max)s THEN -primary_value ELSE primary_value END LIMIT 1",
-                {"p": self.project_id, "key": runs[0]["dedup_key"], "t": original["created_at"], "pk": pk,
-                 "part": part, "max": maximize}).fetchone()
-            base, source = (None if r is None else float(r["primary_value"])), "best earlier result"
+        if baseline_ids:
+            named = self._named_baseline(conn, baseline_ids, runs[0]["dedup_key"], pk, part)
+            base, source = _mean(r["primary_value"] for r in named), "decision baseline_ids"
+            ids = [str(r["id"]) for r in named]
+            out.update(baseline_ids=ids, baseline_runs=ids, baseline_n=len(named))
+            if (paired := _paired(runs, named, maximize)) is not None:
+                out["paired"] = paired
+        elif base is None:
+            base, source = self._default_baseline(conn, out, runs[0]["dedup_key"], original["created_at"], pk, part,
+                                                  maximize, min_seeds)
         if base is None:
             raise InvalidTransition(
                 "rerun oracle compares the reruns with a baseline and there is none: no earlier result with another "
@@ -1407,10 +1787,7 @@ class Ledger:
 
         out.update(baseline=base, baseline_source=source, epsilon=eps)
         if not beats(mean) or not beats(rerun_mean):
-            raise InvalidTransition(
-                f"the reruns do not reproduce the claim: mean {mean:.6g} over {len(runs)} runs, "
-                f"independent reruns {rerun_mean:.6g}; both must beat "
-                f"the baseline {base:.6g} ({source}) by epsilon {eps:g}. Decide refuted or inconclusive instead.")
+            raise InvalidTransition(_refusal(out, len(runs), min_seeds))
         return out
 
     # ------------------------------------------------------------------ reads
@@ -1433,7 +1810,9 @@ class Ledger:
             if kind in ("claim", "experiment"):
                 out["decisions"] = [
                     {"id": short("decision", d["id"]), "status": d["new_status"], "oracle": d["oracle"],
-                     "by": d["decided_by"], "rationale": d["rationale"], "at": d["created_at"]}
+                     "by": d["decided_by"], "rationale": d["rationale"], "at": d["created_at"],
+                     **({"against": against} if d["oracle"] == "rerun" and d["new_status"] == "verified"
+                        and (against := baseline_text(_rerun_check(d["oracle_detail"]))) else {})}
                     for d in conn.execute("SELECT * FROM benchbook.decisions WHERE target_id=%s ORDER BY created_at",
                                           (rid,))]
             if kind == "claim":
@@ -1674,6 +2053,90 @@ class Ledger:
         """Full-privilege read for adapters (viewer). Not exposed to agents."""
         with self._conn() as conn:
             return conn.execute(query, params).fetchall()  # type: ignore[no-any-return]
+
+
+def _paired(runs: Sequence[dict[str, Any]], base: Sequence[dict[str, Any]], maximize: bool) -> dict[str, Any] | None:
+    """Evidence and baseline runs of the same seed side by side (a per-seed mean when a seed ran more than once):
+    how many seeds pair up, the mean difference (evidence - baseline) and on how many seeds the evidence is better.
+    Kept in rerun_check for the reader; the verdict does not use it (DECISIONS.md, "Rerun rule")."""
+    def by_seed(rows: Sequence[dict[str, Any]]) -> dict[int, float]:
+        seeds: dict[int, list[float]] = {}
+        for r in rows:
+            if r["seed"] is not None and _num(r["primary_value"]) is not None:
+                seeds.setdefault(int(r["seed"]), []).append(float(r["primary_value"]))
+        return {s: _mean(v) for s, v in seeds.items()}
+
+    ev, bs = by_seed(runs), by_seed(base)
+    diffs = [ev[s] - bs[s] for s in sorted(set(ev) & set(bs))]
+    if not diffs or not all(math.isfinite(d) for d in diffs):
+        return None  # a difference past the float range (2e308): left out, as JSON cannot hold it
+    better = sum(1 for d in diffs if (d > 0 if maximize else d < 0))
+    return {"n": len(diffs), "mean_diff": _mean(diffs), "positive": better}
+
+
+def _refusal(check: dict[str, Any], n_runs: int, min_seeds: int) -> str:
+    """Why the reruns did not verify the claim, the point first: the autoresearch referee keeps the first 1000
+    characters as an inconclusive decision's rationale."""
+    base, n = check["baseline"], check.get("baseline_n")
+    if ids := check.get("baseline_ids"):
+        what = f"the runs this decision named ({', '.join(short('experiment', i) for i in ids)}, n={n})"
+    elif check.get("baseline_id"):
+        what = f"{check['baseline_source']}, n=1: {short('experiment', check['baseline_id'])}"
+    else:
+        what = str(check["baseline_source"]) + (f", n={n}" if n is not None else "")
+    text = (f"verified needs the reruns to beat the baseline {base:.6g} ({what}) by epsilon {check['epsilon']:g}; "
+            f"mean {check['mean']:.6g} over {n_runs} runs, independent reruns {check['rerun_mean']:.6g}. ")
+    if ids:
+        text += ("The claim does not reproduce against the runs it was compared with: decide inconclusive, or "
+                 "refuted if beating them is what it claims.")
+    else:
+        text += ("This does not show the claim wrong. Keep it supported, or name the configuration the claim says it "
+                 "beats with baseline_ids (CLI: decide --baseline e:...,e:...).")
+    if isinstance(aside := check.get("set_aside"), dict):
+        text += (f" Set aside: {short('experiment', aside['id'])} {aside['value']:.6g}, a better single run of a "
+                 f"configuration with fewer than {min_seeds} seeds.")
+    return text
+
+
+def _rerun_check(detail: Any) -> Any:
+    """A decision's oracle_detail.rerun_check. oracle_detail is whatever JSON the decider passed, not always an
+    object."""
+    return detail.get("rerun_check") if isinstance(detail, dict) else None
+
+
+def baseline_text(check: Any) -> str | None:
+    """What a rerun decision compared with, for get, the CLI and the viewer: 'e:…, e:… (mean …, n …)' for named
+    runs, otherwise the value and where it came from."""
+    if not isinstance(check, dict) or (base := _num(check.get("baseline"))) is None:
+        return None
+    n = f", n {n:g}" if (n := _num(check.get("baseline_n"))) is not None else ""
+    if _ids(ids := check.get("baseline_ids")):
+        return f"{', '.join(short('experiment', i) for i in ids)} (mean {base:.6g}{n})"
+    source = check.get("baseline_source")
+    text = f"{base:.6g} ({source if isinstance(source, str) else 'baseline'}{n})"
+    aside = check.get("set_aside")
+    if isinstance(aside, dict) and _ids([aside.get("id")]) and (value := _num(aside.get("value"))) is not None:
+        text += f"; set aside {short('experiment', aside['id'])} {value:.6g} (fewer seeds)"
+    return text
+
+
+def _ids(v: Any) -> TypeGuard[list[str]]:
+    """A non-empty list of record uuids, as the SDK writes them into rerun_check."""
+    return isinstance(v, list) and bool(v) and all(isinstance(i, str) and _UUID_RE.match(i.lower()) for i in v)
+
+
+def _mean(values: Iterable[float]) -> float:
+    """The mean of finite values, for every rerun comparison (evidence, named and default baselines), so equal inputs
+    give equal means: equal values are their own mean exactly, and values whose sum passes the float range (three of
+    sys.float_info.max) are averaged scaled down by the largest magnitude instead."""
+    xs = [float(x) for x in values]
+    if all(x == xs[0] for x in xs):
+        return xs[0]
+    try:
+        return fmean(xs)
+    except OverflowError:
+        scale = max(abs(x) for x in xs)
+        return math.fsum(x / scale for x in xs) / len(xs) * scale
 
 
 # Roles trusted to record a completion for someone else (check verify under a token, where the verifier cannot write

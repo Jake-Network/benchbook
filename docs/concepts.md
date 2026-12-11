@@ -92,8 +92,18 @@ evidence id. The `rerun` oracle compares successful runs of the original configu
 at least three distinct seeds and a rerun by a different agent. Projects can configure the minimum number of
 seeds and authors (`rerun_min_seeds`, `rerun_min_authors`). For an improvement claim, both the mean of all
 evidence and the mean of runs by agents other than the originating author must beat the baseline by epsilon.
-The baseline comes from numeric `payload.baseline` or the best earlier result of another config in the same
-partition. A claim that states a reproduced value sets `payload.measurement: true` and supplies a numeric
+The baseline is, first to last: the runs the lead names when it decides (`baseline_ids`, CLI `decide --baseline
+e:…,e:…`; the baseline is their mean), numeric `payload.baseline`, or by default the best earlier configuration in the same
+partition. The default counts only runs recorded before the original, and prefers an established result: the best
+mean of a configuration with `rerun_min_seeds` distinct seeds (the mean of its per-seed means, so a seed run more
+than once counts once and a run without a seed is left out), the same bar the claim must clear to be verified.
+Only when no configuration has that many seeds yet is it the best single run (`baseline_n: 1`). A better single
+run it left out is kept as `set_aside` and shown, so a weak replicated configuration cannot hide a strong
+unreplicated one unnoticed. Name the runs when the claim says what it beats ("better than the HyDE first stage"):
+the default compares with the best other configuration, which may not be the one the claim is about. `baseline_ids` must be valid successful runs of one other configuration in the original's partition. An empty list is refused rather than read as left out. The
+decision keeps them with `baseline_n` and, for the reader only, `paired` (the seeds both ran: how many, the mean
+difference, and on how many the claim's runs were better), and `benchbook get` and the viewer show what a verified
+claim was compared with. A claim that states a reproduced value sets `payload.measurement: true` and supplies a numeric
 `payload.mean` that matches the evidence mean. Result claims also have to match the evidence mean.
 Decisions store the values checked in `oracle_detail.rerun_check`. `llm_judge` can support a claim.
 
@@ -107,13 +117,25 @@ spoiled the measurement (the machine slept, a usage limit, a network error), whi
 `environment` so the cause stays on record; that oracle only invalidates experiments. Invalidated experiments are
 excluded from best, outcome calculation, "already tried", and recent brief activity; the same config, code_ref and
 seed can be measured again ([below](#duplicates-and-replicates)). Claims that rely entirely on invalidated evidence
-are flagged `evidence_invalidated`. A lead or human decides whether to change the claim status.
+are flagged `evidence_invalidated`, and so is a claim verified by rerun when any run its baseline came from
+(`rerun_check.baseline_runs`) is invalidated. A lead or human decides whether to change the claim status.
 
 ## Outcomes
 
 The server computes each experiment's outcome when it is recorded, against the current best (excluding
 invalidated runs): `improved` (beyond `improve_epsilon`), `no_change`, `worse`, `failed` (run_status not ok) or
 `unscored` (no primary metric). Authors cannot set it.
+
+## Partitions
+
+A project can keep results apart by a config key. Set `partition_key` to that key (`benchbook init --partition-key
+split`, or later `benchbook settings set partition_key split --as lead`) and record each run's partition in its
+config, for example `{"retriever": "bm25", "split": "holdout"}`. Then the best value, outcomes, the leaderboard,
+duplicate checks and rerun baselines are computed per partition: a holdout run is compared with the best holdout
+run, not with the best dev result. Without it, every run competes with every other, and holdout runs, which usually
+score lower, are recorded as `worse`. `settings.partitions.<value>.epsilon` sets a partition's own improve
+epsilon. Changing `partition_key` in a project that already has experiments re-splits the views at once; the
+outcomes already recorded keep the value they were computed with, and `settings set` says so.
 
 ## Duplicates and replicates
 
@@ -126,7 +148,9 @@ run spoiled by its environment is measured again with the same seed; in refuse m
 that original exists. After fixing an evaluator, change `code_ref` instead. `v_tried.summary_outcome` of a
 config with two or more seeds compares its mean with the best mean of the other configs in its partition, so
 one lucky seed does not keep it labelled `improved`; briefs mark a single-seed improvement as unreplicated.
-Ignored keys may be nested: `optimizer.log_every`. Seed `NULL` and seed `-1` are different runs.
+Ignored keys may be nested: `optimizer.log_every`. Seed `NULL` and seed `-1` are different runs. A deterministic
+configuration (BM25 has no randomness) still replicates: runs with other seeds by other agents meet the rerun rule
+and show that the value does not depend on who ran it.
 
 Whether an exact duplicate is refused is the pack's choice: `dedup_mode` in its `pack.toml`.
 

@@ -34,8 +34,10 @@ Rules:
 6. Do not judge status. Verifying or refuting claims is the lead's job.
 
 Also:
-- Call `benchbook_heartbeat` about every 5 minutes on long tasks. If it reports "lease lost", stop work on that
-  task but do not discard results: what `exp run` recorded stays, and anything you still have to record goes in
-  without `task_id`.
+- Call `benchbook_heartbeat` about every 5 minutes on long tasks; `exp run` keeps the lease while it runs, so a long
+  evaluation needs none of its own. If the lease ran out and nobody has taken the task, finish the work and call
+  `benchbook_complete_task` as usual (it is recorded as late). If another agent took the task over, stop work on
+  it but do not discard results: what `exp run` recorded stays with the task, and anything you still have to record
+  goes in without `task_id`.
 - Re-read `benchbook_brief` after a long step; other workers are writing to the same ledger.
 - Use `benchbook_get` only when you need the details behind an id.

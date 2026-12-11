@@ -29,10 +29,13 @@ task_app = typer.Typer(no_args_is_help=True, help="Tasks: add, claim, finish.")
 exp_app = typer.Typer(no_args_is_help=True, help="Experiments: record, check whether tried.")
 claim_app = typer.Typer(no_args_is_help=True, help="Claims: propose, list, show.")
 db_app = typer.Typer(no_args_is_help=True, help="Local embedded Postgres.")
+settings_app = typer.Typer(invoke_without_command=True,
+                           help="Project settings: print them, or change one (orchestrator or human).")
 app.add_typer(task_app, name="task")
 app.add_typer(exp_app, name="exp")
 app.add_typer(claim_app, name="claim")
 app.add_typer(db_app, name="db")
+app.add_typer(settings_app, name="settings")
 app.add_typer(agent_app, name="agent")
 app.add_typer(check_app, name="check")
 app.add_typer(piece_app, name="piece")
@@ -146,6 +149,8 @@ def init(
         help="core, ml-research or code (coding pieces and their checks; the default without --metric)")] = None,
     yes: Annotated[bool, typer.Option("--yes", "-y", help="code pack: write the proposed checks without asking")]
     = False,
+    partition_key: Annotated[str | None, typer.Option(
+        "--partition-key", help="config key whose values are compared separately, e.g. split for dev/holdout")] = None,
 ) -> None:
     """Create a project and write .benchbook/config.toml in the repository root.
 
@@ -168,12 +173,18 @@ def init(
         print(notice, flush=True)
     if metric is None and direction is None:
         metric, direction = defaults.get("metric"), defaults.get("direction")
+    settings = dict(defaults.get("settings", {}))
+    if partition_key is not None:
+        settings["partition_key"] = partition_key
     p, created = Ledger.init_project(pid, title=title, goal=goal or "", metric=metric, direction=direction,
-                                     epsilon=epsilon, config_schema=schema, pack=pack,
-                                     settings=dict(defaults.get("settings", {})) or None)
+                                     epsilon=epsilon, config_schema=schema, pack=pack, settings=settings or None)
     if not created and explicit_pack and p.pack != pack:
         raise BenchbookError(f"project {p.id} already exists with pack {p.pack}; a project's pack cannot change. "
                              "Use --project <new name>")
+    if not created and partition_key is not None and p.settings.get("partition_key") != partition_key:
+        print(f"note: project {p.id} exists with partition_key {p.settings.get('partition_key') or '(none)'}; init "
+              f"does not change settings: benchbook settings set partition_key {partition_key} --as lead",
+              file=sys.stderr)
     from ..config import write_config
 
     cfg = write_config(root, p.id)
@@ -283,6 +294,41 @@ def _repo_root() -> Path:
         return Path.cwd()
 
 
+@settings_app.callback()
+def settings_show(ctx: typer.Context) -> None:
+    """Print the project settings. benchbook settings set KEY VALUE changes one."""
+    if ctx.invoked_subcommand is None:
+        emit(ledger(read_only=True).refresh().settings)
+
+
+@settings_app.command("set")
+def settings_set(key: str,
+                 value: Annotated[str, typer.Argument(help="JSON; text that is not JSON is a string; null removes it")],
+                 as_: Annotated[str | None, typer.Option("--as", help=AS_HELP)] = None) -> None:
+    """Change one project setting (orchestrator or human only); every change is kept in settings_events.
+
+    benchbook settings set lease_seconds 3600 --as lead
+    benchbook settings set partition_key split --as lead
+
+    A key benchbook does not read is saved with a warning. Changing partition_key in a project with experiments
+    re-splits the views at once; outcomes already recorded keep the value they were computed with."""
+    try:
+        parsed = json.loads(value)
+    except ValueError:
+        parsed = value
+    lg = ledger(as_)
+    try:
+        notes = lg.settings_notes({key: parsed})  # printed only once the change is made
+        new = lg.update_settings({key: parsed})
+    except PermissionDenied as e:
+        deny_decider(e, as_)
+    if not STATE["json"]:
+        for note in notes:
+            print(f"note: {note}", file=sys.stderr)
+    shown = f"{key} = {json.dumps(new[key], ensure_ascii=False)}" if key in new else f"{key} removed"
+    emit({"ok": True, "settings": new, "notes": notes}, shown)
+
+
 @app.command()
 def status() -> None:
     """One-screen project summary."""
@@ -383,10 +429,15 @@ def task_add(title: str,
              depends_on: Annotated[str | None, typer.Option("--depends-on")] = None,
              max_attempts: Annotated[int, typer.Option("--max-attempts")] = 3) -> None:
     """Create a task (orchestrator or human)."""
-    ids = ledger().create_tasks([{"title": title, "spec": load_json(spec, "--spec") or {}, "tags": csv(tags),
-                                  "priority": priority, "depends_on": csv(depends_on),
-                                  "max_attempts": max_attempts}])
-    emit({"ok": True, "ids": [short("task", i) for i in ids]}, short("task", ids[0]))
+    lg = ledger()
+    task = {"title": title, "spec": load_json(spec, "--spec") or {}, "tags": csv(tags), "priority": priority,
+            "depends_on": csv(depends_on), "max_attempts": max_attempts}
+    warning = lg.shared_gap([task])
+    ids = lg.create_tasks([task])
+    if warning and not STATE["json"]:
+        print(f"warning: {warning}", file=sys.stderr)
+    emit({"ok": True, "ids": [short("task", i) for i in ids], **({"warning": warning} if warning else {})},
+         short("task", ids[0]))
 
 
 @task_app.command("next")
@@ -421,7 +472,8 @@ def task_heartbeat(id: str, lease: Annotated[int | None, typer.Option()] = None)
 
 def _finish(id: str, status: str, summary: str) -> None:
     t = ledger().complete_task(id, status, summary)
-    emit({"ok": True, "task": t.model_dump()}, task_line(t))
+    late = "  (late: the lease had run out; nobody took the task, so it is recorded)" if t.late else ""
+    emit({"ok": True, "task": t.model_dump(), **({"late": True} if t.late else {})}, task_line(t) + late)
 
 
 @task_app.command("done")
@@ -598,11 +650,15 @@ def decide(target: str, status: str,
            evidence: Annotated[str | None, typer.Option(help="comma separated ids")] = None,
            as_: Annotated[str | None, typer.Option("--as", help=AS_HELP)] = None,
            force: Annotated[bool, typer.Option(help="allow transitions outside the state graph")] = False,
-           oracle_detail: Annotated[str | None, typer.Option("--oracle-detail")] = None) -> None:
+           oracle_detail: Annotated[str | None, typer.Option("--oracle-detail")] = None,
+           baseline: Annotated[str | None, typer.Option(
+               "--baseline", help="verified --oracle rerun: comma separated runs of the configuration the claim says "
+                                  "it beats; the reruns must beat their mean")] = None) -> None:
     """Change a claim's status, or invalidate an experiment (orchestrator or human only)."""
     try:
         d = ledger(as_).decide(target, status, oracle, rationale, csv(evidence),
-                               oracle_detail=load_json(oracle_detail, "--oracle-detail"), force=force)
+                               oracle_detail=load_json(oracle_detail, "--oracle-detail"), force=force,
+                               baseline_ids=None if baseline is None else csv(baseline))
     except PermissionDenied as e:
         deny_decider(e, as_)
     emit({"ok": True, "id": short("decision", d.id), "status": d.new_status},

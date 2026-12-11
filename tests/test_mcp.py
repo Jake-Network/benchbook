@@ -104,6 +104,29 @@ def test_create_tasks_shared_spec(project: str) -> None:
         call(mcp, "benchbook_create_tasks", agent="lead", shared=["x"], tasks=[{"title": "t"}])
 
 
+def test_create_tasks_warns_when_a_later_call_leaves_out_shared(project: str) -> None:
+    """SciFact: the lead's second create_tasks call had no shared, so four tasks lacked the run command and rules and
+    were cancelled and made again. The answer now says so; nothing is inherited."""
+    mcp = build(project, "all")
+    first = call(mcp, "benchbook_create_tasks", agent="lead", tasks=[{"title": "first"}])
+    assert "warning" not in first  # no earlier shared
+    run = {"run_command": "benchbook exp run ...", "rules": ["no holdout"]}
+    assert "warning" not in call(mcp, "benchbook_create_tasks", agent="lead", shared=run,
+                                 tasks=[{"title": "a", "spec": {"config_space": {"k": [1]}}}])
+    out = call(mcp, "benchbook_create_tasks", agent="lead",
+               tasks=[{"title": "b", "spec": {"config_space": {"k": [2]}}}, {"title": "c"}])
+    assert len(out["ids"]) == 2
+    assert out["warning"].startswith("the previous create_tasks call shared rules, run_command; these tasks have none")
+    lead = Ledger.open(project=project, agent="lead")
+    specs = {r["title"]: r["spec"] for r in lead.sql_internal(
+        "SELECT title, spec FROM benchbook.tasks WHERE project_id = %s", (lead.project_id,))}
+    assert specs["b"] == {"config_space": {"k": [2]}}  # not inherited
+    partial = call(mcp, "benchbook_create_tasks", agent="lead",
+                   tasks=[{"title": "d", "spec": {"run_command": "python other.py"}}])
+    assert "warning" not in partial  # one of the keys is there: the caller chose
+    assert lead.shared_gap([{"title": "e"}]) is not None and lead.shared_gap([]) is None
+
+
 def test_create_tasks_rejects_shared_that_is_not_an_object(project: str) -> None:
     lead = Ledger.open(project=project, agent="lead")
     with pytest.raises(ValidationFailed, match="shared: must be an object"):
@@ -201,3 +224,26 @@ def test_stdio_server_discovers_tools_before_project_init(
             assert len(Ledger.open(project=project, agent="lead", database_url=db_url).list_tasks()) == 1
 
     asyncio.run(check())
+
+
+
+def test_create_tasks_waits_for_the_database_off_the_event_loop(project: str,
+                                                                monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review: benchbook_create_tasks opened the agent's ledger (srv.lg, which can wait on the database) on the event
+    loop, so a 0.7 s database lock stalled every other request of the server. All of it runs in _run's thread."""
+    import threading
+
+    from benchbook import mcp_server
+
+    on_loop: list[bool] = []
+    real = mcp_server.Server.lg
+
+    def lg(self: Any, agent: str) -> Ledger:
+        on_loop.append(threading.current_thread() is threading.main_thread())
+        return real(self, agent)
+
+    monkeypatch.setattr(mcp_server.Server, "lg", lg)
+    mcp = build(project, "all")
+    call(mcp, "benchbook_create_tasks", agent="lead", tasks=[{"title": "t"}])
+    call(mcp, "benchbook_create_tasks", agent="lead", shared={"run": "x"}, tasks=[{"title": "u"}])
+    assert on_loop and not any(on_loop)

@@ -1,5 +1,75 @@
 # Changelog
 
+## Unreleased
+
+### Ledger and SDK
+
+- A `create_tasks` call without `shared` whose tasks have none of the keys the previous call shared answers with a
+  `warning` (MCP `benchbook_create_tasks`; `task add` on stderr); nothing is inherited. The `created` event keeps the
+  `shared_keys` of its call.
+- `decide(..., baseline_ids=[...])` (MCP `baseline_ids`, CLI `decide --baseline e:…,e:…`) names the runs of the
+  configuration a claim says it beats: a `verified` decision by oracle `rerun` compares the reruns with their mean
+  instead of `payload.baseline` or the best other result. The ids must be valid successful runs of one other
+  configuration in the original's partition; an empty list is refused on a verified rerun and ignored elsewhere. `rerun_check` keeps them (`baseline_ids`,
+  `baseline_n`, and the same-seed comparison `paired` for the reader), and `benchbook get` and the viewer show what
+  a verified claim was compared with. Every verified rerun keeps the runs its baseline came from in
+  `rerun_check.baseline_runs`, and invalidating any of them flags the claim `evidence_invalidated` (revision 0011),
+  which takes it out of `v_partition_best`; `benchbook get` and the viewer's record page say "evidence invalidated"
+  next to the status.
+- Without `baseline_ids` or `payload.baseline`, a rerun's baseline is the best mean (over per-seed means; runs without a
+  seed left out) of a
+  configuration that had `rerun_min_seeds` distinct seeds before the original, rather than the best single run of any other configuration;
+  only without such a configuration is it the best single run (`baseline_n: 1`). A better single run left out is
+  kept as `set_aside` and shown.
+- A refused `verified` by rerun leads with the baseline it lost to (value, source, n, the run when n=1, a run set
+  aside) and says that this does not show the claim wrong: keep it supported or name the comparison with
+  `baseline_ids`; it told the lead to decide refuted or inconclusive. Evidence that is not one configuration's valid
+  successful runs is listed by id and cause (not in the project, ids that name no record included; not successful,
+  invalidated, another config or code_ref), with a note
+  that holdout and baseline runs belong in `baseline_ids` or the rationale.
+
+- `complete_task` after the lease ran out, with nobody having taken the task, completes it and marks it late
+  (`Task.late`, `late` and `expired_at` on the event, `late: true` from MCP and `task done --json`) instead of
+  passing silently; a heartbeat that finds its lease run out records the expiry. A lease's `expired` event is written
+  once, whichever of takeover, exhaustion, heartbeat or late completion notices it. `LeaseLost` says whether the
+  lease ran out with nobody taking the task (complete or re-claim it), another agent took it over (stop, record
+  without `task_id`; dated when the takeover happened, not when its claim began waiting), the task is finished or
+  the caller never claimed it; task events, an exhausted task's `expired` and `failed` included, are dated when
+  they are written; the MCP heartbeat description and the worker agent say the same,
+  where they told workers to stop work on any lost lease.
+
+### Hooks and plugins
+
+- A worker report that cites the worker's own records is no longer captured again as a note when the worker ran in
+  Claude Code's REPL mode: the receipts of its tool calls are read from the transcript's virtual rows, whose output is
+  in `toolUseResult` rather than in the empty `tool_result` content (of a Bash call, its `stdout`; the receipt is its last
+  receipt-shaped line, past benchbook's warnings, which REPL mode merges into it, and the directory `cd` prints under
+  `CDPATH`), and an `exp run` after one leading
+  `cd DIR &&` or before one trailing `2>&1` counts as a write. In the SciFact swarm all 14 auto-captured notes
+  were such reports. The author of an `exp run` write is benchbook's `--agent`, not an `--agent` of the evaluation
+  command after `--`.
+
+### Command line
+
+- `benchbook settings` prints the project settings and `benchbook settings set KEY VALUE --as lead` changes one
+  (orchestrator or human; kept in `settings_events`), so `lease_seconds` and `partition_key` no longer need the
+  Python SDK. A key benchbook does not read is saved with a warning, and changing `partition_key` in a project with
+  experiments says that recorded outcomes stay as they were. A known key with a value benchbook cannot use (wrong type,
+  `lease_seconds` 0 or over a year) is refused by `update_settings`, `settings set` and `init`, and nothing is
+  stored. A record is checked against `config_schema` as stored when it commits (under the lock settings changes
+  take), so a running MCP server follows a schema set from the CLI; `config_schema: false` refuses every record, and
+  `experiments(config)` reads past runs without the current schema. `benchbook init --partition-key KEY` sets it on a new
+  project; on an existing one with another value it points to `settings set`.
+- `benchbook exp run` renews the lease on its task while the command runs (a heartbeat once the time left is within
+  `settings.lease_seconds`, checked a third of the way to expiry, at least every 0.1 s and at most every 5 minutes),
+  so an evaluation longer than `settings.lease_seconds` no longer loses its task. A renewal never moves the expiry
+  earlier, renews only the claim the run started under (`heartbeat(..., attempt=, extend=True)`) and waits at most 5 s
+  for the task locks (`lock_wait`), so a finished run is recorded without waiting on another writer. A lease lost
+  anyway, also after the last renewal, does not stop the run (a lease unreadable at the end gives `"lease_unknown":
+  true`): the experiment is recorded under the task it started
+  under, with a note on stderr and `"lease_lost": true` in `--json`. The task is the one held when the command
+  starts: a lease claimed during the run does not take the experiment (`record_experiment(..., auto_task=False)`).
+
 ## 0.1.2 - 2026-12-09
 
 ### Project
