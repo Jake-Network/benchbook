@@ -346,3 +346,46 @@ def test_a_seed_run_many_times_counts_once_in_the_default_baseline(db_url: str, 
     lead.decide(claim, "supported", "metric", "first run", [runs[0]])
     check = lead.check_rerun(claim, runs)
     assert check["baseline"] == pytest.approx((0.8 + 0.7 + 0.7) / 3) and check["baseline_n"] == 3
+
+
+
+def test_a_run_without_a_seed_does_not_move_a_replicated_mean(split: tuple[Ledger, Ledger, Ledger]) -> None:
+    """Review: A has three seeds at 0.50 and one run without a seed at 0.00; the default baseline said n=3 but averaged
+    all four (0.375), and a claim at 0.45 was verified. The mean is over the same seeded runs its n counts."""
+    lead, w1, w2 = split
+    for s in range(3):
+        w1.record_experiment({"m": "A", "split": "dev"}, {"score": 0.5}, seed=s)
+    seedless = w1.record_experiment({"m": "A", "split": "dev"}, {"score": 0.0}).id
+    runs = [w.record_experiment({"m": "B", "split": "dev"}, {"score": 0.45}, seed=s).id
+            for w, s in ((w1, 0), (w2, 1), (w2, 2))]
+    claim = w1.propose_claim("observation", "B beats A").id
+    lead.decide(claim, "supported", "metric", "first run", [runs[0]])
+    with pytest.raises(InvalidTransition, match=r"baseline 0.5 \(best replicated config before the original, n=3\)"):
+        lead.check_rerun(claim, runs)
+    more = [w2.record_experiment({"m": "B", "split": "dev"}, {"score": 0.7}, seed=s).id for s in (3, 4, 5)]
+    check = lead.check_rerun(claim, [*runs, *more])  # mean 0.575, independent reruns 0.6
+    assert check["baseline_n"] == 3 and str(seedless) not in check["baseline_runs"]
+
+
+def test_runs_without_a_seed_still_count_as_single_runs(split: tuple[Ledger, Ledger, Ledger]) -> None:
+    """The fallback path: runs without a seed never make a configuration replicated, but a better one is still the
+    best single run when nothing is replicated, and is set aside when something is."""
+    lead, w1, w2 = split
+    solo = w1.record_experiment({"m": "S", "split": "dev"}, {"score": 0.55}).id
+    runs = [w.record_experiment({"m": "B", "split": "dev"}, {"score": 0.6}, seed=s).id
+            for w, s in ((w1, 0), (w2, 1), (w2, 2))]
+    claim = w1.propose_claim("observation", "B beats S").id
+    lead.decide(claim, "supported", "metric", "first run", [runs[0]])
+    check = lead.check_rerun(claim, runs)
+    assert check["baseline"] == pytest.approx(0.55) and check["baseline_n"] == 1
+    assert check["baseline_id"] == str(solo) and check["baseline_runs"] == [str(solo)]
+    lead2, v1, v2 = split
+    base = [v1.record_experiment({"m": "A", "split": "test"}, {"score": 0.5}, seed=s).id for s in range(3)]
+    lucky = v1.record_experiment({"m": "S", "split": "test"}, {"score": 0.9}).id
+    more = [w.record_experiment({"m": "B", "split": "test"}, {"score": 0.6}, seed=s).id
+            for w, s in ((v1, 0), (v2, 1), (v2, 2))]
+    other = v1.propose_claim("observation", "B beats A on test").id
+    lead2.decide(other, "supported", "metric", "first run", [more[0]])
+    check = lead2.check_rerun(other, more)
+    assert check["baseline"] == pytest.approx(0.5) and check["baseline_runs"] == [str(i) for i in base]
+    assert check["set_aside"] == {"id": str(lucky), "value": pytest.approx(0.9)}

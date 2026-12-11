@@ -1475,22 +1475,26 @@ class Ledger:
         else the best single run. Runs recorded later do not count, so deciding later cannot move the baseline.
         A better single run of an unreplicated configuration left out is kept as set_aside (DECISIONS.md)."""
         # A configuration's mean is over its per-seed means, as its n counts seeds: a seed run several times (notify
-        # mode, a repeat of an invalidated run) counts once.
+        # mode, a repeat of an invalidated run) counts once, and a run without a seed is in neither (it can still be
+        # the best single run). The averages are numeric, so finite scores near the float limit cannot overflow.
         rows = conn.execute(
             """WITH runs AS (
                  SELECT id, dedup_key, seed, primary_value, created_at FROM benchbook.experiments_valid
                  WHERE project_id=%(p)s AND run_status='ok' AND primary_value IS NOT NULL AND dedup_key <> %(key)s
                    AND created_at < %(t)s AND (%(pk)s::text IS NULL OR config ->> %(pk)s IS NOT DISTINCT FROM %(part)s)
                ), per_seed AS (
-                 SELECT dedup_key, seed, avg(primary_value) AS mean FROM runs GROUP BY dedup_key, seed
+                 SELECT dedup_key, seed, avg(primary_value::numeric) AS mean FROM runs WHERE seed IS NOT NULL
+                 GROUP BY dedup_key, seed
+               ), seeded AS (
+                 SELECT dedup_key, avg(mean)::float8 AS mean, count(*)::int AS seeds FROM per_seed GROUP BY dedup_key
                ), best AS (
                  SELECT DISTINCT ON (dedup_key) dedup_key, id AS best_id, primary_value::float8 AS best FROM runs
                  ORDER BY dedup_key, CASE WHEN %(max)s THEN -primary_value ELSE primary_value END, created_at, id
                )
-               SELECT p.dedup_key, avg(p.mean)::float8 AS mean, count(p.seed) AS seeds, b.best_id, b.best,
-                      (SELECT array_agg(r.id ORDER BY r.created_at, r.id) FROM runs r WHERE r.dedup_key = p.dedup_key)
-                      AS ids
-               FROM per_seed p JOIN best b USING (dedup_key) GROUP BY p.dedup_key, b.best_id, b.best""",
+               SELECT b.dedup_key, s.mean, coalesce(s.seeds, 0) AS seeds, b.best_id, b.best,
+                      (SELECT array_agg(r.id ORDER BY r.created_at, r.id) FROM runs r
+                       WHERE r.dedup_key = b.dedup_key AND r.seed IS NOT NULL) AS ids
+               FROM best b LEFT JOIN seeded s USING (dedup_key)""",
             {"p": self.project_id, "key": key, "t": before, "pk": pk, "part": part, "max": maximize}).fetchall()
 
         def top(cands: list[dict[str, Any]], field: str) -> dict[str, Any] | None:

@@ -96,7 +96,7 @@ The baseline is, first to last: the runs the lead names when it decides (`baseli
 e:…,e:…`; the baseline is their mean), numeric `payload.baseline`, or by default the best earlier configuration in the same
 partition. The default counts only runs recorded before the original, and prefers an established result: the best
 mean of a configuration with `rerun_min_seeds` distinct seeds (the mean of its per-seed means, so a seed run more
-than once counts once), the same bar the claim must clear to be verified.
+than once counts once and a run without a seed is left out), the same bar the claim must clear to be verified.
 Only when no configuration has that many seeds yet is it the best single run (`baseline_n: 1`). A better single
 run it left out is kept as `set_aside` and shown, so a weak replicated configuration cannot hide a strong
 unreplicated one unnoticed. Name the runs when the claim says what it beats ("better than the HyDE first stage"):

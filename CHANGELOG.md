@@ -15,7 +15,8 @@
   a verified claim was compared with. Every verified rerun keeps the runs its baseline came from in
   `rerun_check.baseline_runs`, and invalidating any of them flags the claim `evidence_invalidated` (revision 0011),
   which takes it out of `v_partition_best`.
-- Without `baseline_ids` or `payload.baseline`, a rerun's baseline is the best mean (over per-seed means) of a
+- Without `baseline_ids` or `payload.baseline`, a rerun's baseline is the best mean (over per-seed means; runs without a
+  seed left out) of a
   configuration that had `rerun_min_seeds` distinct seeds before the original, rather than the best single run of any other configuration;
   only without such a configuration is it the best single run (`baseline_n: 1`). A better single run left out is
   kept as `set_aside` and shown.
