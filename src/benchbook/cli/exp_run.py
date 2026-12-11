@@ -14,10 +14,13 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
+from uuid import UUID
 
 import typer
 
@@ -169,6 +172,48 @@ def _run(cmd: str, timeout: float, env: dict[str, str]) -> tuple[RunResult, str,
     return res, log.read_bytes().decode("utf-8", errors="replace"), interrupted, log
 
 
+class _LeaseKeeper:
+    """Renews the agent's lease on the task while the command runs: the agent is blocked in this one tool call (an
+    evaluation can take most of an hour) and cannot send heartbeats itself. Each renewal is a plain heartbeat, so the
+    lease is extended by settings.lease_seconds, as the worker's own heartbeat extends it. The next one is due after a
+    third of the time left by the database clock, at most 5 minutes. A lost lease stops the renewals, not the run: the
+    experiment still belongs to the task it started under (DECISIONS.md, "Leases")."""
+
+    def __init__(self, lg: Ledger, task: UUID):
+        self.lg, self.task = lg, task
+        self.lost = False
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._loop, name="benchbook-lease", daemon=True)
+
+    def __enter__(self) -> _LeaseKeeper:
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self._stop.set()
+        self._thread.join()
+
+    def _loop(self) -> None:
+        from ..errors import LeaseLost
+
+        while True:
+            try:
+                left = self.lg.lease_left(self.task)
+            except Exception:  # noqa: BLE001 - a database hiccup must not break the run; try again later
+                left = 30.0
+            if self._stop.wait(1.0 if left is None else max(1.0, min(left / 3, 300.0))):
+                return
+            try:
+                self.lg.heartbeat(self.task)
+            except LeaseLost:
+                self.lost = True
+                when = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%SZ")
+                _note(f"lease on {short('task', self.task)} lost at {when}; the run continues and is recorded")
+                return
+            except Exception:  # noqa: BLE001 - as above: the next round tries again
+                continue
+
+
 def _exit_code(res: RunResult, interrupted: BaseException | None) -> int:
     if isinstance(interrupted, Interrupted):
         return 128 + interrupted.signum
@@ -228,7 +273,11 @@ def exp_run(
     that could not be recorded.
 
     Without --task the experiment belongs to the one task you hold a lease on,
-    if there is exactly one."""
+    if there is exactly one. While the command runs, exp run renews your lease
+    on that task (a heartbeat a third of the way to its expiry, at most every
+    5 minutes). If the lease is lost anyway, the run goes on and is still
+    recorded under the task; a note on stderr says so, and --json adds
+    "lease_lost": true."""
     from .main import STATE, die, emit, ledger, load_json
 
     line = command_line(cmd)
@@ -240,18 +289,28 @@ def exp_run(
     if trace is not None and not isinstance(trace, dict):
         die("--trace-ref: must be a JSON object")
     arts = load_json(artifacts, "--artifacts")
-    if task is None:
-        leases = lg.live_leases()
-        if len(leases) > 1:
-            print(f"warning: you hold {len(leases)} tasks ({', '.join(t.short_id for t in leases)}); pass --task so "
-                  "this experiment shows up in the briefs of related tasks", file=sys.stderr)
+    # The task is settled before the run, so a lease lost while it runs does not unlink the experiment.
+    leases = lg.live_leases()
+    task_id: UUID | None = None
+    if task is not None:
+        task_id = lg.resolve(task, ["task"])[1]
+    elif len(leases) == 1:
+        task_id = leases[0].id
+    elif len(leases) > 1:
+        print(f"warning: you hold {len(leases)} tasks ({', '.join(t.short_id for t in leases)}); pass --task so "
+              "this experiment shows up in the briefs of related tasks", file=sys.stderr)
     _check_first(lg, cfg, code_ref, seed, retry_failed)
 
     env = {**os.environ, "BENCHBOOK_EXP_CONFIG": json.dumps(cfg, ensure_ascii=False)}
     env.pop("BENCHBOOK_EXP_SEED", None)
     if seed is not None:
         env["BENCHBOOK_EXP_SEED"] = str(seed)
-    res, text, interrupted, log = _run(line, timeout, env)
+    keeper = _LeaseKeeper(lg, task_id) if task_id is not None and task_id in {t.id for t in leases} else None
+    if keeper is None:
+        res, text, interrupted, log = _run(line, timeout, env)
+    else:
+        with keeper:
+            res, text, interrupted, log = _run(line, timeout, env)
 
     parsed = parse_output(text, lg.project.primary_metric)
     status, reason = res.run_status, res.reason
@@ -270,7 +329,7 @@ def exp_run(
     code = _exit_code(res, interrupted)
     record: dict[str, Any] = {
         "config": cfg, "metrics": parsed.metrics, "run_status": status, "seed": seed, "code_ref": code_ref,
-        "notes": note[:NOTES_MAX] or None, "task_id": task, "artifacts": arts,
+        "notes": note[:NOTES_MAX] or None, "task_id": task_id, "artifacts": arts,
         "trace_ref": {"cmd": line, "exit_code": res.exit_code, **(trace or {})}, "duration_ms": res.duration_ms,
         "tokens": tokens, "cost_usd": cost_usd}
     if text and not text.endswith("\n"):
@@ -292,6 +351,8 @@ def exp_run(
     data: dict[str, Any] = {"ok": True, "ran": True, "id": rid, "outcome": r.outcome, "is_new_best": r.is_new_best,
                             "run_status": status, "exit_code": res.exit_code, "reason": reason or None,
                             "metrics": parsed.metrics, "duration_ms": res.duration_ms, "duplicate_of": dup}
+    if keeper is not None and keeper.lost:
+        data["lease_lost"] = True
     if r.notice is not None:
         data["notice"] = r.notice
         if not STATE["json"]:

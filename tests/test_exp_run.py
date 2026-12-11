@@ -273,6 +273,71 @@ def test_task_linkage_follows_the_one_lease(run, tmp_path: Path, lead: Ledger, d
     assert _exps(lead)[0]["task_id"] == tid
 
 
+def _heartbeats(lg: Ledger, tid: Any) -> list[dict[str, Any]]:
+    return lg.sql_internal("SELECT agent_id FROM benchbook.task_events WHERE task_id=%s AND event='heartbeat'",
+                           (tid,))
+
+
+def test_exp_run_keeps_the_lease_while_the_command_runs(run, tmp_path: Path, lead: Ledger, db_url: str,  # type: ignore[no-untyped-def]
+                                                        project: str) -> None:
+    """The agent is blocked in exp run and cannot send heartbeats (a SciFact evaluation ran up to 53 minutes against
+    a 900 s lease); exp run renews the lease itself, so a run longer than several leases keeps its task."""
+    lead.update_settings({"lease_seconds": 4})  # every renewal adds 4 s: the 9 s run outlives two leases
+    [tid] = lead.create_tasks([{"title": "long eval"}])
+    w1 = Ledger.open(project=project, agent="w1", database_url=db_url)
+    w1.claim_task(tid)
+    argv = _script(tmp_path, "slow.py", "import time\ntime.sleep(9)\nprint('score: 1')\n")
+    r = run("--config", '{"a": 1}', "--json", "--", *argv)
+    assert r.returncode == 0, r.stderr
+    assert "lease_lost" not in json.loads(r.stdout.splitlines()[-1]) and "lost at" not in r.stderr
+    t = lead.get_task(tid)
+    assert t.status == "claimed" and t.lease_owner == "w1"
+    assert (w1.lease_left(tid) or 0) > 0
+    assert len(_heartbeats(lead, tid)) >= 2 and {b["agent_id"] for b in _heartbeats(lead, tid)} == {"w1"}
+    assert _exps(lead)[0]["task_id"] == tid
+
+
+def test_a_lease_lost_during_the_run_keeps_the_experiment_on_its_task(tmp_path: Path, lead: Ledger, db_url: str,
+                                                                        project: str) -> None:
+    """Another agent takes the task over while the command runs: the run goes on, is recorded under the task it
+    started under, and says the lease was lost (stderr note, lease_lost in --json)."""
+    lead.update_settings({"lease_seconds": 3})  # renewals every second, so the loss is seen while the run lasts
+    [tid] = lead.create_tasks([{"title": "long eval"}])
+    Ledger.open(project=project, agent="w1", database_url=db_url).claim_task(tid)
+    argv = _script(tmp_path, "slow.py", "import time\nopen('started', 'w').write('1')\ntime.sleep(6)\n"
+                                        "print('score: 1')\n")
+    env = {**os.environ, "BENCHBOOK_DATABASE_URL": db_url, "BENCHBOOK_PROJECT": project, "BENCHBOOK_AGENT": "w1"}
+    p = subprocess.Popen([sys.executable, "-m", "benchbook.cli", "exp", "run", "--config", '{"a": 1}', "--json", "--",
+                          *argv], cwd=tmp_path, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    deadline = time.monotonic() + 60
+    while not (tmp_path / "started").exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    # The keeper renews the lease, so it is run out by hand before another agent can take the task.
+    lead.sql_internal("UPDATE benchbook.tasks SET lease_expires_at = clock_timestamp() - interval '1 second'"
+                      " WHERE id=%s RETURNING id", (tid,))
+    Ledger.open(project=project, agent="w2", database_url=db_url).claim_task(tid)
+    out, err = p.communicate(timeout=60)
+    assert p.returncode == 0, err
+    res = json.loads(out.splitlines()[-1])
+    assert res["ok"] and res["lease_lost"] is True
+    assert f"note: lease on {lead.get_task(tid).short_id} lost at " in err and "benchbook: " not in err
+    assert _exps(lead)[0]["task_id"] == tid and lead.get_task(tid).lease_owner == "w2"
+
+
+def test_exp_run_renews_only_a_lease_of_its_own(run, tmp_path: Path, lead: Ledger, db_url: str,  # type: ignore[no-untyped-def]
+                                                project: str) -> None:
+    """No lease, or --task naming a task another agent holds: no renewals, and the experiment still links to
+    --task."""
+    lead.update_settings({"lease_seconds": 3})  # a keeper would renew within the 2.5 s run
+    [tid] = lead.create_tasks([{"title": "held by w2"}])
+    Ledger.open(project=project, agent="w2", database_url=db_url).claim_task(tid)
+    argv = _script(tmp_path, "slow.py", "import time\ntime.sleep(2.5)\nprint('score: 1')\n")
+    assert run("--config", '{"a": 1}', "--", *argv).returncode == 0
+    assert run("--task", str(tid), "--config", '{"a": 2}', "--", *argv).returncode == 0
+    assert _heartbeats(lead, tid) == []
+    assert [e["task_id"] for e in _exps(lead)] == [None, tid]
+
+
 # notify mode ---------------------------------------------------------------------------------------
 def _cli(capsys: pytest.CaptureFixture[str], *argv: str) -> tuple[int, str, str]:
     with pytest.raises(SystemExit) as exit_info:

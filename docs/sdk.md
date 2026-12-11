@@ -112,6 +112,13 @@ benchbook exp run --config '{"lr": 3e-4}' --seed 0 --code-ref v3 -- python eval.
   its output. `trace_ref` holds `cmd` and `exit_code` (merged with `--trace-ref`), `duration_ms` the wall clock.
   The other options are those of `exp record`: `--code-ref`, `--notes`, `--task` (default: the one task you hold a
   lease on), `--artifacts`, `--tokens`, `--cost-usd`; the agent is `--agent` or `BENCHBOOK_AGENT`.
+- **The lease** on that task is renewed while the command runs, so an evaluation longer than `settings.lease_seconds`
+  keeps its task: `exp run` sends a heartbeat when a third of the time left (by the database clock) has passed, at
+  most every 5 minutes, and each heartbeat extends the lease by `settings.lease_seconds`. If the lease is lost anyway
+  (another agent took the task after it ran out), the command still runs to the end and the experiment is recorded
+  under the task it started under; stderr gets `note: lease on t:… lost at …` and `--json` adds
+  `"lease_lost": true`. Only a lease the agent itself holds is renewed: `--task` naming someone else's task links
+  the experiment without touching the lease.
 - **Output**: after the command's own output, one line on stdout that starts with `benchbook: `, for example
   `benchbook: recorded e:1a2b3c4d improved sum_radii=2.63  ★ new best (ok, 1.2s)`, or `benchbook: not run:
   duplicate of e:...`. With `--json` that last line is one JSON object (`ok`, `ran`, `id`, `outcome`,

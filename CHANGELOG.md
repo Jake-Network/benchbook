@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Command line
+
+- `benchbook exp run` renews the lease on its task while the command runs (a heartbeat a third of the way to expiry,
+  at most every 5 minutes), so an evaluation longer than `settings.lease_seconds` no longer loses its task. A lease
+  lost anyway does not stop the run: the experiment is recorded under the task it started under, with a note on stderr
+  and `"lease_lost": true` in `--json`.
+
 ## 0.1.2 - 2026-12-09
 
 ### Project

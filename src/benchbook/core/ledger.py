@@ -658,6 +658,18 @@ class Ledger:
             expires: datetime = row["lease_expires_at"]
             return expires
 
+    def lease_left(self, task_id: str | UUID) -> float | None:
+        """Seconds left on this agent's lease of the task by the database clock (negative once it ran out), None when
+        the agent holds no lease on it. exp run times its heartbeats by it: the database may be on another machine,
+        and the local clock can step."""
+        tid = self._rid(task_id, "task")
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT extract(epoch FROM lease_expires_at - clock_timestamp())::float8 AS left FROM benchbook.tasks"
+                " WHERE project_id=%s AND id=%s AND status='claimed' AND lease_owner=%s",
+                (self.project_id, tid, self.agent)).fetchone()
+        return None if row is None or row["left"] is None else float(row["left"])
+
     def complete_task(self, task_id: str | UUID, status: str = "done", summary: str = "") -> Task:
         tid = self._rid(task_id, "task")
         assert tid is not None
