@@ -252,9 +252,14 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   UPDATE itself: `extend` (the expiry never moves earlier) and `attempt` (only the claim the run started under).
   Checking them before the heartbeat was not enough: the setting can drop between the check and the renewal, and the
   worker can claim the task again while the run goes on. The keeper looks after a third of the time left by the
-  database clock (at least 0.1 s, at most 5 minutes), and after a failed reading within the time left at the last
-  one; the local clock is not used to read the lease because the database may be on another machine and a WSL clock
-  steps. The lease is read once more when the command ends, so a takeover after the last renewal is reported. A `complete_task` summary is at most 1,000 characters: details belong in records.
+  database clock (at least 0.1 s, at most 5 minutes); the local clock is not used to read the lease because the
+  database may be on another machine and a WSL clock steps. The lease is read again when the command ends (three
+  tries), so a takeover after the last renewal is reported, and a lease that cannot be read then is reported as
+  unknown (`lease_unknown`). The keeper never holds up the run: a renewal waits at most 5 s for the task locks
+  (`heartbeat(lock_wait=)`, a `lock_timeout`), a failed reading is retried with a backoff from 0.2 s kept within the
+  time the lease had left at the last reading, and the end of the run waits at most 1 s for a renewal in flight. Two
+  review rounds found a keeper that held things up (a 1 s minimum wait, a 10 s wait after an error, then a renewal
+  queued on the task locks that kept a finished run from being recorded); each wait now has a bound instead. A `complete_task` summary is at most 1,000 characters: details belong in records.
 - **Dedup mode is the pack's:** `refuse` (default) or `notify`. In notify mode a repeat is stored with `duplicate_of`,
   which a trigger accepts only when it names the original ok run of the same project, dedup_key and seed. The database
   cannot read pack.toml, so which projects may store repeats is enforced by the SDK only. Every repeat points at the one

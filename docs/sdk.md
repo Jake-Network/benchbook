@@ -17,7 +17,7 @@ Workers:
 |---|---|
 | `next_task(tags=None, lease_seconds=None, spec_match=None, task_id=None)` | `Task` or `None`; the lease defaults to `settings.lease_seconds` (900); skips tasks whose `spec.exclude_agents` lists you, and a task with `spec.distinct_agents_for = "<key>"` when you already claimed one with the same `spec[<key>]`; `spec_match` keeps tasks whose spec contains that JSON; `task_id` claims that one task if it is claimable |
 | `claim_task(task_id, lease_seconds=None)` | `Task`; raises `Conflict` when that task is not claimable by you |
-| `heartbeat(task_id, lease_seconds=None, *, attempt=None, extend=False)` | new expiry (default lease as above); raises `LeaseLost` (also once the lease has run out), whose message says whether the lease ran out with nobody taking the task (recorded as `expired`), another agent took it over, or the task is finished. `attempt` renews only the lease of that claim (`Task.attempts`), not a later claim of the task; `extend` never moves the expiry earlier |
+| `heartbeat(task_id, lease_seconds=None, *, attempt=None, extend=False)` | new expiry (default lease as above); raises `LeaseLost` (also once the lease has run out), whose message says whether the lease ran out with nobody taking the task (recorded as `expired`), another agent took it over, or the task is finished. `attempt` renews only the lease of that claim (`Task.attempts`), not a later claim of the task; `extend` never moves the expiry earlier; `lock_wait` gives up (`LockNotAvailable`) after that many seconds waiting for the task locks |
 | `brief(task_id=None, budget_tokens=2000, partition=None, tags=None, repo=None, max_chars=None)` | markdown; `tags`, `repo` and `max_chars` are for the code pack's brief ([code-brief.md](code-brief.md#the-brief)) |
 | `check_tried(config, code_ref=None)` | `TriedResult(exact, replicates, best_value, dedup_key)`; the check before running, so `exact` and `invalidated` hold the 20 latest runs each: read every row with `experiments` |
 | `experiments(config, code_ref=None, include_invalidated=False)` | every run of that config and code_ref by seed, then recording time, with no limit: `ExperimentRecord(id, author, seed, run_status, outcome, primary_value, metrics, notes, trace_ref, duplicate_of, invalidated, created_at)`; invalidated runs only with `include_invalidated=True`; unlike `check_tried` it is not counted as a repeat-check match |
@@ -126,8 +126,10 @@ benchbook exp run --config '{"lr": 3e-4}' --seed 0 --code-ref v3 -- python eval.
   and it renews only the claim the run started under, not a later claim of the same task. If the lease is lost anyway
   (another agent took the task after it ran out), the command still runs to the end and the experiment is recorded
   under the task it started under; stderr gets `note: lease on t:… lost at …` and `--json` adds
-  `"lease_lost": true`, also when the record is refused as a duplicate. The lease is read once more when the command
-  ends, so a takeover after the last renewal is reported too. Only a lease the agent itself holds is renewed: `--task`
+  `"lease_lost": true`, also when the record is refused as a duplicate. The lease is read again when the command
+  ends, so a takeover after the last renewal is reported too; if it cannot be read then, `--json` has
+  `"lease_unknown": true` and stderr says so. The renewals never hold up the run: one waits at most 5 s for the task
+  locks, and the end of the command at most 1 s for one in flight. Only a lease the agent itself holds is renewed: `--task`
   naming someone else's task links the experiment without touching the lease.
 - **Output**: after the command's own output, one line on stdout that starts with `benchbook: `, for example
   `benchbook: recorded e:1a2b3c4d improved sum_radii=2.63  ★ new best (ok, 1.2s)`, or `benchbook: not run:

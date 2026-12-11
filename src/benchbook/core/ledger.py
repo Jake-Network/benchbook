@@ -782,17 +782,21 @@ class Ledger:
         return [Task(**r) for r in rows]
 
     def heartbeat(self, task_id: str | UUID, lease_seconds: int | None = None, *, attempt: int | None = None,
-                  extend: bool = False) -> datetime:
+                  extend: bool = False, lock_wait: float | None = None) -> datetime:
         """Extend your live lease. LeaseLost once it has run out, even if nobody took the task since; its message says
         whether someone took the task over, and a run-out lease nobody took is recorded as expired.
         attempt: renew only the lease of that claim (Task.attempts), not a later claim of the same task by you.
         extend: never move the expiry earlier, so a lease claimed for longer, or a lease_seconds lowered meanwhile,
-        does not shorten it (exp run's renewals)."""
+        does not shorten it (exp run's renewals). lock_wait: seconds to wait for the task locks before giving up
+        with psycopg.errors.LockNotAvailable, so a renewal in the background cannot hang on another writer."""
         tid = self._rid(task_id, "task")
         assert tid is not None
         if lease_seconds is not None and lease_seconds <= 0:
             raise BenchbookError("lease_seconds must be positive")
-        with self._intent_transaction() as conn:
+        with self._conn() as conn:
+            if lock_wait is not None:
+                conn.execute("SELECT set_config('lock_timeout', %s, true)", (f"{max(1, int(lock_wait * 1000))}ms",))
+            self._lock_intents(conn)
             if lease_seconds is None:
                 lease_seconds = self._read_lease_default(conn)
             row = conn.execute(

@@ -173,6 +173,8 @@ def _run(cmd: str, timeout: float, env: dict[str, str]) -> tuple[RunResult, str,
 
 
 _MIN_WAIT = 0.1  # seconds: a lease of 1 s is renewed three times a second
+_LOCK_WAIT = 5.0  # seconds a renewal waits for the task locks before it gives up and tries again
+_JOIN_WAIT = 1.0  # seconds the end of the run waits for a renewal in flight
 
 
 class _LeaseKeeper:
@@ -181,15 +183,22 @@ class _LeaseKeeper:
     the run started under (attempt), so a later claim of the same task is not renewed by an earlier run, and it
     never moves the expiry earlier (extend): a lease claimed for longer, or settings.lease_seconds lowered meanwhile,
     is not cut short. It renews once the time left is within settings.lease_seconds, looking again after a third of
-    the time left by the database clock (at least 0.1 s, at most 5 minutes); when the database cannot be asked, it
-    tries again within the time the lease had left at the last reading. A lost lease stops the renewals, not the run:
-    the experiment still belongs to the task it started under (DECISIONS.md, "Leases"). When the run ends the lease
-    is read once more, so a takeover after the last renewal is reported too."""
+    the time left by the database clock (at least 0.1 s, at most 5 minutes).
+
+    The keeper never holds up the run (DECISIONS.md, "Leases"): a renewal waits at most _LOCK_WAIT for the task locks
+    (lock_timeout), a failed reading is retried with a backoff from 0.1 s that stays within the time the lease had
+    left at the last reading, and the end of the run waits at most _JOIN_WAIT for a renewal in flight. A lost lease
+    stops the renewals, not the run: the experiment still belongs to the task it started under. When the run ends
+    the lease is read again (three tries), so a takeover after the last renewal is reported; if it cannot be read,
+    the result says so (unknown)."""
 
     def __init__(self, lg: Ledger, task: UUID, attempt: int):
         self.lg, self.task, self.attempt = lg, task, attempt
         self.lost = False
+        self.unknown = False  # the lease could not be read when the run ended
         self._deadline: float | None = None  # time.monotonic() when the lease runs out, at the last reading
+        self._fails = 0  # failed readings in a row
+        self._said = threading.Lock()
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._loop, name="benchbook-lease", daemon=True)
 
@@ -199,14 +208,25 @@ class _LeaseKeeper:
 
     def __exit__(self, *exc: object) -> None:
         self._stop.set()
-        self._thread.join()
-        if not self.lost and self._read() == 0.0:
-            self._lose()
+        self._thread.join(_JOIN_WAIT)  # a daemon: a renewal still waiting on the database is left behind
+        if self.lost:
+            return
+        for wait in (0.0, 0.2, 0.5):
+            time.sleep(wait)
+            if (left := self._read()) is not None:
+                if left == 0.0:
+                    self._lose()
+                return
+        self.unknown = True
+        _note(f"could not read the lease on {short('task', self.task)} when the run ended; it may have been lost")
 
     def _lose(self) -> None:
-        self.lost = True
+        with self._said:
+            if self.lost:
+                return
+            self.lost = True
         when = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%SZ")
-        _note(f"lease on {short('task', self.task)} lost at {when}; the run continues and is recorded")
+        _note(f"lease on {short('task', self.task)} lost at {when}; the run goes on")
 
     def _read(self) -> float | None:
         """Seconds left on the lease (0 once it ran out or is no longer this claim's), None when the database could
@@ -214,15 +234,20 @@ class _LeaseKeeper:
         try:
             left = self.lg.lease_left(self.task, self.attempt)
         except Exception:  # noqa: BLE001 - a database hiccup must not break the run; try again soon
+            self._fails += 1
             return None
+        self._fails = 0
         left = max(left or 0.0, 0.0)
         self._deadline = time.monotonic() + left
         return left
 
     def _interval(self, left: float | None) -> float:
-        if left is None:
-            left = self._deadline - time.monotonic() if self._deadline is not None else 3.0
-        return min(max(left / 3, _MIN_WAIT), 300.0)
+        if left is not None:
+            return min(max(left / 3, _MIN_WAIT), 300.0)
+        wait: float = _MIN_WAIT * 2.0 ** min(self._fails, 6)  # 0.2 s, 0.4 s, ... 6.4 s while the database is away
+        if self._deadline is not None:
+            wait = min(wait, max((self._deadline - time.monotonic()) / 3, _MIN_WAIT))
+        return wait
 
     def _loop(self) -> None:
         from ..errors import LeaseLost
@@ -233,12 +258,12 @@ class _LeaseKeeper:
                 left = self._read()
                 if left is None or left > self.lg.lease_default():
                     continue  # unreadable (try again soon), or longer than a renewal would make it
-                self.lg.heartbeat(self.task, attempt=self.attempt, extend=True)
+                self.lg.heartbeat(self.task, attempt=self.attempt, extend=True, lock_wait=_LOCK_WAIT)
                 left = self._read()
             except LeaseLost:
                 self._lose()
                 return
-            except Exception:  # noqa: BLE001 - as above
+            except Exception:  # noqa: BLE001 - as above, a lock wait that timed out included
                 left = None
 
 
@@ -373,7 +398,8 @@ def exp_run(
     log.unlink(missing_ok=True)
     dup = short("experiment", r.duplicate_of) if r.duplicate_of is not None else None
     secs = f"{res.duration_ms / 1000:.1f}s"
-    lost: dict[str, Any] = {"lease_lost": True} if keeper is not None and keeper.lost else {}
+    lost: dict[str, Any] = ({"lease_lost": True} if keeper is not None and keeper.lost
+                            else {"lease_unknown": True} if keeper is not None and keeper.unknown else {})
     if r.id is None:  # another agent recorded the same ok run while this one ran (refuse mode)
         emit({"ok": False, "ran": True, "run_status": status, "exit_code": res.exit_code, "metrics": parsed.metrics,
               "duplicate_of": dup, "dedup_key": r.dedup_key, **lost},

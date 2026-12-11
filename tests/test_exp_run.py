@@ -474,7 +474,7 @@ def test_the_keeper_renews_a_one_second_lease_in_time() -> None:
     """Review: the keeper waited at least 1 s, so a 1 s lease ran out before its first renewal."""
     lg = _FakeLedger([1.0], default=1)
     _keep(lg, 0.8)
-    assert lg.beats and lg.beats[0] == {"attempt": 1, "extend": True}
+    assert lg.beats and lg.beats[0] == {"attempt": 1, "extend": True, "lock_wait": 5.0}
 
 
 def test_the_keeper_retries_within_the_lease_after_a_database_error() -> None:
@@ -498,6 +498,55 @@ def test_a_renewal_never_moves_the_expiry_earlier(lead: Ledger, db_url: str, pro
     with pytest.raises(LeaseLost, match="claim 2 of .* you hold it now by claim 1"):
         w1.heartbeat(tid, attempt=2)
     assert w1.lease_left(tid, attempt=2) is None and (w1.lease_left(tid, attempt=1) or 0) > 0
+
+
+
+def test_the_keeper_retries_a_failed_first_reading_in_time() -> None:
+    """Review: the first reading of a 1 s lease failed and the keeper waited 1 s before trying again: the lease ran out.
+    With no reading yet it retries after 0.2 s, backing off."""
+    lg = _FakeLedger([RuntimeError("connection reset"), 1.0], default=1)
+    _keep(lg, 0.8)
+    assert lg.beats
+
+
+def test_an_unreadable_lease_at_the_end_is_reported_as_unknown(capsys: pytest.CaptureFixture[str]) -> None:
+    """Review: another worker took the task over and the one reading at the end failed: the experiment was recorded
+    with neither lease_lost nor a note. The end reads three times, then says it could not tell."""
+    from uuid import uuid4
+
+    from benchbook.cli.exp_run import _LeaseKeeper
+
+    lg = _FakeLedger([900.0, RuntimeError("gone")])
+    with _LeaseKeeper(lg, uuid4(), 1) as keeper:  # type: ignore[arg-type]
+        time.sleep(0.1)
+    assert keeper.unknown and not keeper.lost
+    assert "could not read the lease on t:" in capsys.readouterr().err
+
+
+def test_a_renewal_waiting_on_the_task_locks_does_not_hold_up_the_record(tmp_path: Path, lead: Ledger, db_url: str,
+                                                                         project: str) -> None:
+    """Review: the command had printed its score, but the keeper's heartbeat waited on the task locks another writer
+    held, and joining it kept the finished run from being recorded until the lock was released (a SIGTERM then lost
+    it). A renewal waits at most 5 s for the locks, and the end of the run at most 1 s for a renewal."""
+    import psycopg
+
+    lead.update_settings({"lease_seconds": 3})  # a renewal about every second
+    [tid] = lead.create_tasks([{"title": "long eval"}])
+    Ledger.open(project=project, agent="w1", database_url=db_url).claim_task(tid)
+    p = _start(tmp_path, db_url, project, "--config", '{"a": 1}')
+    with psycopg.connect(db_url, autocommit=True) as hold:
+        hold.execute("SELECT pg_advisory_lock(hashtext(%s))", ("intent:" + project,))
+        try:
+            time.sleep(1.5)  # the keeper is now waiting for the lock
+            t0 = time.monotonic()
+            res, err = _finish(tmp_path, p)
+            took = time.monotonic() - t0
+        finally:
+            hold.execute("SELECT pg_advisory_unlock(hashtext(%s))", ("intent:" + project,))
+            if p.poll() is None:
+                p.kill()
+    assert res["ok"] and took < 8, (took, err)
+    assert _exps(lead)[0]["task_id"] == tid
 
 
 # notify mode ---------------------------------------------------------------------------------------
