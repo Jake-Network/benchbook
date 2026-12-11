@@ -389,3 +389,12 @@ def test_runs_without_a_seed_still_count_as_single_runs(split: tuple[Ledger, Led
     check = lead2.check_rerun(other, more)
     assert check["baseline"] == pytest.approx(0.5) and check["baseline_runs"] == [str(i) for i in base]
     assert check["set_aside"] == {"id": str(lucky), "value": pytest.approx(0.9)}
+
+
+
+def test_an_empty_baseline_ids_is_ignored_where_it_does_not_apply(split: tuple[Ledger, Ledger, Ledger]) -> None:
+    """Review: MCP clients send [] for an optional list; refusing [] on every decision blocked a supported decision
+    by oracle human. Only a verified rerun, which would compare with it, refuses it."""
+    lead, w1, w2 = split
+    claim = w1.propose_claim("observation", "B is fine").id
+    assert lead.decide(claim, "supported", "human", "read it", baseline_ids=[]).new_status == "supported"

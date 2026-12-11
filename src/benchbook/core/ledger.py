@@ -1383,7 +1383,10 @@ class Ledger:
         compares with."""
         if ids is None:
             return None
-        if new_status != "verified" or oracle != "rerun" or self.pack.verify.rule != "replication":
+        applies = new_status == "verified" and oracle == "rerun" and self.pack.verify.rule == "replication"
+        if not ids and not applies:
+            return None  # an MCP client's [] for the optional list, on a decision that compares with no baseline
+        if not applies:
             raise ValidationFailed([f"baseline_ids: only for a claim's verified decision by oracle rerun under the "
                                     f"replication rule (pack {self.pack.name}: rule {self.pack.verify.rule}; this "
                                     f"decision: {new_status} by {oracle})"])

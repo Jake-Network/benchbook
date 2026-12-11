@@ -10,7 +10,7 @@
 - `decide(..., baseline_ids=[...])` (MCP `baseline_ids`, CLI `decide --baseline e:…,e:…`) names the runs of the
   configuration a claim says it beats: a `verified` decision by oracle `rerun` compares the reruns with their mean
   instead of `payload.baseline` or the best other result. The ids must be valid successful runs of one other
-  configuration in the original's partition; an empty list is refused. `rerun_check` keeps them (`baseline_ids`,
+  configuration in the original's partition; an empty list is refused on a verified rerun and ignored elsewhere. `rerun_check` keeps them (`baseline_ids`,
   `baseline_n`, and the same-seed comparison `paired` for the reader), and `benchbook get` and the viewer show what
   a verified claim was compared with. Every verified rerun keeps the runs its baseline came from in
   `rerun_check.baseline_runs`, and invalidating any of them flags the claim `evidence_invalidated` (revision 0011),
@@ -40,8 +40,8 @@
 
 - A worker report that cites the worker's own records is no longer captured again as a note when the worker ran in
   Claude Code's REPL mode: the receipts of its tool calls are read from the transcript's virtual rows, whose output is
-  in `toolUseResult` rather than in the empty `tool_result` content (of a Bash call, its `stdout`, so a warning on
-  `stderr` does not hide the receipt), and an `exp run` after one leading
+  in `toolUseResult` rather than in the empty `tool_result` content (of a Bash call, its `stdout`, past benchbook's own
+  `warning:`, `notice:` and `note:` lines, which REPL mode merges into it), and an `exp run` after one leading
   `cd DIR &&` or before one trailing `2>&1` counts as a write. In the SciFact swarm all 14 auto-captured notes
   were such reports. The author of an `exp run` write is benchbook's `--agent`, not an `--agent` of the evaluation
   command after `--`.
