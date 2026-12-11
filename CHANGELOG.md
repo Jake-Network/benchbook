@@ -1,6 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 - 2026-12-12
+
+### Upgrading from 0.1.2
+
+- The ledger schema moves to revision 0011, which the first connection of 0.2.0 (or `benchbook migrate`) applies.
+  benchbook 0.1.2 refuses a database at that revision ("newer than this benchbook"), so every machine that shares a
+  ledger upgrades together: `uv tool upgrade benchbook`.
+- A `verified` decision by oracle `rerun` that names no baseline is compared with a different baseline (below), so
+  the same runs can now pass where they were refused, or the other way round. Decisions already recorded keep their
+  outcome.
+- A known setting with a value benchbook cannot use is refused when it is set (`update_settings`, `settings set`,
+  `init`).
 
 ### Ledger and SDK
 
@@ -27,7 +38,6 @@
   successful runs is listed by id and cause (not in the project, ids that name no record included; not successful,
   invalidated, another config or code_ref), with a note
   that holdout and baseline runs belong in `baseline_ids` or the rationale.
-
 - `complete_task` after the lease ran out, with nobody having taken the task, completes it and marks it late
   (`Task.late`, `late` and `expired_at` on the event, `late: true` from MCP and `task done --json`) instead of
   passing silently; a heartbeat that finds its lease run out records the expiry. A lease's `expired` event is written
