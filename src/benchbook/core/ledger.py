@@ -1525,46 +1525,54 @@ class Ledger:
         least rerun_min_seeds distinct seeds (an established result, as the claim itself must be to be verified),
         else the best single run. Runs recorded later do not count, so deciding later cannot move the baseline.
         A better single run of an unreplicated configuration left out is kept as set_aside (DECISIONS.md)."""
-        # A configuration's mean is over its per-seed means, as its n counts seeds: a seed run several times (notify
-        # mode, a repeat of an invalidated run) counts once, and a run without a seed is in neither (it can still be
-        # the best single run). The averages are numeric, so finite scores near the float limit cannot overflow.
+        # The runs are read once and averaged here, with the _mean the evidence gets: averages in SQL rounded
+        # (float8 -> numeric keeps 15 digits, so a baseline equal to the claim came out lower) or overflowed (avg of
+        # float8), and per-configuration id lists re-read every candidate for each configuration.
         rows = conn.execute(
-            """WITH runs AS (
-                 SELECT id, dedup_key, seed, primary_value, created_at FROM benchbook.experiments_valid
-                 WHERE project_id=%(p)s AND run_status='ok' AND primary_value IS NOT NULL AND dedup_key <> %(key)s
-                   AND created_at < %(t)s AND (%(pk)s::text IS NULL OR config ->> %(pk)s IS NOT DISTINCT FROM %(part)s)
-               ), per_seed AS (
-                 SELECT dedup_key, seed, avg(primary_value::numeric) AS mean FROM runs WHERE seed IS NOT NULL
-                 GROUP BY dedup_key, seed
-               ), seeded AS (
-                 SELECT dedup_key, avg(mean)::float8 AS mean, count(*)::int AS seeds FROM per_seed GROUP BY dedup_key
-               ), best AS (
-                 SELECT DISTINCT ON (dedup_key) dedup_key, id AS best_id, primary_value::float8 AS best FROM runs
-                 ORDER BY dedup_key, CASE WHEN %(max)s THEN -primary_value ELSE primary_value END, created_at, id
-               )
-               SELECT b.dedup_key, s.mean, coalesce(s.seeds, 0) AS seeds, b.best_id, b.best,
-                      (SELECT array_agg(r.id ORDER BY r.created_at, r.id) FROM runs r
-                       WHERE r.dedup_key = b.dedup_key AND r.seed IS NOT NULL) AS ids
-               FROM best b LEFT JOIN seeded s USING (dedup_key)""",
-            {"p": self.project_id, "key": key, "t": before, "pk": pk, "part": part, "max": maximize}).fetchall()
+            "SELECT id, dedup_key, seed, primary_value FROM benchbook.experiments_valid"
+            " WHERE project_id=%(p)s AND run_status='ok' AND primary_value IS NOT NULL AND dedup_key <> %(key)s"
+            " AND created_at < %(t)s AND (%(pk)s::text IS NULL OR config ->> %(pk)s IS NOT DISTINCT FROM %(part)s)"
+            " ORDER BY created_at, id",
+            {"p": self.project_id, "key": key, "t": before, "pk": pk, "part": part}).fetchall()
+
+        def better(a: float, b: float) -> bool:
+            return a > b if maximize else a < b
+
+        configs: dict[str, dict[str, Any]] = {}
+        for r in rows:
+            v = float(r["primary_value"])
+            c = configs.setdefault(r["dedup_key"], {"best": v, "best_id": r["id"], "seeds": {}, "ids": []})
+            if better(v, c["best"]):  # the earliest run wins a tie
+                c["best"], c["best_id"] = v, r["id"]
+            if r["seed"] is not None:  # a run without a seed is in neither n nor the mean; it can be the best run
+                c["seeds"].setdefault(r["seed"], []).append(v)
+                c["ids"].append(r["id"])
+        # A configuration's mean is over its per-seed means, as its n counts seeds: a seed run several times (notify
+        # mode, a repeat of an invalidated run) counts once.
+        for c in configs.values():
+            c["n"] = len(c["seeds"])
+            c["mean"] = _mean(_mean(vs) for vs in c["seeds"].values()) if c["seeds"] else None
 
         def top(cands: list[dict[str, Any]], field: str) -> dict[str, Any] | None:
-            return max(cands, key=lambda c: c[field] if maximize else -c[field], default=None)
+            best: dict[str, Any] | None = None
+            for c in cands:
+                if best is None or better(c[field], best[field]):
+                    best = c
+            return best
 
         # A mean needs a seeded run: with a rerun_min_seeds of 0 (stored before settings were checked) a
         # configuration without one would otherwise count as replicated, with no mean.
-        replicated = top([r for r in rows if r["seeds"] >= min_seeds and r["mean"] is not None], "mean")
-        single = top([r for r in rows if r["seeds"] < min_seeds], "best")
+        replicated = top([c for c in configs.values() if c["n"] >= min_seeds and c["mean"] is not None], "mean")
         if replicated is None:
-            single = top(rows, "best")
+            single = top(list(configs.values()), "best")
             if single is None:
                 return None, "best earlier result"
             out.update(baseline_n=1, baseline_id=str(single["best_id"]), baseline_runs=[str(single["best_id"])])
             return single["best"], "best earlier result"
-        out.update(baseline_n=replicated["seeds"], baseline_key=replicated["dedup_key"],
+        out.update(baseline_n=replicated["n"], baseline_key=next(k for k, c in configs.items() if c is replicated),
                    baseline_runs=[str(i) for i in replicated["ids"]])
-        if single is not None and (single["best"] > replicated["mean"] if maximize
-                                   else single["best"] < replicated["mean"]):
+        single = top([c for c in configs.values() if c["n"] < min_seeds], "best")
+        if single is not None and better(single["best"], replicated["mean"]):
             out["set_aside"] = {"id": str(single["best_id"]), "value": single["best"]}
         return replicated["mean"], "best replicated config before the original"
 
@@ -2102,12 +2110,17 @@ def _ids(v: Any) -> TypeGuard[list[str]]:
 
 
 def _mean(values: Iterable[float]) -> float:
-    """The mean, also of values whose sum passes the float range (three scores of 1e308): fmean overflows there."""
+    """The mean of finite values, for every rerun comparison (evidence, named and default baselines), so equal inputs
+    give equal means: equal values are their own mean exactly, and values whose sum passes the float range (three of
+    sys.float_info.max) are averaged scaled down by the largest magnitude instead."""
     xs = [float(x) for x in values]
+    if all(x == xs[0] for x in xs):
+        return xs[0]
     try:
         return fmean(xs)
     except OverflowError:
-        return math.fsum(x / len(xs) for x in xs)
+        scale = max(abs(x) for x in xs)
+        return math.fsum(x / scale for x in xs) / len(xs) * scale
 
 
 # Roles trusted to record a completion for someone else (check verify under a token, where the verifier cannot write

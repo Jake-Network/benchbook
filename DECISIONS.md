@@ -200,7 +200,10 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
     distinct, so repeats in notify mode do not make a configuration look replicated, and its mean is the mean of its
     per-seed means, so they do not weight it either. A run without a seed is in neither its n nor its mean (both are
     over the same seeded runs; a mean that took it in once let n=3 stand for four runs) and can still be the best single
-    run. Only runs recorded before the
+    run. The default reads the candidate runs once and averages them in Python with the function the evidence mean
+    uses (`_mean`), so equal scores give equal means and the verdict cannot come from arithmetic: averaging in SQL
+    first overflowed (`avg` of float8 near the float limit), and its numeric fix rounded (float8 to numeric keeps 15
+    digits), which verified a claim whose runs equalled the baseline's. Only runs recorded before the
     original count: counting later runs would make the verdict depend on when the lead decides (in the swarm,
     `c:5df8add0` would then be blocked by the sentence-window configuration, replicated after it, mean 0.81598). With no replicated configuration the best
     single run stays the baseline, with `baseline_n: 1` shown. A better single run of an unreplicated configuration is

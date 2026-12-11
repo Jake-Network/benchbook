@@ -413,3 +413,33 @@ def test_an_empty_baseline_ids_is_ignored_where_it_does_not_apply(split: tuple[L
     lead, w1, w2 = split
     claim = w1.propose_claim("observation", "B is fine").id
     assert lead.decide(claim, "supported", "human", "read it", baseline_ids=[]).new_status == "supported"
+
+
+
+@pytest.mark.parametrize("direction", ["max", "min"])
+def test_the_same_score_never_beats_itself(db_url: str, direction: str) -> None:
+    """Review: baseline and claim both scored 0.5000000000000001 on three seeds, epsilon 0; the SQL mean (numeric)
+    rounded the baseline to 0.5 and the claim was verified. The means are computed in Python on the stored floats."""
+    pid = make_project(db_url, metric="score", direction=direction, epsilon=0.0)
+    lead, w1, w2 = (Ledger.open(project=pid, agent=a, database_url=db_url) for a in ("lead", "w1", "w2"))
+    x = 0.5000000000000001
+    base = [w1.record_experiment({"m": "A"}, {"score": x}, seed=s).id for s in range(3)]
+    runs = [w.record_experiment({"m": "B"}, {"score": x}, seed=s).id for w, s in ((w1, 0), (w2, 1), (w2, 2))]
+    claim = w1.propose_claim("observation", "B beats A").id
+    lead.decide(claim, "supported", "metric", "first run", [runs[0]])
+    for named in (None, base):
+        with pytest.raises(InvalidTransition, match="verified needs the reruns to beat the baseline"):
+            lead.check_rerun(claim, runs, baseline_ids=named)
+
+
+def test_the_mean_holds_at_the_float_limit() -> None:
+    """Review: three of sys.float_info.max overflowed _mean's fallback too. Equal values are their own mean exactly."""
+    import sys
+
+    from benchbook.core.ledger import _mean
+
+    big = sys.float_info.max
+    assert _mean([big, big, big]) == big and _mean([-big, -big]) == -big
+    assert _mean([big, -big, 0.0]) == 0.0
+    assert _mean([0.1, 0.1, 0.1]) == 0.1 and _mean([0.5000000000000001] * 7) == 0.5000000000000001
+    assert _mean([1.0, 2.0, 4.0]) == pytest.approx(7 / 3)
