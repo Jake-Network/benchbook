@@ -235,8 +235,10 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   lease lost during the run does not unlink the experiment. While the command runs, `exp run` renews the lease
   itself: the agent is blocked in that one tool call and cannot send heartbeats (SciFact evaluations ran up to 53
   minutes against the 900 s default). Each renewal is a plain `heartbeat` (`settings.lease_seconds`, so a changed
-  setting applies at once), due after a third of the time left by the database clock, at most 5 minutes; the local
-  clock is not used because the database may be on another machine and a WSL clock steps. A `complete_task` summary is at most 1,000 characters: details belong in records.
+  setting applies at once), sent only once the time left is within that length, since a heartbeat sets the expiry to
+  now plus it and would cut short a lease claimed for longer. The keeper looks after a third of the time left by the
+  database clock, at most 5 minutes; the local clock is not used because the database may be on another machine and
+  a WSL clock steps. A `complete_task` summary is at most 1,000 characters: details belong in records.
 - **Dedup mode is the pack's:** `refuse` (default) or `notify`. In notify mode a repeat is stored with `duplicate_of`,
   which a trigger accepts only when it names the original ok run of the same project, dedup_key and seed. The database
   cannot read pack.toml, so which projects may store repeats is enforced by the SDK only. Every repeat points at the one

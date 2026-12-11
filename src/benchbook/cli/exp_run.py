@@ -175,8 +175,9 @@ def _run(cmd: str, timeout: float, env: dict[str, str]) -> tuple[RunResult, str,
 class _LeaseKeeper:
     """Renews the agent's lease on the task while the command runs: the agent is blocked in this one tool call (an
     evaluation can take most of an hour) and cannot send heartbeats itself. Each renewal is a plain heartbeat, so the
-    lease is extended by settings.lease_seconds, as the worker's own heartbeat extends it. The next one is due after a
-    third of the time left by the database clock, at most 5 minutes. A lost lease stops the renewals, not the run: the
+    lease is extended by settings.lease_seconds, as the worker's own heartbeat extends it, and only once the time left
+    is within that, so a lease claimed for longer is not cut short. The keeper looks again after a third of the time
+    left by the database clock, at most 5 minutes. A lost lease stops the renewals, not the run: the
     experiment still belongs to the task it started under (DECISIONS.md, "Leases")."""
 
     def __init__(self, lg: Ledger, task: UUID):
@@ -204,6 +205,11 @@ class _LeaseKeeper:
             if self._stop.wait(1.0 if left is None else max(1.0, min(left / 3, 300.0))):
                 return
             try:
+                # A renewal sets the expiry to now + settings.lease_seconds, so renewing a lease claimed for longer
+                # would cut it short: renew only once the time left is within that.
+                left = self.lg.lease_left(self.task)
+                if left is not None and left > self.lg.lease_default():
+                    continue
                 self.lg.heartbeat(self.task)
             except LeaseLost:
                 self.lost = True

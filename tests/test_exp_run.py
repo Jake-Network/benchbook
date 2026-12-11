@@ -338,6 +338,20 @@ def test_exp_run_renews_only_a_lease_of_its_own(run, tmp_path: Path, lead: Ledge
     assert [e["task_id"] for e in _exps(lead)] == [None, tid]
 
 
+def test_exp_run_does_not_shorten_a_longer_lease(run, tmp_path: Path, lead: Ledger, db_url: str,  # type: ignore[no-untyped-def]
+                                                project: str) -> None:
+    """Review: a renewal extends to now + settings.lease_seconds, so renewing a lease claimed for longer cut it short
+    (claimed for 7200 s, cut to 900 s after the first renewal). The keeper renews only once the time left is within
+    settings.lease_seconds."""
+    lead.update_settings({"lease_seconds": 2})
+    [tid] = lead.create_tasks([{"title": "long"}])
+    Ledger.open(project=project, agent="w1", database_url=db_url).claim_task(tid, lease_seconds=12)
+    before = lead.get_task(tid).lease_expires_at
+    argv = _script(tmp_path, "slow.py", "import time\ntime.sleep(6)\nprint('score: 1')\n")
+    assert run("--config", '{"a": 1}', "--", *argv).returncode == 0
+    assert lead.get_task(tid).lease_expires_at == before and _heartbeats(lead, tid) == []
+
+
 # notify mode ---------------------------------------------------------------------------------------
 def _cli(capsys: pytest.CaptureFixture[str], *argv: str) -> tuple[int, str, str]:
     with pytest.raises(SystemExit) as exit_info:

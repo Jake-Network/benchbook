@@ -116,8 +116,9 @@ benchbook exp run --config '{"lr": 3e-4}' --seed 0 --code-ref v3 -- python eval.
   The other options are those of `exp record`: `--code-ref`, `--notes`, `--task` (default: the one task you hold a
   lease on), `--artifacts`, `--tokens`, `--cost-usd`; the agent is `--agent` or `BENCHBOOK_AGENT`.
 - **The lease** on that task is renewed while the command runs, so an evaluation longer than `settings.lease_seconds`
-  keeps its task: `exp run` sends a heartbeat when a third of the time left (by the database clock) has passed, at
-  most every 5 minutes, and each heartbeat extends the lease by `settings.lease_seconds`. If the lease is lost anyway
+  keeps its task: `exp run` looks at the time left (by the database clock) after a third of it has passed, at most
+  every 5 minutes, and sends a heartbeat once that time is within `settings.lease_seconds`, which each heartbeat
+  extends it to; a lease claimed for longer is not cut short. If the lease is lost anyway
   (another agent took the task after it ran out), the command still runs to the end and the experiment is recorded
   under the task it started under; stderr gets `note: lease on t:… lost at …` and `--json` adds
   `"lease_lost": true`. Only a lease the agent itself holds is renewed: `--task` naming someone else's task links
