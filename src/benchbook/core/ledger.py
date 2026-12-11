@@ -735,9 +735,13 @@ class Ledger:
                 (self.project_id, self.agent)).fetchall()
         return [Task(**r) for r in rows]
 
-    def heartbeat(self, task_id: str | UUID, lease_seconds: int | None = None) -> datetime:
+    def heartbeat(self, task_id: str | UUID, lease_seconds: int | None = None, *, attempt: int | None = None,
+                  extend: bool = False) -> datetime:
         """Extend your live lease. LeaseLost once it has run out, even if nobody took the task since; its message says
-        whether someone took the task over, and a run-out lease nobody took is recorded as expired."""
+        whether someone took the task over, and a run-out lease nobody took is recorded as expired.
+        attempt: renew only the lease of that claim (Task.attempts), not a later claim of the same task by you.
+        extend: never move the expiry earlier, so a lease claimed for longer, or a lease_seconds lowered meanwhile,
+        does not shorten it (exp run's renewals)."""
         tid = self._rid(task_id, "task")
         assert tid is not None
         if lease_seconds is not None and lease_seconds <= 0:
@@ -746,28 +750,39 @@ class Ledger:
             if lease_seconds is None:
                 lease_seconds = self._read_lease_default(conn)
             row = conn.execute(
-                "UPDATE benchbook.tasks SET lease_expires_at = clock_timestamp() + make_interval(secs => %s),"
-                " updated_at=clock_timestamp() WHERE project_id=%s AND id=%s AND status='claimed' AND lease_owner=%s"
-                " AND lease_expires_at > clock_timestamp() RETURNING lease_expires_at",
-                (lease_seconds, self.project_id, tid, self.agent),
+                "UPDATE benchbook.tasks SET lease_expires_at = CASE WHEN %(extend)s"
+                " THEN greatest(lease_expires_at, clock_timestamp() + make_interval(secs => %(secs)s))"
+                " ELSE clock_timestamp() + make_interval(secs => %(secs)s) END, updated_at=clock_timestamp()"
+                " WHERE project_id=%(p)s AND id=%(t)s AND status='claimed' AND lease_owner=%(me)s"
+                " AND lease_expires_at > clock_timestamp()"
+                " AND (%(attempt)s::int IS NULL OR attempts = %(attempt)s::int) RETURNING lease_expires_at",
+                {"extend": extend, "secs": lease_seconds, "p": self.project_id, "t": tid, "me": self.agent,
+                 "attempt": attempt},
             ).fetchone()
             if row is not None:
                 self._event(conn, tid, "heartbeat", {})
                 expires: datetime = row["lease_expires_at"]
                 return expires
+            if attempt is not None and (again := conn.execute(
+                    "SELECT attempts FROM benchbook.tasks WHERE project_id=%s AND id=%s AND status='claimed'"
+                    " AND lease_owner=%s AND attempts <> %s", (self.project_id, tid, self.agent, attempt)).fetchone()):
+                ref = short("task", tid)
+                raise LeaseLost(ref, f"the lease of your claim {attempt} of {ref} is over: you hold it now by claim "
+                                     f"{again['attempts']}")
             lost = self._lease_lost(conn, tid)  # commits the expiry it may record; raising inside would roll it back
         raise lost
 
-    def lease_left(self, task_id: str | UUID) -> float | None:
+    def lease_left(self, task_id: str | UUID, attempt: int | None = None) -> float | None:
         """Seconds left on this agent's lease of the task by the database clock (negative once it ran out), None when
-        the agent holds no lease on it. exp run times its heartbeats by it: the database may be on another machine,
-        and the local clock can step."""
+        the agent holds no lease on it (or, with attempt, holds it by a later claim). exp run times its heartbeats by
+        it: the database may be on another machine, and the local clock can step."""
         tid = self._rid(task_id, "task")
         with self._conn() as conn:
             row = conn.execute(
                 "SELECT extract(epoch FROM lease_expires_at - clock_timestamp())::float8 AS left FROM benchbook.tasks"
-                " WHERE project_id=%s AND id=%s AND status='claimed' AND lease_owner=%s",
-                (self.project_id, tid, self.agent)).fetchone()
+                " WHERE project_id=%s AND id=%s AND status='claimed' AND lease_owner=%s"
+                " AND (%s::int IS NULL OR attempts = %s::int)",
+                (self.project_id, tid, self.agent, attempt, attempt)).fetchone()
         return None if row is None or row["left"] is None else float(row["left"])
 
     def complete_task(self, task_id: str | UUID, status: str = "done", summary: str = "") -> Task:
@@ -937,13 +952,16 @@ class Ledger:
                           notes: str | None = None, artifacts: list[dict[str, Any]] | None = None,
                           task_id: str | UUID | None = None, trace_ref: dict[str, Any] | None = None,
                           duration_ms: int | None = None, tokens: int | None = None,
-                          cost_usd: float | None = None, *, _receipt_id: UUID | None = None) -> RecordResult:
+                          cost_usd: float | None = None, *, auto_task: bool = True,
+                          _receipt_id: UUID | None = None) -> RecordResult:
         """Call right after every evaluation, failures included. The server computes the outcome (§6.3).
         An ok run whose config, code_ref and seed were already recorded is refused (id None) or, when the pack
         sets dedup_mode = "notify", stored with duplicate_of naming the first such run. In refuse mode a run whose
         original was invalidated is stored as its repeat too, unless a valid repeat of it exists (that repeat is
         then duplicate_of of the refusal): one valid ok run per config, code_ref and seed. The hook spool supplies
-        its receipt as the experiment id, so retries of one delivery return the first write even in notify mode."""
+        its receipt as the experiment id, so retries of one delivery return the first write even in notify mode.
+        Without task_id the experiment belongs to the one task this agent holds a lease on, if there is exactly one;
+        auto_task=False records it with no task instead (exp run settles the task before its command starts)."""
         cfg = self._validate_config(config)
         metrics = dict(metrics or {})
         problems: list[str] = []
@@ -968,7 +986,7 @@ class Ledger:
                      for e in _ARTIFACTS.iter_errors(arts)]
         if problems:
             raise ValidationFailed(problems)
-        tid = self._rid(task_id, "task") if task_id is not None else self._only_lease()
+        tid = self._rid(task_id, "task") if task_id is not None else self._only_lease() if auto_task else None
         key = self._key(cfg, code_ref)
         pm, direction = self.project.primary_metric, self.project.metric_direction
         value = _num(metrics.get(pm)) if (pm and run_status == "ok") else None

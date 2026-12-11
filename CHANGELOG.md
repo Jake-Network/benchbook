@@ -47,10 +47,12 @@
   experiments says that recorded outcomes stay as they were. `benchbook init --partition-key KEY` sets it on a new
   project; on an existing one with another value it points to `settings set`.
 - `benchbook exp run` renews the lease on its task while the command runs (a heartbeat once the time left is within
-  `settings.lease_seconds`, checked a third of the way to expiry and at most every 5 minutes), so an evaluation longer
-  than `settings.lease_seconds` no longer loses its task, and a lease claimed for longer is not cut short. A lease
-  lost anyway does not stop the run: the experiment is recorded under the task it started under, with a note on stderr
-  and `"lease_lost": true` in `--json`.
+  `settings.lease_seconds`, checked a third of the way to expiry, at least every 0.1 s and at most every 5 minutes),
+  so an evaluation longer than `settings.lease_seconds` no longer loses its task. A renewal never moves the expiry
+  earlier and renews only the claim the run started under (`heartbeat(..., attempt=, extend=True)`). A lease lost
+  anyway, also after the last renewal, does not stop the run: the experiment is recorded under the task it started
+  under, with a note on stderr and `"lease_lost": true` in `--json`. The task is the one held when the command
+  starts: a lease claimed during the run does not take the experiment (`record_experiment(..., auto_task=False)`).
 
 ## 0.1.2 - 2026-12-09
 

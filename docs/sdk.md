@@ -17,7 +17,7 @@ Workers:
 |---|---|
 | `next_task(tags=None, lease_seconds=None, spec_match=None, task_id=None)` | `Task` or `None`; the lease defaults to `settings.lease_seconds` (900); skips tasks whose `spec.exclude_agents` lists you, and a task with `spec.distinct_agents_for = "<key>"` when you already claimed one with the same `spec[<key>]`; `spec_match` keeps tasks whose spec contains that JSON; `task_id` claims that one task if it is claimable |
 | `claim_task(task_id, lease_seconds=None)` | `Task`; raises `Conflict` when that task is not claimable by you |
-| `heartbeat(task_id, lease_seconds=None)` | new expiry (default lease as above); raises `LeaseLost` (also once the lease has run out), whose message says whether the lease ran out with nobody taking the task (recorded as `expired`), another agent took it over, or the task is finished |
+| `heartbeat(task_id, lease_seconds=None, *, attempt=None, extend=False)` | new expiry (default lease as above); raises `LeaseLost` (also once the lease has run out), whose message says whether the lease ran out with nobody taking the task (recorded as `expired`), another agent took it over, or the task is finished. `attempt` renews only the lease of that claim (`Task.attempts`), not a later claim of the task; `extend` never moves the expiry earlier |
 | `brief(task_id=None, budget_tokens=2000, partition=None, tags=None, repo=None, max_chars=None)` | markdown; `tags`, `repo` and `max_chars` are for the code pack's brief ([code-brief.md](code-brief.md#the-brief)) |
 | `check_tried(config, code_ref=None)` | `TriedResult(exact, replicates, best_value, dedup_key)`; the check before running, so `exact` and `invalidated` hold the 20 latest runs each: read every row with `experiments` |
 | `experiments(config, code_ref=None, include_invalidated=False)` | every run of that config and code_ref by seed, then recording time, with no limit: `ExperimentRecord(id, author, seed, run_status, outcome, primary_value, metrics, notes, trace_ref, duplicate_of, invalidated, created_at)`; invalidated runs only with `include_invalidated=True`; unlike `check_tried` it is not counted as a repeat-check match |
@@ -115,14 +115,18 @@ benchbook exp run --config '{"lr": 3e-4}' --seed 0 --code-ref v3 -- python eval.
   its output. `trace_ref` holds `cmd` and `exit_code` (merged with `--trace-ref`), `duration_ms` the wall clock.
   The other options are those of `exp record`: `--code-ref`, `--notes`, `--task` (default: the one task you hold a
   lease on), `--artifacts`, `--tokens`, `--cost-usd`; the agent is `--agent` or `BENCHBOOK_AGENT`.
+- **The task** is settled when the command starts: `--task`, or the one task you hold a lease on then. With no lease
+  or several, the experiment is recorded with no task, even if you hold exactly one when it ends.
 - **The lease** on that task is renewed while the command runs, so an evaluation longer than `settings.lease_seconds`
-  keeps its task: `exp run` looks at the time left (by the database clock) after a third of it has passed, at most
-  every 5 minutes, and sends a heartbeat once that time is within `settings.lease_seconds`, which each heartbeat
-  extends it to; a lease claimed for longer is not cut short. If the lease is lost anyway
+  keeps its task: `exp run` looks at the time left (by the database clock) after a third of it has passed (at least
+  0.1 s, at most 5 minutes), and sends a heartbeat once that time is within `settings.lease_seconds`, which each
+  heartbeat extends it to. A renewal never moves the expiry earlier, so a lease claimed for longer is not cut short,
+  and it renews only the claim the run started under, not a later claim of the same task. If the lease is lost anyway
   (another agent took the task after it ran out), the command still runs to the end and the experiment is recorded
   under the task it started under; stderr gets `note: lease on t:… lost at …` and `--json` adds
-  `"lease_lost": true`. Only a lease the agent itself holds is renewed: `--task` naming someone else's task links
-  the experiment without touching the lease.
+  `"lease_lost": true`, also when the record is refused as a duplicate. The lease is read once more when the command
+  ends, so a takeover after the last renewal is reported too. Only a lease the agent itself holds is renewed: `--task`
+  naming someone else's task links the experiment without touching the lease.
 - **Output**: after the command's own output, one line on stdout that starts with `benchbook: `, for example
   `benchbook: recorded e:1a2b3c4d improved sum_radii=2.63  ★ new best (ok, 1.2s)`, or `benchbook: not run:
   duplicate of e:...`. With `--json` that last line is one JSON object (`ok`, `ran`, `id`, `outcome`,

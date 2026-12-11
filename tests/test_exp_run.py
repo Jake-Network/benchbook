@@ -17,6 +17,7 @@ import pytest
 from benchbook import Ledger
 from benchbook.cli import main as cli
 from benchbook.cli.exp_run import command_line, parse_output
+from benchbook.errors import LeaseLost
 from benchbook.hooks import citations
 from tests.conftest import make_project
 from tests.test_dedup_mode import notify_project  # noqa: F401 - fixture
@@ -350,6 +351,153 @@ def test_exp_run_does_not_shorten_a_longer_lease(run, tmp_path: Path, lead: Ledg
     argv = _script(tmp_path, "slow.py", "import time\ntime.sleep(6)\nprint('score: 1')\n")
     assert run("--config", '{"a": 1}', "--", *argv).returncode == 0
     assert lead.get_task(tid).lease_expires_at == before and _heartbeats(lead, tid) == []
+
+
+def _start(tmp_path: Path, db_url: str, project: str, *args: str) -> subprocess.Popen[str]:
+    """exp run (as w1, --json) of a command that writes 'started' and then waits for the test to write 'go'."""
+    argv = _script(tmp_path, "gated.py", "import os, time\nopen('started', 'w').write('1')\n"
+                                         "while not os.path.exists('go'):\n    time.sleep(0.05)\nprint('score: 1')\n")
+    env = {**os.environ, "BENCHBOOK_DATABASE_URL": db_url, "BENCHBOOK_PROJECT": project, "BENCHBOOK_AGENT": "w1"}
+    p = subprocess.Popen([sys.executable, "-m", "benchbook.cli", "exp", "run", *args, "--json", "--", *argv],
+                         cwd=tmp_path, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    deadline = time.monotonic() + 60
+    while not (tmp_path / "started").exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    return p
+
+
+def _finish(tmp_path: Path, p: subprocess.Popen[str]) -> tuple[dict[str, Any], str]:
+    (tmp_path / "go").write_text("1")
+    out, err = p.communicate(timeout=60)
+    return json.loads(out.splitlines()[-1]), err
+
+
+def _take_over(lead: Ledger, tid: Any, db_url: str, project: str, agent: str = "w2") -> None:
+    lead.sql_internal("UPDATE benchbook.tasks SET lease_expires_at = clock_timestamp() - interval '1 second'"
+                      " WHERE id=%s RETURNING id", (tid,))
+    Ledger.open(project=project, agent=agent, database_url=db_url).claim_task(tid)
+
+
+@pytest.mark.parametrize("held_at_start", [0, 2])
+def test_a_lease_claimed_during_the_run_does_not_take_the_experiment(tmp_path: Path, lead: Ledger, db_url: str,
+                                                                     project: str, held_at_start: int) -> None:
+    """Review: with no lease (or two) when the command started, a task claimed while it ran got the experiment: the
+    SDK read a None task_id as 'the one lease held now'. The task is settled when the run starts."""
+    tids = lead.create_tasks([{"title": f"t{i}"} for i in range(3)])
+    w1 = Ledger.open(project=project, agent="w1", database_url=db_url)
+    for tid in tids[:held_at_start]:
+        w1.claim_task(tid)
+    p = _start(tmp_path, db_url, project, "--config", '{"a": 1}')
+    if held_at_start:
+        w1.complete_task(tids[0])  # two leases at the start, one now
+    else:
+        w1.claim_task(tids[2])  # none at the start, one now
+    res, err = _finish(tmp_path, p)
+    assert res["ok"], err
+    assert len(w1.live_leases()) == 1 and _exps(lead)[0]["task_id"] is None
+
+
+def test_a_takeover_after_the_last_renewal_is_reported(tmp_path: Path, lead: Ledger, db_url: str,
+                                                       project: str) -> None:
+    """Review: another agent took the task over just before the run ended, between two renewals: neither stderr nor
+    --json said the lease was lost. exp run reads the lease once more when the run ends."""
+    [tid] = lead.create_tasks([{"title": "long eval"}])  # lease 900 s: no renewal while the run lasts
+    Ledger.open(project=project, agent="w1", database_url=db_url).claim_task(tid)
+    p = _start(tmp_path, db_url, project, "--config", '{"a": 1}')
+    _take_over(lead, tid, db_url, project)
+    res, err = _finish(tmp_path, p)
+    assert res["ok"] and res["lease_lost"] is True, err
+    assert f"note: lease on {lead.get_task(tid).short_id} lost at " in err
+    assert _exps(lead)[0]["task_id"] == tid
+
+
+def test_a_lost_lease_is_reported_when_the_record_is_refused(tmp_path: Path, lead: Ledger, db_url: str,
+                                                             project: str) -> None:
+    """Review: the lease was lost and, meanwhile, another agent recorded the same run: the refusal's --json dropped
+    lease_lost."""
+    [tid] = lead.create_tasks([{"title": "long eval"}])
+    Ledger.open(project=project, agent="w1", database_url=db_url).claim_task(tid)
+    p = _start(tmp_path, db_url, project, "--config", '{"a": 1}', "--seed", "0")
+    _take_over(lead, tid, db_url, project)
+    Ledger.open(project=project, agent="w2", database_url=db_url).record_experiment({"a": 1}, {"score": 1}, seed=0)
+    res, err = _finish(tmp_path, p)
+    assert p.returncode == 2 and res["ok"] is False and res["lease_lost"] is True, err
+
+
+def test_the_keeper_does_not_renew_a_later_claim_of_the_task(tmp_path: Path, lead: Ledger, db_url: str,
+                                                             project: str) -> None:
+    """Review: the lease ran out and the same worker claimed the task again while the run went on; the run's keeper
+    renewed the new claim's lease as its own. It renews only the claim the run started under."""
+    lead.update_settings({"lease_seconds": 3})  # renewals about every second
+    [tid] = lead.create_tasks([{"title": "long eval"}])
+    Ledger.open(project=project, agent="w1", database_url=db_url).claim_task(tid)
+    p = _start(tmp_path, db_url, project, "--config", '{"a": 1}')
+    _take_over(lead, tid, db_url, project, agent="w1")  # claim 2, by the same worker
+    claimed = lead.sql_internal("SELECT max(id) AS id FROM benchbook.task_events WHERE task_id=%s"
+                                " AND event='claimed'", (tid,))[0]["id"]
+    time.sleep(2.5)
+    res, err = _finish(tmp_path, p)
+    assert res["ok"] and res["lease_lost"] is True, err
+    assert lead.sql_internal("SELECT id FROM benchbook.task_events WHERE task_id=%s AND event='heartbeat'"
+                             " AND id > %s", (tid, claimed)) == []
+
+
+class _FakeLedger:
+    """lease_left answers from a list (an exception is raised), heartbeat counts its calls."""
+
+    def __init__(self, lefts: list[Any], default: int = 900):
+        self.lefts, self.default, self.beats = lefts, default, []  # type: list[dict[str, Any]]
+
+    def lease_left(self, task: Any, attempt: int | None = None) -> float | None:
+        left = self.lefts.pop(0) if len(self.lefts) > 1 else self.lefts[0]
+        if isinstance(left, Exception):
+            raise left
+        return left  # type: ignore[no-any-return]
+
+    def lease_default(self) -> int:
+        return self.default
+
+    def heartbeat(self, task: Any, **kw: Any) -> None:
+        self.beats.append(kw)
+
+
+def _keep(lg: _FakeLedger, seconds: float) -> None:
+    from uuid import uuid4
+
+    from benchbook.cli.exp_run import _LeaseKeeper
+
+    with _LeaseKeeper(lg, uuid4(), 1):  # type: ignore[arg-type]
+        time.sleep(seconds)
+
+
+def test_the_keeper_renews_a_one_second_lease_in_time() -> None:
+    """Review: the keeper waited at least 1 s, so a 1 s lease ran out before its first renewal."""
+    lg = _FakeLedger([1.0], default=1)
+    _keep(lg, 0.8)
+    assert lg.beats and lg.beats[0] == {"attempt": 1, "extend": True}
+
+
+def test_the_keeper_retries_within_the_lease_after_a_database_error() -> None:
+    """Review: one failed reading of a 4 s lease made the keeper wait 10 s. It retries within the time the lease had
+    left at the last reading."""
+    lg = _FakeLedger([4.0, 4.0, RuntimeError("connection reset"), 4.0])
+    _keep(lg, 3.5)
+    assert len(lg.beats) >= 2
+
+
+def test_a_renewal_never_moves_the_expiry_earlier(lead: Ledger, db_url: str, project: str) -> None:
+    """Review: the keeper read lease_seconds 20, the setting became 2, and its heartbeat cut a lease with 5 s left to
+    2 s. heartbeat(extend=True) keeps the later expiry, in the same statement that renews it."""
+    [tid] = lead.create_tasks([{"title": "t"}])
+    w1 = Ledger.open(project=project, agent="w1", database_url=db_url)
+    w1.claim_task(tid, lease_seconds=20)
+    lead.update_settings({"lease_seconds": 2})
+    before = lead.get_task(tid).lease_expires_at
+    assert w1.heartbeat(tid, extend=True) == before == lead.get_task(tid).lease_expires_at
+    assert w1.heartbeat(tid, attempt=1, extend=True) == before
+    with pytest.raises(LeaseLost, match="claim 2 of .* you hold it now by claim 1"):
+        w1.heartbeat(tid, attempt=2)
+    assert w1.lease_left(tid, attempt=2) is None and (w1.lease_left(tid, attempt=1) or 0) > 0
 
 
 # notify mode ---------------------------------------------------------------------------------------
