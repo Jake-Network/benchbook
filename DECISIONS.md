@@ -751,7 +751,9 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   still refused, because output after the benchbook call could replace or fake the receipt line. Since the command
   line settles who wrote the output, the receipt is the last receipt-shaped line of it, and other lines (benchbook's
   warnings and notices, the directory `cd` prints under `CDPATH`) are passed over. Two rounds stripped one kind of
-  extra line at a time (stderr, then benchbook's note lines) and the next kind (`cd`'s output) still hid receipts. The author is the
+  extra line at a time (stderr, then benchbook's note lines) and the next kind (`cd`'s output) still hid receipts.
+  `exp run` is the exception: its output is mostly the evaluation command's, so only benchbook's last line counts
+  there, and an error of `exp run` itself after the run means no receipt. The author is the
   benchbook command's `--agent`, read up to `--`: after it, `exp run`'s evaluation command has arguments of its own.
 - **A worker's report length is held by the hook, not only asked for.** Every worker report stays in the lead's
   context: in the 16-worker H5 runs of C, 48 reports of about 530 tokens each were the second largest part of the

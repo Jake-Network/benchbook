@@ -746,7 +746,7 @@ def test_an_exp_run_after_cd_or_before_2_to_1_is_a_write(command: str, write: bo
     from benchbook.hooks import citations
 
     got = citations._write_tool({"type": "tool_use", "id": "x", "name": "Bash", "input": {"command": command}})
-    assert got == (("e", "w", False) if write else None)
+    assert got == (("e", "w", False, True) if write else None)
 
 
 
@@ -768,7 +768,7 @@ def test_the_author_is_read_from_benchbook_arguments_only() -> None:
 
     cmd = "benchbook --agent worker-3 exp run --config '{}' --seed 0 -- python eval.py --agent baseline"
     got = citations._write_tool({"type": "tool_use", "id": "x", "name": "Bash", "input": {"command": cmd}})
-    assert got == ("e", "worker-3", False)
+    assert got == ("e", "worker-3", False, True)
 
 
 
@@ -796,7 +796,7 @@ def test_a_receipt_is_read_past_the_directory_cd_prints(json_out: bool) -> None:
     if json_out:
         cmd = cmd.replace("exp record", "--json exp record")
     assert citations._write_tool({"type": "tool_use", "id": "x", "name": "Bash", "input": {"command": cmd}}) \
-        == ("e", "w", False)
+        == ("e", "w", False, False)
     receipt = '{"ok": true, "id": "e:1a2b3c4d", "outcome": "improved"}' if json_out else "e:1a2b3c4d improved"
     assert citations._receipt(f"/work/swarm\n{receipt}", "e", False) == "e:1a2b3c4d"
     for other in ("cd swarm && echo e:1a2b3c4d improved",
@@ -805,3 +805,24 @@ def test_a_receipt_is_read_past_the_directory_cd_prints(json_out: bool) -> None:
         assert citations._write_tool({"type": "tool_use", "id": "x", "name": "Bash", "input": {"command": other}}) \
             is None
     assert citations._receipt("/work/swarm\nduplicate of e:1a2b3c4d: same config", "e", False) is None
+
+
+
+@pytest.mark.parametrize("json_out", [False, True])
+def test_an_exp_run_receipt_is_never_taken_from_the_evaluations_output(json_out: bool) -> None:
+    """Review: an exp run that could not record its run printed no 'benchbook: ' line, and the line scan took a
+    receipt-shaped line the evaluation command had printed. An exp run's receipt is benchbook's last line only, and an
+    error of exp run itself means none."""
+    from benchbook.hooks import citations
+
+    cmd = "cd swarm && benchbook --agent w exp run --config '{}' -- python eval.py"
+    write = citations._write_tool({"type": "tool_use", "id": "x", "name": "Bash", "input": {"command": cmd}})
+    assert write == ("e", "w", False, True)
+    if json_out:
+        text = ('{"ok": true, "ran": true, "id": "e:1a2b3c4d"}\n'
+                '{"ok": false, "error": "the command ran (ok, exit code 0) but could not be recorded: x"}')
+    else:
+        text = ("e:1a2b3c4d improved\nbenchbook: recorded e:1a2b3c4d improved (ok, 0.1s)\n"
+                "error: the command ran (ok, exit code 0) but could not be recorded: x")
+    assert citations._receipt(text, "e", False, exp_run=True) is None
+    assert citations._receipt("e:1a2b3c4d improved\nscore: 1", "e", False, exp_run=True) is None

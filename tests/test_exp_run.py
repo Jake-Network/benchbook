@@ -588,7 +588,7 @@ def test_notify_mode_runs_a_repeat_and_names_the_earlier_run(db_url: str, notify
 def test_hook_reads_an_exp_run_bash_call_as_a_write() -> None:
     block = {"type": "tool_use", "id": "b", "name": "Bash",
              "input": {"command": "benchbook --agent worker-3 exp run --config '{\"a\": 1}' --seed 0 -- python e.py"}}
-    assert citations._write_tool(block) == ("e", "worker-3", False)
+    assert citations._write_tool(block) == ("e", "worker-3", False, True)
     text = "some output\nbenchbook: recorded e:1a2b3c4d improved score=1  ★ new best (ok, 0.1s)\nnote: x"
     assert citations._receipt(text, "e", False) == "e:1a2b3c4d"
     assert citations._receipt("benchbook: recorded e:1a2b3c4d no_change (ok, 0.1s)", "e", False) == "e:1a2b3c4d"

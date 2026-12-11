@@ -90,8 +90,9 @@ def _blocks(row: dict[str, Any]) -> list[dict[str, Any]]:
     return [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
 
 
-def _write_tool(block: dict[str, Any]) -> tuple[str, str | None, bool] | None:
-    """Identify calls that return the ID of a newly created experiment or claim."""
+def _write_tool(block: dict[str, Any]) -> tuple[str, str | None, bool, bool] | None:
+    """Identify calls that return the ID of a newly created experiment or claim: (id prefix, author, MCP, exp run).
+    An exp run's output is mostly its evaluation command's, so its receipt is read by _exp_run_receipt alone."""
     import shlex
 
     inp = block.get("input")
@@ -102,7 +103,7 @@ def _write_tool(block: dict[str, Any]) -> tuple[str, str | None, bool] | None:
     if tool in WRITE_TOOLS:
         author = inp.get("agent")
         if isinstance(author, str) and author.strip():
-            return WRITE_TOOLS[tool], author.strip(), True
+            return WRITE_TOOLS[tool], author.strip(), True, False
     shell = inp.get("command")
     if name != "Bash" or not isinstance(shell, str) or "\n" in shell:
         return None
@@ -148,7 +149,7 @@ def _write_tool(block: dict[str, Any]) -> tuple[str, str | None, bool] | None:
         elif arg != "--json" and not arg.startswith("--project=") and len(positional) < 2:
             positional.append(arg)
     prefix = CLI_WRITES.get((positional[0], positional[1])) if len(positional) == 2 else None
-    return (prefix, author, False) if prefix else None
+    return (prefix, author, False, positional == ["exp", "run"]) if prefix else None
 
 
 def _punct(token: str) -> bool:
@@ -171,7 +172,7 @@ def _result_text(row: dict[str, Any], block: dict[str, Any]) -> str:
     return ""
 
 
-def _receipt(text: str, prefix: str, is_mcp: bool) -> str | None:
+def _receipt(text: str, prefix: str, is_mcp: bool, exp_run: bool = False) -> str | None:
     """Accept a new ID from a write response. A duplicate response refers to an already existing record: its id
     is that record (claims) or missing (a refused experiment). A repeat recorded in notify mode is new: its id
     differs from duplicate_of.
@@ -179,7 +180,11 @@ def _receipt(text: str, prefix: str, is_mcp: bool) -> str | None:
     A Bash write's receipt is the last receipt-shaped line of its output. Who wrote the output is settled by the
     command line (_write_tool: one benchbook command, after at most one cd), not by the text, so lines that are not
     receipts are benchbook's own notes or cd's (a warning, a notice, the directory cd prints under CDPATH; a REPL-mode
-    shell merges stderr into stdout) and are passed over. Stripping each kind of line in turn missed the next one."""
+    shell merges stderr into stdout) and are passed over. Stripping each kind of line in turn missed the next one.
+    Not for exp run (exp_run), whose output before benchbook's last line is the evaluation command's: only that line
+    counts there (_exp_run_receipt)."""
+    if exp_run:
+        return _receipt_of(_exp_run_receipt(text), prefix)
     if is_mcp:
         try:
             return _receipt_of(json.loads(text), prefix)
@@ -225,9 +230,13 @@ def _receipt_of(result: Any, prefix: str) -> str | None:
 
 def _exp_run_receipt(text: str) -> dict[str, Any] | None:
     """`benchbook exp run` prints its receipt after the command's own output (and Claude Code may append stderr):
-    the last line that starts with "benchbook: ", or with --json the last JSON line that has "ran"."""
+    the last line that starts with "benchbook: ", or with --json the last JSON line that has "ran". An error of exp run
+    itself after the run (`error: ...`, or --json's {"ok": false, "error": ...}) means no receipt: the lines before it
+    are the evaluation command's."""
     for line in reversed(text.splitlines()):
         line = line.strip()
+        if line.startswith("error: "):
+            return {"ok": False}
         if m := re.match(r"benchbook: recorded (e:[0-9a-f]{8}) ", line):
             return {"id": m[1]}
         if line.startswith("benchbook: "):
@@ -237,8 +246,8 @@ def _exp_run_receipt(text: str) -> dict[str, Any] | None:
                 result = json.loads(line)
             except ValueError:
                 continue
-            if isinstance(result, dict) and "ran" in result:
-                return result
+            if isinstance(result, dict) and ("ran" in result or "error" in result):
+                return result if "ran" in result else {"ok": False}
     return None
 
 
@@ -263,7 +272,7 @@ def scan_transcript(data: dict[str, Any], fired_at: datetime) -> tuple[
     edited: dict[str, None] = {}
     for path in _agent_transcripts(data):
         start: datetime | None = None
-        calls: dict[str, tuple[str, str | None, bool]] = {}
+        calls: dict[str, tuple[str, str | None, bool, bool]] = {}
         edits: dict[str, str] = {}
         receipts: dict[str, str | None] = {}
         for row in _transcript_lines(path):
@@ -283,8 +292,8 @@ def scan_transcript(data: dict[str, Any], fired_at: datetime) -> tuple[
                     if not isinstance(tool_id, str):
                         continue
                     if (call := calls.pop(tool_id, None)) and not b.get("is_error"):
-                        prefix, author, is_mcp = call
-                        if ref := _receipt(_result_text(row, b), prefix, is_mcp):
+                        prefix, author, is_mcp, exp_run = call
+                        if ref := _receipt(_result_text(row, b), prefix, is_mcp, exp_run):
                             receipts[ref] = author
                     elif (target := edits.pop(tool_id, None)) and not b.get("is_error"):
                         edited[target] = None
