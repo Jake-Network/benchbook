@@ -13,8 +13,8 @@
   configuration in the original's partition. `rerun_check` keeps them (`baseline_ids`, `baseline_n`, and the
   same-seed comparison `paired` for the reader), and `benchbook get` and the viewer show what a verified claim was
   compared with.
-- Without `baseline_ids` or `payload.baseline`, a rerun's baseline is the best mean of a configuration that had
-  `rerun_min_seeds` distinct seeds before the original, rather than the best single run of any other configuration;
+- Without `baseline_ids` or `payload.baseline`, a rerun's baseline is the best mean (over per-seed means) of a
+  configuration that had `rerun_min_seeds` distinct seeds before the original, rather than the best single run of any other configuration;
   only without such a configuration is it the best single run (`baseline_n: 1`). A better single run left out is
   kept as `set_aside` and shown.
 - A refused `verified` by rerun leads with the baseline it lost to (value, source, n, the run when n=1, a run set

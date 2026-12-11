@@ -19,6 +19,7 @@ from benchbook.core.lookup import render
 from benchbook.errors import InvalidTransition, ValidationFailed
 
 from .conftest import make_project
+from .test_dedup_mode import notify_project  # noqa: F401 - fixture
 
 FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "scifact_rerun.json").read_text(encoding="utf-8"))
 HYDE = FIXTURE["hyde_first_stage"]  # HyDE concat + bge-base, seeds 0-3, mean 0.79901: the first stage all three beat
@@ -71,7 +72,8 @@ def test_the_default_baseline_is_the_best_replicated_config_before_the_original(
         held = FIXTURE["experiments"][[e["ref"] for e in FIXTURE["experiments"]].index(single)]
         assert check["set_aside"] == {"id": str(swarm.ids[single]), "value": pytest.approx(held["value"])}
         aside = f"set aside {short('experiment', swarm.ids[single])} {held['value']:.6g} (fewer seeds)"
-        assert baseline_text(check) == f"{0.7990075:.6g} (best replicated config before the original, n 4); {aside}"
+        source = "best replicated config before the original"
+        assert baseline_text(check) == f"{check['baseline']:.6g} ({source}, n 4); {aside}"
     # c:153a3ce0's original ran before the HyDE first stage had its third seed: no replicated config yet, so the
     # best single run stays the baseline; baseline_ids is the way to name the comparison (see below)
     with pytest.raises(InvalidTransition, match="the baseline 0.82191 "):
@@ -258,3 +260,18 @@ def test_get_reads_a_decision_whose_oracle_detail_is_not_an_object(split: tuple[
     lead.decide(claim, "supported", "metric", "measured", oracle_detail=["seed0", "seed1"])  # type: ignore[arg-type]
     got = lead.get(claim)
     assert "against" not in got["decisions"][0] and "supported" in render(got)
+
+
+def test_a_seed_run_many_times_counts_once_in_the_default_baseline(db_url: str, notify_project: str) -> None:  # noqa: F811
+    """Review: in a notify-mode project a seed can run several times; the baseline is the mean of per-seed means, as
+    its n counts seeds."""
+    lead, w1, w2 = (Ledger.open(project=notify_project, agent=a, database_url=db_url) for a in ("lead", "w1", "w2"))
+    for _ in range(4):
+        w1.record_experiment({"m": "B"}, {"score": 0.8}, seed=0)
+    for s in (1, 2):
+        w1.record_experiment({"m": "B"}, {"score": 0.7}, seed=s)
+    runs = [w.record_experiment({"m": "C"}, {"score": 0.75}, seed=s).id for w, s in ((w1, 0), (w2, 1), (w2, 2))]
+    claim = w1.propose_claim("observation", "C beats B").id
+    lead.decide(claim, "supported", "metric", "first run", [runs[0]])
+    check = lead.check_rerun(claim, runs)
+    assert check["baseline"] == pytest.approx((0.8 + 0.7 + 0.7) / 3) and check["baseline_n"] == 3

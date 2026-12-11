@@ -197,7 +197,8 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   - *Why the default baseline is a replicated configuration.* A claim needs `rerun_min_seeds` seeds to be verified,
     so what blocks it should be an established result too, not one lucky seed. (This is a new rule, not the one
     `v_tried.summary_outcome` uses: that view also takes one-seed configurations as candidates.) Seeds are counted
-    distinct, so repeats in notify mode do not make a configuration look replicated. Only runs recorded before the
+    distinct, so repeats in notify mode do not make a configuration look replicated, and its mean is the mean of its
+    per-seed means, so they do not weight it either. Only runs recorded before the
     original count: counting later runs would make the verdict depend on when the lead decides (in the swarm,
     `c:5df8add0` would then be blocked by the sentence-window configuration, replicated after it, mean 0.81598). With no replicated configuration the best
     single run stays the baseline, with `baseline_n: 1` shown. A better single run of an unreplicated configuration is

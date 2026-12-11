@@ -1418,13 +1418,21 @@ class Ledger:
         least rerun_min_seeds distinct seeds (an established result, as the claim itself must be to be verified),
         else the best single run. Runs recorded later do not count, so deciding later cannot move the baseline.
         A better single run of an unreplicated configuration left out is kept as set_aside (DECISIONS.md)."""
+        # A configuration's mean is over its per-seed means, as its n counts seeds: a seed run several times (notify
+        # mode, a repeat of an invalidated run) counts once.
         rows = conn.execute(
-            "SELECT dedup_key, avg(primary_value)::float8 AS mean, count(DISTINCT seed) AS seeds,"
-            " (array_agg(id ORDER BY CASE WHEN %(max)s THEN -primary_value ELSE primary_value END, created_at, id))[1]"
-            " AS best_id, (CASE WHEN %(max)s THEN max(primary_value) ELSE min(primary_value) END)::float8 AS best"
-            " FROM benchbook.experiments_valid WHERE project_id=%(p)s AND run_status='ok'"
-            " AND primary_value IS NOT NULL AND dedup_key <> %(key)s AND created_at < %(t)s"
-            " AND (%(pk)s::text IS NULL OR config ->> %(pk)s IS NOT DISTINCT FROM %(part)s) GROUP BY dedup_key",
+            """WITH runs AS (
+                 SELECT id, dedup_key, seed, primary_value, created_at FROM benchbook.experiments_valid
+                 WHERE project_id=%(p)s AND run_status='ok' AND primary_value IS NOT NULL AND dedup_key <> %(key)s
+                   AND created_at < %(t)s AND (%(pk)s::text IS NULL OR config ->> %(pk)s IS NOT DISTINCT FROM %(part)s)
+               ), per_seed AS (
+                 SELECT dedup_key, seed, avg(primary_value) AS mean FROM runs GROUP BY dedup_key, seed
+               ), best AS (
+                 SELECT DISTINCT ON (dedup_key) dedup_key, id AS best_id, primary_value::float8 AS best FROM runs
+                 ORDER BY dedup_key, CASE WHEN %(max)s THEN -primary_value ELSE primary_value END, created_at, id
+               )
+               SELECT p.dedup_key, avg(p.mean)::float8 AS mean, count(p.seed) AS seeds, b.best_id, b.best
+               FROM per_seed p JOIN best b USING (dedup_key) GROUP BY p.dedup_key, b.best_id, b.best""",
             {"p": self.project_id, "key": key, "t": before, "pk": pk, "part": part, "max": maximize}).fetchall()
 
         def top(cands: list[dict[str, Any]], field: str) -> dict[str, Any] | None:
