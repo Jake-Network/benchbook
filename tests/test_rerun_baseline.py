@@ -194,3 +194,56 @@ def test_decide_takes_baseline_from_the_command_line(split: tuple[Ledger, Ledger
     assert r.returncode == 0, r.stderr
     shown = cli("get", short("claim", claim)).stdout
     assert f"against {ids.replace(',', ', ')} (mean 0.5, n 3)" in shown
+
+
+# refusal messages ----------------------------------------------------------------------------------
+def test_a_refusal_names_the_baseline_and_the_way_to_name_the_comparison(swarm: Swarm) -> None:
+    """The swarm's message said "Decide refuted or inconclusive instead" for claims that beat what they claimed to."""
+    with pytest.raises(InvalidTransition) as e:
+        swarm.check("c:153a3ce0")
+    single = short("experiment", swarm.ids["e:3a0c5319"])
+    assert str(e.value).startswith(f"verified needs the reruns to beat the baseline 0.82191 (best earlier result, "
+                                   f"n=1: {single}) by epsilon 0.002; mean 0.81598")
+    assert "This does not show the claim wrong" in str(e.value) and "baseline_ids" in str(e.value)
+    assert "refuted" not in str(e.value)
+
+
+def test_a_refusal_shows_the_single_run_it_set_aside(split: tuple[Ledger, Ledger, Ledger]) -> None:
+    lead, w1, w2 = split
+    strong = w2.record_experiment({"m": "S", "split": "dev"}, {"score": 0.7}, seed=0).id
+    claim, runs, base = _claim(lead, w1, w2)  # A (3 seeds, 0.5) before the claim's config B (0.6)
+    weak = [w1.record_experiment({"m": "B", "split": "dev"}, {"score": 0.35}, seed=s).id for s in (3, 4, 5)]
+    with pytest.raises(InvalidTransition) as e:
+        lead.check_rerun(claim, [*runs, *weak])  # mean 0.475 over 6 runs does not beat A's 0.5
+    text = str(e.value)
+    assert "(best replicated config before the original, n=3)" in text
+    assert text.endswith(f"Set aside: {short('experiment', strong)} 0.7, a better single run of a configuration with "
+                         "fewer than 3 seeds.")
+
+
+def test_a_refusal_against_named_runs_says_so(split: tuple[Ledger, Ledger, Ledger]) -> None:
+    lead, w1, w2 = split
+    claim, runs, base = _claim(lead, w1, w2)
+    better = [w2.record_experiment({"m": "C", "split": "dev"}, {"score": 0.9}, seed=s).id for s in range(3)]
+    with pytest.raises(InvalidTransition) as e:
+        lead.check_rerun(claim, runs, baseline_ids=better)
+    names = ", ".join(short("experiment", i) for i in better)
+    assert f"(the runs this decision named ({names}, n=3))" in str(e.value)
+    assert "does not reproduce against the runs it was compared with" in str(e.value)
+
+
+def test_bad_evidence_is_listed_by_id_and_cause(split: tuple[Ledger, Ledger, Ledger]) -> None:
+    """The swarm's lead put holdout runs in the evidence and got "needs valid successful experiment evidence with the
+    same config and code reference", naming no run."""
+    lead, w1, w2 = split
+    claim, runs, base = _claim(lead, w1, w2)
+    holdout = w2.record_experiment({"m": "B", "split": "holdout"}, {"score": 0.6}, seed=0).id
+    failed = w2.record_experiment({"m": "B", "split": "dev"}, {}, run_status="error", seed=7).id
+    lead.decide(runs[2], "invalidated", "human", "evaluator bug")
+    with pytest.raises(InvalidTransition) as e:
+        lead.check_rerun(claim, [*runs, holdout, failed])
+    text = str(e.value)
+    assert f"not successful: {short('experiment', failed)} (error)" in text
+    assert f"invalidated: {short('experiment', runs[2])}" in text
+    assert f"another config or code_ref than the rest: {short('experiment', holdout)}" in text
+    assert text.endswith("Holdout and baseline runs belong in baseline_ids or the rationale, not in the evidence.")

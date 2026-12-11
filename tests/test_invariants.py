@@ -15,6 +15,7 @@ from psycopg.conninfo import make_conninfo
 
 from benchbook import Ledger
 from benchbook.core import identity
+from benchbook.core.ids import short
 from benchbook.db.conn import notification_channel
 from benchbook.errors import InvalidTransition, LeaseLost, PermissionDenied, ValidationFailed
 
@@ -168,7 +169,8 @@ def test_rerun_evidence_matches_original_config_and_code(lead: Ledger, worker: L
     assert original and same and wrong_code and all(wrong_config)
     c = worker.propose_claim("observation", "a=1 scores 1")
     lead.decide(c.id, "supported", "metric", "original supporting run", [original])
-    with pytest.raises(InvalidTransition, match="same config and code reference"):
+    mixed = "another config or code_ref than the rest: " + short("experiment", wrong_code)
+    with pytest.raises(InvalidTransition, match=mixed):
         lead.decide(c.id, "verified", "rerun", "different code", [original, same, wrong_code], force=True)
     with pytest.raises(InvalidTransition, match="original supporting experiment"):
         lead.decide(c.id, "verified", "rerun", "different experiment", wrong_config)  # type: ignore[arg-type]

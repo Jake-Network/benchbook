@@ -1336,6 +1336,30 @@ class Ledger:
             return self._check_all_pass(conn, claim_id, experiment_ids)
         return self._check_replication(conn, claim_id, experiment_ids, baseline_ids)
 
+    def _evidence_problems(self, conn: psycopg.Connection[Any], ids: set[UUID]) -> str:
+        """Why rerun evidence is not one configuration's valid successful runs, by id and cause."""
+        rows = conn.execute(
+            "SELECT e.id, e.run_status, e.dedup_key, v.id IS NOT NULL AS valid FROM benchbook.experiments e"
+            " LEFT JOIN benchbook.experiments_valid v ON v.id = e.id WHERE e.project_id=%s AND e.id = ANY(%s)"
+            " ORDER BY e.created_at, e.id", (self.project_id, list(ids))).fetchall()
+        parts: list[str] = []
+        if missing := ids - {r["id"] for r in rows}:
+            parts.append("not experiments of this project: " + ", ".join(short("experiment", i) for i in missing))
+        if failed := [r for r in rows if r["run_status"] != "ok"]:
+            parts.append("not successful: " + ", ".join(f"{short('experiment', r['id'])} ({r['run_status']})"
+                                                      for r in failed))
+        if invalid := [r for r in rows if not r["valid"]]:
+            parts.append("invalidated: " + ", ".join(short("experiment", r["id"]) for r in invalid))
+        usable = [r for r in rows if r["run_status"] == "ok" and r["valid"]]
+        keys = Counter(r["dedup_key"] for r in usable)
+        if len(keys) > 1:
+            top = keys.most_common(1)[0][0]
+            parts.append("another config or code_ref than the rest: "
+                         + ", ".join(short("experiment", r["id"]) for r in usable if r["dedup_key"] != top))
+        why = "; ".join(parts) if parts else "no experiment evidence given"
+        return (f"rerun evidence must be valid successful runs of one config and code_ref, the claim's original: "
+                f"{why}. Holdout and baseline runs belong in baseline_ids or the rationale, not in the evidence.")
+
     def _default_baseline(self, conn: psycopg.Connection[Any], out: dict[str, Any], key: str, before: datetime,
                           pk: str | None, part: str | None, maximize: bool, min_seeds: int) -> tuple[float | None, str]:
         """The baseline when neither the decision nor the claim names one: among the other configurations' valid ok
@@ -1467,8 +1491,7 @@ class Ledger:
             " WHERE project_id=%s AND id=ANY(%s) AND run_status='ok'",
             (self.project_id, list(experiment_ids))).fetchall()
         if not runs or len(runs) != len(experiment_ids) or len({run["dedup_key"] for run in runs}) != 1:
-            raise InvalidTransition("rerun oracle needs valid successful experiment evidence with the same config "
-                                    "and code reference.")
+            raise InvalidTransition(self._evidence_problems(conn, experiment_ids))
         original = conn.execute(
             """WITH prior AS (
                   SELECT evidence_ids FROM benchbook.decisions
@@ -1568,10 +1591,7 @@ class Ledger:
 
         out.update(baseline=base, baseline_source=source, epsilon=eps)
         if not beats(mean) or not beats(rerun_mean):
-            raise InvalidTransition(
-                f"the reruns do not reproduce the claim: mean {mean:.6g} over {len(runs)} runs, "
-                f"independent reruns {rerun_mean:.6g}; both must beat "
-                f"the baseline {base:.6g} ({source}) by epsilon {eps:g}. Decide refuted or inconclusive instead.")
+            raise InvalidTransition(_refusal(out, len(runs), min_seeds))
         return out
 
     # ------------------------------------------------------------------ reads
@@ -1856,6 +1876,30 @@ def _paired(runs: Sequence[dict[str, Any]], base: Sequence[dict[str, Any]], maxi
         return None
     better = sum(1 for d in diffs if (d > 0 if maximize else d < 0))
     return {"n": len(diffs), "mean_diff": fmean(diffs), "positive": better}
+
+
+def _refusal(check: dict[str, Any], n_runs: int, min_seeds: int) -> str:
+    """Why the reruns did not verify the claim, the point first: the autoresearch referee keeps the first 1000
+    characters as an inconclusive decision's rationale."""
+    base, n = check["baseline"], check.get("baseline_n")
+    if ids := check.get("baseline_ids"):
+        what = f"the runs this decision named ({', '.join(short('experiment', i) for i in ids)}, n={n})"
+    elif check.get("baseline_id"):
+        what = f"{check['baseline_source']}, n=1: {short('experiment', check['baseline_id'])}"
+    else:
+        what = str(check["baseline_source"]) + (f", n={n}" if n is not None else "")
+    text = (f"verified needs the reruns to beat the baseline {base:.6g} ({what}) by epsilon {check['epsilon']:g}; "
+            f"mean {check['mean']:.6g} over {n_runs} runs, independent reruns {check['rerun_mean']:.6g}. ")
+    if ids:
+        text += ("The claim does not reproduce against the runs it was compared with: decide inconclusive, or "
+                 "refuted if beating them is what it claims.")
+    else:
+        text += ("This does not show the claim wrong. Keep it supported, or name the configuration the claim says it "
+                 "beats with baseline_ids (CLI: decide --baseline e:...,e:...).")
+    if isinstance(aside := check.get("set_aside"), dict):
+        text += (f" Set aside: {short('experiment', aside['id'])} {aside['value']:.6g}, a better single run of a "
+                 f"configuration with fewer than {min_seeds} seeds.")
+    return text
 
 
 def baseline_text(check: Any) -> str | None:

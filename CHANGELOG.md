@@ -14,6 +14,11 @@
   `rerun_min_seeds` distinct seeds before the original, rather than the best single run of any other configuration;
   only without such a configuration is it the best single run (`baseline_n: 1`). A better single run left out is
   kept as `set_aside` and shown.
+- A refused `verified` by rerun leads with the baseline it lost to (value, source, n, the run when n=1, a run set
+  aside) and says that this does not show the claim wrong: keep it supported or name the comparison with
+  `baseline_ids`; it told the lead to decide refuted or inconclusive. Evidence that is not one configuration's valid
+  successful runs is listed by id and cause (not successful, invalidated, another config or code_ref), with a note
+  that holdout and baseline runs belong in `baseline_ids` or the rationale.
 
 - `complete_task` after the lease ran out, with nobody having taken the task, completes it and marks it late
   (`Task.late`, `late` and `expired_at` on the event, `late: true` from MCP and `task done --json`) instead of
