@@ -1551,7 +1551,9 @@ class Ledger:
         def top(cands: list[dict[str, Any]], field: str) -> dict[str, Any] | None:
             return max(cands, key=lambda c: c[field] if maximize else -c[field], default=None)
 
-        replicated = top([r for r in rows if r["seeds"] >= min_seeds], "mean")
+        # A mean needs a seeded run: with a rerun_min_seeds of 0 (stored before settings were checked) a
+        # configuration without one would otherwise count as replicated, with no mean.
+        replicated = top([r for r in rows if r["seeds"] >= min_seeds and r["mean"] is not None], "mean")
         single = top([r for r in rows if r["seeds"] < min_seeds], "best")
         if replicated is None:
             single = top(rows, "best")

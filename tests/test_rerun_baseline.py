@@ -392,6 +392,21 @@ def test_runs_without_a_seed_still_count_as_single_runs(split: tuple[Ledger, Led
 
 
 
+def test_a_stored_rerun_min_seeds_of_0_does_not_crash_the_default_baseline(db_url: str) -> None:
+    """Review: with rerun_min_seeds 0, stored before settings were checked, a configuration with only runs without a
+    seed counted as replicated with no mean, and the default baseline failed on it (TypeError when minimizing)."""
+    pid = make_project(db_url, metric="loss", direction="min")
+    lead, w1, w2 = (Ledger.open(project=pid, agent=a, database_url=db_url) for a in ("lead", "w1", "w2"))
+    lead.sql_internal("UPDATE benchbook.projects SET settings = settings || '{\"rerun_min_seeds\": 0}'::jsonb"
+                      " WHERE id=%s RETURNING id", (pid,))
+    solo = w1.record_experiment({"m": "S"}, {"loss": 0.5}).id
+    runs = [w.record_experiment({"m": "B"}, {"loss": 0.4}, seed=s).id for w, s in ((w1, 0), (w2, 1), (w2, 2))]
+    claim = w1.propose_claim("observation", "B beats S").id
+    lead.decide(claim, "supported", "metric", "first run", [runs[0]])
+    check = lead.check_rerun(claim, runs)
+    assert check["baseline"] == pytest.approx(0.5) and check["baseline_id"] == str(solo)
+
+
 def test_an_empty_baseline_ids_is_ignored_where_it_does_not_apply(split: tuple[Ledger, Ledger, Ledger]) -> None:
     """Review: MCP clients send [] for an optional list; refusing [] on every decision blocked a supported decision
     by oracle human. Only a verified rerun, which would compare with it, refuses it."""
