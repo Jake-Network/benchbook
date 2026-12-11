@@ -443,3 +443,23 @@ def test_the_mean_holds_at_the_float_limit() -> None:
     assert _mean([big, -big, 0.0]) == 0.0
     assert _mean([0.1, 0.1, 0.1]) == 0.1 and _mean([0.5000000000000001] * 7) == 0.5000000000000001
     assert _mean([1.0, 2.0, 4.0]) == pytest.approx(7 / 3)
+
+
+
+def test_a_flagged_claim_says_so_where_it_is_read(split: tuple[Ledger, Ledger, Ledger]) -> None:
+    """Review: a claim whose baseline run was invalidated left v_partition_best and was flagged on /claims, but
+    benchbook get and the viewer's record page showed only verified and what it was compared with."""
+    from starlette.testclient import TestClient
+
+    from benchbook.web.app import create_app
+
+    lead, w1, w2 = split
+    claim, runs, base = _claim(lead, w1, w2)
+    lead.decide(claim, "verified", "rerun", "beats A", runs, baseline_ids=base)
+    ref = short("claim", claim)
+    assert "evidence invalidated" not in render(lead.get(claim))
+    lead.decide(base[0], "invalidated", "human", "evaluator bug")
+    assert "· verified · evidence invalidated ·" in render(lead.get(claim))
+    with TestClient(create_app(lead.project_id, with_mcp=False), base_url="http://127.0.0.1:7466") as client:
+        page = client.get(f"/r/{ref}").text
+    assert "verified · evidence invalidated" in page

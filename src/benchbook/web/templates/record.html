@@ -1,5 +1,5 @@
 {% extends "base.html" %}{% block content %}
-<h2>{{ r.kind }} {{ r.id }}{% if r.status %} · {{ r.status.status }}{% endif %}{% if r.invalidated %} · invalidated{% endif %}</h2>
+<h2>{{ r.kind }} {{ r.id }}{% if r.status %} · {{ r.status.status }}{% if r.status.evidence_invalidated %} · evidence invalidated{% endif %}{% endif %}{% if r.invalidated %} · invalidated{% endif %}</h2>
 {% if verdict %}<p class="goal">check run: {{ verdict }}</p>{% endif %}
 {% if r.kind == 'claim' %}<p class="goal">{{ r.record.statement }}</p>{% endif %}
 {% if r.kind == 'task' %}<p class="goal">{{ r.record.title }}</p>{% endif %}

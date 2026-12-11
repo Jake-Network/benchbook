@@ -57,7 +57,8 @@ def render(got: dict[str, Any], limit: int = LIMIT_TOKENS, labels: dict[str, str
     status = got.get("status") or {}
     head = f"{kind} {rid}"
     if kind == "claim":
-        head += (f" ({rec.get('kind')}) · {status.get('status', 'proposed')} · "
+        flagged = " · evidence invalidated" if status.get("evidence_invalidated") else ""
+        head += (f" ({rec.get('kind')}) · {status.get('status', 'proposed')}{flagged} · "
                  f"checked: {checked(status.get('last_oracle'), labels)}")
     elif kind == "experiment":
         head += f" · run {rec.get('run_status')} by {rec.get('author')}"
