@@ -4,6 +4,9 @@
 
 ### Ledger and SDK
 
+- A `create_tasks` call without `shared` whose tasks have none of the keys the previous call shared answers with a
+  `warning` (MCP `benchbook_create_tasks`; `task add` on stderr); nothing is inherited. The `created` event keeps the
+  `shared_keys` of its call.
 - `decide(..., baseline_ids=[...])` (MCP `baseline_ids`, CLI `decide --baseline e:…,e:…`) names the runs of the
   configuration a claim says it beats: a `verified` decision by oracle `rerun` compares the reruns with their mean
   instead of `payload.baseline` or the best other result. The ids must be valid successful runs of one other

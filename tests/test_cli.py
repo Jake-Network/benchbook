@@ -176,3 +176,16 @@ def test_get_text_is_bounded_and_json_is_whole(db_url: str, tmp_path: Path, monk
     lookup.log_lookup(pid, got["id"])
     [line] = (tmp_path / "state" / "benchbook" / "lookups.jsonl").read_text().splitlines()
     assert json.loads(line)["id"] == got["id"]
+
+
+def test_task_add_warns_when_the_last_create_tasks_shared_keys_it_lacks(cli, db_url: str) -> None:  # type: ignore[no-untyped-def]
+    from benchbook import Ledger
+
+    pid = f"cli-{uuid.uuid4().hex[:6]}"
+    assert cli("init", "--project", pid, "--metric", "score", "--direction", "max").returncode == 0
+    Ledger.open(project=pid, agent="lead", database_url=db_url).create_tasks([{"title": "a"}],
+                                                                             shared={"run_command": "x"})
+    r = cli("--agent", "lead", "task", "add", "b")
+    assert r.returncode == 0 and r.stderr.startswith("warning: the previous create_tasks call shared run_command;")
+    r = cli("--agent", "lead", "task", "add", "c", "--spec", '{"run_command": "y"}', "--json")
+    assert r.returncode == 0 and r.stderr == "" and "warning" not in json.loads(r.stdout)

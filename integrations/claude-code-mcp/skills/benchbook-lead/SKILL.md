@@ -17,6 +17,7 @@ You are the lead (orchestrator). Use `agent="lead"` on every benchbook MCP call.
 2. **Tasks.** Split the search space into 4-8 independent tasks with `benchbook_create_tasks`. Write what every task
    shares (the run command, how to record) once in `shared`; give each task only its own `tags` and
    `spec.config_space` (the keys and values that task should explore). Each task's spec gets `shared` merged in.
+   Every `create_tasks` call needs its own `shared`: nothing carries over from an earlier call.
 3. **Workers.** Launch K `benchbook-worker` subagents in parallel (default K=4), in one message. Each prompt is
    exactly two sentences: "Your benchbook agent name is `worker-<n>`. Take a task with benchbook_next_task and carry
    it out." Number n uniquely across rounds. Do not pass results or other workers' findings in the prompt;

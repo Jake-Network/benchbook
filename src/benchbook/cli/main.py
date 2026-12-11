@@ -429,10 +429,15 @@ def task_add(title: str,
              depends_on: Annotated[str | None, typer.Option("--depends-on")] = None,
              max_attempts: Annotated[int, typer.Option("--max-attempts")] = 3) -> None:
     """Create a task (orchestrator or human)."""
-    ids = ledger().create_tasks([{"title": title, "spec": load_json(spec, "--spec") or {}, "tags": csv(tags),
-                                  "priority": priority, "depends_on": csv(depends_on),
-                                  "max_attempts": max_attempts}])
-    emit({"ok": True, "ids": [short("task", i) for i in ids]}, short("task", ids[0]))
+    lg = ledger()
+    task = {"title": title, "spec": load_json(spec, "--spec") or {}, "tags": csv(tags), "priority": priority,
+            "depends_on": csv(depends_on), "max_attempts": max_attempts}
+    warning = lg.shared_gap([task])
+    ids = lg.create_tasks([task])
+    if warning and not STATE["json"]:
+        print(f"warning: {warning}", file=sys.stderr)
+    emit({"ok": True, "ids": [short("task", i) for i in ids], **({"warning": warning} if warning else {})},
+         short("task", ids[0]))
 
 
 @task_app.command("next")

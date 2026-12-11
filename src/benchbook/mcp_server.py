@@ -199,9 +199,13 @@ def build(project: str | None = None, toolset: str = "all") -> MCPServer:
                                          shared: dict[str, Any] | None = None) -> dict[str, Any]:
             """Call to split the search space into independent tasks. Each: {title, spec: {config_space: ...},
             tags, priority, depends_on}. Put what every task shares (the run command, recording instructions) in
-            shared once; each task's spec holds only its own part, such as config_space. Orchestrator only."""
-            ids = await _run(lambda: srv.lg(agent).create_tasks(tasks, shared))
-            return {"ids": [short("task", i) for i in ids]}
+            shared once; each task's spec holds only its own part, such as config_space. Every call needs its own
+            shared: nothing carries over from an earlier call (a warning says when these tasks lack its keys).
+            Orchestrator only."""
+            lg = srv.lg(agent)
+            warning = None if shared else await _run(lambda: lg.shared_gap(tasks))
+            ids = await _run(lambda: lg.create_tasks(tasks, shared))
+            return {"ids": [short("task", i) for i in ids], **({"warning": warning} if warning else {})}
 
         @tool
         async def benchbook_decide(agent: str, target_id: str, new_status: str, oracle: str, rationale: str,

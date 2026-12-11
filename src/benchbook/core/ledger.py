@@ -448,8 +448,27 @@ class Ledger:
                      int(t.get("priority", 0)), deps, self.agent, int(t.get("max_attempts", 3))),
                 ).fetchone()
                 ids.append(r["id"])
-                self._event(conn, r["id"], "created", {})
+                self._event(conn, r["id"], "created", {"shared_keys": sorted(shared)} if shared else {})
         return ids
+
+    def shared_gap(self, tasks: Sequence[dict[str, Any]]) -> str | None:
+        """A warning when tasks about to be created without shared have none of the keys the last create_tasks call
+        with shared merged in (its 'created' events keep them): the SciFact lead's second call left out the run
+        command and rules, and four tasks had to be cancelled and made again. Nothing is inherited silently: old
+        rules mixed into new tasks unseen would be worse than a missing one."""
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT detail->'shared_keys' AS keys FROM benchbook.task_events WHERE project_id=%s"
+                " AND event='created' AND detail ? 'shared_keys' ORDER BY id DESC LIMIT 1",
+                (self.project_id,)).fetchone()
+        keys = [k for k in (row["keys"] if row else None) or [] if isinstance(k, str)]
+        if not keys or not tasks:
+            return None
+        specs: list[dict[str, Any]] = [s if isinstance(s := t.get("spec"), dict) else {} for t in tasks]
+        if any(k in spec for spec in specs for k in keys):
+            return None
+        return (f"the previous create_tasks call shared {', '.join(keys)}; these tasks have none of them. Each call "
+                "merges only its own shared: pass it again if these tasks need the same run command and rules")
 
     def _mark_expired(self, conn: psycopg.Connection[Any], task_id: UUID, owner: str | None, reason: str) -> bool:
         """Write the 'expired' event of the task's current lease, in its holder's name, unless one was written since
