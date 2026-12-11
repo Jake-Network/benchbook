@@ -747,3 +747,25 @@ def test_an_exp_run_after_cd_or_before_2_to_1_is_a_write(command: str, write: bo
 
     got = citations._write_tool({"type": "tool_use", "id": "x", "name": "Bash", "input": {"command": command}})
     assert got == (("e", "w", False) if write else None)
+
+
+
+@pytest.mark.parametrize("stdout", ["e:1a2b3c4d improved  ★ new best",
+                                    '{"ok": true, "id": "e:1a2b3c4d", "outcome": "x"}'])
+def test_a_repl_mode_receipt_is_read_from_stdout_alone(stdout: str) -> None:
+    """Review: exp record with two leases prints its receipt on stdout and a warning on stderr; the REPL row's
+    toolUseResult has both, and stdout + stderr was no receipt, as text or --json."""
+    from benchbook.hooks import citations
+
+    row = {"toolUseResult": {"stdout": stdout + "\n", "stderr": "warning: you hold 2 tasks (t:1, t:2); pass --task"}}
+    text = citations._result_text(row, {"type": "tool_result", "content": ""})
+    assert citations._receipt(text, "e", False) == "e:1a2b3c4d"
+
+
+def test_the_author_is_read_from_benchbook_arguments_only() -> None:
+    """Review: an evaluation command with its own --agent after -- named the author instead of benchbook's --agent."""
+    from benchbook.hooks import citations
+
+    cmd = "benchbook --agent worker-3 exp run --config '{}' --seed 0 -- python eval.py --agent baseline"
+    got = citations._write_tool({"type": "tool_use", "id": "x", "name": "Bash", "input": {"command": cmd}})
+    assert got == ("e", "worker-3", False)

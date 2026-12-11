@@ -137,6 +137,8 @@ def _write_tool(block: dict[str, Any]) -> tuple[str, str | None, bool] | None:
         return None
     positional: list[str] = []
     for arg in args:
+        if arg == "--":
+            break  # exp run's evaluation command: its own --agent is not benchbook's
         if arg in ("--agent", "--project"):
             value = next(args, "")
             if arg == "--agent":
@@ -156,16 +158,16 @@ def _punct(token: str) -> bool:
 def _result_text(row: dict[str, Any], block: dict[str, Any]) -> str:
     """The text of a tool result. A tool call made inside a Claude Code REPL-mode script is a pair of isVirtual rows
     whose tool_result content is empty; its output is only in the row's toolUseResult: a string for an MCP tool, an
-    object with stdout and stderr for Bash (docs/harnesses.md, "Claude Code: REPL mode transcripts"). A failed call
-    has its error text in content."""
+    object with stdout and stderr for Bash, whose stdout alone holds benchbook's receipt (docs/harnesses.md, "Claude
+    Code: REPL mode transcripts"). A failed call has its error text in content."""
     text = _flatten(block.get("content")).strip()
     if text:
         return text
     result = row.get("toolUseResult")
     if isinstance(result, str):
         return result.strip()
-    if isinstance(result, dict):
-        return "\n".join(v for k in ("stdout", "stderr") if isinstance(v := result.get(k), str) and v).strip()
+    if isinstance(result, dict):  # stdout alone: a warning on stderr after the receipt would hide it
+        return result["stdout"].strip() if isinstance(result.get("stdout"), str) else ""
     return ""
 
 
