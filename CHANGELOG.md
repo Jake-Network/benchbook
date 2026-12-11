@@ -4,6 +4,13 @@
 
 ### Ledger and SDK
 
+- `decide(..., baseline_ids=[...])` (MCP `baseline_ids`, CLI `decide --baseline e:…,e:…`) names the runs of the
+  configuration a claim says it beats: a `verified` decision by oracle `rerun` compares the reruns with their mean
+  instead of `payload.baseline` or the best other result. The ids must be valid successful runs of one other
+  configuration in the original's partition. `rerun_check` keeps them (`baseline_ids`, `baseline_n`, and the
+  same-seed comparison `paired` for the reader), and `benchbook get` and the viewer show what a verified claim was
+  compared with.
+
 - `complete_task` after the lease ran out, with nobody having taken the task, completes it and marks it late
   (`Task.late`, `late` and `expired_at` on the event, `late: true` from MCP and `task done --json`) instead of
   passing silently; a heartbeat that finds its lease run out records the expiry. A lease's `expired` event is written

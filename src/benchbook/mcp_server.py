@@ -206,16 +206,19 @@ def build(project: str | None = None, toolset: str = "all") -> MCPServer:
         @tool
         async def benchbook_decide(agent: str, target_id: str, new_status: str, oracle: str, rationale: str,
                                evidence_ids: list[str] | None = None,
-                               oracle_detail: dict[str, Any] | None = None) -> dict[str, Any]:
+                               oracle_detail: dict[str, Any] | None = None,
+                               baseline_ids: list[str] | None = None) -> dict[str, Any]:
             """Call when evidence settles a claim (supported|refuted|inconclusive|verified|superseded|retracted) or
             an experiment must be invalidated (oracle environment when its environment spoiled it: the machine slept,
             a usage limit, a network error; experiments only). verified needs oracle metric|rerun|pytest|lean|human
             and evidence.
             For rerun, cite the original experiment in the supported decision or link it as support. Verification
             requires valid runs of the same config and code across >=3 seeds, with a rerun by another agent.
-            Orchestrator only."""
+            The reruns must beat a baseline: when the claim says it beats a particular configuration, pass that
+            configuration's runs as baseline_ids (their mean is the baseline). Orchestrator only."""
             d = await _run(lambda: srv.lg(agent).decide(target_id, new_status, oracle, rationale,
-                                                         evidence_ids or [], oracle_detail))
+                                                         evidence_ids or [], oracle_detail,
+                                                         baseline_ids=baseline_ids))
             return {"id": short("decision", d.id), "target": short(d.target_type, d.target_id),
                     "status": d.new_status}
 

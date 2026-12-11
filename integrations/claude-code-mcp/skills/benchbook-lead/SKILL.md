@@ -25,6 +25,8 @@ You are the lead (orchestrator). Use `agent="lead"` on every benchbook MCP call.
 5. **Decide.** Move claims with `benchbook_decide` when the evidence is there. Cite the original experiment in the
    `supported` decision or link it to the claim with `supports`. Use `verified` with oracle `rerun` once valid
    runs of that config and code cover at least three seeds and another agent has reproduced the result.
+   When the claim says it beats a particular configuration, pass that configuration's runs as `baseline_ids`: the
+   reruns must then beat their mean, not the best single result of any other config.
    Otherwise create a replication task with the same config and code, new seeds, and tag `replicate`.
    If an evaluator bug or exploit shows up, invalidate the affected experiments (`new_status="invalidated"`).
 6. **Next round.** Create fewer tasks where failures cluster (`v_negative`) and more around improvements

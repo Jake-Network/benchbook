@@ -30,14 +30,16 @@ Workers:
 | `update_intent(task_id, spec_patch, lease_seconds=None, exclusive=(), exclusive_paths=())`, `my_intents()` | your live intents |
 | `put_blob(data, media_type)`, `get_blob(uri)` | `benchbook://blob/<sha256>`; bytes |
 | `baseline(partition=None)` | `(value, epsilon)` that the next outcome is compared with |
-| `check_rerun(claim, evidence_ids)`, `completion_attempts(claim)` | what `decide(claim, "verified", "rerun", ...)` would check, without writing (raises `InvalidTransition`); a completion's piece, commit, implementers, status and attempts ([code.md](code.md#verified-completion)) |
+| `check_rerun(claim, evidence_ids, baseline_ids=None)`, `completion_attempts(claim)` | what `decide(claim, "verified", "rerun", ...)` would check, without writing (raises `InvalidTransition`); a completion's piece, commit, implementers, status and attempts ([code.md](code.md#verified-completion)) |
 | `get(id)`, `search(text, kind, status, tags, limit, all_tags)` (`tags`: any of them, `all_tags`: every one), `status()`, `export()` | reads |
 
 Orchestrator / human only (`PermissionDenied` otherwise): `create_tasks([...], shared=None)` (`shared`: spec keys
 every task has, merged into each task's spec, the task's own keys winning), `cancel_task(id, reason)`,
 `update_settings(patch)` (JSON merge patch, audited in `settings_events`),
-`decide(target, new_status, oracle, rationale, evidence_ids, oracle_detail=None, force=False)`.
-`force` allows a transition outside the claim graph. The oracle and evidence requirements still apply. Oracle
+`decide(target, new_status, oracle, rationale, evidence_ids, oracle_detail=None, force=False, baseline_ids=None)`.
+`force` allows a transition outside the claim graph. `baseline_ids` (a claim's `verified` by oracle `rerun` under
+the replication rule only) names the runs of the configuration the claim beats; the reruns must beat their mean
+([concepts.md](concepts.md#claim-lifecycle)). The oracle and evidence requirements still apply. Oracle
 `environment` (the run's environment spoiled it) only invalidates an experiment; on a claim it raises `ValidationFailed`.
 `sql(query)` (read-only, `v_*` views) is open to every role in the SDK; the MCP server offers it in the orchestrator
 tool set only.

@@ -92,8 +92,14 @@ evidence id. The `rerun` oracle compares successful runs of the original configu
 at least three distinct seeds and a rerun by a different agent. Projects can configure the minimum number of
 seeds and authors (`rerun_min_seeds`, `rerun_min_authors`). For an improvement claim, both the mean of all
 evidence and the mean of runs by agents other than the originating author must beat the baseline by epsilon.
-The baseline comes from numeric `payload.baseline` or the best earlier result of another config in the same
-partition. A claim that states a reproduced value sets `payload.measurement: true` and supplies a numeric
+The baseline is, first to last: the runs the lead names when it decides (`baseline_ids`, CLI `decide --baseline
+e:…,e:…`; the baseline is their mean), numeric `payload.baseline`, or the best earlier result of another config in
+the same partition. Name the runs when the claim says what it beats ("better than the HyDE first stage"): the
+default compares with the best other result, which can be a single lucky run of a configuration the claim never
+mentions. `baseline_ids` must be valid successful runs of one other configuration in the original's partition. The
+decision keeps them with `baseline_n` and, for the reader only, `paired` (the seeds both ran: how many, the mean
+difference, and on how many the claim's runs were better), and `benchbook get` and the viewer show what a verified
+claim was compared with. A claim that states a reproduced value sets `payload.measurement: true` and supplies a numeric
 `payload.mean` that matches the evidence mean. Result claims also have to match the evidence mean.
 Decisions store the values checked in `oracle_detail.rerun_check`. `llm_judge` can support a claim.
 

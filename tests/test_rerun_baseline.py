@@ -1,0 +1,167 @@
+"""The baseline a rerun must beat (decide verified by oracle rerun, replication rule), on the SciFact swarm's own runs
+(tests/fixtures/scifact_rerun.json, from the owner's results/ledger.jsonl): the lead refused three reproduced claims
+because the default baseline was a single lucky run of another configuration."""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from benchbook import Ledger
+from benchbook.core.ids import short
+from benchbook.core.lookup import render
+from benchbook.errors import InvalidTransition, ValidationFailed
+
+from .conftest import make_project
+
+FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "scifact_rerun.json").read_text(encoding="utf-8"))
+HYDE = FIXTURE["hyde_first_stage"]  # HyDE concat + bge-base, seeds 0-3, mean 0.79901: the first stage all three beat
+REFUSED = ("c:5df8add0", "c:153a3ce0", "c:4a1d242d")
+
+
+class Swarm:
+    """One project holding every successful run of the swarm, recorded in the same order by the same agents with the
+    same seeds, and the four claims the lead decided by rerun, each 'supported' with the lead's evidence."""
+
+    def __init__(self, db_url: str):
+        p = FIXTURE["project"]
+        self.pid = make_project(db_url, metric=p["metric"], direction=p["direction"], epsilon=p["epsilon"])
+        self.lead = Ledger.open(project=self.pid, agent="lead", database_url=db_url)
+        self.ids: dict[str, Any] = {}
+        agents: dict[str, Ledger] = {}
+        for e in FIXTURE["experiments"]:
+            if e["author"] not in agents:
+                agents[e["author"]] = Ledger.open(project=self.pid, agent=e["author"], database_url=db_url)
+            r = agents[e["author"]].record_experiment(e["config"], {p["metric"]: e["value"]}, seed=e["seed"])
+            assert r.id is not None, e["ref"]
+            self.ids[e["ref"]] = r.id
+        self.claims: dict[str, Any] = {}
+        for ref, c in FIXTURE["claims"].items():
+            claim = agents[c["author"]].propose_claim("observation", f"SciFact claim {ref}")
+            self.lead.decide(claim.id, "supported", "metric", "first runs", self.e(c["supported_evidence"]))
+            self.claims[ref] = claim.id
+
+    def e(self, refs: list[str]) -> list[Any]:
+        return [self.ids[r] for r in refs]
+
+    def check(self, claim: str, baseline: list[str] | None = None) -> dict[str, Any]:
+        return self.lead.check_rerun(self.claims[claim], self.e(FIXTURE["claims"][claim]["rerun_evidence"]),
+                                     baseline_ids=self.e(baseline) if baseline else None)
+
+
+@pytest.fixture(scope="module")
+def swarm(db_url: str) -> Swarm:
+    return Swarm(db_url)
+
+
+def test_the_default_baseline_refuses_the_three_reproduced_claims(swarm: Swarm) -> None:
+    """What the lead saw: each claim's reruns lost to a single run of another configuration."""
+    for claim, single in (("c:5df8add0", "0.82191"), ("c:153a3ce0", "0.82191"), ("c:4a1d242d", "0.82695")):
+        with pytest.raises(InvalidTransition, match=f"the baseline {single} "):
+            swarm.check(claim)
+    assert swarm.check("c:21db3622")["baseline"] == pytest.approx(0.76098)  # verified in the swarm, and still is
+
+
+@pytest.mark.parametrize(("claim", "mean"), [("c:5df8add0", 0.81581), ("c:153a3ce0", 0.8159825),
+                                             ("c:4a1d242d", 0.82558)])
+def test_baseline_ids_compare_the_reruns_with_the_configuration_the_claim_beats(swarm: Swarm, claim: str,
+                                                                                mean: float) -> None:
+    check = swarm.check(claim, HYDE)
+    assert check["mean"] == pytest.approx(mean)
+    assert check["baseline"] == pytest.approx(0.7990075) and check["baseline_source"] == "decision baseline_ids"
+    assert check["baseline_n"] == 4 and check["baseline_ids"] == [str(i) for i in swarm.e(HYDE)]
+    paired = check["paired"]  # the same seeds side by side: better on every one (for the reader, not the verdict)
+    assert paired["n"] == 4 and paired["positive"] == 4 and paired["mean_diff"] > 0.013
+
+
+def test_a_verified_decision_shows_what_it_was_compared_with(swarm: Swarm) -> None:
+    claim = swarm.claims["c:4a1d242d"]
+    evidence = swarm.e(FIXTURE["claims"]["c:4a1d242d"]["rerun_evidence"])
+    swarm.lead.decide(claim, "verified", "rerun", "beats the HyDE first stage", evidence, baseline_ids=swarm.e(HYDE))
+    got = swarm.lead.get(claim)
+    against = got["decisions"][-1]["against"]
+    assert against == f"{', '.join(short('experiment', i) for i in swarm.e(HYDE))} (mean {0.7990075:.6g}, n 4)"
+    assert f"against {against}" in render(got)
+    supported = got["decisions"][0]
+    assert supported["status"] == "supported" and "against" not in supported
+
+
+def test_baseline_ids_must_be_one_other_configuration(swarm: Swarm) -> None:
+    other = short("experiment", swarm.ids["e:75932794"])  # HyDE with bge-small instead of bge-base
+    with pytest.raises(InvalidTransition, match=f"not one configuration.*: {other} differ"):
+        swarm.check("c:5df8add0", [*HYDE, "e:75932794"])
+    own = FIXTURE["claims"]["c:5df8add0"]["rerun_evidence"]
+    with pytest.raises(InvalidTransition, match="the evidence's own configuration"):
+        swarm.check("c:5df8add0", own)
+
+
+@pytest.fixture
+def split(db_url: str) -> tuple[Ledger, Ledger, Ledger]:
+    """A small project with partition_key split: lead, w1, w2."""
+    pid = make_project(db_url, settings={"partition_key": "split"})
+    return tuple(Ledger.open(project=pid, agent=a, database_url=db_url)  # type: ignore[return-value]
+                 for a in ("lead", "w1", "w2"))
+
+
+def _claim(lead: Ledger, w1: Ledger, w2: Ledger) -> tuple[Any, list[Any], list[Any]]:
+    base = [w1.record_experiment({"m": "A", "split": "dev"}, {"score": 0.5}, seed=s).id for s in range(3)]
+    runs = [w.record_experiment({"m": "B", "split": "dev"}, {"score": 0.6}, seed=s).id
+            for w, s in ((w1, 0), (w2, 1), (w2, 2))]
+    claim = w1.propose_claim("observation", "B beats A").id
+    lead.decide(claim, "supported", "metric", "first run", [runs[0]])
+    return claim, runs, base
+
+
+def test_baseline_ids_stay_in_the_partition_and_must_be_valid_successful_runs(
+        split: tuple[Ledger, Ledger, Ledger]) -> None:
+    lead, w1, w2 = split
+    claim, runs, base = _claim(lead, w1, w2)
+    assert lead.check_rerun(claim, runs, baseline_ids=base)["baseline"] == pytest.approx(0.5)
+    holdout = w1.record_experiment({"m": "A", "split": "holdout"}, {"score": 0.4}, seed=0).id
+    with pytest.raises(InvalidTransition, match="is in partition holdout, the original in dev"):
+        lead.check_rerun(claim, runs, baseline_ids=[holdout])
+    failed = w1.record_experiment({"m": "C", "split": "dev"}, {}, run_status="error", seed=0).id
+    with pytest.raises(InvalidTransition, match=f"{short('experiment', failed)} is not a successful run"):
+        lead.check_rerun(claim, runs, baseline_ids=[failed])
+    lead.decide(base[2], "invalidated", "human", "evaluator bug")
+    with pytest.raises(InvalidTransition, match=f"{short('experiment', base[2])} is invalidated"):
+        lead.check_rerun(claim, runs, baseline_ids=base)
+
+
+def test_baseline_ids_belong_to_a_verified_decision_by_rerun_only(split: tuple[Ledger, Ledger, Ledger],
+                                                                  db_url: str) -> None:
+    lead, w1, w2 = split
+    claim, runs, base = _claim(lead, w1, w2)
+    with pytest.raises(ValidationFailed, match="baseline_ids: only for a claim's verified decision by oracle rerun"):
+        lead.decide(claim, "verified", "metric", "r", runs, baseline_ids=base)
+    with pytest.raises(ValidationFailed, match="baseline_ids: only"):
+        lead.decide(claim, "refuted", "rerun", "r", runs, baseline_ids=base)
+    with pytest.raises(ValidationFailed, match="baseline_ids: only"):
+        lead.decide(base[0], "invalidated", "human", "r", baseline_ids=base)
+    code = Ledger.open(project=make_project(db_url, pack="code"), agent="lead", database_url=db_url)
+    with pytest.raises(ValidationFailed, match="rule all_pass"):  # completions are verified by all_pass
+        code.decide("c:00000000", "verified", "rerun", "r", [], baseline_ids=["e:00000000"])
+
+
+def test_decide_takes_baseline_from_the_command_line(split: tuple[Ledger, Ledger, Ledger], db_url: str,
+                                                     tmp_path: Path) -> None:
+    lead, w1, w2 = split
+    claim, runs, base = _claim(lead, w1, w2)
+    env = {**os.environ, "BENCHBOOK_DATABASE_URL": db_url, "BENCHBOOK_PROJECT": lead.project_id,
+           "BENCHBOOK_AGENT": "lead"}
+
+    def cli(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([sys.executable, "-m", "benchbook.cli", *args], capture_output=True, text=True,
+                              cwd=tmp_path, env=env, timeout=120)
+
+    ids = ",".join(short("experiment", i) for i in base)
+    r = cli("decide", short("claim", claim), "verified", "--oracle", "rerun", "--rationale", "B beats A",
+            "--evidence", ",".join(str(i) for i in runs), "--baseline", ids)
+    assert r.returncode == 0, r.stderr
+    shown = cli("get", short("claim", claim)).stdout
+    assert f"against {ids.replace(',', ', ')} (mean 0.5, n 3)" in shown

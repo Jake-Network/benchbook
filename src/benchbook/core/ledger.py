@@ -6,6 +6,7 @@ import json
 import math
 import re
 import threading
+from collections import Counter
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from datetime import date, datetime
@@ -1166,11 +1167,14 @@ class Ledger:
 
     def decide(self, target: str | UUID, new_status: str, oracle: str, rationale: str,
                evidence_ids: Sequence[str | UUID] = (), oracle_detail: dict[str, Any] | None = None,
-               force: bool = False) -> Decision:
+               force: bool = False, baseline_ids: Sequence[str | UUID] | None = None) -> Decision:
         """Write a status transition (orchestrator/human only, P2). Claims: §6.1 graph. Experiments:
         only 'invalidated'. 'verified' needs a non-LLM oracle and evidence (P4); oracle 'rerun' also needs
-        the replication rule (§6.1). force=True permits a transition outside the claim state graph."""
+        the replication rule (§6.1). force=True permits a transition outside the claim state graph.
+        baseline_ids (verified by rerun, replication rule only): the runs of the configuration the claim says it
+        beats; the reruns are compared with their mean instead of payload.baseline or the default baseline."""
         self._require_decider()
+        base_ids = self._baseline_ids(baseline_ids, new_status, oracle)
         problems = []
         if oracle not in ORACLES:
             problems.append(f"oracle: must be one of {', '.join(ORACLES)}")
@@ -1179,6 +1183,8 @@ class Ledger:
         if problems:
             raise ValidationFailed(problems)
         tkind, tid = self.resolve(target, ["claim", "experiment"])
+        if base_ids and tkind != "claim":
+            raise ValidationFailed(["baseline_ids: only for a claim's verified decision by oracle rerun"])
         if oracle == "environment" and tkind != "experiment":
             raise ValidationFailed(["oracle: environment (the run's environment spoiled it) only invalidates an "
                                     "experiment; a claim needs another oracle"])
@@ -1212,7 +1218,8 @@ class Ledger:
                 if new_status == "verified" and self.pack.verify.rule == "all_pass":
                     self._check_not_implementer(conn, tid)  # whatever the oracle, human included
                 if new_status == "verified" and oracle == "rerun":
-                    check = self._check_rerun(conn, tid, {eid for kind, eid in resolved if kind == "experiment"})
+                    check = self._check_rerun(conn, tid, {eid for kind, eid in resolved if kind == "experiment"},
+                                              base_ids)
                     oracle_detail = {**(oracle_detail or {}), "rerun_check": check}
             r = conn.execute(
                 "INSERT INTO benchbook.decisions(project_id,target_type,target_id,new_status,oracle,oracle_detail,"
@@ -1222,17 +1229,30 @@ class Ledger:
                  self.agent, last["created_at"] if last else None)).fetchone()
         return Decision(**{k: r[k] for k in Decision.model_fields})
 
-    def check_rerun(self, claim: str | UUID, evidence_ids: Sequence[str | UUID]) -> dict[str, Any]:
+    def check_rerun(self, claim: str | UUID, evidence_ids: Sequence[str | UUID],
+                    baseline_ids: Sequence[str | UUID] | None = None) -> dict[str, Any]:
         """What decide(claim, "verified", "rerun", evidence_ids=...) would check, without writing anything: the
         rerun_check it would store, or the InvalidTransition it would raise. check verify asks before it writes the
         'supported' step, so a refused rerun does not leave a claim half decided."""
         cid = self._rid(claim, "claim")
         assert cid is not None
+        base_ids = self._baseline_ids(baseline_ids, "verified", "rerun")
         resolved = [self.resolve(e) for e in evidence_ids]
         with self._conn() as conn:
             if self.pack.verify.rule == "all_pass":
                 self._check_not_implementer(conn, cid)
-            return self._check_rerun(conn, cid, {eid for kind, eid in resolved if kind == "experiment"})
+            return self._check_rerun(conn, cid, {eid for kind, eid in resolved if kind == "experiment"}, base_ids)
+
+    def _baseline_ids(self, ids: Sequence[str | UUID] | None, new_status: str, oracle: str) -> set[UUID] | None:
+        """Resolve decide's baseline_ids, which only a verified decision by oracle rerun under the replication rule
+        compares with."""
+        if not ids:
+            return None
+        if new_status != "verified" or oracle != "rerun" or self.pack.verify.rule != "replication":
+            raise ValidationFailed([f"baseline_ids: only for a claim's verified decision by oracle rerun under the "
+                                    f"replication rule (pack {self.pack.name}: rule {self.pack.verify.rule}; this "
+                                    f"decision: {new_status} by {oracle})"])
+        return {self.resolve(i, ["experiment"])[1] for i in ids}
 
     def completion_attempts(self, claim: str | UUID) -> dict[str, Any] | None:
         """A completion claim's piece, commit, implementers and status, and the valid finished attempts of that piece
@@ -1309,11 +1329,41 @@ class Ledger:
                 f"{self.agent} is the implementer of this completion ({', '.join(sorted(info['implementers']))}): an "
                 "implementer cannot verify its own completion, by any oracle. Another lead or a person decides.")
 
-    def _check_rerun(self, conn: psycopg.Connection[Any], claim_id: UUID, experiment_ids: set[UUID]) -> dict[str, Any]:
+    def _check_rerun(self, conn: psycopg.Connection[Any], claim_id: UUID, experiment_ids: set[UUID],
+                     baseline_ids: set[UUID] | None = None) -> dict[str, Any]:
         """The pack's [verify] rule: all_pass for completions (code pack), replication otherwise."""
         if self.pack.verify.rule == "all_pass":
             return self._check_all_pass(conn, claim_id, experiment_ids)
-        return self._check_replication(conn, claim_id, experiment_ids)
+        return self._check_replication(conn, claim_id, experiment_ids, baseline_ids)
+
+    def _named_baseline(self, conn: psycopg.Connection[Any], ids: set[UUID], key: str, pk: str | None,
+                        part: str | None) -> list[dict[str, Any]]:
+        """The runs decide's baseline_ids names, checked: valid successful runs of one other configuration (one
+        dedup_key, not the evidence's) in the original's partition. InvalidTransition lists what does not fit."""
+        rows = conn.execute(
+            "SELECT e.id, e.dedup_key, e.seed, e.primary_value, e.run_status, e.config, v.id IS NOT NULL AS valid"
+            " FROM benchbook.experiments e LEFT JOIN benchbook.experiments_valid v ON v.id = e.id"
+            " WHERE e.project_id=%s AND e.id = ANY(%s) ORDER BY e.created_at, e.id",
+            (self.project_id, list(ids))).fetchall()
+        problems = [f"{short('experiment', r['id'])} is not a successful run with a primary value"
+                    for r in rows if r["run_status"] != "ok" or _num(r["primary_value"]) is None]
+        problems += [f"{short('experiment', r['id'])} is invalidated" for r in rows if not r["valid"]]
+        keys = Counter(r["dedup_key"] for r in rows)
+        if len(keys) > 1:
+            top = keys.most_common(1)[0][0]
+            problems.append("they are not one configuration (one config and code_ref): "
+                            + ", ".join(short("experiment", r["id"]) for r in rows if r["dedup_key"] != top)
+                            + " differ from the rest")
+        if key in keys:
+            problems.append("they are the evidence's own configuration; name the runs of the configuration the claim "
+                            "says it beats")
+        if pk:
+            problems += [f"{short('experiment', r['id'])} is in partition {partition_text(r['config'].get(pk))}, the "
+                         f"original in {part}" for r in rows
+                         if isinstance(r["config"], dict) and partition_text(r["config"].get(pk)) != part]
+        if problems:
+            raise InvalidTransition("baseline_ids: " + "; ".join(problems))
+        return [{**r, "primary_value": float(r["primary_value"])} for r in rows]
 
     def _check_all_pass(self, conn: psycopg.Connection[Any], claim_id: UUID,
                         experiment_ids: set[UUID]) -> dict[str, Any]:
@@ -1373,7 +1423,7 @@ class Ledger:
                 "runs": len(independent), "authors": sorted(authors), "attempts": len(attempts)}
 
     def _check_replication(self, conn: psycopg.Connection[Any], claim_id: UUID,
-                           experiment_ids: set[UUID]) -> dict[str, Any]:
+                           experiment_ids: set[UUID], baseline_ids: set[UUID] | None = None) -> dict[str, Any]:
         """Check the evidence mean and require independent reruns to also beat the baseline for an improvement."""
         prow = conn.execute("SELECT settings, improve_epsilon, primary_metric, metric_direction FROM benchbook.projects"
                             " WHERE id=%s", (self.project_id,)).fetchone()
@@ -1427,6 +1477,10 @@ class Ledger:
         payload: dict[str, Any] = crow["payload"]
         measurement = payload.get("measurement") is True
         result = crow["kind"] == "result"
+        if baseline_ids and (prow["primary_metric"] is None or measurement):
+            raise ValidationFailed(["baseline_ids: this claim is not compared with a baseline ("
+                                    + ("the project has no primary metric" if prow["primary_metric"] is None
+                                       else "payload.measurement states a reproduced value") + ")"])
         if prow["primary_metric"] is None:
             if measurement or result:
                 raise InvalidTransition("a reproduced measurement needs a project primary metric")
@@ -1460,7 +1514,13 @@ class Ledger:
         eps = max(partition_epsilon(st, part, prow["improve_epsilon"]), _num(payload.get("epsilon")) or 0.0)
         maximize = prow["metric_direction"] == "max"
         base, source = _num(payload.get("baseline")), "claim payload.baseline"
-        if base is None:
+        if baseline_ids:
+            named = self._named_baseline(conn, baseline_ids, runs[0]["dedup_key"], pk, part)
+            base, source = fmean(r["primary_value"] for r in named), "decision baseline_ids"
+            out.update(baseline_ids=[str(r["id"]) for r in named], baseline_n=len(named))
+            if (paired := _paired(runs, named, maximize)) is not None:
+                out["paired"] = paired
+        elif base is None:
             r = conn.execute(
                 "SELECT primary_value FROM benchbook.experiments_valid WHERE project_id=%(p)s AND run_status='ok'"
                 " AND primary_value IS NOT NULL AND dedup_key <> %(key)s AND created_at < %(t)s"
@@ -1507,7 +1567,9 @@ class Ledger:
             if kind in ("claim", "experiment"):
                 out["decisions"] = [
                     {"id": short("decision", d["id"]), "status": d["new_status"], "oracle": d["oracle"],
-                     "by": d["decided_by"], "rationale": d["rationale"], "at": d["created_at"]}
+                     "by": d["decided_by"], "rationale": d["rationale"], "at": d["created_at"],
+                     **({"against": against} if (against := baseline_text(
+                         (d["oracle_detail"] or {}).get("rerun_check"))) else {})}
                     for d in conn.execute("SELECT * FROM benchbook.decisions WHERE target_id=%s ORDER BY created_at",
                                           (rid,))]
             if kind == "claim":
@@ -1748,6 +1810,36 @@ class Ledger:
         """Full-privilege read for adapters (viewer). Not exposed to agents."""
         with self._conn() as conn:
             return conn.execute(query, params).fetchall()  # type: ignore[no-any-return]
+
+
+def _paired(runs: Sequence[dict[str, Any]], base: Sequence[dict[str, Any]], maximize: bool) -> dict[str, Any] | None:
+    """Evidence and baseline runs of the same seed side by side (a per-seed mean when a seed ran more than once):
+    how many seeds pair up, the mean difference (evidence - baseline) and on how many seeds the evidence is better.
+    Kept in rerun_check for the reader; the verdict does not use it (DECISIONS.md, "Rerun rule")."""
+    def by_seed(rows: Sequence[dict[str, Any]]) -> dict[int, float]:
+        seeds: dict[int, list[float]] = {}
+        for r in rows:
+            if r["seed"] is not None and _num(r["primary_value"]) is not None:
+                seeds.setdefault(int(r["seed"]), []).append(float(r["primary_value"]))
+        return {s: fmean(v) for s, v in seeds.items()}
+
+    ev, bs = by_seed(runs), by_seed(base)
+    diffs = [ev[s] - bs[s] for s in sorted(set(ev) & set(bs))]
+    if not diffs:
+        return None
+    better = sum(1 for d in diffs if (d > 0 if maximize else d < 0))
+    return {"n": len(diffs), "mean_diff": fmean(diffs), "positive": better}
+
+
+def baseline_text(check: Any) -> str | None:
+    """What a rerun decision compared with, for get, the CLI and the viewer: 'e:…, e:… (mean …, n …)' for named
+    runs, otherwise the value and where it came from."""
+    if not isinstance(check, dict) or (base := _num(check.get("baseline"))) is None:
+        return None
+    n = check.get("baseline_n")
+    if ids := check.get("baseline_ids"):
+        return f"{', '.join(short('experiment', i) for i in ids)} (mean {base:.6g}, n {n})"
+    return f"{base:.6g} ({check.get('baseline_source')}" + (f", n {n}" if n is not None else "") + ")"
 
 
 # Roles trusted to record a completion for someone else (check verify under a token, where the verifier cannot write

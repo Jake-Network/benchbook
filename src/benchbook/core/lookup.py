@@ -100,7 +100,8 @@ def render(got: dict[str, Any], limit: int = LIMIT_TOKENS, labels: dict[str, str
         if decisions:
             lines.append(f"decisions ({len(decisions)}, newest first):")
             for d in list(reversed(decisions))[:dshown]:
-                lines.append(f"- {d['status']} by {d['by']} (checked: {checked(d['oracle'], labels)}): "
+                against = f"; against {d['against']}" if d.get("against") else ""
+                lines.append(f"- {d['status']} by {d['by']} (checked: {checked(d['oracle'], labels)}{against}): "
                              f"{_clip(d.get('rationale') or '', 120)}")
             if len(decisions) > dshown:
                 lines.append(f"- … {len(decisions) - dshown} more (--json)")

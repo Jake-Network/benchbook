@@ -599,11 +599,15 @@ def decide(target: str, status: str,
            evidence: Annotated[str | None, typer.Option(help="comma separated ids")] = None,
            as_: Annotated[str | None, typer.Option("--as", help=AS_HELP)] = None,
            force: Annotated[bool, typer.Option(help="allow transitions outside the state graph")] = False,
-           oracle_detail: Annotated[str | None, typer.Option("--oracle-detail")] = None) -> None:
+           oracle_detail: Annotated[str | None, typer.Option("--oracle-detail")] = None,
+           baseline: Annotated[str | None, typer.Option(
+               "--baseline", help="verified --oracle rerun: comma separated runs of the configuration the claim says "
+                                  "it beats; the reruns must beat their mean")] = None) -> None:
     """Change a claim's status, or invalidate an experiment (orchestrator or human only)."""
     try:
         d = ledger(as_).decide(target, status, oracle, rationale, csv(evidence),
-                               oracle_detail=load_json(oracle_detail, "--oracle-detail"), force=force)
+                               oracle_detail=load_json(oracle_detail, "--oracle-detail"), force=force,
+                               baseline_ids=csv(baseline) or None)
     except PermissionDenied as e:
         deny_decider(e, as_)
     emit({"ok": True, "id": short("decision", d.id), "status": d.new_status},

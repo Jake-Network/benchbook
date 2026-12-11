@@ -180,11 +180,19 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   successful runs of the same configuration and code as an original run cited by a supported decision or support link:
   three distinct seeds and two authors by default (`rerun_min_seeds`, `rerun_min_authors`), including an independent
   author. The mean of all evidence runs and the mean of the independent re-runs must both beat a baseline by epsilon,
-  the test the autoresearch referee applies. Baseline: `payload.baseline` if numeric, else the best earlier ok result of
-  another dedup_key in the original's partition; none means refusal, except for `payload.measurement: true` claims
+  the test the autoresearch referee applies. Baseline, first to last: the runs the decision names (`baseline_ids`,
+  their mean), `payload.baseline` if numeric, else the best earlier ok result of another dedup_key in the original's
+  partition; none means refusal, except for `payload.measurement: true` claims
   (calibration included), which state the evidence mean in `payload.mean` as result claims do. Epsilon is the larger of
   the partition epsilon and `payload.epsilon`, re-read inside the decision transaction. Force applies only to graph
   transitions. (P4)
+  - *Why the lead names the baseline when it decides.* A claim says what it beats, and the claim's author fixed
+    `payload.baseline` before anyone reproduced it. In the SciFact swarm three claims beat the HyDE first stage on
+    every seed (+0.013 to +0.036) and were refused against single runs of other configurations (0.82191, 0.82695).
+    `baseline_ids` takes ids, not a number, so a decision shows which runs it beat (`benchbook get`, the viewer)
+    and a weak baseline is visible. The ids must be valid ok runs of one other dedup_key in the original's partition.
+    The same-seed comparison (`paired`) is stored for the reader but does not decide: with three or four seeds it
+    adds little over the two means, and a second test would need its own threshold.
 - **One lock for claims and experiments.** Claim transitions, experiment appends and invalidations share the project
   transaction lock. The latest decision's evidence controls `evidence_invalidated` (support links when it has none).
   Support counts and research activity views exclude invalidated experiments.
