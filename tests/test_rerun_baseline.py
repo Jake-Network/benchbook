@@ -247,3 +247,14 @@ def test_bad_evidence_is_listed_by_id_and_cause(split: tuple[Ledger, Ledger, Led
     assert f"invalidated: {short('experiment', runs[2])}" in text
     assert f"another config or code_ref than the rest: {short('experiment', holdout)}" in text
     assert text.endswith("Holdout and baseline runs belong in baseline_ids or the rationale, not in the evidence.")
+
+
+# review findings ------------------------------------------------------------------------------------
+def test_get_reads_a_decision_whose_oracle_detail_is_not_an_object(split: tuple[Ledger, Ledger, Ledger]) -> None:
+    """Review: decide stores whatever JSON --oracle-detail parses; showing what a decision was compared with must not
+    break reading the claim."""
+    lead, w1, w2 = split
+    claim = w1.propose_claim("observation", "B is fine").id
+    lead.decide(claim, "supported", "metric", "measured", oracle_detail=["seed0", "seed1"])  # type: ignore[arg-type]
+    got = lead.get(claim)
+    assert "against" not in got["decisions"][0] and "supported" in render(got)

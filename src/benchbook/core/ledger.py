@@ -1666,8 +1666,7 @@ class Ledger:
                 out["decisions"] = [
                     {"id": short("decision", d["id"]), "status": d["new_status"], "oracle": d["oracle"],
                      "by": d["decided_by"], "rationale": d["rationale"], "at": d["created_at"],
-                     **({"against": against} if (against := baseline_text(
-                         (d["oracle_detail"] or {}).get("rerun_check"))) else {})}
+                     **({"against": against} if (against := baseline_text(_rerun_check(d["oracle_detail"]))) else {})}
                     for d in conn.execute("SELECT * FROM benchbook.decisions WHERE target_id=%s ORDER BY created_at",
                                           (rid,))]
             if kind == "claim":
@@ -1951,6 +1950,12 @@ def _refusal(check: dict[str, Any], n_runs: int, min_seeds: int) -> str:
         text += (f" Set aside: {short('experiment', aside['id'])} {aside['value']:.6g}, a better single run of a "
                  f"configuration with fewer than {min_seeds} seeds.")
     return text
+
+
+def _rerun_check(detail: Any) -> Any:
+    """A decision's oracle_detail.rerun_check. oracle_detail is whatever JSON the decider passed, not always an
+    object."""
+    return detail.get("rerun_check") if isinstance(detail, dict) else None
 
 
 def baseline_text(check: Any) -> str | None:
