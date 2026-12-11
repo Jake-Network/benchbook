@@ -88,10 +88,13 @@ KNOWN_SETTINGS = ("config_schema", "lease_seconds", "max_lease_seconds", "worker
                   "epsilon_floor", "replicates", "knob_ignore", "ar_partition_aliases", "last_knobs", "last_code_hash",
                   "last_code_hashes")
 
-def _whole(least: int) -> Callable[[Any], str | None]:
+_LEASE_MAX = 365 * 24 * 3600  # a year: a lease of 1e14 s passed and every claim then failed on interval overflow
+
+
+def _whole(least: int, most: int | None = None) -> Callable[[Any], str | None]:
     def ok(v: Any) -> str | None:
-        good = isinstance(v, int) and not isinstance(v, bool) and v >= least
-        return None if good else f"must be a whole number >= {least}"
+        good = isinstance(v, int) and not isinstance(v, bool) and v >= least and (most is None or v <= most)
+        return None if good else f"must be a whole number >= {least}" + (f" and <= {most}" if most else "")
     return ok
 
 
@@ -103,7 +106,7 @@ def _of(kind: type, what: str) -> Callable[[Any], str | None]:
 # broke later writes (partition_key ["split"] made every scored record fail), and lease_seconds 0 was saved and read
 # as the 900 s default. config_schema is checked as a JSON Schema on its own; last_* are autoresearch's state.
 _SETTING_RULES: dict[str, Callable[[Any], str | None]] = {
-    "lease_seconds": _whole(1), "max_lease_seconds": _whole(1), "rerun_min_seeds": _whole(1),
+    "lease_seconds": _whole(1, _LEASE_MAX), "max_lease_seconds": _whole(1, _LEASE_MAX), "rerun_min_seeds": _whole(1),
     "rerun_min_authors": _whole(1), "blob_max_bytes": _whole(1), "replicates": _whole(0),
     "partition_key": lambda v: None if isinstance(v, str) and v.strip() else "must be a non-empty string",
     "worker_intents": _of(bool, "true or false"), "outcome_baseline": _of(str, "a string"),
@@ -172,7 +175,8 @@ class Ledger:
         self.pack: Pack = load_pack(project.pack)
         cs = project.settings.get("config_schema")
         # (schema, its validator): _config_validator re-reads the schema, since another process may change it
-        self._schema: tuple[Any, Draft202012Validator | None] = (cs, Draft202012Validator(cs) if cs else None)
+        self._schema: tuple[Any, Draft202012Validator | None] = (cs, Draft202012Validator(cs) if cs is not None
+                                                                   else None)
 
     # ------------------------------------------------------------------ setup
 
@@ -903,7 +907,9 @@ class Ledger:
 
     # ------------------------------------------------------------------ experiments
 
-    def _validate_config(self, cfg: Any) -> dict[str, Any]:
+    def _validate_config(self, cfg: Any, schema: bool = True) -> dict[str, Any]:
+        """The config as stored, checked against the pack and, with schema, settings.config_schema as stored now
+        (record_experiment checks the schema itself, inside its transaction; history reads do not check it)."""
         if not isinstance(cfg, dict):
             raise ValidationFailed(["config: must be a JSON object"])
         canonical_json(cfg)  # validates JSON values, including ignored keys
@@ -922,21 +928,25 @@ class Ledger:
             problems.append(f"config: {size} bytes serialised, limit {self.pack.config_max_bytes}")
         if problems:
             raise ValidationFailed(problems)
-        if (validator := self._config_validator()) is not None:
-            check(validator, stored, "config")
+        if schema:
+            with self._conn() as conn:
+                self._check_schema(conn, stored)
         return stored
 
-    def _config_validator(self) -> Draft202012Validator | None:
-        """The validator of settings.config_schema as stored now: a long-lived handle (the MCP server keeps one per
-        agent) must not check records against the schema it was opened with after `settings set` changed it."""
-        with self._conn() as conn:
-            row = conn.execute("SELECT settings->'config_schema' AS cs FROM benchbook.projects WHERE id=%s",
-                               (self.project_id,)).fetchone()
-        cs = row["cs"] if row else None
+    def _check_schema(self, conn: psycopg.Connection[Any], cfg: dict[str, Any]) -> None:
+        """Check a config against settings.config_schema as stored now, read on conn. A long-lived handle (the MCP
+        server keeps one per agent) must not use the schema it was opened with, and record_experiment calls this
+        after taking the project lock update_settings takes, so a schema change and a record are serialized: a record
+        checked against the old schema cannot commit after the new one. JSON Schema false (nothing is valid) is a
+        schema; only a missing one checks nothing."""
+        row = conn.execute("SELECT settings->'config_schema' AS cs, settings ? 'config_schema' AS has"
+                           " FROM benchbook.projects WHERE id=%s", (self.project_id,)).fetchone()
+        cs = row["cs"] if row and row["has"] else None
         cached = self._schema
-        if cs != cached[0]:
-            cached = self._schema = (cs, Draft202012Validator(cs) if cs else None)
-        return cached[1]
+        if cs != cached[0] or type(cs) is not type(cached[0]):  # False == 0 and {} != None: compare types too
+            cached = self._schema = (cs, Draft202012Validator(cs) if cs is not None else None)
+        if cached[1] is not None:
+            check(cached[1], cfg, "config")
 
     def _key(self, cfg: dict[str, Any], code_ref: str | None) -> str:
         return dedup_key(cfg, code_ref, self.pack.dedup_ignore)
@@ -998,7 +1008,7 @@ class Ledger:
         """Every experiment with this config and code_ref, by seed (NULL last) then recording time, with no limit:
         check_tried is the before-running check and returns the 20 latest. Invalidated runs are left out unless
         include_invalidated. A read: nothing is logged in dedup_hits."""
-        key = self._key(self._validate_config(config), code_ref)
+        key = self._key(self._validate_config(config, schema=False), code_ref)  # a read of what was recorded
         with self._conn() as conn:
             rows = conn.execute(
                 "SELECT * FROM (SELECT e.id, e.author, e.seed, e.run_status, e.outcome, e.primary_value, e.metrics,"
@@ -1024,7 +1034,7 @@ class Ledger:
         its receipt as the experiment id, so retries of one delivery return the first write even in notify mode.
         Without task_id the experiment belongs to the one task this agent holds a lease on, if there is exactly one;
         auto_task=False records it with no task instead (exp run settles the task before its command starts)."""
-        cfg = self._validate_config(config)
+        cfg = self._validate_config(config, schema=False)  # the schema is checked under the project lock below
         metrics = dict(metrics or {})
         problems: list[str] = []
         if run_status not in RUN_STATUSES:
@@ -1060,6 +1070,7 @@ class Ledger:
             conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (self.project_id,))
             if _receipt_id is not None and (receipt := self._experiment_receipt(conn, _receipt_id)) is not None:
                 return receipt
+            self._check_schema(conn, cfg)
             if run_status == "ok":
                 original = self._original(conn, key, seed)
                 if original is not None and not notify and (held := self._refuse_target(conn, original)) is not None:

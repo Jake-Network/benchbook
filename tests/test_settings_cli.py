@@ -159,3 +159,77 @@ def test_a_long_lived_handle_checks_records_against_the_schema_as_changed(db_url
         open_before.check_tried({"m": "c"})
     lead.update_settings({"config_schema": None})
     assert open_before.record_experiment({"m": "c"}, {"score": 1.0}).id is not None
+
+
+
+def test_schema_false_refuses_every_record(db_url: str) -> None:
+    """Review: config_schema false, a valid JSON Schema that nothing satisfies, was read as no schema."""
+    from benchbook.errors import ValidationFailed
+
+    from .conftest import make_project
+
+    pid = make_project(db_url)
+    lead = Ledger.open(project=pid, agent="lead", database_url=db_url)
+    lead.update_settings({"config_schema": False})
+    with pytest.raises(ValidationFailed, match="config"):
+        Ledger.open(project=pid, agent="w1", database_url=db_url).record_experiment({"m": "a"}, {"score": 1.0})
+
+
+def test_a_record_cannot_commit_after_a_schema_change_it_was_not_checked_against(db_url: str) -> None:
+    """Review: a record checked against the old schema committed after a change that requires split had committed.
+    The record checks the schema after taking the project lock that settings changes take."""
+    import threading
+    import time
+
+    import psycopg
+
+    from benchbook.errors import ValidationFailed
+
+    from .conftest import make_project
+
+    pid = make_project(db_url)
+    w1 = Ledger.open(project=pid, agent="w1", database_url=db_url)
+    got: list[object] = []
+
+    def record() -> None:
+        try:
+            got.append(w1.record_experiment({"m": "a"}, {"score": 1.0}))
+        except ValidationFailed as e:
+            got.append(e)
+
+    with psycopg.connect(db_url, autocommit=True) as hold:
+        hold.execute("SELECT pg_advisory_lock(hashtext(%s))", (pid,))
+        t = threading.Thread(target=record)
+        t.start()
+        time.sleep(1.0)  # the record has checked its config and waits for the lock
+        hold.execute("UPDATE benchbook.projects SET settings = settings || %s::jsonb WHERE id = %s",
+                     (json.dumps({"config_schema": {"type": "object", "required": ["split"]}}), pid))
+        hold.execute("SELECT pg_advisory_unlock(hashtext(%s))", (pid,))
+        t.join(timeout=30)
+    assert len(got) == 1 and isinstance(got[0], ValidationFailed), got
+
+
+def test_history_reads_do_not_apply_the_current_schema(db_url: str) -> None:
+    """Review: after the schema was tightened, experiments(config) refused the config of runs already recorded."""
+    from .conftest import make_project
+
+    pid = make_project(db_url)
+    w1 = Ledger.open(project=pid, agent="w1", database_url=db_url)
+    e = w1.record_experiment({"m": "a"}, {"score": 1.0}, seed=0).id
+    Ledger.open(project=pid, agent="lead", database_url=db_url).update_settings(
+        {"config_schema": {"type": "object", "required": ["split"]}})
+    assert [r.id for r in w1.experiments({"m": "a"})] == [e]
+
+
+@pytest.mark.parametrize("key", ["lease_seconds", "max_lease_seconds"])
+def test_a_lease_longer_than_a_year_is_refused(db_url: str, key: str) -> None:
+    """Review: lease_seconds 100000000000000 was saved, and every claim using the default then failed (interval
+    overflow in PostgreSQL)."""
+    from benchbook.errors import ValidationFailed
+
+    from .conftest import make_project
+
+    lead = Ledger.open(project=make_project(db_url), agent="lead", database_url=db_url)
+    with pytest.raises(ValidationFailed, match=f"{key}: must be a whole number >= 1 and <= 31536000"):
+        lead.update_settings({key: 100000000000000})
+    lead.update_settings({key: 31536000})

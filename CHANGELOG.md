@@ -53,8 +53,10 @@
   (orchestrator or human; kept in `settings_events`), so `lease_seconds` and `partition_key` no longer need the
   Python SDK. A key benchbook does not read is saved with a warning, and changing `partition_key` in a project with
   experiments says that recorded outcomes stay as they were. A known key with a value benchbook cannot use (wrong type,
-  `lease_seconds` 0) is refused by `update_settings`, `settings set` and `init`, and nothing is stored. A running
-  MCP server checks records against `config_schema` as it is now, not as it was when the server started. `benchbook init --partition-key KEY` sets it on a new
+  `lease_seconds` 0 or over a year) is refused by `update_settings`, `settings set` and `init`, and nothing is
+  stored. A record is checked against `config_schema` as stored when it commits (under the lock settings changes
+  take), so a running MCP server follows a schema set from the CLI; `config_schema: false` refuses every record, and
+  `experiments(config)` reads past runs without the current schema. `benchbook init --partition-key KEY` sets it on a new
   project; on an existing one with another value it points to `settings set`.
 - `benchbook exp run` renews the lease on its task while the command runs (a heartbeat once the time left is within
   `settings.lease_seconds`, checked a third of the way to expiry, at least every 0.1 s and at most every 5 minutes),

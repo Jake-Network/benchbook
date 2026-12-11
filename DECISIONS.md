@@ -351,9 +351,13 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   `init --partition-key` sets the key only on a new project; on an existing one it points to `settings set`, so
   re-running init never changes how recorded results are compared. A known key's value is checked before it is
   stored (type and range, `settings_problems`): `partition_key` `["split"]` was saved and every scored record failed
-  after it, and `lease_seconds` 0 was saved and silently read as 900. A record reads `config_schema` as stored when
-  it is checked, not as the handle was opened: the MCP server keeps one handle per agent for its whole life, so a
-  schema set from the CLI did not apply to it.
+  after it, `lease_seconds` 0 was saved and silently read as 900, and one of 1e14 s made every claim fail on interval
+  overflow (leases are at most a year). A record is checked against `config_schema` inside its own transaction,
+  after the project lock that `update_settings` also takes, so a schema change and a record are serialized: reading
+  the schema fresh before the transaction (the first fix, for an MCP server that kept the schema it was opened with)
+  still let a record checked against the old schema commit after the new one. JSON Schema `false` is a schema that
+  refuses everything; only a missing key checks nothing. Reads of what was recorded (`experiments(config)`) do not
+  apply the current schema.
 - **MCP.** `mcp` 2.x (`MCPServer`), pinned `mcp>=2.3,<3`. Expected failures are raised as `ToolError` so the model sees
   the message (other exceptions are masked). stdio MCP advertises its tools before opening the project, so
   `benchbook init` works in the same session. `benchbook serve` mounts the HTTP MCP at `/mcp` with the SDK's Host-header
