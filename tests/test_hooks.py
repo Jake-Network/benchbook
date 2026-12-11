@@ -769,3 +769,18 @@ def test_the_author_is_read_from_benchbook_arguments_only() -> None:
     cmd = "benchbook --agent worker-3 exp run --config '{}' --seed 0 -- python eval.py --agent baseline"
     got = citations._write_tool({"type": "tool_use", "id": "x", "name": "Bash", "input": {"command": cmd}})
     assert got == ("e", "worker-3", False)
+
+
+
+@pytest.mark.parametrize("stdout", ["warning: you hold 2 tasks (t:1, t:2); pass --task\ne:1a2b3c4d improved",
+                                    'warning: you hold 2 tasks\n{"ok": true, "id": "e:1a2b3c4d", "outcome": "x"}',
+                                    "e:1a2b3c4d improved\nnotice: recorded as a repeat of e:00000000"])
+def test_a_receipt_is_read_past_benchbooks_own_notes(stdout: str) -> None:
+    """Review: a REPL-mode shell merges the command's stderr into stdout (every recorded Bash toolUseResult has an
+    empty stderr), so benchbook's warning and notice lines sit next to the receipt there. Those lines are skipped; any
+    other text still makes the output no receipt."""
+    from benchbook.hooks import citations
+
+    text = citations._result_text({"toolUseResult": {"stdout": stdout, "stderr": ""}}, {"content": ""})
+    assert citations._receipt(text, "e", False) == "e:1a2b3c4d"
+    assert citations._receipt("faked\ne:1a2b3c4d improved", "e", False) is None

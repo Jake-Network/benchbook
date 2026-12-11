@@ -69,8 +69,10 @@ its `tool_result`. A successful call's `tool_result.content` is the empty string
 For an MCP tool, `toolUseResult` is the tool's answer as a JSON string (`"{\"id\":\"c:98813afa\",
 \"duplicate_of\":null}"`); for Bash an object with `stdout` and `stderr`; for Write an object with `filePath`. A
 failed call has `is_error: true`, its error text in `content`, and no `toolUseResult`. The hook reads `content`
-when it is not empty, otherwise `toolUseResult`, of a Bash object its `stdout` alone, where benchbook prints its
-receipt (`hooks/citations.py`, `_result_text`). The outer `REPL` tool
+when it is not empty, otherwise `toolUseResult`, of a Bash object its `stdout` (`hooks/citations.py`,
+`_result_text`). Every recorded Bash `toolUseResult` has an empty `stderr`: the REPL's shell merges the command's
+stderr into `stdout`, so benchbook's own `warning:`, `notice:` and `note:` lines sit next to its receipt there, and
+the hook skips those lines (and only those) when it reads the receipt. The outer `REPL` tool
 call and its result are ordinary rows and hold no receipts.
 
 These workers also ran every `exp run` as `cd '<dir>' && benchbook --agent … exp run …`. A Bash line is read as a

@@ -166,7 +166,7 @@ def _result_text(row: dict[str, Any], block: dict[str, Any]) -> str:
     result = row.get("toolUseResult")
     if isinstance(result, str):
         return result.strip()
-    if isinstance(result, dict):  # stdout alone: a warning on stderr after the receipt would hide it
+    if isinstance(result, dict):  # stdout: the command's stderr is merged into it; stderr is the shell tool's own
         return result["stdout"].strip() if isinstance(result.get("stdout"), str) else ""
     return ""
 
@@ -177,6 +177,8 @@ def _receipt(text: str, prefix: str, is_mcp: bool) -> str | None:
     differs from duplicate_of."""
     from ..core.ids import SHORT_ID_RE
 
+    if not is_mcp:
+        text = _NOTE_LINE.sub("", text).strip()
     try:
         result = json.loads(text)
     except ValueError:
@@ -194,6 +196,11 @@ def _receipt(text: str, prefix: str, is_mcp: bool) -> str | None:
     if isinstance(ref, str) and ref.startswith(prefix + ":") and SHORT_ID_RE.fullmatch(ref):
         return ref
     return None
+
+
+# benchbook's own stderr lines: a REPL-mode shell merges them into stdout next to the receipt. Only these are skipped,
+# so other text around a receipt still makes it none.
+_NOTE_LINE = re.compile(r"^(?:warning|notice|note): .*$\n?", re.M)
 
 
 def _exp_run_receipt(text: str) -> dict[str, Any] | None:

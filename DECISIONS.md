@@ -730,8 +730,9 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
 - **Uncited output is captured:** subagent output that cites no existing `e:/c:/t:` id. A hash of the full report gives
   idempotence while keeping distinct reports with the same opening.
 - **Write receipts are read where the transcript keeps them.** A tool result's text is its `content`, or, when that is
-  empty, the row's `toolUseResult` (a string, or a Bash object's `stdout`: a warning on `stderr` after the receipt,
-  such as several leases, hid it when both were read): Claude Code's REPL mode writes each tool call a
+  empty, the row's `toolUseResult` (a string, or a Bash object's `stdout`, into which REPL mode merges the command's
+  stderr; benchbook's own `warning:`, `notice:` and `note:` lines there are skipped, any other text still makes the
+  output no receipt): Claude Code's REPL mode writes each tool call a
   script makes as virtual rows with empty content (docs/harnesses.md), and in the SciFact swarm all 14 captured notes
   cited the worker's own records that the hook could not see. One function (`_result_text`) reads it, so the next
   format change is one fix. A Bash line counts as a benchbook write only when it is that one command, allowing one
