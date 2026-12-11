@@ -487,16 +487,19 @@ class Ledger:
         it is. When the lease ran out and nobody took the task, the expiry is recorded here (the caller must commit
         before raising). Intents keep the general message: their release and renewal have their own rules."""
         ref = short("task", task_id)
-        t = conn.execute("SELECT status, lease_owner, lease_expires_at, 'intent' = ANY(tags) AS intent"
-                         " FROM benchbook.tasks WHERE project_id=%s AND id=%s", (self.project_id, task_id)).fetchone()
+        t = conn.execute("SELECT status, lease_owner, lease_expires_at, attempts, max_attempts,"
+                         " 'intent' = ANY(tags) AS intent FROM benchbook.tasks WHERE project_id=%s AND id=%s",
+                         (self.project_id, task_id)).fetchone()
         if t is None or t["intent"]:
             return LeaseLost(ref)
         if t["status"] == "claimed" and t["lease_owner"] == self.agent:
             self._mark_expired(conn, task_id, self.agent, "lease expired")
-            at = t["lease_expires_at"]
-            return LeaseLost(ref, f"lease on {ref} ran out at {at:%Y-%m-%d %H:%M:%S %Z}; nobody has taken it: "
-                                  f"complete_task still records your summary (marked late), or claim_task {ref} to "
-                                  "take it back")
+            at = f"lease on {ref} ran out at {t['lease_expires_at']:%Y-%m-%d %H:%M:%S %Z}; nobody has taken it"
+            if t["attempts"] >= t["max_attempts"]:  # not claimable again, and the next claim marks it failed
+                return LeaseLost(ref, f"{at}, and it has no attempts left: complete_task now to record your summary "
+                                      "(marked late); the next claim in the project marks it failed")
+            return LeaseLost(ref, f"{at}: complete_task still records your summary (marked late), or claim_task "
+                                  f"{ref} to take it back")
         if t["status"] == "claimed":
             ev = conn.execute("SELECT created_at FROM benchbook.task_events WHERE task_id=%s AND event='claimed'"
                               " ORDER BY id DESC LIMIT 1", (task_id,)).fetchone()

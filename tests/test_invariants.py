@@ -893,6 +893,22 @@ def test_a_late_complete_and_a_lost_heartbeat_work_with_tokens(db_url: str) -> N
     assert _events(lead, u)[-2:] == [("expired", "a"), ("failed", "a")]
 
 
+def test_a_run_out_lease_with_no_attempts_left_does_not_offer_a_reclaim(db_url: str) -> None:
+    """Review: claim_task cannot take back a task with no attempts left, and the next claim by anyone marks it failed;
+    the message says to complete now."""
+    pid = make_project(db_url)
+    lead = Ledger.open(project=pid, agent="lead", database_url=db_url)
+    a = Ledger.open(project=pid, agent="a", database_url=db_url)
+    [t] = lead.create_tasks([{"title": "x", "max_attempts": 1}])
+    assert a.next_task() is not None
+    _run_out_lease(db_url, t)
+    with pytest.raises(LeaseLost) as e:
+        a.heartbeat(t)
+    assert "no attempts left" in str(e.value) and "claim_task" not in str(e.value)
+    assert "complete_task now" in str(e.value)
+    assert a.complete_task(t, "done", "kept").late
+
+
 def _run_out_lease(db_url: str, task: Any) -> None:
     with psycopg.connect(db_url) as conn:
         conn.execute("UPDATE benchbook.tasks SET lease_expires_at = clock_timestamp() - interval '1 second'"
