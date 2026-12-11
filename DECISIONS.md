@@ -181,8 +181,9 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   three distinct seeds and two authors by default (`rerun_min_seeds`, `rerun_min_authors`), including an independent
   author. The mean of all evidence runs and the mean of the independent re-runs must both beat a baseline by epsilon,
   the test the autoresearch referee applies. Baseline, first to last: the runs the decision names (`baseline_ids`,
-  their mean), `payload.baseline` if numeric, else the best earlier ok result of another dedup_key in the original's
-  partition; none means refusal, except for `payload.measurement: true` claims
+  their mean), `payload.baseline` if numeric, else the best mean of another dedup_key with `rerun_min_seeds`
+  distinct seeds among the valid ok runs in the original's partition recorded before the original, else the best such
+  single run; none means refusal, except for `payload.measurement: true` claims
   (calibration included), which state the evidence mean in `payload.mean` as result claims do. Epsilon is the larger of
   the partition epsilon and `payload.epsilon`, re-read inside the decision transaction. Force applies only to graph
   transitions. (P4)
@@ -193,6 +194,17 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
     and a weak baseline is visible. The ids must be valid ok runs of one other dedup_key in the original's partition.
     The same-seed comparison (`paired`) is stored for the reader but does not decide: with three or four seeds it
     adds little over the two means, and a second test would need its own threshold.
+  - *Why the default baseline is a replicated configuration.* A claim needs `rerun_min_seeds` seeds to be verified,
+    so what blocks it should be an established result too, not one lucky seed. (This is a new rule, not the one
+    `v_tried.summary_outcome` uses: that view also takes one-seed configurations as candidates.) Seeds are counted
+    distinct, so repeats in notify mode do not make a configuration look replicated. Only runs recorded before the
+    original count: counting later runs would make the verdict depend on when the lead decides (in the swarm,
+    `c:5df8add0` would then be blocked by the sentence-window configuration, replicated after it, mean 0.81598). With no replicated configuration the best
+    single run stays the baseline, with `baseline_n: 1` shown. A better single run of an unreplicated configuration is
+    kept as `set_aside` and shown, because a weak replicated configuration (a deterministic BM25 run under three
+    seeds) could otherwise hide it. In the swarm this verifies two of the three refused claims; `c:153a3ce0`, whose
+    original ran before the first stage had its third seed, still needs `baseline_ids`. `c:21db3622`, verified
+    against 0.76098, is unchanged.
 - **One lock for claims and experiments.** Claim transitions, experiment appends and invalidations share the project
   transaction lock. The latest decision's evidence controls `evidence_invalidated` (support links when it has none).
   Support counts and research activity views exclude invalidated experiments.

@@ -14,6 +14,7 @@ import pytest
 
 from benchbook import Ledger
 from benchbook.core.ids import short
+from benchbook.core.ledger import baseline_text
 from benchbook.core.lookup import render
 from benchbook.errors import InvalidTransition, ValidationFailed
 
@@ -59,12 +60,40 @@ def swarm(db_url: str) -> Swarm:
     return Swarm(db_url)
 
 
-def test_the_default_baseline_refuses_the_three_reproduced_claims(swarm: Swarm) -> None:
-    """What the lead saw: each claim's reruns lost to a single run of another configuration."""
-    for claim, single in (("c:5df8add0", "0.82191"), ("c:153a3ce0", "0.82191"), ("c:4a1d242d", "0.82695")):
-        with pytest.raises(InvalidTransition, match=f"the baseline {single} "):
-            swarm.check(claim)
-    assert swarm.check("c:21db3622")["baseline"] == pytest.approx(0.76098)  # verified in the swarm, and still is
+def test_the_default_baseline_is_the_best_replicated_config_before_the_original(swarm: Swarm) -> None:
+    """The swarm refused all three against single runs (0.82191, 0.82695). The default now compares with the best
+    configuration that had rerun_min_seeds seeds before the original: the HyDE first stage (n=4) for two of them,
+    and says which better single run it set aside."""
+    for claim, single in (("c:5df8add0", "e:3a0c5319"), ("c:4a1d242d", "e:50cc1fff")):
+        check = swarm.check(claim)
+        assert check["baseline"] == pytest.approx(0.7990075) and check["baseline_n"] == 4
+        assert check["baseline_source"] == "best replicated config before the original"
+        held = FIXTURE["experiments"][[e["ref"] for e in FIXTURE["experiments"]].index(single)]
+        assert check["set_aside"] == {"id": str(swarm.ids[single]), "value": pytest.approx(held["value"])}
+        aside = f"set aside {short('experiment', swarm.ids[single])} {held['value']:.6g} (fewer seeds)"
+        assert baseline_text(check) == f"{0.7990075:.6g} (best replicated config before the original, n 4); {aside}"
+    # c:153a3ce0's original ran before the HyDE first stage had its third seed: no replicated config yet, so the
+    # best single run stays the baseline; baseline_ids is the way to name the comparison (see below)
+    with pytest.raises(InvalidTransition, match="the baseline 0.82191 "):
+        swarm.check("c:153a3ce0")
+    old = swarm.check("c:21db3622")  # verified in the swarm against 0.76098, and still is
+    assert old["baseline"] == pytest.approx(0.76098) and old["baseline_n"] == 1 and "set_aside" not in old
+
+
+def test_without_a_replicated_config_the_best_single_run_is_the_baseline(split: tuple[Ledger, Ledger, Ledger]) -> None:
+    """Replicated configs of another partition do not count; single runs behave as before."""
+    lead, w1, w2 = split
+    for s in range(3):
+        w1.record_experiment({"m": "A", "split": "holdout"}, {"score": 0.9}, seed=s)
+    single = w2.record_experiment({"m": "S", "split": "dev"}, {"score": 0.52}, seed=0).id
+    w2.record_experiment({"m": "S", "split": "dev"}, {"score": 0.51}, seed=1)  # 2 seeds: not yet established
+    runs = [w.record_experiment({"m": "B", "split": "dev"}, {"score": 0.6}, seed=s).id
+            for w, s in ((w1, 0), (w2, 1), (w2, 2))]
+    claim = w1.propose_claim("observation", "B beats S").id
+    lead.decide(claim, "supported", "metric", "first run", [runs[0]])
+    check = lead.check_rerun(claim, runs)
+    assert check["baseline"] == pytest.approx(0.52) and check["baseline_source"] == "best earlier result"
+    assert check["baseline_n"] == 1 and check["baseline_id"] == str(single)
 
 
 @pytest.mark.parametrize(("claim", "mean"), [("c:5df8add0", 0.81581), ("c:153a3ce0", 0.8159825),

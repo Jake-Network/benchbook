@@ -93,10 +93,13 @@ at least three distinct seeds and a rerun by a different agent. Projects can con
 seeds and authors (`rerun_min_seeds`, `rerun_min_authors`). For an improvement claim, both the mean of all
 evidence and the mean of runs by agents other than the originating author must beat the baseline by epsilon.
 The baseline is, first to last: the runs the lead names when it decides (`baseline_ids`, CLI `decide --baseline
-e:…,e:…`; the baseline is their mean), numeric `payload.baseline`, or the best earlier result of another config in
-the same partition. Name the runs when the claim says what it beats ("better than the HyDE first stage"): the
-default compares with the best other result, which can be a single lucky run of a configuration the claim never
-mentions. `baseline_ids` must be valid successful runs of one other configuration in the original's partition. The
+e:…,e:…`; the baseline is their mean), numeric `payload.baseline`, or by default the best earlier configuration in the same
+partition. The default counts only runs recorded before the original, and prefers an established result: the best
+mean of a configuration with `rerun_min_seeds` distinct seeds, the same bar the claim must clear to be verified.
+Only when no configuration has that many seeds yet is it the best single run (`baseline_n: 1`). A better single
+run it left out is kept as `set_aside` and shown, so a weak replicated configuration cannot hide a strong
+unreplicated one unnoticed. Name the runs when the claim says what it beats ("better than the HyDE first stage"):
+the default compares with the best other configuration, which may not be the one the claim is about. `baseline_ids` must be valid successful runs of one other configuration in the original's partition. The
 decision keeps them with `baseline_n` and, for the reader only, `paired` (the seeds both ran: how many, the mean
 difference, and on how many the claim's runs were better), and `benchbook get` and the viewer show what a verified
 claim was compared with. A claim that states a reproduced value sets `payload.measurement: true` and supplies a numeric

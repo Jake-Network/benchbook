@@ -1336,6 +1336,39 @@ class Ledger:
             return self._check_all_pass(conn, claim_id, experiment_ids)
         return self._check_replication(conn, claim_id, experiment_ids, baseline_ids)
 
+    def _default_baseline(self, conn: psycopg.Connection[Any], out: dict[str, Any], key: str, before: datetime,
+                          pk: str | None, part: str | None, maximize: bool, min_seeds: int) -> tuple[float | None, str]:
+        """The baseline when neither the decision nor the claim names one: among the other configurations' valid ok
+        runs in the original's partition recorded before the original, the best mean of a configuration with at
+        least rerun_min_seeds distinct seeds (an established result, as the claim itself must be to be verified),
+        else the best single run. Runs recorded later do not count, so deciding later cannot move the baseline.
+        A better single run of an unreplicated configuration left out is kept as set_aside (DECISIONS.md)."""
+        rows = conn.execute(
+            "SELECT dedup_key, avg(primary_value)::float8 AS mean, count(DISTINCT seed) AS seeds,"
+            " (array_agg(id ORDER BY CASE WHEN %(max)s THEN -primary_value ELSE primary_value END, created_at, id))[1]"
+            " AS best_id, (CASE WHEN %(max)s THEN max(primary_value) ELSE min(primary_value) END)::float8 AS best"
+            " FROM benchbook.experiments_valid WHERE project_id=%(p)s AND run_status='ok'"
+            " AND primary_value IS NOT NULL AND dedup_key <> %(key)s AND created_at < %(t)s"
+            " AND (%(pk)s::text IS NULL OR config ->> %(pk)s IS NOT DISTINCT FROM %(part)s) GROUP BY dedup_key",
+            {"p": self.project_id, "key": key, "t": before, "pk": pk, "part": part, "max": maximize}).fetchall()
+
+        def top(cands: list[dict[str, Any]], field: str) -> dict[str, Any] | None:
+            return max(cands, key=lambda c: c[field] if maximize else -c[field], default=None)
+
+        replicated = top([r for r in rows if r["seeds"] >= min_seeds], "mean")
+        single = top([r for r in rows if r["seeds"] < min_seeds], "best")
+        if replicated is None:
+            single = top(rows, "best")
+            if single is None:
+                return None, "best earlier result"
+            out.update(baseline_n=1, baseline_id=str(single["best_id"]))
+            return single["best"], "best earlier result"
+        out.update(baseline_n=replicated["seeds"], baseline_key=replicated["dedup_key"])
+        if single is not None and (single["best"] > replicated["mean"] if maximize
+                                   else single["best"] < replicated["mean"]):
+            out["set_aside"] = {"id": str(single["best_id"]), "value": single["best"]}
+        return replicated["mean"], "best replicated config before the original"
+
     def _named_baseline(self, conn: psycopg.Connection[Any], ids: set[UUID], key: str, pk: str | None,
                         part: str | None) -> list[dict[str, Any]]:
         """The runs decide's baseline_ids names, checked: valid successful runs of one other configuration (one
@@ -1521,14 +1554,8 @@ class Ledger:
             if (paired := _paired(runs, named, maximize)) is not None:
                 out["paired"] = paired
         elif base is None:
-            r = conn.execute(
-                "SELECT primary_value FROM benchbook.experiments_valid WHERE project_id=%(p)s AND run_status='ok'"
-                " AND primary_value IS NOT NULL AND dedup_key <> %(key)s AND created_at < %(t)s"
-                " AND (%(pk)s::text IS NULL OR config ->> %(pk)s IS NOT DISTINCT FROM %(part)s)"
-                " ORDER BY CASE WHEN %(max)s THEN -primary_value ELSE primary_value END LIMIT 1",
-                {"p": self.project_id, "key": runs[0]["dedup_key"], "t": original["created_at"], "pk": pk,
-                 "part": part, "max": maximize}).fetchone()
-            base, source = (None if r is None else float(r["primary_value"])), "best earlier result"
+            base, source = self._default_baseline(conn, out, runs[0]["dedup_key"], original["created_at"], pk, part,
+                                                  maximize, min_seeds)
         if base is None:
             raise InvalidTransition(
                 "rerun oracle compares the reruns with a baseline and there is none: no earlier result with another "
@@ -1839,7 +1866,10 @@ def baseline_text(check: Any) -> str | None:
     n = check.get("baseline_n")
     if ids := check.get("baseline_ids"):
         return f"{', '.join(short('experiment', i) for i in ids)} (mean {base:.6g}, n {n})"
-    return f"{base:.6g} ({check.get('baseline_source')}" + (f", n {n}" if n is not None else "") + ")"
+    text = f"{base:.6g} ({check.get('baseline_source')}" + (f", n {n}" if n is not None else "") + ")"
+    if isinstance(aside := check.get("set_aside"), dict) and aside.get("id"):
+        text += f"; set aside {short('experiment', aside['id'])} {aside.get('value'):.6g} (fewer seeds)"
+    return text
 
 
 # Roles trusted to record a completion for someone else (check verify under a token, where the verifier cannot write
