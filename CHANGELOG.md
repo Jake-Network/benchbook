@@ -33,7 +33,8 @@
   once, whichever of takeover, exhaustion, heartbeat or late completion notices it. `LeaseLost` says whether the
   lease ran out with nobody taking the task (complete or re-claim it), another agent took it over (stop, record
   without `task_id`; dated when the takeover happened, not when its claim began waiting), the task is finished or
-  the caller never claimed it; the MCP heartbeat description and the worker agent say the same,
+  the caller never claimed it; task events, an exhausted task's `expired` and `failed` included, are dated when
+  they are written; the MCP heartbeat description and the worker agent say the same,
   where they told workers to stop work on any lost lease.
 
 ### Hooks and plugins

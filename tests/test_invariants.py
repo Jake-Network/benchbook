@@ -918,6 +918,31 @@ def test_a_takeover_is_dated_when_it_happened_not_when_it_waited(db_url: str) ->
     assert datetime.fromisoformat(ev["created_at"]) >= released
 
 
+
+def test_exhaustion_is_dated_when_it_happened_not_when_it_waited(db_url: str) -> None:
+    """Review: the expired and failed events of a task whose last attempt ran out were dated when the claim that found
+    it began waiting for the task locks, seconds before."""
+    from datetime import datetime
+
+    pid = make_project(db_url)
+    lead = Ledger.open(project=pid, agent="lead", database_url=db_url)
+    a = Ledger.open(project=pid, agent="a", database_url=db_url)
+    b = Ledger.open(project=pid, agent="b", database_url=db_url)
+    [t] = lead.create_tasks([{"title": "x", "max_attempts": 1}])
+    assert a.next_task() is not None
+    _run_out_lease(db_url, t)
+    with psycopg.connect(db_url, autocommit=True) as hold:
+        hold.execute("SELECT pg_advisory_lock(hashtext(%s))", ("intent:" + pid,))
+        claim = threading.Thread(target=b.next_task)
+        claim.start()
+        time.sleep(1.5)
+        released = hold.execute("SELECT clock_timestamp()").fetchone()[0]  # type: ignore[index]
+        hold.execute("SELECT pg_advisory_unlock(hashtext(%s))", ("intent:" + pid,))
+        claim.join(timeout=30)
+    ends = [e for e in lead.get(t)["events"] if e["event"] in ("expired", "failed")]
+    assert len(ends) == 2 and all(datetime.fromisoformat(e["created_at"]) >= released for e in ends)
+
+
 def test_a_late_complete_and_a_lost_heartbeat_work_with_tokens(db_url: str) -> None:
     """The holder writes the expiry in its own name, which the token trigger allows."""
     pid = make_project(db_url)

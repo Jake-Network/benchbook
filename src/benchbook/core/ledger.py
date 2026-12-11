@@ -602,8 +602,9 @@ class Ledger:
                      WHERE project_id=%(p)s AND status='claimed' AND lease_expires_at < statement_timestamp()
                        AND attempts >= max_attempts
                      RETURNING id, lease_owner)
-                   INSERT INTO benchbook.task_events(project_id, task_id, event, agent_id, detail)
-                   SELECT %(p)s, f.id, e.event, f.lease_owner, '{"reason":"lease expired, attempts exhausted"}'
+                   INSERT INTO benchbook.task_events(project_id, task_id, event, agent_id, detail, created_at)
+                   SELECT %(p)s, f.id, e.event, f.lease_owner, '{"reason":"lease expired, attempts exhausted"}',
+                          clock_timestamp()
                    FROM f CROSS JOIN (VALUES ('expired'), ('failed')) e(event)
                    WHERE e.event = 'failed' OR """ + _NO_EXPIRY_SINCE_CLAIM.replace("%(t)s", "f.id") + """
                    ORDER BY f.id, e.event = 'failed'""",
