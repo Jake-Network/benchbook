@@ -202,9 +202,12 @@ def build(project: str | None = None, toolset: str = "all") -> MCPServer:
             shared once; each task's spec holds only its own part, such as config_space. Every call needs its own
             shared: nothing carries over from an earlier call (a warning says when these tasks lack its keys).
             Orchestrator only."""
-            lg = srv.lg(agent)
-            warning = None if shared else await _run(lambda: lg.shared_gap(tasks))
-            ids = await _run(lambda: lg.create_tasks(tasks, shared))
+            def create() -> tuple[list[Any], str | None]:
+                lg = srv.lg(agent)  # opening an agent's ledger can wait on the database: not on the event loop
+                warning = None if shared else lg.shared_gap(tasks)
+                return lg.create_tasks(tasks, shared), warning
+
+            ids, warning = await _run(create)
             return {"ids": [short("task", i) for i in ids], **({"warning": warning} if warning else {})}
 
         @tool

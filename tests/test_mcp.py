@@ -224,3 +224,26 @@ def test_stdio_server_discovers_tools_before_project_init(
             assert len(Ledger.open(project=project, agent="lead", database_url=db_url).list_tasks()) == 1
 
     asyncio.run(check())
+
+
+
+def test_create_tasks_waits_for_the_database_off_the_event_loop(project: str,
+                                                                monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review: benchbook_create_tasks opened the agent's ledger (srv.lg, which can wait on the database) on the event
+    loop, so a 0.7 s database lock stalled every other request of the server. All of it runs in _run's thread."""
+    import threading
+
+    from benchbook import mcp_server
+
+    on_loop: list[bool] = []
+    real = mcp_server.Server.lg
+
+    def lg(self: Any, agent: str) -> Ledger:
+        on_loop.append(threading.current_thread() is threading.main_thread())
+        return real(self, agent)
+
+    monkeypatch.setattr(mcp_server.Server, "lg", lg)
+    mcp = build(project, "all")
+    call(mcp, "benchbook_create_tasks", agent="lead", tasks=[{"title": "t"}])
+    call(mcp, "benchbook_create_tasks", agent="lead", shared={"run": "x"}, tasks=[{"title": "u"}])
+    assert on_loop and not any(on_loop)
