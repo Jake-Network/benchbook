@@ -658,7 +658,7 @@ def decide(target: str, status: str,
     try:
         d = ledger(as_).decide(target, status, oracle, rationale, csv(evidence),
                                oracle_detail=load_json(oracle_detail, "--oracle-detail"), force=force,
-                               baseline_ids=csv(baseline) or None)
+                               baseline_ids=None if baseline is None else csv(baseline))
     except PermissionDenied as e:
         deny_decider(e, as_)
     emit({"ok": True, "id": short("decision", d.id), "status": d.new_status},

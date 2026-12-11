@@ -262,6 +262,77 @@ def test_get_reads_a_decision_whose_oracle_detail_is_not_an_object(split: tuple[
     assert "against" not in got["decisions"][0] and "supported" in render(got)
 
 
+
+@pytest.mark.parametrize("named", [True, False])
+def test_invalidating_a_baseline_run_flags_the_verified_claim(split: tuple[Ledger, Ledger, Ledger],
+                                                              named: bool) -> None:
+    """Review: a claim verified against a run that was later invalidated stayed verified with evidence_invalidated
+    false, and in v_partition_best: the baseline ids were only in oracle_detail. rerun_check.baseline_runs lists the
+    runs the baseline came from, and v_claim_status reads it."""
+    lead, w1, w2 = split
+    claim, runs, base = _claim(lead, w1, w2)
+    d = lead.decide(claim, "verified", "rerun", "beats A", runs, baseline_ids=base if named else None)
+    [row] = lead.sql_internal("SELECT oracle_detail FROM benchbook.decisions WHERE id=%s", (d.id,))
+    assert row["oracle_detail"]["rerun_check"]["baseline_runs"] == [str(i) for i in base]
+    assert lead.get(claim)["status"]["evidence_invalidated"] is False
+    lead.decide(base[1], "invalidated", "human", "evaluator bug")
+    assert lead.get(claim)["status"]["evidence_invalidated"] is True
+
+
+def test_get_skips_a_comparison_it_cannot_read(split: tuple[Ledger, Ledger, Ledger]) -> None:
+    """Review: oracle_detail is the caller's JSON for any oracle but a verified rerun; a rerun_check in it with
+    baseline_ids 42 or a set_aside value "high" broke get and the viewer (TypeError, ValueError)."""
+    lead, w1, w2 = split
+    claim = w1.propose_claim("observation", "B is fine").id
+    lead.decide(claim, "supported", "metric", "measured",
+                oracle_detail={"rerun_check": {"baseline": 0.5, "baseline_ids": 42,
+                                               "set_aside": {"id": "e:1", "value": "high"}}})
+    got = lead.get(claim)
+    assert "against" not in got["decisions"][0] and "supported" in render(got)
+    assert baseline_text({"baseline": 0.5, "baseline_ids": 42, "baseline_n": "n"}) == "0.5 (baseline)"
+    assert baseline_text({"baseline": 0.5, "baseline_source": "x", "set_aside": {"id": "e:1", "value": "high"}}) \
+        == "0.5 (x)"
+
+
+def test_empty_baseline_ids_are_refused_not_read_as_left_out(split: tuple[Ledger, Ledger, Ledger]) -> None:
+    """Review: baseline_ids=[] decided against the default baseline without a word."""
+    lead, w1, w2 = split
+    claim, runs, base = _claim(lead, w1, w2)
+    with pytest.raises(ValidationFailed, match="baseline_ids: empty"):
+        lead.check_rerun(claim, runs, baseline_ids=[])
+    with pytest.raises(ValidationFailed) as e:
+        lead.check_rerun(claim, runs, baseline_ids=["e:0000dead", "e:0000beef"])
+    assert "e:0000dead" in str(e.value) and "e:0000beef" in str(e.value)
+
+
+def test_unknown_evidence_is_listed_with_the_other_causes(split: tuple[Ledger, Ledger, Ledger]) -> None:
+    """Review: an evidence id that does not exist stopped at the first NotFound, so the other causes (an invalidated
+    run here) were not reported."""
+    lead, w1, w2 = split
+    claim, runs, base = _claim(lead, w1, w2)
+    lead.decide(runs[2], "invalidated", "human", "evaluator bug")
+    for call in (lambda ev: lead.check_rerun(claim, ev),
+                 lambda ev: lead.decide(claim, "verified", "rerun", "r", ev)):
+        with pytest.raises(InvalidTransition) as e:
+            call([*runs, "e:0000dead"])
+        assert "not experiments of this project: e:0000dead" in str(e.value)
+        assert f"invalidated: {short('experiment', runs[2])}" in str(e.value)
+
+
+def test_huge_finite_scores_are_compared_not_crashed_on() -> None:
+    """Review: three scores of 1e308 overflowed the named baseline's mean (an internal error), and a paired difference
+    of 2e308 made a passing decision fail when it was stored (JSON has no Infinity). Pure functions: such scores in
+    the shared test database overflow v_tried for every project in it, which is not this rule's to fix."""
+    from benchbook.core.ledger import _mean, _paired
+
+    assert _mean([1e308, 1e308, 1e308]) == pytest.approx(1e308) and _mean([0.5, 0.7]) == pytest.approx(0.6)
+    top = [{"seed": s, "primary_value": 1e308} for s in range(3)]
+    low = [{"seed": s, "primary_value": -1e308} for s in range(3)]
+    assert _paired(top, low, True) is None
+    assert _paired(top, top, True) == {"n": 3, "mean_diff": 0.0, "positive": 0}
+
+
+
 def test_a_seed_run_many_times_counts_once_in_the_default_baseline(db_url: str, notify_project: str) -> None:  # noqa: F811
     """Review: in a notify-mode project a seed can run several times; the baseline is the mean of per-seed means, as
     its n counts seeds."""

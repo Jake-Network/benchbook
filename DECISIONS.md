@@ -208,6 +208,12 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
     against 0.76098, is unchanged.
 - **One lock for claims and experiments.** Claim transitions, experiment appends and invalidations share the project
   transaction lock. The latest decision's evidence controls `evidence_invalidated` (support links when it has none).
+  A verified decision by rerun also rests on its baseline: `rerun_check.baseline_runs` lists the runs the baseline
+  came from (named, replicated or the single best), and invalidating any one of them flags the claim (revision 0011),
+  which takes it out of `v_partition_best` and so out of later outcome baselines. Any one, not all as for evidence:
+  the evidence's remaining runs still are the claim's runs, but a mean or a best run computed with a spoiled run is
+  not the comparison the verdict passed. The ids were first only readable as decision detail, which the view did not
+  read, so the claim stayed verified after its baseline was invalidated.
   Support counts and research activity views exclude invalidated experiments.
 - **Identity.** `Ledger.open` has no default agent, so a process that forgot to name itself writes nothing. CLI commands
   that only read fall back to `human`, `brief` included: its `brief_log` row records who read how much, not a claim.

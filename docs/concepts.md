@@ -100,7 +100,7 @@ than once counts once), the same bar the claim must clear to be verified.
 Only when no configuration has that many seeds yet is it the best single run (`baseline_n: 1`). A better single
 run it left out is kept as `set_aside` and shown, so a weak replicated configuration cannot hide a strong
 unreplicated one unnoticed. Name the runs when the claim says what it beats ("better than the HyDE first stage"):
-the default compares with the best other configuration, which may not be the one the claim is about. `baseline_ids` must be valid successful runs of one other configuration in the original's partition. The
+the default compares with the best other configuration, which may not be the one the claim is about. `baseline_ids` must be valid successful runs of one other configuration in the original's partition. An empty list is refused rather than read as left out. The
 decision keeps them with `baseline_n` and, for the reader only, `paired` (the seeds both ran: how many, the mean
 difference, and on how many the claim's runs were better), and `benchbook get` and the viewer show what a verified
 claim was compared with. A claim that states a reproduced value sets `payload.measurement: true` and supplies a numeric
@@ -117,7 +117,8 @@ spoiled the measurement (the machine slept, a usage limit, a network error), whi
 `environment` so the cause stays on record; that oracle only invalidates experiments. Invalidated experiments are
 excluded from best, outcome calculation, "already tried", and recent brief activity; the same config, code_ref and
 seed can be measured again ([below](#duplicates-and-replicates)). Claims that rely entirely on invalidated evidence
-are flagged `evidence_invalidated`. A lead or human decides whether to change the claim status.
+are flagged `evidence_invalidated`, and so is a claim verified by rerun when any run its baseline came from
+(`rerun_check.baseline_runs`) is invalidated. A lead or human decides whether to change the claim status.
 
 ## Outcomes
 

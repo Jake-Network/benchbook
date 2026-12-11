@@ -7,12 +7,12 @@ import math
 import re
 import threading
 from collections import Counter
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import date, datetime
 from decimal import Decimal
 from statistics import fmean
-from typing import Any
+from typing import Any, TypeGuard
 from uuid import UUID
 
 import psycopg
@@ -1266,7 +1266,13 @@ class Ledger:
         if oracle == "environment" and tkind != "experiment":
             raise ValidationFailed(["oracle: environment (the run's environment spoiled it) only invalidates an "
                                     "experiment; a claim needs another oracle"])
-        resolved = [self.resolve(e) for e in evidence_ids]
+        resolved, missing = self._resolve_all(evidence_ids)
+        if missing:
+            if tkind == "claim" and new_status == "verified" and oracle == "rerun":
+                with self._conn() as conn:  # every cause at once, as for evidence that resolves (W5)
+                    raise InvalidTransition(self._evidence_problems(
+                        conn, {eid for kind, eid in resolved if kind == "experiment"}, list(missing)))
+            raise NotFound("; ".join(missing.values()))
         ev = [eid for _, eid in resolved]
         if tkind == "experiment":
             if new_status != "invalidated":
@@ -1315,22 +1321,43 @@ class Ledger:
         cid = self._rid(claim, "claim")
         assert cid is not None
         base_ids = self._baseline_ids(baseline_ids, "verified", "rerun")
-        resolved = [self.resolve(e) for e in evidence_ids]
+        resolved, missing = self._resolve_all(evidence_ids)
         with self._conn() as conn:
             if self.pack.verify.rule == "all_pass":
                 self._check_not_implementer(conn, cid)
-            return self._check_rerun(conn, cid, {eid for kind, eid in resolved if kind == "experiment"}, base_ids)
+            experiments = {eid for kind, eid in resolved if kind == "experiment"}
+            if missing:
+                raise InvalidTransition(self._evidence_problems(conn, experiments, list(missing)))
+            return self._check_rerun(conn, cid, experiments, base_ids)
 
     def _baseline_ids(self, ids: Sequence[str | UUID] | None, new_status: str, oracle: str) -> set[UUID] | None:
         """Resolve decide's baseline_ids, which only a verified decision by oracle rerun under the replication rule
         compares with."""
-        if not ids:
+        if ids is None:
             return None
         if new_status != "verified" or oracle != "rerun" or self.pack.verify.rule != "replication":
             raise ValidationFailed([f"baseline_ids: only for a claim's verified decision by oracle rerun under the "
                                     f"replication rule (pack {self.pack.name}: rule {self.pack.verify.rule}; this "
                                     f"decision: {new_status} by {oracle})"])
-        return {self.resolve(i, ["experiment"])[1] for i in ids}
+        if not ids:
+            raise ValidationFailed(["baseline_ids: empty; leave it out (None) for the default baseline"])
+        found, missing = self._resolve_all(ids, ["experiment"])
+        if missing:
+            raise ValidationFailed([f"baseline_ids: {why}" for why in missing.values()])
+        return {i for _, i in found}
+
+    def _resolve_all(self, refs: Sequence[str | UUID], kinds: Sequence[str] | None = None) -> tuple[
+            list[tuple[str, UUID]], dict[str, str]]:
+        """Resolve every ref, keeping going past one that does not resolve: the resolved (kind, id) pairs, and each
+        ref that did not with why, so a caller can report them all at once."""
+        found: list[tuple[str, UUID]] = []
+        missing: dict[str, str] = {}
+        for ref in refs:
+            try:
+                found.append(self.resolve(ref, kinds))
+            except (NotFound, Ambiguous) as e:
+                missing[str(ref)] = str(e)
+        return found, missing
 
     def completion_attempts(self, claim: str | UUID) -> dict[str, Any] | None:
         """A completion claim's piece, commit, implementers and status, and the valid finished attempts of that piece
@@ -1414,15 +1441,17 @@ class Ledger:
             return self._check_all_pass(conn, claim_id, experiment_ids)
         return self._check_replication(conn, claim_id, experiment_ids, baseline_ids)
 
-    def _evidence_problems(self, conn: psycopg.Connection[Any], ids: set[UUID]) -> str:
-        """Why rerun evidence is not one configuration's valid successful runs, by id and cause."""
+    def _evidence_problems(self, conn: psycopg.Connection[Any], ids: set[UUID], unresolved: Sequence[str] = ()) -> str:
+        """Why rerun evidence is not one configuration's valid successful runs, by id and cause. unresolved: refs given
+        as evidence that name no record."""
         rows = conn.execute(
             "SELECT e.id, e.run_status, e.dedup_key, v.id IS NOT NULL AS valid FROM benchbook.experiments e"
             " LEFT JOIN benchbook.experiments_valid v ON v.id = e.id WHERE e.project_id=%s AND e.id = ANY(%s)"
             " ORDER BY e.created_at, e.id", (self.project_id, list(ids))).fetchall()
         parts: list[str] = []
-        if missing := ids - {r["id"] for r in rows}:
-            parts.append("not experiments of this project: " + ", ".join(short("experiment", i) for i in missing))
+        missing = [short("experiment", i) for i in ids - {r["id"] for r in rows}] + list(unresolved)
+        if missing:
+            parts.append("not experiments of this project: " + ", ".join(missing))
         if failed := [r for r in rows if r["run_status"] != "ok"]:
             parts.append("not successful: " + ", ".join(f"{short('experiment', r['id'])} ({r['run_status']})"
                                                       for r in failed))
@@ -1458,7 +1487,9 @@ class Ledger:
                  SELECT DISTINCT ON (dedup_key) dedup_key, id AS best_id, primary_value::float8 AS best FROM runs
                  ORDER BY dedup_key, CASE WHEN %(max)s THEN -primary_value ELSE primary_value END, created_at, id
                )
-               SELECT p.dedup_key, avg(p.mean)::float8 AS mean, count(p.seed) AS seeds, b.best_id, b.best
+               SELECT p.dedup_key, avg(p.mean)::float8 AS mean, count(p.seed) AS seeds, b.best_id, b.best,
+                      (SELECT array_agg(r.id ORDER BY r.created_at, r.id) FROM runs r WHERE r.dedup_key = p.dedup_key)
+                      AS ids
                FROM per_seed p JOIN best b USING (dedup_key) GROUP BY p.dedup_key, b.best_id, b.best""",
             {"p": self.project_id, "key": key, "t": before, "pk": pk, "part": part, "max": maximize}).fetchall()
 
@@ -1471,9 +1502,10 @@ class Ledger:
             single = top(rows, "best")
             if single is None:
                 return None, "best earlier result"
-            out.update(baseline_n=1, baseline_id=str(single["best_id"]))
+            out.update(baseline_n=1, baseline_id=str(single["best_id"]), baseline_runs=[str(single["best_id"])])
             return single["best"], "best earlier result"
-        out.update(baseline_n=replicated["seeds"], baseline_key=replicated["dedup_key"])
+        out.update(baseline_n=replicated["seeds"], baseline_key=replicated["dedup_key"],
+                   baseline_runs=[str(i) for i in replicated["ids"]])
         if single is not None and (single["best"] > replicated["mean"] if maximize
                                    else single["best"] < replicated["mean"]):
             out["set_aside"] = {"id": str(single["best_id"]), "value": single["best"]}
@@ -1630,11 +1662,7 @@ class Ledger:
         if any(_num(r["primary_value"]) is None for r in runs):
             raise InvalidTransition(f"rerun oracle compares values: every evidence run needs "
                                     f"{prow['primary_metric']}")
-        try:
-            mean = fmean(r["primary_value"] for r in runs)
-            rerun_mean = fmean(r["primary_value"] for r in independent)
-        except OverflowError as e:
-            raise InvalidTransition("experiment values are too large to compare") from e
+        mean, rerun_mean = _mean(r["primary_value"] for r in runs), _mean(r["primary_value"] for r in independent)
         out.update(mean=mean, rerun_mean=rerun_mean)
         if measurement or result:
             stated_mean = _num(payload.get("mean"))
@@ -1658,8 +1686,9 @@ class Ledger:
         base, source = _num(payload.get("baseline")), "claim payload.baseline"
         if baseline_ids:
             named = self._named_baseline(conn, baseline_ids, runs[0]["dedup_key"], pk, part)
-            base, source = fmean(r["primary_value"] for r in named), "decision baseline_ids"
-            out.update(baseline_ids=[str(r["id"]) for r in named], baseline_n=len(named))
+            base, source = _mean(r["primary_value"] for r in named), "decision baseline_ids"
+            ids = [str(r["id"]) for r in named]
+            out.update(baseline_ids=ids, baseline_runs=ids, baseline_n=len(named))
             if (paired := _paired(runs, named, maximize)) is not None:
                 out["paired"] = paired
         elif base is None:
@@ -1701,7 +1730,8 @@ class Ledger:
                 out["decisions"] = [
                     {"id": short("decision", d["id"]), "status": d["new_status"], "oracle": d["oracle"],
                      "by": d["decided_by"], "rationale": d["rationale"], "at": d["created_at"],
-                     **({"against": against} if (against := baseline_text(_rerun_check(d["oracle_detail"]))) else {})}
+                     **({"against": against} if d["oracle"] == "rerun" and d["new_status"] == "verified"
+                        and (against := baseline_text(_rerun_check(d["oracle_detail"]))) else {})}
                     for d in conn.execute("SELECT * FROM benchbook.decisions WHERE target_id=%s ORDER BY created_at",
                                           (rid,))]
             if kind == "claim":
@@ -1953,14 +1983,14 @@ def _paired(runs: Sequence[dict[str, Any]], base: Sequence[dict[str, Any]], maxi
         for r in rows:
             if r["seed"] is not None and _num(r["primary_value"]) is not None:
                 seeds.setdefault(int(r["seed"]), []).append(float(r["primary_value"]))
-        return {s: fmean(v) for s, v in seeds.items()}
+        return {s: _mean(v) for s, v in seeds.items()}
 
     ev, bs = by_seed(runs), by_seed(base)
     diffs = [ev[s] - bs[s] for s in sorted(set(ev) & set(bs))]
-    if not diffs:
-        return None
+    if not diffs or not all(math.isfinite(d) for d in diffs):
+        return None  # a difference past the float range (2e308): left out, as JSON cannot hold it
     better = sum(1 for d in diffs if (d > 0 if maximize else d < 0))
-    return {"n": len(diffs), "mean_diff": fmean(diffs), "positive": better}
+    return {"n": len(diffs), "mean_diff": _mean(diffs), "positive": better}
 
 
 def _refusal(check: dict[str, Any], n_runs: int, min_seeds: int) -> str:
@@ -1998,13 +2028,29 @@ def baseline_text(check: Any) -> str | None:
     runs, otherwise the value and where it came from."""
     if not isinstance(check, dict) or (base := _num(check.get("baseline"))) is None:
         return None
-    n = check.get("baseline_n")
-    if ids := check.get("baseline_ids"):
-        return f"{', '.join(short('experiment', i) for i in ids)} (mean {base:.6g}, n {n})"
-    text = f"{base:.6g} ({check.get('baseline_source')}" + (f", n {n}" if n is not None else "") + ")"
-    if isinstance(aside := check.get("set_aside"), dict) and aside.get("id"):
-        text += f"; set aside {short('experiment', aside['id'])} {aside.get('value'):.6g} (fewer seeds)"
+    n = f", n {n:g}" if (n := _num(check.get("baseline_n"))) is not None else ""
+    if _ids(ids := check.get("baseline_ids")):
+        return f"{', '.join(short('experiment', i) for i in ids)} (mean {base:.6g}{n})"
+    source = check.get("baseline_source")
+    text = f"{base:.6g} ({source if isinstance(source, str) else 'baseline'}{n})"
+    aside = check.get("set_aside")
+    if isinstance(aside, dict) and _ids([aside.get("id")]) and (value := _num(aside.get("value"))) is not None:
+        text += f"; set aside {short('experiment', aside['id'])} {value:.6g} (fewer seeds)"
     return text
+
+
+def _ids(v: Any) -> TypeGuard[list[str]]:
+    """A non-empty list of record uuids, as the SDK writes them into rerun_check."""
+    return isinstance(v, list) and bool(v) and all(isinstance(i, str) and _UUID_RE.match(i.lower()) for i in v)
+
+
+def _mean(values: Iterable[float]) -> float:
+    """The mean, also of values whose sum passes the float range (three scores of 1e308): fmean overflows there."""
+    xs = [float(x) for x in values]
+    try:
+        return fmean(xs)
+    except OverflowError:
+        return math.fsum(x / len(xs) for x in xs)
 
 
 # Roles trusted to record a completion for someone else (check verify under a token, where the verifier cannot write
