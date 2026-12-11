@@ -477,8 +477,9 @@ class Ledger:
         first: a takeover, exhaustion, the holder's heartbeat or its late complete_task. Callers hold the intent
         lock, so event ids follow the order of these writes."""
         row = conn.execute(
-            "INSERT INTO benchbook.task_events(project_id,task_id,event,agent_id,detail)"
-            " SELECT %(p)s, %(t)s, 'expired', %(owner)s, %(detail)s WHERE " + _NO_EXPIRY_SINCE_CLAIM + " RETURNING id",
+            "INSERT INTO benchbook.task_events(project_id,task_id,event,agent_id,detail,created_at)"
+            " SELECT %(p)s, %(t)s, 'expired', %(owner)s, %(detail)s, clock_timestamp() WHERE " + _NO_EXPIRY_SINCE_CLAIM
+            + " RETURNING id",
             {"p": self.project_id, "t": task_id, "owner": owner, "detail": Jsonb({"reason": reason})}).fetchone()
         return row is not None
 
@@ -492,6 +493,11 @@ class Ledger:
                          (self.project_id, task_id)).fetchone()
         if t is None or t["intent"]:
             return LeaseLost(ref)
+        if not conn.execute("SELECT 1 FROM benchbook.task_events WHERE task_id=%s AND event='claimed' AND agent_id=%s"
+                            " LIMIT 1", (task_id, self.agent)).fetchone():
+            holder = f"{t['lease_owner']} holds it" if t["status"] == "claimed" else f"the task is {t['status']}"
+            return LeaseLost(ref, f"you never claimed {ref}, so you have no lease on it: {holder}. Do not discard "
+                                  "results: record them without task_id")
         if t["status"] == "claimed" and t["lease_owner"] == self.agent:
             self._mark_expired(conn, task_id, self.agent, "lease expired")
             at = f"lease on {ref} ran out at {t['lease_expires_at']:%Y-%m-%d %H:%M:%S %Z}; nobody has taken it"
@@ -511,8 +517,11 @@ class Ledger:
 
     def _event(self, conn: psycopg.Connection[Any], task_id: UUID, event: str, detail: dict[str, Any],
                agent: str | None = None) -> None:
+        # clock_timestamp(), not the transaction's start: a claim can wait for the task locks, and a takeover's time
+        # (LeaseLost) is when it happened.
         conn.execute(
-            "INSERT INTO benchbook.task_events(project_id,task_id,event,agent_id,detail) VALUES (%s,%s,%s,%s,%s)",
+            "INSERT INTO benchbook.task_events(project_id,task_id,event,agent_id,detail,created_at)"
+            " VALUES (%s,%s,%s,%s,%s,clock_timestamp())",
             (self.project_id, task_id, event, agent if agent is not None else self.agent, Jsonb(detail)),
         )
 

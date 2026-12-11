@@ -877,6 +877,47 @@ def test_one_lease_expires_once_whichever_path_sees_it(db_url: str) -> None:
         b.heartbeat(t)
 
 
+
+def test_lease_lost_does_not_tell_a_non_holder_it_was_taken_over(db_url: str) -> None:
+    """Review: an agent that never claimed the task was told its lease had been taken over."""
+    pid = make_project(db_url)
+    lead = Ledger.open(project=pid, agent="lead", database_url=db_url)
+    [t] = lead.create_tasks([{"title": "x"}])
+    assert Ledger.open(project=pid, agent="b", database_url=db_url).next_task() is not None
+    c = Ledger.open(project=pid, agent="c", database_url=db_url)
+    ref = lead.get_task(t).short_id
+    with pytest.raises(LeaseLost, match=f"you never claimed {ref}, so you have no lease on it: b holds it") as e:
+        c.heartbeat(t)
+    assert "taken over" not in str(e.value)
+    with pytest.raises(LeaseLost, match="you never claimed"):
+        c.complete_task(t, "done", "not mine")
+    assert _events(lead, t) == [("created", "lead"), ("claimed", "b")]
+
+
+def test_a_takeover_is_dated_when_it_happened_not_when_it_waited(db_url: str) -> None:
+    """Review: a claim that waited for the task locks was dated when its transaction began, so LeaseLost named a
+    takeover time before the takeover."""
+    pid = make_project(db_url)
+    lead = Ledger.open(project=pid, agent="lead", database_url=db_url)
+    a = Ledger.open(project=pid, agent="a", database_url=db_url)
+    b = Ledger.open(project=pid, agent="b", database_url=db_url)
+    [t] = lead.create_tasks([{"title": "x"}])
+    assert a.next_task() is not None
+    _run_out_lease(db_url, t)
+    with psycopg.connect(db_url, autocommit=True) as hold:
+        hold.execute("SELECT pg_advisory_lock(hashtext(%s))", ("intent:" + pid,))
+        claim = threading.Thread(target=b.next_task)
+        claim.start()
+        time.sleep(1.5)
+        released = hold.execute("SELECT clock_timestamp()").fetchone()[0]  # type: ignore[index]
+        hold.execute("SELECT pg_advisory_unlock(hashtext(%s))", ("intent:" + pid,))
+        claim.join(timeout=30)
+    [ev] = [e for e in lead.get(t)["events"] if e["event"] == "claimed" and e["agent_id"] == "b"]
+    from datetime import datetime
+
+    assert datetime.fromisoformat(ev["created_at"]) >= released
+
+
 def test_a_late_complete_and_a_lost_heartbeat_work_with_tokens(db_url: str) -> None:
     """The holder writes the expiry in its own name, which the token trigger allows."""
     pid = make_project(db_url)
