@@ -42,8 +42,9 @@
 
 - A worker report that cites the worker's own records is no longer captured again as a note when the worker ran in
   Claude Code's REPL mode: the receipts of its tool calls are read from the transcript's virtual rows, whose output is
-  in `toolUseResult` rather than in the empty `tool_result` content (of a Bash call, its `stdout`, past benchbook's own
-  `warning:`, `notice:` and `note:` lines, which REPL mode merges into it), and an `exp run` after one leading
+  in `toolUseResult` rather than in the empty `tool_result` content (of a Bash call, its `stdout`; the receipt is its last
+  receipt-shaped line, past benchbook's warnings, which REPL mode merges into it, and the directory `cd` prints under
+  `CDPATH`), and an `exp run` after one leading
   `cd DIR &&` or before one trailing `2>&1` counts as a write. In the SciFact swarm all 14 auto-captured notes
   were such reports. The author of an `exp run` write is benchbook's `--agent`, not an `--agent` of the evaluation
   command after `--`.

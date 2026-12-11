@@ -158,8 +158,8 @@ def _punct(token: str) -> bool:
 def _result_text(row: dict[str, Any], block: dict[str, Any]) -> str:
     """The text of a tool result. A tool call made inside a Claude Code REPL-mode script is a pair of isVirtual rows
     whose tool_result content is empty; its output is only in the row's toolUseResult: a string for an MCP tool, an
-    object with stdout and stderr for Bash, whose stdout alone holds benchbook's receipt (docs/harnesses.md, "Claude
-    Code: REPL mode transcripts"). A failed call has its error text in content."""
+    object with stdout and stderr for Bash, whose stdout holds the command's output, its stderr merged in
+    (docs/harnesses.md, "Claude Code: REPL mode transcripts"). A failed call has its error text in content."""
     text = _flatten(block.get("content")).strip()
     if text:
         return text
@@ -174,33 +174,53 @@ def _result_text(row: dict[str, Any], block: dict[str, Any]) -> str:
 def _receipt(text: str, prefix: str, is_mcp: bool) -> str | None:
     """Accept a new ID from a write response. A duplicate response refers to an already existing record: its id
     is that record (claims) or missing (a refused experiment). A repeat recorded in notify mode is new: its id
-    differs from duplicate_of."""
-    from ..core.ids import SHORT_ID_RE
+    differs from duplicate_of.
 
-    if not is_mcp:
-        text = _NOTE_LINE.sub("", text).strip()
-    try:
-        result = json.loads(text)
-    except ValueError:
-        result = None if is_mcp else _exp_run_receipt(text)
-    if isinstance(result, dict):
-        ref = result.get("id")
-        dup = result.get("duplicate_of")
-        if result.get("ok") is False or (dup is not None and (ref is None or ref == dup)):
+    A Bash write's receipt is the last receipt-shaped line of its output. Who wrote the output is settled by the
+    command line (_write_tool: one benchbook command, after at most one cd), not by the text, so lines that are not
+    receipts are benchbook's own notes or cd's (a warning, a notice, the directory cd prints under CDPATH; a REPL-mode
+    shell merges stderr into stdout) and are passed over. Stripping each kind of line in turn missed the next one."""
+    if is_mcp:
+        try:
+            return _receipt_of(json.loads(text), prefix)
+        except ValueError:
             return None
-    elif not is_mcp and prefix == "e":
-        match = re.fullmatch(r"(e:[0-9a-f]{8}) (?:improved|no_change|worse|failed|unscored)(?:  ★ new best)?", text)
-        ref = match[1] if match else None
-    else:
-        ref = text if not is_mcp else None
-    if isinstance(ref, str) and ref.startswith(prefix + ":") and SHORT_ID_RE.fullmatch(ref):
-        return ref
+    try:
+        return _receipt_of(json.loads(text), prefix)  # the whole output is one JSON document (--json, or indented)
+    except ValueError:
+        pass
+    if (run := _exp_run_receipt(text)) is not None:
+        return _receipt_of(run, prefix)
+    for line in reversed(text.splitlines()):
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                obj = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(obj, dict):
+                return _receipt_of(obj, prefix)
+        elif prefix == "e" and (m := _EXP_RECORD.fullmatch(line)):
+            return _receipt_of({"id": m[1]}, prefix)
+        elif prefix != "e" and line.startswith(prefix + ":"):
+            return _receipt_of({"id": line}, prefix)
     return None
 
 
-# benchbook's own stderr lines: a REPL-mode shell merges them into stdout next to the receipt. Only these are skipped,
-# so other text around a receipt still makes it none.
-_NOTE_LINE = re.compile(r"^(?:warning|notice|note): .*$\n?", re.M)
+_EXP_RECORD = re.compile(r"(e:[0-9a-f]{8}) (?:improved|no_change|worse|failed|unscored)(?:  ★ new best)?")
+
+
+def _receipt_of(result: Any, prefix: str) -> str | None:
+    from ..core.ids import SHORT_ID_RE
+
+    if not isinstance(result, dict):
+        return None
+    ref, dup = result.get("id"), result.get("duplicate_of")
+    if result.get("ok") is False or (dup is not None and (ref is None or ref == dup)):
+        return None
+    if isinstance(ref, str) and ref.startswith(prefix + ":") and SHORT_ID_RE.fullmatch(ref):
+        return ref
+    return None
 
 
 def _exp_run_receipt(text: str) -> dict[str, Any] | None:

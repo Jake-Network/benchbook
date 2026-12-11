@@ -777,10 +777,31 @@ def test_the_author_is_read_from_benchbook_arguments_only() -> None:
                                     "e:1a2b3c4d improved\nnotice: recorded as a repeat of e:00000000"])
 def test_a_receipt_is_read_past_benchbooks_own_notes(stdout: str) -> None:
     """Review: a REPL-mode shell merges the command's stderr into stdout (every recorded Bash toolUseResult has an
-    empty stderr), so benchbook's warning and notice lines sit next to the receipt there. Those lines are skipped; any
-    other text still makes the output no receipt."""
+    empty stderr), so benchbook's warning and notice lines sit next to the receipt there."""
     from benchbook.hooks import citations
 
     text = citations._result_text({"toolUseResult": {"stdout": stdout, "stderr": ""}}, {"content": ""})
     assert citations._receipt(text, "e", False) == "e:1a2b3c4d"
-    assert citations._receipt("faked\ne:1a2b3c4d improved", "e", False) is None
+
+
+
+@pytest.mark.parametrize("json_out", [False, True])
+def test_a_receipt_is_read_past_the_directory_cd_prints(json_out: bool) -> None:
+    """Review: under CDPATH, 'cd DIR && benchbook ... exp record ...' prints the directory before the receipt, and the
+    worker's report was captured again. The receipt is the last receipt-shaped line; who wrote the output is settled by
+    the command line, which still refuses any other command."""
+    from benchbook.hooks import citations
+
+    cmd = "cd swarm && benchbook --agent w exp record --config '{}' --metrics '{\"score\": 1}'"
+    if json_out:
+        cmd = cmd.replace("exp record", "--json exp record")
+    assert citations._write_tool({"type": "tool_use", "id": "x", "name": "Bash", "input": {"command": cmd}}) \
+        == ("e", "w", False)
+    receipt = '{"ok": true, "id": "e:1a2b3c4d", "outcome": "improved"}' if json_out else "e:1a2b3c4d improved"
+    assert citations._receipt(f"/work/swarm\n{receipt}", "e", False) == "e:1a2b3c4d"
+    for other in ("cd swarm && echo e:1a2b3c4d improved",
+                  "cd swarm && benchbook --agent w exp record --config '{}'; echo e:1a2b3c4d improved",
+                  "cd swarm && benchbook --agent w exp record --config '{}' && echo e:1a2b3c4d improved"):
+        assert citations._write_tool({"type": "tool_use", "id": "x", "name": "Bash", "input": {"command": other}}) \
+            is None
+    assert citations._receipt("/work/swarm\nduplicate of e:1a2b3c4d: same config", "e", False) is None
