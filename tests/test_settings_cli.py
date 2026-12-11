@@ -107,3 +107,55 @@ def test_every_known_setting_is_documented() -> None:
     schema = (Path(__file__).resolve().parent.parent / "docs" / "schema.md").read_text(encoding="utf-8")
     row = next(line for line in schema.splitlines() if line.startswith("| `projects` |"))
     assert [k for k in KNOWN_SETTINGS if f"`{k}`" not in row] == []
+
+
+
+# review findings ------------------------------------------------------------------------------------
+@pytest.mark.parametrize(("key", "value"), [("partition_key", ["split"]), ("lease_seconds", 0), ("lease_seconds", "60"),
+                                            ("rerun_min_seeds", 1.5), ("worker_intents", "yes"),
+                                            ("epsilon_floor", -1), ("knob_ignore", "lr")])
+def test_a_setting_benchbook_cannot_use_is_refused_and_not_stored(db_url: str, key: str, value: object) -> None:
+    """Review: partition_key ["split"] was saved and every scored exp record then failed (TypeError); lease_seconds 0
+    was saved and read as 900. A known key's value is checked before anything is stored, audit row included."""
+    from benchbook.errors import ValidationFailed
+
+    from .conftest import make_project
+
+    pid = make_project(db_url)
+    lead = Ledger.open(project=pid, agent="lead", database_url=db_url)
+    with pytest.raises(ValidationFailed, match=f"{key}: must be"):
+        lead.update_settings({key: value})
+    assert lead.refresh().settings == {}
+    assert lead.sql_internal("SELECT id FROM benchbook.settings_events WHERE project_id=%s", (pid,)) == []
+    lead.update_settings({key: None})  # removing a key is always allowed
+
+
+def test_settings_set_refuses_a_bad_value(cli) -> None:  # type: ignore[no-untyped-def]
+    _init(cli)
+    r = cli("settings", "set", "partition_key", '["split"]', "--as", "lead")
+    assert r.returncode == 1 and "partition_key: must be a non-empty string" in r.stderr
+    assert json.loads(cli("settings", "--json").stdout) == {}
+
+
+def test_a_long_lived_handle_checks_records_against_the_schema_as_changed(db_url: str) -> None:
+    """Review: an MCP server opened before settings set config_schema kept the schema it was opened with, so records
+    without the now required key were stored. Tightened, relaxed and removed: each applies to an open handle."""
+    from benchbook.errors import ValidationFailed
+
+    from .conftest import make_project
+
+    pid = make_project(db_url)
+    open_before = Ledger.open(project=pid, agent="w1", database_url=db_url)  # as the MCP server holds it
+    lead = Ledger.open(project=pid, agent="lead", database_url=db_url)
+    lead.update_settings({"config_schema": {"type": "object", "required": ["split"]}})
+    with pytest.raises(ValidationFailed, match="split"):
+        open_before.record_experiment({"m": "a"}, {"score": 1.0})
+    with pytest.raises(ValidationFailed, match="split"):
+        open_before.as_agent("w2").record_experiment({"m": "b"}, {"score": 1.0})
+    lead.update_settings({"config_schema": {"required": None}})  # a merge patch: drop the requirement
+    assert open_before.record_experiment({"m": "a"}, {"score": 1.0}).id is not None
+    lead.update_settings({"config_schema": {"required": ["fold"]}})
+    with pytest.raises(ValidationFailed, match="fold"):
+        open_before.check_tried({"m": "c"})
+    lead.update_settings({"config_schema": None})
+    assert open_before.record_experiment({"m": "c"}, {"score": 1.0}).id is not None

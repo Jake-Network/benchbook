@@ -7,7 +7,7 @@ import math
 import re
 import threading
 from collections import Counter
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import date, datetime
 from decimal import Decimal
@@ -88,6 +88,37 @@ KNOWN_SETTINGS = ("config_schema", "lease_seconds", "max_lease_seconds", "worker
                   "epsilon_floor", "replicates", "knob_ignore", "ar_partition_aliases", "last_knobs", "last_code_hash",
                   "last_code_hashes")
 
+def _whole(least: int) -> Callable[[Any], str | None]:
+    def ok(v: Any) -> str | None:
+        good = isinstance(v, int) and not isinstance(v, bool) and v >= least
+        return None if good else f"must be a whole number >= {least}"
+    return ok
+
+
+def _of(kind: type, what: str) -> Callable[[Any], str | None]:
+    return lambda v: None if isinstance(v, kind) and not (kind is int and isinstance(v, bool)) else f"must be {what}"
+
+
+# What each known setting must hold, checked before a change is stored (settings_problems): a wrong type was saved and
+# broke later writes (partition_key ["split"] made every scored record fail), and lease_seconds 0 was saved and read
+# as the 900 s default. config_schema is checked as a JSON Schema on its own; last_* are autoresearch's state.
+_SETTING_RULES: dict[str, Callable[[Any], str | None]] = {
+    "lease_seconds": _whole(1), "max_lease_seconds": _whole(1), "rerun_min_seeds": _whole(1),
+    "rerun_min_authors": _whole(1), "blob_max_bytes": _whole(1), "replicates": _whole(0),
+    "partition_key": lambda v: None if isinstance(v, str) and v.strip() else "must be a non-empty string",
+    "worker_intents": _of(bool, "true or false"), "outcome_baseline": _of(str, "a string"),
+    "partitions": _of(dict, "an object"), "ar_partition_aliases": _of(dict, "an object"),
+    "epsilon_floor": lambda v: None if _num(v) is not None and v >= 0 else "must be a number >= 0",
+    "knob_ignore": lambda v: (None if isinstance(v, list) and all(isinstance(x, str) for x in v)
+                              else "must be a list of strings"),
+}
+
+
+def settings_problems(patch: dict[str, Any]) -> list[str]:
+    """Known settings in a patch whose value benchbook cannot use; null (removal) and unknown keys pass."""
+    return [f"{k}: {why} (got {json.dumps(v)})" for k, v in patch.items()
+            if v is not None and (rule := _SETTING_RULES.get(k)) and (why := rule(v))]
+
 # No 'expired' event since the task's last 'claimed' one (task id: %(t)s), so a lease expires once
 # (Ledger._mark_expired).
 _NO_EXPIRY_SINCE_CLAIM = """NOT EXISTS (
@@ -140,7 +171,8 @@ class Ledger:
         self.token = token  # set: every transaction of this handle is bound to `agent` by its token (identity.py)
         self.pack: Pack = load_pack(project.pack)
         cs = project.settings.get("config_schema")
-        self._config_validator = Draft202012Validator(cs) if cs else None
+        # (schema, its validator): _config_validator re-reads the schema, since another process may change it
+        self._schema: tuple[Any, Draft202012Validator | None] = (cs, Draft202012Validator(cs) if cs else None)
 
     # ------------------------------------------------------------------ setup
 
@@ -243,6 +275,8 @@ class Ledger:
             raise BenchbookError("project id must be a lowercase slug: [a-z0-9][a-z0-9_-]*")
         load_pack(pack)  # unknown packs fail before anything is written
         st = dict(settings or {})
+        if problems := settings_problems(st):
+            raise ValidationFailed(problems)
         if config_schema is not None:
             try:
                 Draft202012Validator.check_schema(config_schema)
@@ -277,6 +311,8 @@ class Ledger:
         if not isinstance(patch, dict) or not patch:
             raise ValidationFailed(["patch: must be a non-empty JSON object"])
         canonical_json(patch)
+        if problems := settings_problems(patch):
+            raise ValidationFailed(problems)  # nothing stored, no settings_events row
         with self._conn() as conn:
             conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (self.project_id,))
             row = conn.execute("SELECT settings FROM benchbook.projects WHERE id=%s FOR UPDATE",
@@ -881,9 +917,21 @@ class Ledger:
             problems.append(f"config: {size} bytes serialised, limit {self.pack.config_max_bytes}")
         if problems:
             raise ValidationFailed(problems)
-        if self._config_validator is not None:
-            check(self._config_validator, stored, "config")
+        if (validator := self._config_validator()) is not None:
+            check(validator, stored, "config")
         return stored
+
+    def _config_validator(self) -> Draft202012Validator | None:
+        """The validator of settings.config_schema as stored now: a long-lived handle (the MCP server keeps one per
+        agent) must not check records against the schema it was opened with after `settings set` changed it."""
+        with self._conn() as conn:
+            row = conn.execute("SELECT settings->'config_schema' AS cs FROM benchbook.projects WHERE id=%s",
+                               (self.project_id,)).fetchone()
+        cs = row["cs"] if row else None
+        cached = self._schema
+        if cs != cached[0]:
+            cached = self._schema = (cs, Draft202012Validator(cs) if cs else None)
+        return cached[1]
 
     def _key(self, cfg: dict[str, Any], code_ref: str | None) -> str:
         return dedup_key(cfg, code_ref, self.pack.dedup_ignore)

@@ -341,7 +341,11 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   with every prompt. `update_settings` still stores any key (packs and integrations add their own), but the CLI warns
   about a key outside `KNOWN_SETTINGS`, since a typo such as `lease_second` was otherwise kept and read by nothing.
   `init --partition-key` sets the key only on a new project; on an existing one it points to `settings set`, so
-  re-running init never changes how recorded results are compared.
+  re-running init never changes how recorded results are compared. A known key's value is checked before it is
+  stored (type and range, `settings_problems`): `partition_key` `["split"]` was saved and every scored record failed
+  after it, and `lease_seconds` 0 was saved and silently read as 900. A record reads `config_schema` as stored when
+  it is checked, not as the handle was opened: the MCP server keeps one handle per agent for its whole life, so a
+  schema set from the CLI did not apply to it.
 - **MCP.** `mcp` 2.x (`MCPServer`), pinned `mcp>=2.3,<3`. Expected failures are raised as `ToolError` so the model sees
   the message (other exceptions are masked). stdio MCP advertises its tools before opening the project, so
   `benchbook init` works in the same session. `benchbook serve` mounts the HTTP MCP at `/mcp` with the SDK's Host-header
