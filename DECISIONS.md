@@ -710,6 +710,13 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   `Agent` (`tool_response` text blocks).
 - **Uncited output is captured:** subagent output that cites no existing `e:/c:/t:` id. A hash of the full report gives
   idempotence while keeping distinct reports with the same opening.
+- **Write receipts are read where the transcript keeps them.** A tool result's text is its `content`, or, when that is
+  empty, the row's `toolUseResult` (a string, or `stdout` and `stderr`): Claude Code's REPL mode writes each tool call a
+  script makes as virtual rows with empty content (docs/harnesses.md), and in the SciFact swarm all 14 captured notes
+  cited the worker's own records that the hook could not see. One function (`_result_text`) reads it, so the next
+  format change is one fix. A Bash line counts as a benchbook write only when it is that one command, allowing one
+  leading `cd DIR &&` (how those workers ran every `exp run`) and one trailing `2>&1`; a pipe such as `| tail` is
+  still refused, because output after the benchbook call could replace or fake the receipt line.
 - **A worker's report length is held by the hook, not only asked for.** Every worker report stays in the lead's
   context: in the 16-worker H5 runs of C, 48 reports of about 530 tokens each were the second largest part of the
   lead's peak context, although the worker definition asked for "a short summary plus a list of record ids". The

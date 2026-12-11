@@ -45,6 +45,39 @@ Code hooks reference (https://code.claude.com/docs/en/hooks, read on 2026-12-07)
 `NotebookEdit` is not read: the reference does not name its path field. A failed call (`is_error` on its
 `tool_result`) changed nothing and is not counted.
 
+## Claude Code: REPL mode transcripts
+
+The capture hook reads a subagent's transcript for the receipts of its own writes (the ids an `exp run`, an
+`exp record` or an MCP `propose_claim`/`record_experiment` call returned), so that a report citing them is not
+captured again as a note. This is transcript content, not hook input, and Claude Code's documentation does not define
+the transcript format, so there is nothing to quote: what follows is what Claude Code 2.1.345 wrote, kept as
+`tests/fixtures/transcripts/repl_worker_a.jsonl` and `repl_worker_b.jsonl` (two SciFact worker transcripts, with
+statements, outputs and paths removed).
+
+A worker that runs in REPL mode makes its tool calls from a script. Each call is a pair of rows marked
+`"isVirtual": true`: an assistant row with a `tool_use` block whose id starts with `repl_`, and a user row with
+its `tool_result`. A successful call's `tool_result.content` is the empty string; its output is only in the user row's
+`toolUseResult`:
+
+```json
+{"type": "user", "isVirtual": true, "message": {"role": "user", "content": [
+  {"type": "tool_result", "tool_use_id": "repl_0abd4dcc-…", "content": "", "is_error": false}]},
+ "toolUseResult": {"stdout": "benchbook: recorded e:3a3dccab worse ndcg_at_10=0.72653 (ok, 6.8s)", "stderr": "",
+                   "interrupted": false, "isImage": false, "noOutputExpected": false}}
+```
+
+For an MCP tool, `toolUseResult` is the tool's answer as a JSON string (`"{\"id\":\"c:98813afa\",
+\"duplicate_of\":null}"`); for Bash an object with `stdout` and `stderr`; for Write an object with `filePath`. A
+failed call has `is_error: true`, its error text in `content`, and no `toolUseResult`. The hook reads `content`
+when it is not empty, otherwise `toolUseResult` (`hooks/citations.py`, `_result_text`). The outer `REPL` tool
+call and its result are ordinary rows and hold no receipts.
+
+These workers also ran every `exp run` as `cd '<dir>' && benchbook --agent … exp run …`. A Bash line is read as a
+benchbook write when it is that one command, optionally after one leading `cd DIR &&` and before one trailing
+`2>&1`; a pipe, `;`, a second `&&` or another redirect could change the output after the benchbook call, so such a
+line is not read as a receipt. Edit and Write calls (where a subagent worked) are read from the `tool_use` input and
+`is_error`, which the virtual rows carry as the others do.
+
 ## Claude Code: whose report it is
 
 The automatic re-run gives each report its own verdict and reads when the reporting agent's run started from that

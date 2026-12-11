@@ -112,8 +112,14 @@ def _write_tool(block: dict[str, Any]) -> tuple[str, str | None, bool] | None:
         command = list(lexer)
     except ValueError:
         return None
-    # A series of shell commands can return unrelated output after the Benchbook call.
-    if any(all(c in "();<>|&" for c in part) for part in command if part):
+    # One leading "cd DIR &&" and one trailing "2>&1" leave the output the benchbook command's own (REPL-mode workers
+    # ran every exp run from cd '<dir>' &&). Anything else (a pipe, ";", a second "&&", a redirect) can add or
+    # replace output after the benchbook call, so such a line is not read as a receipt.
+    if len(command) >= 3 and command[0] == "cd" and command[2] == "&&" and not _punct(command[1]):
+        command = command[3:]
+    if command[-3:] == ["2", ">&", "1"]:
+        command = command[:-3]
+    if any(_punct(part) for part in command if part):
         return None
     args = iter(command)
     cmd = next(args, "")
@@ -141,6 +147,26 @@ def _write_tool(block: dict[str, Any]) -> tuple[str, str | None, bool] | None:
             positional.append(arg)
     prefix = CLI_WRITES.get((positional[0], positional[1])) if len(positional) == 2 else None
     return (prefix, author, False) if prefix else None
+
+
+def _punct(token: str) -> bool:
+    return all(c in "();<>|&" for c in token)
+
+
+def _result_text(row: dict[str, Any], block: dict[str, Any]) -> str:
+    """The text of a tool result. A tool call made inside a Claude Code REPL-mode script is a pair of isVirtual rows
+    whose tool_result content is empty; its output is only in the row's toolUseResult: a string for an MCP tool, an
+    object with stdout and stderr for Bash (docs/harnesses.md, "Claude Code: REPL mode transcripts"). A failed call
+    has its error text in content."""
+    text = _flatten(block.get("content")).strip()
+    if text:
+        return text
+    result = row.get("toolUseResult")
+    if isinstance(result, str):
+        return result.strip()
+    if isinstance(result, dict):
+        return "\n".join(v for k in ("stdout", "stderr") if isinstance(v := result.get(k), str) and v).strip()
+    return ""
 
 
 def _receipt(text: str, prefix: str, is_mcp: bool) -> str | None:
@@ -229,7 +255,7 @@ def scan_transcript(data: dict[str, Any], fired_at: datetime) -> tuple[
                         continue
                     if (call := calls.pop(tool_id, None)) and not b.get("is_error"):
                         prefix, author, is_mcp = call
-                        if ref := _receipt(_flatten(b.get("content")).strip(), prefix, is_mcp):
+                        if ref := _receipt(_result_text(row, b), prefix, is_mcp):
                             receipts[ref] = author
                     elif (target := edits.pop(tool_id, None)) and not b.get("is_error"):
                         edited[target] = None

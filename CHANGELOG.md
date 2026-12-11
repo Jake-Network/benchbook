@@ -31,6 +31,14 @@
   without `task_id`) or the task is finished; the MCP heartbeat description and the worker agent say the same,
   where they told workers to stop work on any lost lease.
 
+### Hooks and plugins
+
+- A worker report that cites the worker's own records is no longer captured again as a note when the worker ran in
+  Claude Code's REPL mode: the receipts of its tool calls are read from the transcript's virtual rows, whose output is
+  in `toolUseResult` rather than in the empty `tool_result` content, and an `exp run` after one leading
+  `cd DIR &&` or before one trailing `2>&1` counts as a write. In the SciFact swarm all 14 auto-captured notes
+  were such reports.
+
 ### Command line
 
 - `benchbook settings` prints the project settings and `benchbook settings set KEY VALUE --as lead` changes one
