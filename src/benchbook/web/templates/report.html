@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>benchbook results · {{ res.project }} · {{ s.label }}</title>
+<style>{{ css }}</style></head><body><main>
+<h1>benchbook results: {{ res.project }}</h1>
+{% if simulation %}<p class="sim">Simulation · scripted workers · no model calls</p>{% endif %}
+<p class="meta">Generated {{ res.taken_at.isoformat(timespec='seconds') }} by benchbook {{ res.version }} · scope <b>{{ s.label }}</b> · {{ res.metric or 'no primary metric' }} ({{ 'higher' if res.direction == 'max' else 'lower' }} is better)</p>
+<p>Goal: {{ res.goal|scrub }}</p>
+<p class="meta">{{ s.runs.total }} runs: {{ s.runs.ok }} ok, {{ s.runs.failed }} failed, {{ s.runs.invalidated }} of them invalidated; {{ s.runs.duplicates_rejected }} duplicate{{ '' if s.runs.duplicates_rejected == 1 else 's' }} refused and not stored.</p>
+{% set b = s.best_observed %}{% set v = s.best_verified %}{% set st = s.observed_status %}
+<section class="cards">
+<div class="card"><div class="k">Best observed</div><div class="v">{{ b.value|num if b else '—' }}</div>
+<div class="m">{% if b %}one run · {{ b.id }} · {{ b.author|scrub }}{% if b.seed is not none %} · seed {{ b.seed }}{% endif %}{% else %}no successful run yet{% endif %}</div></div>
+<div class="card good"><div class="k">Best verified improvement</div><div class="v">{{ v.mean|num if v else '—' }}</div>
+<div class="m">{% if v %}evidence mean of {{ v.n }} runs{% if v.std is not none %} ± {{ v.std|num }}{% endif %}{% if v.rerun_mean is not none %} · independent reruns {{ v.rerun_mean|num }}{% endif %} · {{ v.claim }} · {{ v.decision }}{% else %}nothing verified by rerun against a baseline yet{% endif %}</div></div>
+<div class="card"><div class="k">Compared with when decided</div><div class="v">{{ v.baseline|num if v else '—' }}</div>
+<div class="m">{% if v %}{{ v.baseline_text or '' }}{% if v.epsilon is not none %} · epsilon {{ v.epsilon|num }}{% endif %}{% endif %}</div></div>
+<div class="card"><div class="k">Next run compared with</div><div class="v">{{ s.next_baseline.value|num if s.next_baseline.value is not none else '—' }}</div>
+<div class="m">{{ s.next_baseline.source }} · epsilon {{ s.next_baseline.epsilon|num }}</div></div>
+</section>
+{% if st and st.state != 'verified' %}<h2>Why the best observed run is not the verified one</h2><p>{{ st.detail|sentence(400)|scrub }}{% if st.claim %} ({{ st.claim }}){% endif %}</p>{% endif %}
+{% if s.higher_invalidated %}<p class="meta">A higher run, {{ s.higher_invalidated.id }} ({{ s.higher_invalidated.value|num }}), was invalidated and is not counted.</p>{% endif %}
+{% for e in s.excluded %}<p class="meta">Verified but not ranked: {{ e.claim }}, {{ e.reason }}.</p>{% endfor %}
+{% if chart_svg %}<figure>{{ chart_svg }}<figcaption class="meta">{{ legend }}. Claims verified once and later superseded, retracted or invalidated are not drawn.</figcaption></figure>{% endif %}
+{% if v %}<h2>The verified runs</h2>
+<table><thead><tr><th>run</th><th>author</th><th>seed</th><th>value</th><th></th></tr></thead><tbody>
+{% for e in v.evidence %}<tr><td>{{ e.id }}</td><td>{{ e.author|scrub }}</td><td>{{ '' if e.seed is none else e.seed }}</td><td>{{ e.value|num }}</td><td>{{ 'original' if e.original else 'rerun' }}</td></tr>{% endfor %}
+</tbody></table>
+<p>Claim: {{ v.statement|scrub }}</p>
+<p>Configuration and code (to reproduce):</p><ul>{% for k, val in config %}<li>{{ k }}: {{ val }}</li>{% endfor %}<li>code_ref: {{ (v.code_ref or 'not recorded')|scrub }}</li></ul>{% endif %}
+{% if s.judgements %}<h2>Decisions in this scope</h2>
+<table><thead><tr><th>claim</th><th>status</th><th>mean / independent</th><th>decision</th><th>statement</th></tr></thead><tbody>
+{% for j in s.judgements %}<tr><td>{{ j.claim }}</td><td class="st-{{ j.status }}">{{ j.status }}</td><td>{% if j.mean is not none %}{{ j.mean|num }}{% if j.rerun_mean is not none %} / {{ j.rerun_mean|num }}{% endif %}{% endif %}</td><td>{{ j.decision or '' }}</td><td>{{ j.statement|scrub }}{% if j.status in ('refuted', 'inconclusive') and j.rationale %}<div class="meta">{{ j.rationale|sentence(200)|scrub }}</div>{% endif %}</td></tr>{% endfor %}
+</tbody></table>{% endif %}
+<h2>Limits</h2><ul>{% for x in limits %}<li>{{ x }}</li>{% endfor %}</ul>
+<p class="meta">How these numbers are defined: {{ docs }}</p>
+</main></body></html>

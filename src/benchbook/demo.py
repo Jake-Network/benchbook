@@ -194,6 +194,12 @@ def scenario(say: Callable[[str], None]) -> tuple[list[dict[str, Any]], Any]:
     return steps, res
 
 
+def _lead() -> Any:
+    from .core.ledger import Ledger
+
+    return Ledger.open(project=PROJECT, agent="lead")
+
+
 def why_lines(res: Any) -> list[str]:
     """The difference between the two numbers, from the summary's own fields."""
     (s,) = res.scopes
@@ -242,8 +248,10 @@ def serve(port: int) -> None:
         sock.close()
 
 
-def run(json_out: bool = False, serve_port: int | None = None) -> int:
+def run(json_out: bool = False, serve_port: int | None = None, report_path: Path | None = None) -> int:
+    from . import report as reports
     from ._version import __version__
+    from .errors import BenchbookError
 
     t0 = time.perf_counter()
     lines: list[str] = []
@@ -254,16 +262,30 @@ def run(json_out: bool = False, serve_port: int | None = None) -> int:
         else:
             print(text, flush=True)
 
-    if not json_out:
-        print(SIM_LINE, flush=True)
-        print(f"benchbook {__version__} · a temporary ledger in a new directory, removed at exit\n", flush=True)
     if json_out and serve_port is not None:
         print("error: --serve keeps a viewer running; it cannot be combined with --json", file=sys.stderr)
         return 1
+    target, kind = None, None
+    if report_path is not None:  # checked, and made absolute, before the demo moves to its temporary directory
+        try:
+            kind = reports.format_for(report_path)
+            target = reports.check_target(report_path, force=False)
+        except BenchbookError as e:
+            print(f"error: --report: {e}", file=sys.stderr)
+            return 1
+    if not json_out:
+        print(SIM_LINE, flush=True)
+        print(f"benchbook {__version__} · a temporary ledger in a new directory, removed at exit\n", flush=True)
     served = False
     try:
         with isolated():
             steps, res = scenario(say)
+            if target is not None and kind is not None:
+                from .core import results
+
+                full = results.summarize(_lead(), chart=kind == "html")
+                reports.write(target, reports.render(full, full.scopes[0], kind, simulation=True), force=False)
+                say(f"wrote {target}")
             if serve_port is not None:
                 report(res, time.perf_counter() - t0)
                 served = True
@@ -282,11 +304,12 @@ def run(json_out: bool = False, serve_port: int | None = None) -> int:
     elapsed = time.perf_counter() - t0
     if json_out:
         print(json.dumps({"simulation": True, "note": SIM_LINE, "version": __version__, "steps": steps,
-                          "results": res.model_dump(mode="json"), "elapsed_s": round(elapsed, 2)},
-                         ensure_ascii=False))
+                          "results": res.model_dump(mode="json"), "elapsed_s": round(elapsed, 2),
+                          "report": str(target) if target else None}, ensure_ascii=False))
         return 0
     report(res, elapsed)
     print("  benchbook demo --serve             the same cycle, then its ledger in the viewer")
+    print("  benchbook demo --report demo.html  the same cycle, written to a file you can share")
     print(f"  your own project: {DOCS}")
     return 0
 

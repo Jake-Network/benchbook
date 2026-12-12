@@ -54,6 +54,11 @@ which also removes the ledger. The overview opens with the same numbers as the t
 single runs, the green diamonds and line are verified improvements from the time they were decided, and the red
 crosses are refused claims at their evidence mean.
 
+## As a file
+
+`benchbook demo --report demo.html` (or `demo.md`) writes the same results before the ledger is removed, with the
+simulation line kept ([reports](report.md)). An existing file is not replaced.
+
 ## What it does not touch
 
 The demo removes every `BENCHBOOK_*`, `ASSAY_*` and `PG*` variable for the run. It starts its own Postgres in a new

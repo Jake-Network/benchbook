@@ -713,17 +713,43 @@ def serve(host: Annotated[str, typer.Option()] = "127.0.0.1",
     run(host=host, port=port, toolset=toolset, project=STATE["project"], token=token)
 
 
+@app.command("report")
+def report_cmd(output: Annotated[Path, typer.Option("--output", "-o", help="the file to write (.md or .html)")],
+               fmt: Annotated[str | None, typer.Option("--format", help="markdown or html (default: from --output)")]
+               = None,
+               partition: Annotated[str | None, typer.Option(help="the partition, required when there are several")]
+               = None,
+               force: Annotated[bool, typer.Option("--force", help="replace an existing file")] = False) -> None:
+    """Write the results of one partition to a Markdown or a single offline HTML file."""
+    from .. import report
+    from ..core import results
+
+    kind = report.format_for(output, fmt)
+    target = report.check_target(output, force)
+    lg = ledger(read_only=True)
+    if lg.pack.name == "code":
+        die("report covers experiment projects; a code project's state is benchbook status")
+    res = results.summarize(lg, partition, all_scopes=False, chart=kind == "html")
+    (scope,) = res.scopes
+    n = report.write(target, report.render(res, scope, kind), force)
+    emit({"path": str(target), "format": kind, "bytes": n, "partition": scope.selector, "scope": scope.label,
+          "taken_at": res.taken_at.isoformat()},
+         f"wrote {target} ({kind}, {scope.label}, read at {res.taken_at.isoformat(timespec='seconds')})")
+
+
 @app.command()
 def demo(serve: Annotated[bool, typer.Option("--serve", help="then show it in the viewer on 127.0.0.1 until Ctrl+C")]
          = False,
          port: Annotated[int, typer.Option(help="the viewer's port with --serve; a port in use takes a free one")]
-         = 7466) -> None:
+         = 7466,
+         report: Annotated[Path | None, typer.Option("--report", help="also write the results to this .html or .md "
+                                                     "file before the ledger is removed")] = None) -> None:
     """Run the verification cycle on a scripted CPU simulation in a temporary ledger (no model calls)."""
     if STATE["project"] or STATE["agent"]:
         die("demo runs in its own temporary project; --project and --agent do not apply")
     from ..demo import run
 
-    raise typer.Exit(run(json_out=bool(STATE["json"]), serve_port=port if serve else None))
+    raise typer.Exit(run(json_out=bool(STATE["json"]), serve_port=port if serve else None, report_path=report))
 
 
 @app.command()

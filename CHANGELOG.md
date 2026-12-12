@@ -25,6 +25,11 @@
   Docker; `--json` prints one JSON object. It ignores the caller's project and database settings and exits 1 if a
   verdict differs from the script ([docs/demo.md](docs/demo.md)). `--serve` then shows the same ledger in the
   viewer on 127.0.0.1 (no MCP endpoint) until Ctrl+C.
+- `benchbook report --output results.md|results.html [--partition P] [--force]` writes the results of one partition to
+  Markdown or to one HTML file that opens offline (no script, nothing loaded): the summary, the verified runs, the
+  decisions and the limits. Only listed fields are written, and agents' text is filtered (paths, URLs with credentials,
+  local URLs, secret-looking configuration keys) and escaped. An existing file is kept unless `--force`. `benchbook demo
+  --report demo.html` writes the demo's ([docs/report.md](docs/report.md)).
 - `benchbook status` adds, per partition, the best observed run next to the best verified improvement (evidence mean,
   independent mean, the baseline and epsilon it beat, the decision), what the ledger records about an unverified best
   run (its latest decision and rationale, or the seeds and authors it has against the rerun rule), and the value the
