@@ -62,7 +62,7 @@ def isolated() -> Iterator[Path]:
     read or changed. On the way out (success, error, Ctrl+C or SIGTERM) the server started here is stopped and the
     directory removed; the caller's environment and working directory come back. SIGHUP counts as Ctrl+C."""
     from .core.ledger import Ledger
-    from .db.conn import stop_embedded
+    from .db.conn import is_cluster, stop_embedded
 
     saved_env, saved_cwd = dict(os.environ), os.getcwd()
     tmp = Path(tempfile.mkdtemp(prefix="benchbook-demo-"))
@@ -79,7 +79,8 @@ def isolated() -> Iterator[Path]:
         try:
             Ledger.close_all()
             sockets = _socket_dir(tmp / "pg")
-            stop_embedded(tmp / "pg")
+            if is_cluster(tmp / "pg"):  # none when the server never started: nothing to stop, nothing to import
+                stop_embedded(tmp / "pg")
             if sockets is not None and sockets.is_dir() and not any(sockets.iterdir()):
                 sockets.rmdir()  # the server's socket directory, named after this data dir: empty once it stopped
         finally:
