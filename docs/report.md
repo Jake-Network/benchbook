@@ -33,8 +33,9 @@ values, `code_ref`) goes through one filter first:
 - Absolute paths under home, temporary and data folders become `(path)`.
 - URLs that carry a user and password become `(url with credentials)`.
 - Local URLs (`localhost`, `127.x`) become `(local URL)`.
-- A configuration value whose key looks secret (`password`, `token`, `api_key`, `secret`, `auth`...) becomes
-  `(withheld)`.
+- A configuration value whose key looks secret becomes `(withheld)`, at any depth of the configuration. That
+  covers keys that name a password, token, secret, credential, auth, cookie or session, and keys that end in `key`
+  (`api_key`, `hf_key`, `access-key`).
 
 The filter catches common cases, so read a report before you publish it. Markdown and HTML syntax in that text is
 escaped. Record ids are plain text, never links to a local viewer.

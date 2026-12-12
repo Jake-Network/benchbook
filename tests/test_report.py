@@ -151,3 +151,24 @@ def test_demo_writes_its_report_before_the_ledger_goes(tmp_path: Path) -> None:
                        capture_output=True, text=True, cwd=tmp_path, env=env, timeout=120)
     assert r.returncode == 1 and "exists" in r.stderr and r.stdout == ""  # refused before anything ran
     assert short("claim", "0" * 32) == "c:00000000"
+
+
+def test_partition_labels_and_nested_configuration_secrets_are_filtered(db_url: str) -> None:
+    """Review of the work order: the HTML report wrote the scope label unfiltered, and secrets under nested or
+    differently named keys went through."""
+    pid = make_project(db_url, epsilon=0.0, settings={"partition_key": "dataset"})
+    lead = Ledger.open(project=pid, agent="lead", database_url=db_url)
+    w1, w2 = lead.as_agent("w1"), lead.as_agent("w2")
+    part = "/home/alice/corpora/train.jsonl"
+    base = w1.record_experiment({"dataset": part, "m": "b"}, {"score": 0.1}, seed=0).id
+    cfg = {"dataset": part, "m": "x", "keyword": "visible", "hf_key": "hf_TOP-MARKER", "access_key": "AK-MARKER",
+           "llm": {"model": "m", "api_key": "sk-NESTED-MARKER", "opts": [{"token": "T-MARKER"}]}}
+    ids = [w.record_experiment(cfg, {"score": 0.9}, seed=s).id for w, s in ((w1, 0), (w2, 1), (w2, 2))]
+    c = w1.propose_claim("observation", "x beats b", evidence=[(ids[0], "supports")]).id
+    lead.decide(c, "supported", "metric", "first", ids[:1])
+    lead.decide(c, "verified", "rerun", "three", ids, baseline_ids=[base])
+    res = results.summarize(lead, chart=True)
+    for text in (reports.render(res, res.scopes[0], "markdown"), reports.render(res, res.scopes[0], "html")):
+        for leak in ("/home/alice", "NESTED-MARKER", "T-MARKER", "TOP-MARKER", "AK-MARKER"):
+            assert leak not in text, leak
+        assert "visible" in text and "(withheld)" in text

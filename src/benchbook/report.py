@@ -21,7 +21,8 @@ from .errors import BenchbookError
 FORMATS = {"markdown": ".md", "html": ".html"}
 SUFFIXES = {".md": "markdown", ".markdown": "markdown", ".html": "html", ".htm": "html"}
 DOCS = "https://github.com/Jake-Network/benchbook/blob/main/docs/concepts.md#observed-and-verified-results"
-_SECRET_KEY = re.compile(r"pass|secret|token|api[_-]?key|credential|auth|private", re.I)
+# a key that names a password, token, cookie or session, or ends in "key" (api_key, hf_key, access-key, apikey)
+_SECRET_KEY = re.compile(r"pass|secret|token|credential|auth|private|cookie|session|key$|key[_.-]", re.I)
 _PATH = re.compile(r"(?<![\w.])(?:~/|/(?:home|Users|tmp|var|mnt|root|opt|srv|private|data|workspace)/|[A-Za-z]:\\)"
                    r"[^\s'\"<>|,;)]*")
 _LOCAL_URL = re.compile(r"\bhttps?://(?:localhost|127\.\d+\.\d+\.\d+|\[::1\]|0\.0\.0\.0)(?::\d+)?[^\s'\"<>]*", re.I)
@@ -39,11 +40,21 @@ def scrub(text: str | None) -> str:
     return _PATH.sub("(path)", text)
 
 
+def _withhold(v: Any) -> Any:
+    """v with the value under every secret-looking key replaced, at any depth."""
+    if isinstance(v, dict):
+        return {k: "(withheld)" if _SECRET_KEY.search(str(k)) else _withhold(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_withhold(x) for x in v]
+    return v
+
+
 def config_items(cfg: dict[str, Any]) -> list[tuple[str, str]]:
-    """The configuration as (key, value) text: secret-looking keys withheld, values scrubbed and shortened."""
+    """The configuration as (key, value) text: values under secret-looking keys withheld at any depth, the rest
+    scrubbed and shortened."""
     out = []
     for k in sorted(cfg)[:CONFIG_KEYS]:
-        v = cfg[k]
+        v = _withhold(cfg[k])
         if _SECRET_KEY.search(k):
             text = "(withheld)"
         else:
