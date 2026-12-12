@@ -34,9 +34,9 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   silent 24-second loop and `--serve`. The pitch and the first install stay the coding re-run (owner
   decision, 2026-12-12). A research-first top screen was proposed for this release. The owner kept the coding pitch
   until people new to benchbook have been shown both and their choices recorded (the growth work order's user test).
-  A pitch change also changes what PyPI shows. The demo line builds from a clone until a release includes the command,
-  because a README line that fails for every reader of PyPI 0.2.0 costs more than a longer line. docs/releasing.md
-  has the step that shortens it. Claims stay as in the coding section: the SciFact field record is quoted as one
+  A pitch change also changes what PyPI shows. The demo line is `uvx --python 3.13 benchbook demo`, switched only
+  after 0.3.0 ran from PyPI with an empty uv cache: a README line that fails for every reader costs more than a
+  longer one. Claims stay as in the coding section: the SciFact field record is quoted as one
   owner's run, not a benchmark, with its limits linked.
 - **The first install is the hook plugin alone.** The README's start is `uvx --python 3.13 benchbook install` (the
   CLI and the `benchbook@benchbook` hook plugin) and `benchbook init`; the `benchbook-mcp` plugin is named in the

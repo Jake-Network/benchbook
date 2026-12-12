@@ -54,13 +54,10 @@ next; [CONTRIBUTING.md](https://github.com/Jake-Network/benchbook/blob/main/CONT
 
 `benchbook demo` runs the verification cycle on scripted values in a temporary ledger, with no model calls, API key,
 GPU or Docker. Four workers record a baseline, a lucky single run and a configuration that replicates. The demo
-then shows why only one of them is verified. Until a release includes it, run it from a clone; after that it is
-`uvx --python 3.13 benchbook demo`.
+then shows why only one of them is verified.
 
 ```bash
-git clone https://github.com/Jake-Network/benchbook && cd benchbook
-DIST="$(mktemp -d)"
-uv build --wheel --out-dir "$DIST" && uvx --python 3.13 --from "$DIST"/benchbook-*.whl benchbook demo
+uvx --python 3.13 benchbook demo
 ```
 
 ```text

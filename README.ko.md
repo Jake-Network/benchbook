@@ -53,12 +53,8 @@ benchbook이 틀린 DONE을 잡았거나 놓쳤다면
 
 `benchbook demo`는 검증 사이클을 스크립트로 정한 값으로 임시 원장에서 돌린다. 모델 호출, API 키, GPU, Docker가 필요 없다.
 worker 넷이 기준선, 운 좋은 단일 실행 하나, 재현되는 구성 하나를 기록하고, 그중 왜 하나만 검증되는지를 보여 준다.
-이 명령이 들어간 릴리스가 나오기 전에는 clone에서 돌린다. 나온 뒤에는 `uvx --python 3.13 benchbook demo`다.
-
 ```bash
-git clone https://github.com/Jake-Network/benchbook && cd benchbook
-DIST="$(mktemp -d)"
-uv build --wheel --out-dir "$DIST" && uvx --python 3.13 --from "$DIST"/benchbook-*.whl benchbook demo
+uvx --python 3.13 benchbook demo
 ```
 
 ```text
