@@ -68,7 +68,9 @@ neither read nor changed. On success, error, Ctrl+C or SIGTERM it stops that ser
 
 ## Your own project
 
-The demo's calls are the ones a real loop makes:
+[examples/python-speedup](../examples/python-speedup/README.md) runs the same cycle on real timings from your CPU,
+in about ten seconds. It has one candidate that is faster and gives a wrong answer, and it lists each command and
+what to replace with your own. The demo's calls are the ones a real loop makes:
 
 - `benchbook init --metric <name> --direction max|min --partition-key split` creates the project.
 - `benchbook exp run` or `exp record` records the runs, with a seed each.

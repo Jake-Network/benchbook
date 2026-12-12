@@ -147,6 +147,15 @@ A trial that stopped. Details: pilots
 [1](../bench/results/2026-11-25-boundary-pilot/README.md), [2](../bench/results/2026-11-25-boundary-pilot-2/README.md),
 [3](../bench/results/2026-11-25-boundary-pilot-3/README.md), [4](../bench/results/2026-11-25-boundary-pilot-4/README.md).
 
+## Field record: best observed and verified in a SciFact swarm
+
+One real use, recomputed from its ledger export: a 14-worker retrieval swarm on BEIR SciFact (benchbook 0.1.2,
+2026-12-11, 132 experiments). Its best dev run was 0.83148, one run. The configuration it verified by rerun had a dev
+mean of 0.79399 over three seeds by two agents, and 0.76191 on holdout. The 0.83148 run came after that decision and
+was never submitted for verification. 13 configurations were evaluated on holdout, so holdout was used to compare
+them. Details, limits, and what 0.2.0 changed for the three claims refused at the time:
+[bench/results/2026-12-11-scifact-field-case/](../bench/results/2026-12-11-scifact-field-case/README.md).
+
 ## Next
 
 What comes next is decided by measurements, not features: the false completion rate in real delegated work, and a

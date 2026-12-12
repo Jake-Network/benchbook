@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Examples and results
+
+- `examples/python-speedup` runs the verification cycle on real timings in about ten seconds, with no model calls: a
+  baseline, a faster candidate, a faster candidate that gives a wrong answer (recorded as failed), reruns by other
+  agents, the rerun decision and a report. Its README marks where your own evaluation command, metric and direction
+  go.
+- `bench/results/2026-12-11-scifact-field-case` records the SciFact swarm's best observed run against its verified
+  result, recomputed from the run's ledger. `tests/test_scifact_case.py` checks the figures against the public
+  fixture.
+
 ### Ledger and SDK
 
 - A `verified` by rerun refused for not beating its baseline raises `InvalidTransition` with `.check`, the rerun_check
