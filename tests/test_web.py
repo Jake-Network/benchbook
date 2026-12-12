@@ -12,6 +12,7 @@ from benchbook.errors import BenchbookError
 from benchbook.web.app import NotifyHub, allowed_hosts, create_app
 from tests.conftest import make_project
 from tests.test_code_brief import _verify, agent, attempt
+from tests.test_results import AB
 
 MCP_INIT = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
     "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}}
@@ -27,7 +28,7 @@ def test_pages(lead: Ledger, worker: Ledger) -> None:
     app = create_app(lead.project_id, with_mcp=True)
     with TestClient(app, base_url="http://127.0.0.1:7466") as client:  # MCP checks the Host header
         r = client.get("/")
-        assert r.status_code == 200 and "2.5" in r.text and "best-so-far" in r.text
+        assert r.status_code == 200 and "2.5" in r.text and "Best observed" in r.text
         assert client.get("/api/progress").json()["best"] == [2.5]
         r = client.get("/experiments?outcome=improved")
         assert r.status_code == 200 and f"e:{str(e.id)[:8]}" in r.text
@@ -181,3 +182,76 @@ def test_event_clients_share_one_listen_connection(lead: Ledger) -> None:
 
     asyncio.run(run())
     assert hub.connects == 1
+
+
+def client_for(pid: str) -> TestClient:
+    return TestClient(create_app(pid, with_mcp=False), base_url="http://127.0.0.1:7466")
+
+
+def test_the_overview_puts_observed_and_verified_side_by_side(db_url: str) -> None:
+    ab = AB(db_url)
+    with client_for(ab.pid) as client:
+        page = client.get("/").text
+        for needle in ("Scope <b>split=dev</b>", "Best observed", ">0.95<", "Best verified improvement", ">0.79<",
+                       "independent reruns 0.785", "Compared with when decided", "epsilon 0.01",
+                       "Next run compared with", "Why the best observed run is not the verified one",
+                       "independent reruns 0.665", "<svg class=\"chart\"", "verified c:", "inconclusive c:",
+                       "recent decisions"):
+            assert needle in page, needle
+        # the order a reader meets them in: scope, numbers, reason, chart, decisions
+        order = [page.index(k) for k in ("Scope <b>", "Best observed", "Best verified improvement",
+                                         "Why the best observed", "<svg", "recent decisions")]
+        assert order == sorted(order)
+        assert client.get("/mcp").status_code == 404  # with_mcp=False
+        part = client.get("/?p=dev&partial=1", headers={"HX-Request": "true"})
+        assert "<html" not in part.text and 'hx-sync="this:replace"' in part.text and ">0.79<" in part.text
+        # a new decision shows up on the next read: invalidating the baseline run takes B out
+        ab.lead.decide(ab.base, "invalidated", "human", "wrong data")
+        page = client.get("/").text
+        assert "nothing verified by rerun yet" in page and "A higher run" not in page
+
+
+def test_partitions_are_shown_apart_and_an_unknown_one_is_a_404(db_url: str) -> None:
+    pid = make_project(db_url, epsilon=0.0, settings={"partition_key": "split"})
+    w = Ledger.open(project=pid, agent="w1", database_url=db_url)
+    for s, v in ((0, 0.6), (1, 0.61)):
+        w.record_experiment({"split": "dev", "m": 1}, {"score": v}, seed=s)
+    w.record_experiment({"split": "holdout", "m": 1}, {"score": 0.9}, seed=0)
+    w.record_experiment({"m": 2}, {"score": 0.99}, seed=0)
+    with client_for(pid) as client:
+        page = client.get("/").text  # the scope with the most runs
+        assert "Scope <b>split=dev</b>" in page and ">0.61<" in page and ">0.9<" not in page
+        assert '<option selected>dev</option>' in page and "<option >holdout</option>" in page
+        assert "<option >(none)</option>" in page
+        page = client.get("/?p=holdout").text
+        assert "Scope <b>split=holdout</b>" in page and ">0.9<" in page and ">0.61<" not in page
+        page = client.get("/?p=(none)").text
+        assert "Scope <b>runs without split</b>" in page and ">0.99<" in page
+        missing = client.get("/?p=Dev")
+        assert missing.status_code == 404 and "no partition 'Dev'" in missing.text
+
+
+def test_empty_and_unverified_states(db_url: str) -> None:
+    pid = make_project(db_url)
+    with client_for(pid) as client:
+        page = client.get("/").text
+        assert "No successful run" in page and "benchbook demo" in page and "<svg" not in page
+    w = Ledger.open(project=pid, agent="w1", database_url=db_url)
+    w.record_experiment({"m": 1}, {"score": 0.5}, seed=0)
+    with client_for(pid) as client:
+        page = client.get("/").text
+        assert "nothing verified by rerun yet" in page and "no claim cites this configuration" in page
+        assert "Scope <b>whole project (no partition_key)</b>" in page
+
+
+def test_an_autoresearch_page_keeps_its_cards_under_the_results(db_url: str) -> None:
+    from tests.test_core_ext import cfg, ml_project
+
+    pid = ml_project(db_url)
+    w = Ledger.open(project=pid, agent="w1", database_url=db_url)
+    w.record_experiment(cfg("h100/x"), {"val_bpb": 1.0}, code_ref="a")
+    with client_for(pid) as client:
+        page = client.get("/").text
+        assert "Best observed" in page and "awaiting replication" in page
+        assert page.index("Best observed") < page.index("awaiting replication")
+        assert client.get("/lineage?p=nope").status_code == 404

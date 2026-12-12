@@ -1,23 +1,21 @@
 {% extends "base.html" %}{% block content %}
-<p class="goal">{{ st.goal }}</p>
-<section class="cards">
-  <div class="card"><div class="k">best {{ st.metric or '' }} ({{ st.direction or '' }})</div>
-    <div class="v">{% if st.best %}<a href="/r/{{ st.best.id }}">{{ st.best.value|num }}</a>{% else %}—{% endif %}</div>
-    <div class="muted">{% if st.best %}{{ st.best.author }}{% endif %}</div></div>
-  <div class="card"><div class="k">experiments</div><div class="v">{{ st.experiments.total }}</div>
-    <div class="muted">{{ st.experiments.improved }} improved · {{ st.experiments.invalidated }} invalidated</div></div>
-  <div class="card"><div class="k">duplicates blocked</div><div class="v">{{ st.dedup.rejected }}</div>
-    <div class="muted">{{ st.dedup.avoided }} repeat-check matches</div></div>
-  <div class="card"><div class="k">verified claims</div><div class="v">{{ verified }}</div>
-    <div class="muted">{{ st.claims.values()|sum }} claims total</div></div>
-  <div class="card"><div class="k">active agents</div><div class="v">{{ st.active_agents|length }}</div>
-    <div class="muted">{{ st.active_agents|join(', ') }}</div></div>
-</section>
-{% if st.metric %}<h3>best-so-far</h3><div id="chart" data-src="/api/progress"></div>{% endif %}
+<p class="goal">{{ project.goal }}</p>
+{% include "_results.html" %}
+<div class="two"><div>
+<h3>recent decisions</h3>
+<div class="tw"><table class="t"><tbody>
+{% for j in s.judgements %}<tr><td><a href="/r/{{ j.claim }}">{{ j.claim }}</a></td><td class="st-{{ j.status }}">{{ j.status }}</td>
+<td>{% if j.mean is not none %}{{ j.mean|num }}{% if j.rerun_mean is not none %} / {{ j.rerun_mean|num }}{% endif %}{% endif %}</td>
+<td class="muted">{{ age(j.decided_at, now) }}{% if j.decision %} · <a href="/r/{{ j.decision }}">{{ j.decision }}</a>{% endif %}</td>
+<td>{{ j.statement }}{% if j.status in ('refuted', 'inconclusive') and j.rationale %}<div class="muted">{{ j.rationale|sentence(160) }}</div>{% endif %}</td></tr>
+{% else %}<tr><td class="muted">no claim in this scope is decided yet</td></tr>{% endfor %}
+</tbody></table></div>
+<p class="muted">mean / independent reruns, as the decision stored them</p>
+</div><div>
 <h3>recent activity</h3>
-<table class="t"><tbody>
+<div class="tw"><table class="t"><tbody>
 {% for a in activity %}<tr><td class="muted">{{ age(a.created_at, now) }}</td><td>{{ a.kind }}</td>
 <td>{% if a.kind in ('experiment','claim','decision','source','link') %}<a href="/r/{{ a.id }}">{{ short(a.kind, a.id) }}</a>{% endif %}</td>
 <td>{{ a.agent or '' }}</td><td>{{ a.summary }}</td></tr>{% else %}<tr><td class="muted">nothing yet</td></tr>{% endfor %}
-</tbody></table>
+</tbody></table></div></div></div>
 {% endblock %}

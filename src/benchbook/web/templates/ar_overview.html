@@ -1,5 +1,6 @@
 {% extends "base.html" %}{% block content %}
 <p class="goal">{{ project.goal }}</p>
+{% if s %}{% include "_results.html" %}{% endif %}
 {% if ps %}
 <section class="cards">
   <div class="card"><div class="k">verified best {{ project.primary_metric }} ({{ project.metric_direction }})</div>

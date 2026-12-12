@@ -29,6 +29,7 @@ if TYPE_CHECKING:
 
 UNCLASSIFIED = "(none)"  # the selector for runs whose config has no partition_key value
 _RATIONALE_MAX = 400
+CHART_RUNS = 2000
 _STATEMENT_MAX = 200
 
 
@@ -130,6 +131,30 @@ class Counts(_M):
     duplicates_rejected: int
 
 
+class Point(_M):
+    t: datetime
+    value: float
+    id: str
+
+
+class Mark(_M):
+    t: datetime
+    value: float
+    claim: str
+    status: str
+
+
+class Chart(_M):
+    """What the viewer and the HTML report draw: the scope's valid successful runs (the latest CHART_RUNS), the
+    claims verified now at the time each was decided, and the claims decided refuted or inconclusive at their decision
+    time, at the mean their decision stored. A claim verified once and later superseded, retracted or invalidated is
+    not drawn: the ledger does not keep a "verified best" for past moments."""
+    runs: list[Point]
+    truncated: bool
+    verified: list[Mark]
+    judged: list[Mark]
+
+
 class Scope(_M):
     partition: str | None
     selector: str | None
@@ -143,6 +168,7 @@ class Scope(_M):
     excluded: list[Excluded]
     next_baseline: Baseline
     judgements: list[Judgement]
+    chart: Chart | None = None
 
 
 class Results(_M):
@@ -188,10 +214,10 @@ def label(partition: str | None, key: str | None) -> str:
     return f"{key}={partition}" if partition is not None else f"runs without {key}"
 
 
-def summarize(lg: Ledger, partition: str | None = None, *, all_scopes: bool = True) -> Results:
+def summarize(lg: Ledger, partition: str | None = None, *, all_scopes: bool = True, chart: bool = False) -> Results:
     """Read the results. partition selects one scope by its selector (see selector()); an unknown one raises
     BenchbookError before anything is shown. all_scopes=False with partition None requires a project with a single
-    scope, as a report does."""
+    scope, as a report does. chart=True adds each scope's chart data (Scope.chart)."""
     from .._version import __version__
     from .ledger import partition_epsilon
 
@@ -304,6 +330,7 @@ def summarize(lg: Ledger, partition: str | None = None, *, all_scopes: bool = Tr
             source, base_run = _baseline_source(conn, pid, st, part, base)
             judged = [c for c in claims if c["decided_at"] is not None and part in claim_scopes.get(c["id"], set())]
             judged.sort(key=lambda c: (c["decided_at"], c["decision_id"]), reverse=True)
+            drawn = _chart(conn, pid, pk, part, vs, judged) if chart else None
             scopes.append(Scope(
                 partition=part, selector=selector(part, pk), label=label(part, pk),
                 runs=Counts(total=k["total"] if k else 0, ok=k["ok"] if k else 0, failed=k["failed"] if k else 0,
@@ -312,11 +339,41 @@ def summarize(lg: Ledger, partition: str | None = None, *, all_scopes: bool = Tr
                 best_verified=vs[0] if vs else None, verified=vs, excluded=excluded.get(part, []),
                 next_baseline=Baseline(value=base, epsilon=partition_epsilon(st, part, prow["improve_epsilon"]),
                                        source=source, run=base_run),
-                judgements=[_judgement(c) for c in judged[:10]]))
+                judgements=[_judgement(c) for c in judged[:10]], chart=drawn))
         return Results(
             taken_at=prow["taken_at"], version=__version__, project=pid, goal=prow["goal"],
             metric=prow["primary_metric"], direction=prow["metric_direction"], partition_key=pk,
             rerun_min_seeds=min_seeds, rerun_min_authors=min_authors, selectors=selectors, scopes=scopes)
+
+
+def _chart(conn: Any, pid: str, pk: str | None, part: str | None, verified: list[Verified],
+           judged: list[dict[str, Any]]) -> Chart:
+    from .ledger import _rerun_check
+
+    rows = conn.execute(
+        "SELECT id, primary_value, created_at FROM (SELECT e.id, e.primary_value, e.created_at"
+        " FROM benchbook.experiments_valid e WHERE e.project_id = %(p)s AND e.run_status = 'ok'"
+        " AND e.primary_value IS NOT NULL"
+        " AND e.primary_value NOT IN ('NaN'::float8, 'Infinity'::float8, '-Infinity'::float8)"
+        " AND (e.config ->> %(pk)s::text) IS NOT DISTINCT FROM %(part)s::text"
+        " ORDER BY e.created_at DESC, e.id DESC LIMIT %(n)s) r ORDER BY created_at, id",
+        {"p": pid, "pk": pk, "part": part, "n": CHART_RUNS + 1}).fetchall()
+    truncated = len(rows) > CHART_RUNS
+    runs = [Point(t=r["created_at"], value=float(r["primary_value"]), id=short("experiment", r["id"]))
+            for r in rows[-CHART_RUNS:]]
+    marks = []
+    for c in judged:
+        if c["status"] not in ("refuted", "inconclusive"):
+            continue
+        detail = c["oracle_detail"] if isinstance(c["oracle_detail"], dict) else {}
+        check = _rerun_check(detail)
+        mean = _num(check.get("mean")) if isinstance(check, dict) else _num(detail.get("mean"))
+        if mean is not None:
+            marks.append(Mark(t=c["decided_at"], value=mean, claim=short("claim", c["id"]), status=c["status"]))
+    return Chart(runs=runs, truncated=truncated,
+                 verified=sorted((Mark(t=v.decided_at, value=v.mean, claim=v.claim, status="verified")
+                                  for v in verified), key=lambda m: m.t),
+                 judged=sorted(marks, key=lambda m: m.t))
 
 
 def _better(a: float, b: float, maximize: bool) -> bool:
@@ -481,10 +538,10 @@ def _judgement(c: dict[str, Any]) -> Judgement:
         epsilon=_num(check.get("epsilon")))
 
 
-def _first_sentence(text: str, limit: int = 240) -> str:
+def first_sentence(text: str | None, limit: int = 240) -> str:
     """The first sentence of a long rationale, for one line of text; the summary keeps the whole of it."""
-    if len(text) <= limit:
-        return text
+    if not text or len(text) <= limit:
+        return text or ""
     cut = text.find(". ")
     return text[: cut + 1] if 0 < cut < limit else text[: limit - 1] + "…"
 
@@ -508,7 +565,7 @@ def text(res: Results) -> list[str]:
             out.append(f"  best observed           {fmt(b.value)}  {b.id} by {b.author}"
                        + (f", seed {b.seed}" if b.seed is not None else "") + " (one run)")
             if s.observed_status is not None and s.observed_status.state != "verified":
-                out.append(f"    why not verified      {_first_sentence(s.observed_status.detail)}"
+                out.append(f"    why not verified      {first_sentence(s.observed_status.detail)}"
                            + (f" [{s.observed_status.claim}]" if s.observed_status.claim else ""))
         if s.higher_invalidated is not None:
             out.append(f"    higher, invalidated   {fmt(s.higher_invalidated.value)}  {s.higher_invalidated.id}")

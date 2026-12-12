@@ -134,15 +134,55 @@ def test_ctrl_c_stops_the_server_and_removes_the_ledger(tmp_path: Path) -> None:
     assert r.returncode == 0, r.stderr
 
 
-def test_sigterm_also_cleans_up(tmp_path: Path) -> None:
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGHUP], ids=["SIGTERM", "SIGHUP"])
+@pytest.mark.parametrize("serve", [False, True], ids=["run", "serve"])
+def test_sigterm_and_sighup_also_clean_up(tmp_path: Path, sig: int, serve: bool) -> None:
+    """Sent to the demo's process alone (a closed terminal, a process manager): the server it started still stops."""
     env = demo_env(tmp_path)
-    p = subprocess.Popen([*DEMO, "demo"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
-                         cwd=tmp_path)
+    p = subprocess.Popen([*DEMO, "demo", *(["--serve", "--port", "0"] if serve else [])], stdout=subprocess.PIPE,
+                         stderr=subprocess.PIPE, text=True, env=env, cwd=tmp_path)
     assert p.stdout is not None
     for line in p.stdout:
-        if line.startswith("1. "):
+        if line.startswith("Viewer: " if serve else "1. "):
             break
-    p.send_signal(signal.SIGTERM)
+    p.send_signal(sig)
     _, err = p.communicate(timeout=60)
-    assert p.returncode == 130, err
+    assert p.returncode in ((0, 130) if serve else (130,)), err
+    assert leftovers(tmp_path) == ([], [])
+
+
+def test_serve_shows_the_same_ledger_on_loopback_and_cleans_up(tmp_path: Path) -> None:
+    import socket
+    import urllib.error
+    import urllib.request
+
+    env = demo_env(tmp_path)
+    busy = socket.socket()
+    busy.bind(("127.0.0.1", 0))
+    busy.listen()
+    port = busy.getsockname()[1]
+    r = subprocess.run([*DEMO, "--json", "demo", "--serve"], capture_output=True, text=True, env=env, cwd=tmp_path,
+                       timeout=60)
+    assert r.returncode == 1 and "--json" in r.stderr
+    p = subprocess.Popen([*DEMO, "demo", "--serve", "--port", str(port)], stdout=subprocess.PIPE,
+                         stderr=subprocess.PIPE, text=True, env=env, cwd=tmp_path, start_new_session=True)
+    try:
+        assert p.stdout is not None
+        url = None
+        for line in p.stdout:
+            if line.startswith("Viewer: "):
+                url = line.split()[1]
+                break
+        assert url is not None and url.startswith("http://127.0.0.1:") and f":{port}/" not in url  # port was busy
+        page = urllib.request.urlopen(url, timeout=30).read().decode()
+        assert "Simulation · scripted workers · no model calls" in page
+        assert ">0.95<" in page and ">0.79<" in page and "Why the best observed run is not the verified one" in page
+        with pytest.raises(urllib.error.HTTPError) as no_mcp:
+            urllib.request.urlopen(url + "mcp", timeout=30)
+        assert no_mcp.value.code == 404
+    finally:
+        busy.close()
+        os.killpg(p.pid, signal.SIGINT)
+        _, err = p.communicate(timeout=60)
+    assert p.returncode == 0, err
     assert leftovers(tmp_path) == ([], [])

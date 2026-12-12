@@ -23,3 +23,10 @@ tr.st-rerun_mismatch td:nth-child(2){color:#c33;font-weight:600}tr.st-verified t
 pre.diff .add{color:#1a7f37;background:#effaf1}pre.diff .del{color:#c33;background:#fdf0f0}pre.diff .hunk{color:#6a4fc3}
 ul.tree{list-style:none;padding:0;font-size:13px}ul.tree li{padding:1px 0}ul.tree li.onpath{font-weight:600}
 ul.tree .cfg{font-family:ui-monospace,monospace;font-size:12px}ul.tree .o-improved .oc,ul.tree li.o-improved .oc{color:#1a7f37}
+.scope{font-size:13px;color:#444;margin:0 0 10px}.results{margin-bottom:18px}.empty{padding:12px;background:#fafafa;border-radius:8px}
+.rcards .card{flex:1 1 200px}.card.good{border-color:#1a7f37}.card.good .v a{color:#1a7f37}
+.why{margin:10px 0}.why p{margin:4px 0}.rchart{margin:8px 0}.rchart svg{width:100%;height:auto;max-height:300px}
+td.st-verified{color:#1a7f37;font-weight:600}td.st-refuted,td.st-inconclusive{color:#c33}
+.tw{overflow-x:auto}
+@media (max-width:600px){.two{grid-template-columns:1fr}header{flex-wrap:wrap;gap:8px}main{padding:12px}.card .v{font-size:22px}
+nav{overflow-x:auto;white-space:nowrap;max-width:100%}nav a{margin-right:8px}.rchart{overflow-x:auto}.rchart svg{min-width:640px}.tw table.t{min-width:560px}}

@@ -7,13 +7,24 @@
 - A `verified` by rerun refused for not beating its baseline raises `InvalidTransition` with `.check`, the rerun_check
   the decision would have stored, so the lead can keep the numbers with the `inconclusive` decision it records instead.
 
+### Viewer
+
+- An experiment project's overview opens with the results panel of one partition: best observed, best verified
+  improvement (evidence mean, independent mean, the decision), what it was compared with, the next run's baseline,
+  why the best run is not the verified one, and a chart in which runs, verified improvements and refused claims have
+  different shapes. A partitioned project that is not autoresearch no longer shows the autoresearch page with empty
+  counts; autoresearch keeps its cards under the panel. An unknown `?p=` is a 404 instead of another partition, and
+  runs without the partition key are a partition of their own, `(none)`. The page reloads once after its live
+  connection comes back, and an older refresh no longer replaces a newer one. Narrow screens get scrollable tables.
+
 ### Command line
 
 - `benchbook demo` runs the verification cycle on a scripted CPU simulation, in a temporary ledger it removes at exit:
   a baseline and two candidates, a refused duplicate, reruns by other workers, a lucky single run (0.95) that does not
   reproduce and a configuration that does (0.79), then the results side by side. No model calls, API key, GPU or
   Docker; `--json` prints one JSON object. It ignores the caller's project and database settings and exits 1 if a
-  verdict differs from the script ([docs/demo.md](docs/demo.md)).
+  verdict differs from the script ([docs/demo.md](docs/demo.md)). `--serve` then shows the same ledger in the
+  viewer on 127.0.0.1 (no MCP endpoint) until Ctrl+C.
 - `benchbook status` adds, per partition, the best observed run next to the best verified improvement (evidence mean,
   independent mean, the baseline and epsilon it beat, the decision), what the ledger records about an unverified best
   run (its latest decision and rationale, or the seeds and authors it has against the rerun rule), and the value the

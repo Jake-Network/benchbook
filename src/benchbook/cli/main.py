@@ -714,13 +714,16 @@ def serve(host: Annotated[str, typer.Option()] = "127.0.0.1",
 
 
 @app.command()
-def demo() -> None:
+def demo(serve: Annotated[bool, typer.Option("--serve", help="then show it in the viewer on 127.0.0.1 until Ctrl+C")]
+         = False,
+         port: Annotated[int, typer.Option(help="the viewer's port with --serve; a port in use takes a free one")]
+         = 7466) -> None:
     """Run the verification cycle on a scripted CPU simulation in a temporary ledger (no model calls)."""
     if STATE["project"] or STATE["agent"]:
         die("demo runs in its own temporary project; --project and --agent do not apply")
     from ..demo import run
 
-    raise typer.Exit(run(json_out=bool(STATE["json"])))
+    raise typer.Exit(run(json_out=bool(STATE["json"]), serve_port=port if serve else None))
 
 
 @app.command()

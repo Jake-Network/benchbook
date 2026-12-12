@@ -46,6 +46,14 @@ The same summary as `benchbook status` ([concepts](concepts.md#observed-and-veri
 Exit status 0 means every verdict came back as scripted. A failed candidate is part of the script, not an error. Exit 1
 means a verdict differed, or the demo could not run. 130 means it was interrupted, and it cleans up in that case too.
 
+## In the viewer
+
+`benchbook demo --serve` runs the same cycle and then serves its ledger at http://127.0.0.1:7466. If that port is
+in use it takes a free one and prints the URL it bound. The viewer runs without the MCP endpoint and stops on Ctrl+C,
+which also removes the ledger. The overview opens with the same numbers as the text, then a chart. Hollow circles are
+single runs, the green diamonds and line are verified improvements from the time they were decided, and the red
+crosses are refused claims at their evidence mean.
+
 ## What it does not touch
 
 The demo removes every `BENCHBOOK_*`, `ASSAY_*` and `PG*` variable for the run. It starts its own Postgres in a new

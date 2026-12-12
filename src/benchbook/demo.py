@@ -60,13 +60,15 @@ def isolated() -> Iterator[Path]:
     """A temporary directory holding the demo's own embedded Postgres, with every BENCHBOOK_*, ASSAY_* and PG*
     variable of the caller removed until the end, so neither the user's project and database nor a libpq setting is
     read or changed. On the way out (success, error, Ctrl+C or SIGTERM) the server started here is stopped and the
-    directory removed; the caller's environment and working directory come back."""
+    directory removed; the caller's environment and working directory come back. SIGHUP counts as Ctrl+C."""
     from .core.ledger import Ledger
     from .db.conn import stop_embedded
 
     saved_env, saved_cwd = dict(os.environ), os.getcwd()
     tmp = Path(tempfile.mkdtemp(prefix="benchbook-demo-"))
-    old_term = signal.signal(signal.SIGTERM, _interrupt)
+    # SIGTERM, and SIGHUP from a closed terminal, end the demo like Ctrl+C does, through the cleanup below
+    caught = [s for s in (getattr(signal, "SIGTERM", None), getattr(signal, "SIGHUP", None)) if s is not None]
+    previous = {s: signal.signal(s, _interrupt) for s in caught}
     try:
         for k in [k for k in os.environ if k.startswith(SCRUBBED_PREFIXES)]:
             del os.environ[k]
@@ -84,7 +86,8 @@ def isolated() -> Iterator[Path]:
             os.chdir(saved_cwd)
             os.environ.clear()
             os.environ.update(saved_env)
-            signal.signal(signal.SIGTERM, old_term)
+            for s, handler in previous.items():
+                signal.signal(s, handler)
             shutil.rmtree(tmp, ignore_errors=True)
 
 
@@ -95,7 +98,8 @@ def scenario(say: Callable[[str], None]) -> tuple[list[dict[str, Any]], Any]:
     from .core.ledger import Ledger
     from .errors import InvalidTransition
 
-    Ledger.init_project(PROJECT, goal="Find a configuration that beats the baseline on the dev split.", metric=METRIC,
+    Ledger.init_project(PROJECT, goal=f"{SIM_LINE}. Find a configuration that beats the baseline on the dev split.",
+                        metric=METRIC,
                         direction="max", epsilon=EPSILON, settings={"partition_key": "split"})
     lead = Ledger.open(project=PROJECT, agent="lead")
     w = {name: lead.as_agent(name) for name in WORKERS}
@@ -109,7 +113,8 @@ def scenario(say: Callable[[str], None]) -> tuple[list[dict[str, Any]], Any]:
         value = evaluate(method, seed)
         r = w[worker].record_experiment({"split": SPLIT, "method": method}, {METRIC: value}, seed=seed,
                                         code_ref=f"sim-{method}")
-        expect(r.id is not None, f"{worker}'s {method} seed {seed} was not stored")
+        if r.id is None:
+            raise DemoFailure(f"{worker}'s {method} seed {seed} was not stored")
         steps.append({"step": "run", "agent": worker, "method": method, "seed": seed, "value": value,
                       "id": short("experiment", r.id), "outcome": r.outcome})
         return r
@@ -208,9 +213,37 @@ def why_lines(res: Any) -> list[str]:
             f"{s.next_baseline.source}. A verified result is what to build on; the ledger does not adopt it by itself."]
 
 
-def run(json_out: bool = False) -> int:
+def serve(port: int) -> None:
+    """The viewer on the demo's ledger, on 127.0.0.1 only and without the MCP endpoint, until Ctrl+C. port 0, or a
+    port in use, takes a free one; the URL printed is the one bound."""
+    import logging
+    import socket
+
+    import uvicorn
+
+    from .web.app import create_app
+
+    logging.getLogger("uvicorn.error").setLevel(logging.WARNING)
+    app = create_app(PROJECT, with_mcp=False, host="127.0.0.1")
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        sock.bind(("127.0.0.1", port))
+    except OSError:
+        sock.bind(("127.0.0.1", 0))
+    sock.listen(128)  # connections wait in the backlog until the server takes them, so the URL works once printed
+    url = f"http://127.0.0.1:{sock.getsockname()[1]}/"
+    print(f"\nViewer: {url}\n(Ctrl+C stops it and removes the temporary ledger)", flush=True)
+    server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
+    try:
+        server.run(sockets=[sock])
+    except KeyboardInterrupt:
+        pass  # Ctrl+C is how the viewer ends
+    finally:
+        sock.close()
+
+
+def run(json_out: bool = False, serve_port: int | None = None) -> int:
     from ._version import __version__
-    from .core import results
 
     t0 = time.perf_counter()
     lines: list[str] = []
@@ -224,26 +257,46 @@ def run(json_out: bool = False) -> int:
     if not json_out:
         print(SIM_LINE, flush=True)
         print(f"benchbook {__version__} · a temporary ledger in a new directory, removed at exit\n", flush=True)
+    if json_out and serve_port is not None:
+        print("error: --serve keeps a viewer running; it cannot be combined with --json", file=sys.stderr)
+        return 1
+    served = False
     try:
         with isolated():
             steps, res = scenario(say)
+            if serve_port is not None:
+                report(res, time.perf_counter() - t0)
+                served = True
+                serve(serve_port)
     except KeyboardInterrupt:
+        if served:
+            return 0
+
         print("demo interrupted; its temporary ledger was removed", file=sys.stderr)
         return 130
     except DemoFailure as e:
         print(f"error: the demo did not go as scripted: {e}", file=sys.stderr)
         return 1
+    if served:
+        return 0
     elapsed = time.perf_counter() - t0
     if json_out:
         print(json.dumps({"simulation": True, "note": SIM_LINE, "version": __version__, "steps": steps,
                           "results": res.model_dump(mode="json"), "elapsed_s": round(elapsed, 2)},
                          ensure_ascii=False))
         return 0
+    report(res, elapsed)
+    print("  benchbook demo --serve             the same cycle, then its ledger in the viewer")
+    print(f"  your own project: {DOCS}")
+    return 0
+
+
+def report(res: Any, elapsed: float) -> None:
+    from .core import results
+
     print("\nResults")
     print("\n".join(results.text(res)))
     print("\nWhy the two differ")
     for line in why_lines(res):
         print(f"  {line}")
     print(f"\nDone in {elapsed:.1f} s. Next:")
-    print(f"  your own project: {DOCS}")
-    return 0

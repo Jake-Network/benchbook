@@ -7,9 +7,11 @@
     timer = setTimeout(() => { htmx.trigger(document.body, 'ledger-changed'); }, 400);
   }
   const es = new EventSource('/events');
+  let lost = false;
   es.addEventListener('change', refresh);
-  es.onopen = () => { live.classList.remove('off'); live.textContent = '● live'; };
-  es.onerror = () => { live.classList.add('off'); live.textContent = '● reconnecting'; };
+  // after a reconnect, reload once: changes made while the connection was down sent no event
+  es.onopen = () => { live.classList.remove('off'); live.textContent = '● live'; if (lost) { lost = false; refresh(); } };
+  es.onerror = () => { lost = true; live.classList.add('off'); live.textContent = '● reconnecting'; };
 
   let plot = null;
   async function drawChart() {

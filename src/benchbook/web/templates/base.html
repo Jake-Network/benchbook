@@ -12,7 +12,7 @@
 <span id="live" class="muted">● live</span></header>
 <main>{% endif %}
 <div id="content" hx-get="{{ request.url.path }}?{{ request.url.query }}{{ '&' if request.url.query }}partial=1"
-     hx-trigger="ledger-changed from:body" hx-select="#content" hx-swap="outerHTML">
+     hx-trigger="ledger-changed from:body" hx-select="#content" hx-swap="outerHTML" hx-sync="this:replace">
 {% block content %}{% endblock %}
 </div>
 {% if not partial %}</main>

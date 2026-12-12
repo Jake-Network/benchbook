@@ -426,6 +426,22 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   which must not read as "untracked". `--purge` removes a cluster, not any directory: it needs `PG_VERSION` and
   `pg_ctl status` saying no server runs, and otherwise keeps the directory and says why.
 
+- **Viewer: the results panel comes first.** An experiment project's overview opens with the results summary of one
+  scope, in the order a reader needs it: the scope and metric, best observed, best verified improvement, what that
+  verdict was compared with, the next run's baseline, why the best observed run is not the verified one, then the
+  chart and the decisions. A partitioned project that is not autoresearch gets this page per partition. Before, it
+  got the autoresearch page, whose figures read `config.partition`, so a `partition_key = "split"` project showed
+  empty counts. Autoresearch keeps its cards below the panel. A `?p=` that names no partition is a 404 that lists
+  the partitions, rather than the first partition shown in its place; runs without the key are their own scope,
+  `(none)`. The chart is SVG drawn on the server, not uPlot: each kind of point has its own shape (circle, diamond
+  and line, cross) besides its colour, the HTML report embeds the same SVG without a script, and an htmx refresh
+  replaces it with the rest of the page (`hx-sync="this:replace"`, so an older response cannot land after a newer
+  one). After the event stream reconnects, the page reloads once, since changes made while it was down sent no event.
+- **`demo --serve`** serves the demo's ledger on 127.0.0.1 without the MCP endpoint until Ctrl+C. A port in use
+  takes a free one, and the URL printed is the one bound. SIGHUP is handled like Ctrl+C: when only the demo's
+  process got a signal (a closed terminal, a process manager), the embedded server it started was left running
+  (found taking screenshots, 2026-12-12).
+
 ## Code pack verification policy
 
 ### Declarations and the guard

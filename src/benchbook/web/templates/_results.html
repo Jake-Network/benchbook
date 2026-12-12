@@ -1,0 +1,34 @@
+{# The results panel: scope, the three numbers, why they differ, the chart. ctx: res (results.Results), s (results.Scope),
+   chart_svg (Markup), legend. Shared by the experiment overview and the autoresearch overview. #}
+{% set b = s.best_observed %}{% set v = s.best_verified %}{% set st = s.observed_status %}
+<section class="results" aria-label="results">
+<p class="scope">Scope <b>{{ s.label }}</b> · {{ res.metric or 'no primary metric' }}{% if res.direction %} ({{ 'higher' if res.direction == 'max' else 'lower' }} is better){% endif %} · {{ s.runs.total }} runs, {{ s.runs.ok }} ok, {{ s.runs.failed }} failed ({{ s.runs.invalidated }} of them invalidated), {{ s.runs.duplicates_rejected }} duplicate{{ '' if s.runs.duplicates_rejected == 1 else 's' }} refused · read {{ res.taken_at.strftime('%Y-%m-%d %H:%M:%S %Z') }}</p>
+{% if not b %}
+<p class="empty">No successful run with a {{ res.metric or 'value' }} in this scope yet. Record runs with <code>benchbook exp run</code> (or the SDK), each with a seed; <code>benchbook demo</code> shows the whole cycle on scripted values.</p>
+{% else %}
+<section class="cards rcards">
+  <div class="card"><div class="k">Best observed</div>
+    <div class="v"><a href="/r/{{ b.id }}">{{ b.value|num }}</a></div>
+    <div class="muted">one run · <a href="/r/{{ b.id }}">{{ b.id }}</a> · {{ b.author }}{% if b.seed is not none %} · seed {{ b.seed }}{% endif %}</div></div>
+  <div class="card good"><div class="k">Best verified improvement</div>
+    <div class="v">{% if v %}<a href="/r/{{ v.claim }}">{{ v.mean|num }}</a>{% else %}—{% endif %}</div>
+    <div class="muted">{% if v %}evidence mean of {{ v.n }} runs{% if v.std is not none %} ± {{ v.std|num }}{% endif %}{% if v.rerun_mean is not none %} · independent reruns {{ v.rerun_mean|num }}{% endif %} · {{ v.authors|length }} authors · <a href="/r/{{ v.claim }}">{{ v.claim }}</a>{% else %}nothing verified by rerun yet{% endif %}</div></div>
+  <div class="card"><div class="k">Compared with when decided</div>
+    <div class="v">{% if v %}{{ v.baseline|num }}{% else %}—{% endif %}</div>
+    <div class="muted">{% if v %}{{ v.baseline_text or v.baseline_source or '' }}{% if v.epsilon is not none %} · epsilon {{ v.epsilon|num }}{% endif %} · <a href="/r/{{ v.decision }}">{{ v.decision }}</a>{% else %}a verified decision records it{% endif %}</div></div>
+  <div class="card"><div class="k">Next run compared with</div>
+    <div class="v">{{ s.next_baseline.value|num or '—' }}</div>
+    <div class="muted">{{ s.next_baseline.source }}{% if s.next_baseline.run %} · <a href="/r/{{ s.next_baseline.run }}">{{ s.next_baseline.run }}</a>{% endif %}</div></div>
+</section>
+<div class="why">
+{% if st and st.state == 'verified' %}<p><b>The best observed run belongs to the verified configuration.</b> {{ st.detail }}.</p>
+{% elif st %}<p><b>Why the best observed run is not the verified one:</b> {{ st.detail|sentence(200) }}{% if st.claim %} (<a href="/r/{{ st.claim }}">{{ st.claim }}</a>){% endif %}</p>
+{% endif %}
+{% if not v %}<p class="muted">A claim is verified when a lead decides <code>verified</code> with oracle <code>rerun</code>: by default {{ res.rerun_min_seeds }} seeds and {{ res.rerun_min_authors }} authors of the same configuration, whose mean and whose independent reruns both beat the baseline by epsilon.</p>{% endif %}
+{% if s.higher_invalidated %}<p class="muted">A higher run, <a href="/r/{{ s.higher_invalidated.id }}">{{ s.higher_invalidated.id }}</a> ({{ s.higher_invalidated.value|num }}), was invalidated and is not counted.</p>{% endif %}
+{% for e in s.excluded %}<p class="muted">Verified but not ranked: <a href="/r/{{ e.claim }}">{{ e.claim }}</a>, {{ e.reason }}.</p>{% endfor %}
+<p class="muted">The next run is compared with the value on the right, not with the verified result: a verified result is what to build on, and the ledger does not adopt it by itself.</p>
+</div>
+{% endif %}
+{% if chart_svg %}<figure class="rchart">{{ chart_svg }}<figcaption class="muted">{{ legend }}{% if s.chart and s.chart.truncated %} · the latest {{ s.chart.runs|length }} runs{% endif %}. Claims verified once and later superseded, retracted or invalidated are not drawn.</figcaption></figure>{% endif %}
+</section>

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import hmac
 import json
 from collections.abc import AsyncIterator
@@ -15,6 +16,7 @@ from urllib.parse import urlencode
 import anyio
 import psycopg
 from jinja2 import Environment, FileSystemLoader, select_autoescape
+from markupsafe import Markup
 from starlette.applications import Starlette
 from starlette.datastructures import Headers
 from starlette.requests import Request
@@ -30,11 +32,13 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
 from ..config import default_agent, env
+from ..core import results
 from ..core.blobs import is_blob_uri
 from ..core.ids import short
 from ..core.ledger import Ledger, config_line, jsonable
 from ..db.conn import notification_channel
 from ..errors import BenchbookError
+from . import chart
 
 HERE = Path(__file__).parent
 CLAIM_COLUMNS = ["proposed", "supported", "verified", "inconclusive", "refuted", "superseded", "retracted"]
@@ -95,6 +99,11 @@ class NotifyHub:
                 delay = min(delay * 2, 30.0)
 
 
+class UnknownPartition(BenchbookError):
+    def __init__(self, p: str, parts: list[str]) -> None:
+        super().__init__(f"no partition {p!r}; the partitions are: " + ", ".join([*parts, results.UNCLASSIFIED]))
+
+
 class Viewer:
     def __init__(self, lg: Ledger) -> None:
         self.lg = lg
@@ -104,6 +113,7 @@ class Viewer:
         self.code = lg.pack.name == "code"
         self.env.globals.update(short=short, config_line=config_line, project=lg.project, code=self.code)
         self.env.filters["num"] = lambda v: "" if v is None else f"{v:.6g}"
+        self.env.filters["sentence"] = results.first_sentence
         self.env.filters["js"] = lambda v: json.dumps(jsonable(v), ensure_ascii=False, indent=2, default=str)
         self.hub = NotifyHub(lg.url, notification_channel(lg.project_id))
 
@@ -134,8 +144,39 @@ class Viewer:
 
     @staticmethod
     def _cur(request: Request, parts: list[str]) -> str | None:
+        """The partition a page shows: ?p=, else the one with the most runs. A ?p= that names no partition raises
+        UnknownPartition (a 404) rather than showing another one in its place; '(none)', the runs without the key,
+        is always a valid choice."""
         p = request.query_params.get("p")
-        return p if p in parts else (parts[0] if parts else None)
+        if p is None or p == "":
+            return parts[0] if parts else None
+        if p not in parts and p != results.UNCLASSIFIED:
+            raise UnknownPartition(p, parts)
+        return p
+
+    def _results(self, partition: str | None) -> tuple[results.Results, results.Scope | None]:
+        """The results summary with its chart; the scope of partition, or the one with the most runs."""
+        res = results.summarize(self.lg, partition if self.partitioned else None, chart=True)
+        scope = max(res.scopes, key=lambda s: s.runs.total) if res.scopes else None
+        return res, scope
+
+    def _results_ctx(self, res: results.Results, scope: results.Scope) -> dict[str, Any]:
+        return {"res": res, "s": scope, "legend": chart.LEGEND,
+                "chart_svg": Markup(chart.svg(scope.chart, res.direction, res.metric))}  # built with escape()
+
+    async def results_overview(self, request: Request) -> Response:
+        """An experiment project's overview: the results panel of one scope, its decisions and the activity."""
+        p = request.query_params.get("p") or None
+        try:
+            res, scope = await anyio.to_thread.run_sync(self._results, p)
+        except BenchbookError as e:
+            return PlainTextResponse(str(e), status_code=404)
+        assert scope is not None
+        now = (await self.q("SELECT now() AS t"))[0]["t"]
+        activity = await self._activity()
+        parts = [s for s in res.selectors if s is not None]
+        return self.render("overview.html", request, parts=parts, cur=scope.selector, activity=activity, now=now,
+                           age=_age, **self._results_ctx(res, scope))
 
     async def partition_overview(self, request: Request) -> Response:
         from ..integrations.autoresearch.ops import status as ar_status
@@ -144,10 +185,15 @@ class Viewer:
         cur = self._cur(request, parts)
         st = await anyio.to_thread.run_sync(ar_status, self.lg, cur) if cur else {"partitions": []}
         ps = st["partitions"][0] if st["partitions"] else None
+        ctx: dict[str, Any] = {}
+        if cur is not None:
+            res, scope = await anyio.to_thread.run_sync(self._results, cur)
+            if scope is not None:
+                ctx = self._results_ctx(res, scope)
         now = (await self.q("SELECT now() AS t"))[0]["t"]
         activity = await self._activity()
         return self.render("ar_overview.html", request, ps=ps, parts=parts, cur=cur, activity=activity, now=now,
-                           age=_age)
+                           age=_age, **ctx)
 
     async def partition_progress(self, request: Request) -> Response:
         cur = request.query_params.get("p")
@@ -295,14 +341,9 @@ class Viewer:
     async def overview(self, request: Request) -> Response:
         if self.code:
             return await self.code_overview(request)
-        if self.partitioned:
-            return await self.partition_overview(request)
-        st = await anyio.to_thread.run_sync(self.lg.status)
-        now = (await self.q("SELECT now() AS t"))[0]["t"]
-        activity = await self._activity()
-        verified = st["claims"].get("verified", 0)
-        return self.render("overview.html", request, st=st, activity=activity, verified=verified, now=now,
-                           age=_age)
+        if self.partitioned and self.lg.pack.name == "ml-research":
+            return await self.partition_overview(request)  # autoresearch: its partitions are hardware classes
+        return await self.results_overview(request)
 
     async def progress(self, request: Request) -> Response:
         rows = await self.q("SELECT extract(epoch FROM created_at) AS t, primary_value, best_so_far"
@@ -380,14 +421,23 @@ class Viewer:
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
     def routes(self) -> list[Any]:
+        def scoped(page: Any) -> Any:
+            @functools.wraps(page)
+            async def handler(request: Request) -> Response:
+                try:
+                    return await page(request)  # type: ignore[no-any-return]
+                except UnknownPartition as e:
+                    return PlainTextResponse(str(e), status_code=404)
+            return handler
+
         return [
-            Route("/", self.overview),
+            Route("/", scoped(self.overview)),
             Route("/experiments", self.experiments),
             Route("/claims", self.claims),
             Route("/tasks", self.tasks),
             Route("/r/{rid}", self.record),
-            Route("/lineage", self.lineage),
-            Route("/knobs", self.knobs),
+            Route("/lineage", scoped(self.lineage)),
+            Route("/knobs", scoped(self.knobs)),
             Route("/api/progress", self.progress),
             Route("/api/partition_progress", self.partition_progress),
             Route("/events", self.events),
