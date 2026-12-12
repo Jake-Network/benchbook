@@ -260,3 +260,38 @@ def test_an_autoresearch_page_keeps_its_cards_under_the_results(db_url: str) -> 
         assert "Best observed" in page and "awaiting replication" in page
         assert page.index("Best observed") < page.index("awaiting replication")
         assert client.get("/lineage?p=nope").status_code == 404
+
+
+def test_unknown_or_unclassified_partitions_never_give_a_500(db_url: str) -> None:
+    """Review of the work order: an unknown ?p= raised on pages that render() serves, and '(none)' reached pages that
+    do not map it."""
+    from tests.test_core_ext import cfg, ml_project
+
+    pid = make_project(db_url, settings={"partition_key": "split"})
+    w = Ledger.open(project=pid, agent="w1", database_url=db_url)
+    w.record_experiment({"split": "dev"}, {"score": 0.5}, seed=0)
+    w.record_experiment({"x": 1}, {"score": 0.4}, seed=0)
+    with client_for(pid) as client:
+        for path in ("/experiments", "/claims", "/tasks", "/lineage", "/knobs"):
+            r = client.get(f"{path}?p=old")
+            assert r.status_code == 404 and "no partition 'old'" in r.text, path
+        page = client.get("/?p=(none)").text
+        assert "runs without split" in page  # the nav does not carry '(none)' to pages that cannot show it
+        assert 'href="/experiments?p=' not in page and 'href="/lineage?p=' not in page
+    ml = ml_project(db_url)
+    Ledger.open(project=ml, agent="w1", database_url=db_url).record_experiment(cfg("h100/x"), {"val_bpb": 1.0},
+                                                                               code_ref="a")
+    with client_for(ml) as client:
+        assert client.get("/?p=(none)").status_code == 404
+
+
+def test_a_claim_page_survives_a_rerun_check_with_short_ids(db_url: str) -> None:
+    ab = AB(db_url)
+    w = ab.lead.as_agent("w7")
+    run = w.record_experiment({"split": "dev", "method": "Z"}, {"score": 0.5}, seed=0).id
+    c = w.propose_claim("observation", "Z is fine", evidence=[(run, "supports")]).id
+    ab.lead.decide(c, "inconclusive", "rerun", "by hand", [run],  # type: ignore[list-item]
+                   oracle_detail={"rerun_check": {"baseline_runs": ["e:1a2b3c4d", 7, str(ab.base)], "mean": 0.5}})
+    with client_for(ab.pid) as client:
+        r = client.get(f"/r/c:{str(c)[:8]}")
+        assert r.status_code == 200 and "the baseline's runs" in r.text

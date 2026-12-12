@@ -7,7 +7,7 @@
 <header><b>benchbook</b> <span class="muted">{{ project.id }}</span>
 <nav>{% set pages = [("overview","Overview"),("experiments","Experiments"),("claims","Claims"),("tasks","Tasks")] %}
 {% if partitioned %}{% set pages = pages + [("lineage","Lineage"),("knobs","Knobs")] %}{% endif %}
-{% for p, label in pages %}<a href="/{{ '' if p == 'overview' else p }}{% if cur %}?p={{ cur|urlencode }}{% endif %}" class="{{ 'on' if page in (p, 'ar_' ~ p) }}">{{ label }}</a>{% endfor %}</nav>
+{% for p, label in pages %}<a href="/{{ '' if p == 'overview' else p }}{% if cur and cur != '(none)' %}?p={{ cur|urlencode }}{% endif %}" class="{{ 'on' if page in (p, 'ar_' ~ p) }}">{{ label }}</a>{% endfor %}</nav>
 {% if partitioned and parts %}<form method="get" class="psel">partition <select name="p" onchange="this.form.submit()">{% for p in parts %}<option {{ 'selected' if p == cur }}>{{ p }}</option>{% endfor %}</select></form>{% endif %}
 <span id="live" class="muted">● live</span></header>
 <main>{% endif %}

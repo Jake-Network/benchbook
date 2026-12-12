@@ -7,6 +7,7 @@ import contextlib
 import functools
 import hmac
 import json
+import re
 from collections.abc import AsyncIterator
 from ipaddress import ip_address
 from pathlib import Path
@@ -41,6 +42,7 @@ from ..errors import BenchbookError
 from . import chart
 
 HERE = Path(__file__).parent
+_UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 CLAIM_COLUMNS = ["proposed", "supported", "verified", "inconclusive", "refuted", "superseded", "retracted"]
 
 
@@ -142,15 +144,16 @@ class Viewer:
             (self.lg.project.settings["partition_key"], self.lg.project_id, self.lg.project.settings["partition_key"]))
         return [r["p"] for r in rows]
 
-    @staticmethod
-    def _cur(request: Request, parts: list[str]) -> str | None:
+    def _cur(self, request: Request, parts: list[str]) -> str | None:
         """The partition a page shows: ?p=, else the one with the most runs. A ?p= that names no partition raises
-        UnknownPartition (a 404) rather than showing another one in its place; '(none)', the runs without the key,
-        is always a valid choice."""
+        UnknownPartition (a 404) rather than showing another one in its place. The overview, which can show the runs
+        without the key ('(none)'), reads ?p= itself; a project without partition_key has none to choose."""
+        if not self.partitioned:
+            return None
         p = request.query_params.get("p")
         if p is None or p == "":
             return parts[0] if parts else None
-        if p not in parts and p != results.UNCLASSIFIED:
+        if p not in parts:
             raise UnknownPartition(p, parts)
         return p
 
@@ -187,7 +190,10 @@ class Viewer:
         ps = st["partitions"][0] if st["partitions"] else None
         ctx: dict[str, Any] = {}
         if cur is not None:
-            res, scope = await anyio.to_thread.run_sync(self._results, cur)
+            try:
+                res, scope = await anyio.to_thread.run_sync(self._results, cur)
+            except BenchbookError as e:
+                return PlainTextResponse(str(e), status_code=404)
             if scope is not None:
                 ctx = self._results_ctx(res, scope)
         now = (await self.q("SELECT now() AS t"))[0]["t"]
@@ -405,7 +411,8 @@ class Viewer:
         d = rows[0]
         check = _rerun_check(d["oracle_detail"])
         check = check if isinstance(check, dict) else {}
-        base_ids = [i for i in check.get("baseline_runs") or [] if isinstance(i, str)]
+        # oracle_detail is the decider's JSON: keep only full record uuids, as v_claim_status does
+        base_ids = [i.lower() for i in check.get("baseline_runs") or [] if isinstance(i, str) and _UUID.fullmatch(i)]
         ids = [str(i) for i in d["evidence_ids"] or []] + base_ids
         runs = {str(r["id"]): r for r in self.lg.sql_internal(
             "SELECT e.id, e.author, e.seed, e.primary_value, e.run_status, v.id IS NULL AS invalid"
@@ -463,10 +470,10 @@ class Viewer:
 
         return [
             Route("/", scoped(self.overview)),
-            Route("/experiments", self.experiments),
-            Route("/claims", self.claims),
-            Route("/tasks", self.tasks),
-            Route("/r/{rid}", self.record),
+            Route("/experiments", scoped(self.experiments)),
+            Route("/claims", scoped(self.claims)),
+            Route("/tasks", scoped(self.tasks)),
+            Route("/r/{rid}", scoped(self.record)),
             Route("/lineage", scoped(self.lineage)),
             Route("/knobs", scoped(self.knobs)),
             Route("/api/progress", self.progress),
