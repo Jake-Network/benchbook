@@ -1,0 +1,67 @@
+# Demo: the best run and the verified one
+
+```bash
+uvx --python 3.13 benchbook demo
+```
+
+Until a release with `benchbook demo` is on PyPI, build it from a checkout:
+`uv build --wheel && uvx --python 3.13 --from "$(ls dist/benchbook-*.whl)" benchbook demo`.
+
+The demo needs no model, API key, GPU or Docker. It runs the verification cycle in a few seconds, in a temporary ledger
+that it removes when it ends, and shows why the configuration with the highest single score is not the one that was
+verified.
+
+## What it runs
+
+The first line says what it is: `Simulation · scripted workers · no model calls`. Four scripted workers and a lead
+call the benchbook SDK. Recording, the duplicate check, the rerun rule and the decisions are the product's own code;
+only the scores are scripted. Each method has a true score and each seed adds a fixed noise term, so every machine
+shows the same numbers. The project maximises `score` with epsilon 0.01 on one partition, `split=dev`.
+
+| Step | Who | What | Score |
+|---|---|---|---:|
+| 1 | worker-1 | baseline, seed 0 | 0.70 |
+| 1 | worker-2 | method A, seed 0 (the lucky seed) | 0.95 |
+| 1 | worker-3 | method B, seed 0 (recorded `worse`: the best single run so far is A's 0.95) | 0.80 |
+| 2 | worker-2, worker-3 | claim that A, and B, beat the baseline; the lead marks both `supported` | |
+| 3 | worker-4 | A, seed 0 again: refused as a duplicate, nothing stored | |
+| 4 | worker-3, worker-4 | A, seeds 1 and 2 | 0.65, 0.68 |
+| 4 | worker-4, worker-1 | B, seeds 1 and 2 | 0.77, 0.80 |
+| 5 | lead | `verified` by rerun for A and B, each against the baseline run | |
+
+A's runs average 0.76 and its independent reruns, which leave out the original author, average 0.665. The rerun
+rule needs both means above 0.70 + 0.01, so the request is refused. The lead records A `inconclusive` with the refusal
+and its numbers. That is not `refuted`: the claim was not shown wrong, it just did not reproduce here. B's runs average
+0.79 and its independent reruns 0.785, so B is verified.
+
+## What you read at the end
+
+The same summary as `benchbook status` ([concepts](concepts.md#observed-and-verified-results)):
+
+- **best observed** 0.95: one run of A, and what the ledger records about it (the refusal).
+- **best verified** 0.79: B's evidence mean, its independent mean, the baseline it beat and the decision.
+- **next run compared with** 0.95. A new run's outcome is computed against the best single run by default. A verified
+  result is what to build on, but the ledger does not adopt it by itself.
+
+Exit status 0 means every verdict came back as scripted. A failed candidate is part of the script, not an error. Exit 1
+means a verdict differed, or the demo could not run. 130 means it was interrupted, and it cleans up in that case too.
+
+## What it does not touch
+
+The demo removes every `BENCHBOOK_*`, `ASSAY_*` and `PG*` variable for the run. It starts its own Postgres in a new
+temporary directory and works there. Your project, `.benchbook/config.toml`, database, hooks and git settings are
+neither read nor changed. On success, error, Ctrl+C or SIGTERM it stops that server and deletes the directory.
+`--project` and `--agent` are refused.
+
+## Your own project
+
+The demo's calls are the ones a real loop makes:
+
+- `benchbook init --metric <name> --direction max|min --partition-key split` creates the project.
+- `benchbook exp run` or `exp record` records the runs, with a seed each.
+- `benchbook claim add` and `benchbook decide ... verified --oracle rerun --baseline e:…` make and judge a claim.
+- `benchbook status` shows the same summary.
+
+The SDK is in [sdk.md](sdk.md) and the rerun rule in [concepts.md](concepts.md#claim-lifecycle). An autoresearch
+checkout runs the cycle with `benchbook ar` ([autoresearch.md](autoresearch.md)). Coding agents use the re-run of a
+reported `DONE` instead ([code.md](code.md)).

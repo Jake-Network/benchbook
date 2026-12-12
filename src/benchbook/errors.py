@@ -1,6 +1,8 @@
 """Exceptions raised by the SDK. Adapters (CLI, MCP, hooks) map these to user-facing errors."""
 from __future__ import annotations
 
+from typing import Any
+
 
 class BenchbookError(Exception):
     """A user error: bad input, unknown id, forbidden action. CLI exit code 1."""
@@ -43,7 +45,13 @@ class LeaseLost(BenchbookError):
 
 
 class InvalidTransition(BenchbookError):
-    pass
+    """check: when a `verified` by oracle rerun is refused for not beating its baseline, the rerun_check the decision
+    would have stored (means, baseline, epsilon), so the lead can keep the numbers with the decision it records
+    instead (`inconclusive`, oracle_detail.rerun_check)."""
+
+    def __init__(self, message: str, check: dict[str, Any] | None = None):
+        self.check = check
+        super().__init__(message)
 
 
 class Conflict(BenchbookError):

@@ -1787,7 +1787,7 @@ class Ledger:
 
         out.update(baseline=base, baseline_source=source, epsilon=eps)
         if not beats(mean) or not beats(rerun_mean):
-            raise InvalidTransition(_refusal(out, len(runs), min_seeds))
+            raise InvalidTransition(_refusal(out, len(runs), min_seeds), check=out)
         return out
 
     # ------------------------------------------------------------------ reads

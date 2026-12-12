@@ -2,8 +2,18 @@
 
 ## Unreleased
 
+### Ledger and SDK
+
+- A `verified` by rerun refused for not beating its baseline raises `InvalidTransition` with `.check`, the rerun_check
+  the decision would have stored, so the lead can keep the numbers with the `inconclusive` decision it records instead.
+
 ### Command line
 
+- `benchbook demo` runs the verification cycle on a scripted CPU simulation, in a temporary ledger it removes at exit:
+  a baseline and two candidates, a refused duplicate, reruns by other workers, a lucky single run (0.95) that does not
+  reproduce and a configuration that does (0.79), then the results side by side. No model calls, API key, GPU or
+  Docker; `--json` prints one JSON object. It ignores the caller's project and database settings and exits 1 if a
+  verdict differs from the script ([docs/demo.md](docs/demo.md)).
 - `benchbook status` adds, per partition, the best observed run next to the best verified improvement (evidence mean,
   independent mean, the baseline and epsilon it beat, the decision), what the ledger records about an unverified best
   run (its latest decision and rationale, or the seeds and authors it has against the rerun rule), and the value the

@@ -94,6 +94,19 @@ fi
 echo "== benchbook doctor (after init)"
 bb doctor
 
+echo "== benchbook demo (its own temporary ledger, from the same empty directory)"
+out="$(bb demo)"
+printf '%s\n' "$out"
+if [[ "$(head -1 <<<"$out")" != "Simulation · scripted workers · no model calls" ]] \
+    || ! grep -q "best verified           0.79" <<<"$out"; then
+    echo "smoke: benchbook demo did not show the scripted result" >&2
+    exit 1
+fi
+if [[ -n "$(bb --json demo | python3 -c 'import json,sys; d=json.load(sys.stdin); print("" if d["simulation"] else "x")')" ]]; then
+    echo "smoke: benchbook --json demo is not one JSON object" >&2
+    exit 1
+fi
+
 echo "== benchbook install --dry-run"
 out="$(bb install --dry-run)"
 printf '%s\n' "$out"

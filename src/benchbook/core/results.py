@@ -481,6 +481,14 @@ def _judgement(c: dict[str, Any]) -> Judgement:
         epsilon=_num(check.get("epsilon")))
 
 
+def _first_sentence(text: str, limit: int = 240) -> str:
+    """The first sentence of a long rationale, for one line of text; the summary keeps the whole of it."""
+    if len(text) <= limit:
+        return text
+    cut = text.find(". ")
+    return text[: cut + 1] if 0 < cut < limit else text[: limit - 1] + "…"
+
+
 def fmt(v: float | None) -> str:
     return "—" if v is None else f"{v:.6g}"
 
@@ -500,7 +508,7 @@ def text(res: Results) -> list[str]:
             out.append(f"  best observed           {fmt(b.value)}  {b.id} by {b.author}"
                        + (f", seed {b.seed}" if b.seed is not None else "") + " (one run)")
             if s.observed_status is not None and s.observed_status.state != "verified":
-                out.append(f"    why not verified      {s.observed_status.detail}"
+                out.append(f"    why not verified      {_first_sentence(s.observed_status.detail)}"
                            + (f" [{s.observed_status.claim}]" if s.observed_status.claim else ""))
         if s.higher_invalidated is not None:
             out.append(f"    higher, invalidated   {fmt(s.higher_invalidated.value)}  {s.higher_invalidated.id}")

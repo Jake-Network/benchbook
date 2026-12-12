@@ -211,6 +211,12 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
     seeds) could otherwise hide it. In the swarm this verifies two of the three refused claims; `c:153a3ce0`, whose
     original ran before the first stage had its third seed, still needs `baseline_ids`. `c:21db3622`, verified
     against 0.76098, is unchanged.
+  - *Why a refusal carries its numbers.* A refused `verified` writes nothing, so the reason a high score is not
+    verified lived only in the lead's context. `InvalidTransition.check` holds the rerun_check the decision would
+    have stored, and the lead can keep it with the decision it records instead (`inconclusive`,
+    `oracle_detail.rerun_check`), as `benchbook demo` does; the results summary then shows the means and baseline
+    next to that claim. No decision is written for the lead: whether a refusal means inconclusive or refuted is its
+    call (the refusal text says which fits).
 - **One lock for claims and experiments.** Claim transitions, experiment appends and invalidations share the project
   transaction lock. The latest decision's evidence controls `evidence_invalidated` (support links when it has none).
   A verified decision by rerun also rests on its baseline: `rerun_check.baseline_runs` lists the runs the baseline
@@ -948,6 +954,18 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   keeps it; the summary is stricter because it puts a number next to "verified"). The numbers are the decision's own,
   never re-judged. The summary is computed in Python over one REPEATABLE READ transaction rather than a new view, so
   0.3.0 needs no migration and keeps sharing a ledger with 0.2.0 clients.
+- **`benchbook demo` runs the real ledger on scripted values.** Four workers and a lead call the SDK in one process
+  against an embedded Postgres in a new temporary directory: recording, the duplicate refusal, the rerun rule and the
+  decisions are the product's own code, and the demo exits 1 when a verdict differs from its script. The values come
+  from a table (a true score per method plus a fixed noise term per seed), not from model calls or random draws, so
+  every machine shows the same numbers; the first line says it is a simulation. Why not the autoresearch simulator
+  (`examples/autoresearch-sim`): it needs git worktrees, subprocess workers and timing, and its outcome varies from
+  run to run, while the demo has to show one fixed contrast (A: one lucky run; B: replicated) in a few seconds.
+  Isolation: every `BENCHBOOK_*`, `ASSAY_*` and `PG*` variable is removed for the run (a libpq variable such as
+  `PGOPTIONS` or `PGHOST` would otherwise reach the embedded server's connections), the working directory is the
+  temporary one, and the server started there is stopped and the directory removed on success, error, Ctrl+C and
+  SIGTERM; `--project` and `--agent` are refused rather than ignored. A run took 1.6 s after installation
+  (WSL2, 2026-12-12), almost all of it creating and migrating the database.
 - **Simulator.** Noise is drawn fresh per run, runs sleep instead of training, and they print `sim_run_id`, `true_bpb`
   and `lucky` so the e2e can check that nothing started went unrecorded; the e2e's lucky rate (0.15) makes a 1-minute
   run exercise refutation.

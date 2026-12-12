@@ -51,7 +51,9 @@ class AB:
         with pytest.raises(InvalidTransition) as refused:
             self.lead.decide(self.claim_a, "verified", "rerun", "three seeds", self.a, baseline_ids=[self.base])
         self.refusal = str(refused.value)
-        self.lead.decide(self.claim_a, "inconclusive", "rerun", self.refusal[:1000], self.a)
+        self.check = refused.value.check
+        self.lead.decide(self.claim_a, "inconclusive", "rerun", self.refusal[:1000], self.a,
+                         oracle_detail={"rerun_check": self.check})
         self.decision_b = self.lead.decide(self.claim_b, "verified", "rerun", "three seeds", self.b,
                                            baseline_ids=[self.base]).id
 
@@ -83,6 +85,10 @@ def test_ab_observed_and_verified_differ(ab: AB) -> None:
     assert nb.value == 0.95 and nb.epsilon == 0.01 and nb.run == short("experiment", ab.a[0])
     assert "best single run" in nb.source
     assert [j.status for j in s.judgements] == ["verified", "inconclusive"]  # current status, latest first
+    # the refusal's numbers, kept by the lead with its inconclusive decision (InvalidTransition.check)
+    ja = s.judgements[1]
+    assert ab.check is not None and ab.check["rerun_mean"] == pytest.approx(0.665)
+    assert (ja.mean, ja.rerun_mean, ja.baseline, ja.epsilon) == pytest.approx((0.76, 0.665, 0.70, 0.01))
     text = "\n".join(results.text(res))
     for needle in ("0.95", "0.79", "0.785", "0.665", "epsilon 0.01"):
         assert needle in text
