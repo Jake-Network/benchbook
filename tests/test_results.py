@@ -308,3 +308,82 @@ def test_a_claim_verified_by_another_oracle_is_not_called_the_verified_configura
     assert s.best_verified is None
     assert s.observed_status is not None and s.observed_status.state == "verified_unranked"
     assert "oracle human" in s.observed_status.detail
+
+
+def test_selectors_round_trip_even_for_literal_missing_marker(db_url: str) -> None:
+    pid = make_project(db_url, settings={"partition_key": "split"})
+    w = Ledger.open(project=pid, agent="w1", database_url=db_url)
+    for i, split in enumerate(["(none)", r"\(none)", r"\dev", "", None]):
+        w.record_experiment({"split": split} if split is not None else {"other": 1}, {"score": i}, seed=0)
+    res = results.summarize(w)
+    assert len(set(res.selectors)) == len(res.scopes) == 5
+    for scope in res.scopes:
+        assert results.partition_value(scope.selector) == scope.partition
+        assert results.summarize(w, scope.selector).scopes == [scope]
+
+
+def test_only_current_decision_evidence_identifies_verified_configuration(ab: AB) -> None:
+    w = ab.lead.as_agent("w1")
+    other = w.record_experiment({"split": "test", "method": "C"}, {"score": 0.99}, seed=0).id
+    assert other is not None
+    ab.lead.link(ab.a[0], "supports", ab.claim_b)
+    ab.lead.link(other, "supports", ab.claim_b)
+    # A prior decision explicitly cited A, but the new decision only verifies B.
+    ab.lead.decide(ab.claim_b, "supported", "metric", "compare", [other, ab.a[0], ab.b[0]], force=True)
+    ab.lead.decide(ab.claim_b, "verified", "rerun", "B only", ab.b, baseline_ids=[ab.base])
+    dev, test = results.summarize(ab.lead).scopes
+    assert dev.observed_status and dev.observed_status.state == "inconclusive"
+    assert dev.best_verified and dev.best_verified.claim == short("claim", ab.claim_b)
+    assert test.observed_status and test.observed_status.state == "not_claimed"
+    assert not test.judgements and test.best_verified is None
+
+
+def test_new_unverified_claim_does_not_hide_valid_verification(ab: AB) -> None:
+    ab.lead.decide(ab.a[0], "invalidated", "human", "bad data")
+    other = ab.lead.propose_claim("observation", "A separate claim about B",
+                                  evidence=[(ab.b[0], "supports")]).id
+    ab.lead.decide(other, "supported", "metric", "observed", ab.b[:1])
+    (s,) = results.summarize(ab.lead).scopes
+    assert s.observed_status and s.observed_status.state == "verified"
+    assert s.observed_status.claim == short("claim", ab.claim_b)
+
+
+def test_same_dedup_key_after_repartition_does_not_inherit_verdict(ab: AB) -> None:
+    # notes is ignored for deduplication, but can still be used as the scope selector.
+    run = ab.lead.as_agent("w2").record_experiment(
+        {"split": "dev", "method": "B", "notes": "new"}, {"score": 0.99}, seed=8)
+    ab.lead.update_settings({"partition_key": "notes"})
+    (s,) = results.summarize(ab.lead, "new").scopes
+    assert s.best_observed and run.id and s.best_observed.id == short("experiment", run.id)
+    assert s.observed_status and s.observed_status.state == "not_claimed"
+    assert not s.judgements and not s.verified
+
+
+def test_support_fallback_does_not_include_later_links(ab: AB) -> None:
+    w = ab.lead.as_agent("w1")
+    x = w.record_experiment({"split": "x"}, {"score": 0.9}, seed=0).id
+    y = w.record_experiment({"split": "y"}, {"score": 0.8}, seed=0).id
+    assert x and y
+    c = w.propose_claim("observation", "X", evidence=[(x, "supports")]).id
+    ab.lead.decide(c, "supported", "metric", "X supports it")
+    ab.lead.link(y, "supports", c)
+    _, sx, sy = results.summarize(ab.lead).scopes
+    assert sx.observed_status and sx.observed_status.state == "supported"
+    assert sy.observed_status and sy.observed_status.state == "not_claimed"
+
+
+def test_mixed_and_duplicate_evidence_counts_unique_experiments(ab: AB) -> None:
+    (before,) = results.summarize(ab.lead).scopes
+    ab.lead.decide(ab.claim_b, "verified", "rerun", "B with a supporting claim",
+                   [*ab.b, ab.claim_a, ab.b[1]], baseline_ids=[ab.base], force=True)
+    (after,) = results.summarize(ab.lead).scopes
+    v = after.best_verified
+    assert before.best_verified and v and not after.excluded
+    assert v.n == len(v.evidence) == 3 and v.evidence == before.best_verified.evidence
+    assert v.std == before.best_verified.std and v.mean == before.best_verified.mean
+
+
+def test_minimize_invalidated_run_uses_direction_neutral_text(db_url: str) -> None:
+    ab = AB(db_url, direction="min")
+    ab.lead.decide(ab.a[0], "invalidated", "human", "bad data")
+    assert "better, invalidated" in "\n".join(results.text(results.summarize(ab.lead)))

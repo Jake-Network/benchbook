@@ -16,6 +16,7 @@ from benchbook import Ledger
 from benchbook import report as reports
 from benchbook.core import results
 from benchbook.core.ids import short
+from benchbook.errors import BenchbookError
 from benchbook.web.app import create_app
 
 from .conftest import make_project
@@ -63,11 +64,14 @@ def test_nothing_secret_or_local_leaks_and_user_text_is_escaped(db_url: str, tmp
     w1, w2 = lead.as_agent("w1"), lead.as_agent("w2")
     base = w1.record_experiment({"m": "base"}, {"score": 0.1}, seed=0, notes="NOTE-MARKER").id
     cfg = {"m": "x", "api_key": "sk-SECRET-MARKER", "data": "/home/alice/private/data.csv",
-           "db": "postgresql://bob:PW-MARKER@db.internal/prod", "win": "C:\\Users\\carol\\x.csv"}
+           "db": "postgresql://bob:PW-MARKER@db.internal/prod", "win": "C:\\Users\\carol\\x.csv",
+           "prompt": "PROMPT-MARKER", "env": {"DB_URL": "postgresql://internal/PRIVATE-MARKER",
+                                             "VAR": "CONFIG-ENV-MARKER"}, "args": ["ARG-MARKER"]}
     ids = [w.record_experiment(cfg, {"score": 0.9, "extra_metric": 42}, seed=s, code_ref="/Users/dave/repo@abc",
                                notes="NOTE-MARKER", trace_ref={"t": "TRACE-MARKER"}).id
            for w, s in ((w1, 0), (w2, 1), (w2, 2))]
-    statement = "<script>alert(1)</script> | pipe *bold* [x](http://127.0.0.1:7466/) from /home/alice/notes"
+    statement = ("<script>alert(1)</script> | pipe *bold* [x](http://127.0.0.1:7466/) from "
+                 "/home/alice/notes and https://bob:PW-MARKER@example.org/file")
     c = w1.propose_claim("observation", statement, evidence=[(ids[0], "supports")]).id
     lead.decide(c, "supported", "metric", "first\nline /Users/erin/log.txt", ids[:1])
     lead.decide(c, "verified", "rerun", "three", ids, baseline_ids=[base])
@@ -81,9 +85,10 @@ def test_nothing_secret_or_local_leaks_and_user_text_is_escaped(db_url: str, tmp
         del os.environ["BENCHBOOK_REPORT_TEST_SECRET"]
     for text in (md, html):
         for leak in ("SECRET-MARKER", "/home/alice", "PW-MARKER", "/Users/dave", "carol", "/Users/erin",
-                     "NOTE-MARKER", "TRACE-MARKER", "extra_metric", "ENV-MARKER", db_url, "127.0.0.1:7466"):
+                     "NOTE-MARKER", "TRACE-MARKER", "extra_metric", "ENV-MARKER", "PROMPT-MARKER",
+                     "PRIVATE-MARKER", "ARG-MARKER", db_url, "127.0.0.1:7466"):
             assert leak not in text, leak
-        assert "(withheld)" in text and "(path)" in text and "(url with credentials)" in text
+        assert "(path)" in text and "(url with credentials)" in text
         assert "(local URL)" in text
     assert "\\<script\\>" in md and "\\| pipe \\*bold\\*" in md
     assert re.search(r"(?<!\\)<script", md) is None and "<script" not in html
@@ -153,7 +158,7 @@ def test_demo_writes_its_report_before_the_ledger_goes(tmp_path: Path) -> None:
     assert short("claim", "0" * 32) == "c:00000000"
 
 
-def test_partition_labels_and_nested_configuration_secrets_are_filtered(db_url: str) -> None:
+def test_partition_labels_are_scrubbed_and_config_is_omitted(db_url: str) -> None:
     """Review of the work order: the HTML report wrote the scope label unfiltered, and secrets under nested or
     differently named keys went through."""
     pid = make_project(db_url, epsilon=0.0, settings={"partition_key": "dataset"})
@@ -163,7 +168,8 @@ def test_partition_labels_and_nested_configuration_secrets_are_filtered(db_url: 
     base = w1.record_experiment({"dataset": part, "m": "b"}, {"score": 0.1}, seed=0).id
     cfg = {"dataset": part, "m": "x", "keyword": "visible", "hf_key": "hf_TOP-MARKER", "access_key": "AK-MARKER",
            "llm": {"model": "m", "api_key": "sk-NESTED-MARKER", "opts": [{"token": "T-MARKER"}]}}
-    ids = [w.record_experiment(cfg, {"score": 0.9}, seed=s).id for w, s in ((w1, 0), (w2, 1), (w2, 2))]
+    ids = [w.record_experiment(cfg, {"score": 0.9}, seed=s, code_ref="abcdef012345").id
+           for w, s in ((w1, 0), (w2, 1), (w2, 2))]
     c = w1.propose_claim("observation", "x beats b", evidence=[(ids[0], "supports")]).id
     lead.decide(c, "supported", "metric", "first", ids[:1])
     lead.decide(c, "verified", "rerun", "three", ids, baseline_ids=[base])
@@ -171,4 +177,39 @@ def test_partition_labels_and_nested_configuration_secrets_are_filtered(db_url: 
     for text in (reports.render(res, res.scopes[0], "markdown"), reports.render(res, res.scopes[0], "html")):
         for leak in ("/home/alice", "NESTED-MARKER", "T-MARKER", "TOP-MARKER", "AK-MARKER"):
             assert leak not in text, leak
-        assert "visible" in text and "(withheld)" in text
+        assert "visible" not in text and "abcdef012345" in text
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file permissions")
+def test_report_write_keeps_private_permissions(tmp_path: Path) -> None:
+    target = tmp_path / "report.md"
+    reports.write(target, "new", force=False)
+    assert target.stat().st_mode & 0o777 == 0o600
+    target.chmod(0o400)
+    reports.write(target, "replacement", force=True)
+    assert target.read_text() == "replacement" and target.stat().st_mode & 0o777 == 0o400
+
+
+def test_report_never_follows_a_symlink_even_with_force(tmp_path: Path) -> None:
+    target = tmp_path / "report.md"
+    original = tmp_path / "important"
+    target.symlink_to(original)
+    for force in (False, True):
+        with pytest.raises(BenchbookError, match="not a regular file"):
+            reports.write(target, "new", force=force)
+    assert target.is_symlink() and not original.exists()
+
+
+def test_report_never_overwrites_a_concurrent_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    target = tmp_path / "report.md"
+    link = os.link
+
+    def race(src: str, dst: Path) -> None:
+        target.write_text("other writer")
+        link(src, dst)
+
+    monkeypatch.setattr(os, "link", race)
+    with pytest.raises(BenchbookError, match="--force"):
+        reports.write(target, "new", force=False)
+    assert target.read_text() == "other writer"
+    assert list(tmp_path.iterdir()) == [target]

@@ -10,14 +10,25 @@ getting the count wrong.
 | `bench.py` | the evaluation: checks the answer (exit 1 if wrong), then prints the median of 5 timings as `{"value": ms}` |
 | `walkthrough.sh` | the whole cycle below, in a new temporary folder |
 
+From the root of the checkout, use the same wheel as the demo. If you already built it in this shell with
+the README's `DIST` commands, run only the last line. You need Bash, Python 3 and uv.
+
 ```bash
-bash examples/python-speedup/walkthrough.sh
+DIST="$(mktemp -d)"
+uv build --wheel --out-dir "$DIST"
+bash examples/python-speedup/walkthrough.sh uvx --python 3.13 --from "$DIST"/benchbook-*.whl benchbook
 ```
+
+With a `benchbook` CLI that includes `report` on your PATH, simply run `bash examples/python-speedup/walkthrough.sh`.
+The script ignores inherited project, database and Git settings. It stops and removes its private embedded database
+when it finishes and prints the path of the Markdown report in the temporary working directory.
 
 ## The steps it runs
 
-Each step is one command you can type yourself in a folder holding `bench.py` and `impls.py`. `e:…` and `c:…` are
-the ids the previous commands print.
+The steps below explain the script. Running these commands manually uses your configured database and writes
+project settings at the repository root. For an isolated run use the script above. To keep a project, start in a
+fresh folder outside any checkout with copies of `bench.py` and `impls.py`, a current CLI on PATH, and no project
+overrides. Replace each `e:…` and `c:…` with the corresponding id printed by an earlier command.
 
 ```bash
 # 1. the project: your metric, its direction, and the smallest change that is not noise

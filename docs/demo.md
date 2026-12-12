@@ -4,8 +4,13 @@
 uvx --python 3.13 benchbook demo
 ```
 
-Until a release with `benchbook demo` is on PyPI, build it from a checkout:
-`uv build --wheel && uvx --python 3.13 --from "$(ls dist/benchbook-*.whl)" benchbook demo`.
+Until a release with `benchbook demo` is on PyPI, build it from a checkout.
+
+```bash
+DIST="$(mktemp -d)"
+uv build --wheel --out-dir "$DIST"
+uvx --python 3.13 --from "$DIST"/benchbook-*.whl benchbook demo
+```
 
 <p align="center"><img src="assets/research-demo.gif" width="800" alt="A 30-second silent loop of benchbook demo, a simulation with scripted workers and no model calls: four workers record runs and method A scores 0.95 once; reruns by other workers average 0.665 for A, which is refused, and 0.785 for B, which is verified; the viewer shows best observed 0.95 next to best verified 0.79; the verified claim's page lists its runs and baseline; the offline HTML report"></p>
 
@@ -46,7 +51,8 @@ The same summary as `benchbook status` ([concepts](concepts.md#observed-and-veri
   result is what to build on, but the ledger does not adopt it by itself.
 
 Exit status 0 means every verdict came back as scripted. A failed candidate is part of the script, not an error. Exit 1
-means a verdict differed, or the demo could not run. 130 means it was interrupted, and it cleans up in that case too.
+means a verdict differed or the demo could not run. Exit 130 indicates an interrupt before the viewer started.
+An interrupt during database initialization waits for startup to finish before cleanup.
 
 ## In the viewer
 
@@ -65,8 +71,9 @@ simulation line kept ([reports](report.md)). An existing file is not replaced.
 
 The demo removes every `BENCHBOOK_*`, `ASSAY_*` and `PG*` variable for the run. It starts its own Postgres in a new
 temporary directory and works there. Your project, `.benchbook/config.toml`, database, hooks and git settings are
-neither read nor changed. On success, error, Ctrl+C or SIGTERM it stops that server and deletes the directory.
-`--project` and `--agent` are refused.
+neither read nor changed. The demo removes the temporary directory after confirming PostgreSQL has stopped.
+If shutdown cannot be confirmed, it reports the error and keeps the temporary files. `--project` and `--agent`
+are refused.
 
 ## Your own project
 

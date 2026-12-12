@@ -203,11 +203,21 @@ def snapshot(lg: Ledger) -> Iterator[Any]:
 
 
 def selector(partition: str | None, key: str | None) -> str | None:
-    """The --partition value that selects a scope: the partition text, UNCLASSIFIED for runs without the key, None
-    for the whole project of a project without partition_key."""
+    """Escape the literal missing-key selector and leading backslashes to keep every scope addressable."""
     if key is None:
         return None
-    return UNCLASSIFIED if partition is None else partition
+    if partition is None:
+        return UNCLASSIFIED
+    if partition == UNCLASSIFIED or partition.startswith("\\"):
+        return "\\" + partition
+    return partition
+
+
+def partition_value(selector: str | None) -> str | None:
+    """Decode a selector returned by selector(); use only after checking membership in the available selectors."""
+    if selector is None or selector == UNCLASSIFIED:
+        return None
+    return selector.removeprefix("\\")
 
 
 def label(partition: str | None, key: str | None) -> str:
@@ -256,7 +266,7 @@ def summarize(lg: Ledger, partition: str | None = None, *, all_scopes: bool = Tr
             if partition not in selectors:
                 raise BenchbookError(f"no partition {partition!r} in {pk}; the scopes are: "
                                      + ", ".join(str(s) for s in selectors))
-            parts = [None if partition == UNCLASSIFIED else partition]
+            parts = [partition_value(partition)]
         elif not all_scopes and len(parts) > 1:
             raise BenchbookError(f"this project has {len(parts)} scopes of {pk}; choose one with --partition ("
                                  + ", ".join(str(s) for s in selectors) + ")")
@@ -284,13 +294,19 @@ def summarize(lg: Ledger, partition: str | None = None, *, all_scopes: bool = Tr
             "   AND d.target_type = 'claim' AND d.target_id = s.id AND d.created_at = s.decided_at"
             "   ORDER BY d.id DESC LIMIT 1) d ON true"
             " WHERE s.project_id = %s", (pid,)).fetchall()
-        cited: dict[Any, set[Any]] = {}
+        # Decisions judge their own evidence, not everything ever linked to the claim. A later support
+        # link must not give an unrelated configuration the verdict, even in the same partition.
+        cited = {c["id"]: set(c["evidence_ids"] or []) for c in claims}
+        # With no explicit evidence, keep the proposal's supporting runs as they were at decision time.
+        fallback = {c["id"]: c["decided_at"] for c in claims if not c["evidence_ids"]}
         for r in conn.execute(
-                "SELECT target_id AS claim, unnest(evidence_ids) AS run FROM benchbook.decisions"
-                " WHERE project_id = %(p)s AND target_type = 'claim'"
-                " UNION SELECT dst_id, src_id FROM benchbook.links WHERE project_id = %(p)s AND dst_type = 'claim'"
-                " AND src_type = 'experiment' AND relation = 'supports'", {"p": pid}):
-            cited.setdefault(r["claim"], set()).add(r["run"])
+                "SELECT dst_id, src_id, created_at FROM benchbook.links WHERE project_id = %s AND dst_type = 'claim'"
+                " AND src_type = 'experiment' AND relation = 'supports'", (pid,)):
+            if r["dst_id"] not in fallback:
+                continue
+            cutoff = fallback[r["dst_id"]]
+            if cutoff is None or r["created_at"] <= cutoff:
+                cited[r["dst_id"]].add(r["src_id"])
         run_ids = list({i for ids in cited.values() for i in ids})
         runs = {r["id"]: r for r in conn.execute(
             "SELECT e.id, e.dedup_key, e.config, e.config ->> %(pk)s::text AS part, e.author, e.seed, e.primary_value,"
@@ -304,18 +320,23 @@ def summarize(lg: Ledger, partition: str | None = None, *, all_scopes: bool = Tr
         verified: dict[str | None, list[Verified]] = {}
         excluded: dict[str | None, list[Excluded]] = {}
         claim_scopes: dict[Any, set[str | None]] = {}
+        ranked_by_id: dict[Any, Verified] = {}
+        reasons: dict[Any, str] = {}
         for c in claims:
             claim_scopes[c["id"]] = {runs[i]["part"] for i in cited.get(c["id"], ()) if i in runs}
             if c["status"] == "verified" and c["last_oracle"] == "rerun" and c["evidence_invalidated"]:
                 reason = ("its evidence, or the runs its baseline came from, were invalidated after the decision; "
                           "decide again")
+                reasons[c["id"]] = reason
                 for part_of in claim_scopes[c["id"]] or {None}:
                     excluded.setdefault(part_of, []).append(Excluded(claim=short("claim", c["id"]), reason=reason))
             elif c["status"] == "verified" and c["last_oracle"] == "rerun":
                 v, why, scope = _verified(c, runs, valid_results)
                 if v is not None:
+                    ranked_by_id[c["id"]] = v
                     verified.setdefault(scope, []).append(v)
                 elif why is not None:
+                    reasons[c["id"]] = why
                     for s in (claim_scopes[c["id"]] or {scope}):
                         excluded.setdefault(s, []).append(Excluded(claim=short("claim", c["id"]), reason=why))
         for vs in verified.values():
@@ -331,7 +352,7 @@ def summarize(lg: Ledger, partition: str | None = None, *, all_scopes: bool = Tr
             vs = verified.get(part, [])
             status = None
             if b is not None:
-                status = _observed_status(conn, pid, pk, part, b, claims, cited, runs, vs, excluded.get(part, []),
+                status = _observed_status(conn, pid, pk, part, b, claims, cited, runs, ranked_by_id, reasons,
                                           min_seeds, min_authors)
             base = lg._baseline(conn, st, part)
             source, base_run = _baseline_source(conn, pid, st, part, base)
@@ -416,8 +437,9 @@ def _verified(c: dict[str, Any], runs: dict[Any, dict[str, Any]],
 
     check = _rerun_check(c["oracle_detail"])
     payload = c["payload"] if isinstance(c["payload"], dict) else {}
-    ev_ids = list(c["evidence_ids"] or [])
-    ev = [runs[i] for i in ev_ids if i in runs]
+    # Ledger.decide accepts other records alongside experiments. Its rerun rule sees only unique
+    # experiment ids. Preserve the order in the decision for display.
+    ev = [runs[i] for i in dict.fromkeys(c["evidence_ids"] or []) if i in runs]
     parts = {r["part"] for r in ev}
     scope = next(iter(parts)) if len(parts) == 1 else None
     if not isinstance(check, dict):
@@ -427,7 +449,7 @@ def _verified(c: dict[str, Any], runs: dict[Any, dict[str, Any]],
     mean, base = _num(check.get("mean")), _num(check.get("baseline"))
     if mean is None or base is None:
         return None, "its decision recorded no mean or no baseline (an unscored project, or an older release)", scope
-    if len(ev) != len(ev_ids):
+    if not ev or check.get("n", len(ev)) != len(ev):
         return None, "some of its evidence runs cannot be read", scope
     if gone := [short("experiment", r["id"]) for r in ev if r["invalid"]]:
         return None, f"evidence {', '.join(gone)} was invalidated after the decision; decide again", scope
@@ -446,7 +468,7 @@ def _verified(c: dict[str, Any], runs: dict[Any, dict[str, Any]],
     return Verified(
         claim=short("claim", c["id"]), kind=c["kind"], statement=_clip(c["statement"], _STATEMENT_MAX) or "",
         decision=short("decision", c["decision_id"]), decided_at=c["decided_at"], decided_by=c["last_decided_by"],
-        mean=mean, rerun_mean=_num(check.get("rerun_mean")), std=std, n=int(check.get("n") or len(ev)),
+        mean=mean, rerun_mean=_num(check.get("rerun_mean")), std=std, n=len(ev),
         seeds=check.get("seeds") if isinstance(check.get("seeds"), int) else None,
         authors=[a for a in check.get("authors") or [] if isinstance(a, str)],
         original=short("experiment", orig["id"]) if orig else None,
@@ -462,7 +484,7 @@ def _verified(c: dict[str, Any], runs: dict[Any, dict[str, Any]],
 
 def _observed_status(conn: Any, pid: str, pk: str | None, part: str | None, best: dict[str, Any],
                      claims: Sequence[dict[str, Any]], cited: dict[Any, set[Any]], runs: dict[Any, dict[str, Any]],
-                     verified: list[Verified], excluded: list[Excluded], min_seeds: int,
+                     verified: dict[Any, Verified], excluded: dict[Any, str], min_seeds: int,
                      min_authors: int) -> ObservedStatus:
     key = best["dedup_key"]
     agg = conn.execute(
@@ -472,23 +494,22 @@ def _observed_status(conn: Any, pid: str, pk: str | None, part: str | None, best
         {"p": pid, "k": key, "pk": pk, "part": part}).fetchone()
     seeds, authors = agg["seeds"], agg["authors"]
     common = {"seeds": seeds, "authors": authors, "needed_seeds": min_seeds, "needed_authors": min_authors}
-    about = [c for c in claims if any(runs[i]["dedup_key"] == key for i in cited.get(c["id"], ()) if i in runs)]
-    by_short = {v.claim: v for v in verified}
-    for c in about:
-        v = by_short.get(short("claim", c["id"]))
-        if v is not None:
+    about = [c for c in claims if any(
+        runs[i]["part"] == part and runs[i]["dedup_key"] == key for i in cited[c["id"]] if i in runs)]
+    decided = sorted((c for c in about if c["decided_at"] is not None),
+                     key=lambda c: (c["decided_at"], c["decision_id"]), reverse=True)
+    # Each claim contributes only its current decision. A later decision about a separate claim
+    # cannot override a still-valid verification of this configuration.
+    for c in decided:
+        if (v := verified.get(c["id"])) is not None:
             return ObservedStatus(state="verified", claim=v.claim,
                                   detail=f"its configuration is verified: evidence mean {v.mean:.6g} over {v.n} runs",
                                   **common)
-    ex = {e.claim: e.reason for e in excluded}
-    for c in about:
-        if short("claim", c["id"]) in ex:
-            return ObservedStatus(state="verified_excluded", claim=short("claim", c["id"]),
-                                  detail=f"verified, but not ranked: {ex[short('claim', c['id'])]}", **common)
-    decided = sorted((c for c in about if c["decided_at"] is not None),
-                     key=lambda c: (c["decided_at"], c["decision_id"]), reverse=True)
     if decided:
         c = decided[0]
+        if c["id"] in excluded:
+            return ObservedStatus(state="verified_excluded", claim=short("claim", c["id"]),
+                                  detail=f"verified, but not ranked: {excluded[c['id']]}", **common)
         why = _clip(c["rationale"], _RATIONALE_MAX) or ""
         state = c["status"]
         cid = short("claim", c["id"])
@@ -509,7 +530,8 @@ def _observed_status(conn: Any, pid: str, pk: str | None, part: str | None, best
                               detail=f"claimed, not decided: {_needs(seeds, authors, min_seeds, min_authors)}",
                               **common)
     return ObservedStatus(state="not_claimed", claim=None,
-                          detail=f"no claim cites this configuration: {_needs(seeds, authors, min_seeds, min_authors)}",
+                          detail="no claim cites this configuration in its current evidence: "
+                                 + _needs(seeds, authors, min_seeds, min_authors),
                           **common)
 
 
@@ -579,7 +601,7 @@ def text(res: Results) -> list[str]:
                 out.append(f"    why not verified      {first_sentence(s.observed_status.detail)}"
                            + (f" [{s.observed_status.claim}]" if s.observed_status.claim else ""))
         if s.higher_invalidated is not None:
-            out.append(f"    higher, invalidated   {fmt(s.higher_invalidated.value)}  {s.higher_invalidated.id}")
+            out.append(f"    better, invalidated   {fmt(s.higher_invalidated.value)}  {s.higher_invalidated.id}")
         v = s.best_verified
         if v is None:
             out.append("  best verified           none yet: no claim in this scope is verified by rerun against a "

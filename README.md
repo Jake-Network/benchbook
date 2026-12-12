@@ -59,7 +59,14 @@ then shows why only one of them is verified. Until a release includes it, run it
 
 ```bash
 git clone https://github.com/Jake-Network/benchbook && cd benchbook
-uv build --wheel && uvx --python 3.13 --from "$(ls dist/benchbook-*.whl)" benchbook demo
+DIST="$(mktemp -d)"
+uv build --wheel --out-dir "$DIST" && uvx --python 3.13 --from "$DIST"/benchbook-*.whl benchbook demo
+```
+
+To try the [CPU walkthrough](https://github.com/Jake-Network/benchbook/blob/main/examples/python-speedup/README.md) with that same wheel, run this in the same shell:
+
+```bash
+bash examples/python-speedup/walkthrough.sh uvx --python 3.13 --from "$DIST"/benchbook-*.whl benchbook
 ```
 
 ```text
@@ -98,7 +105,8 @@ shorter rewrite; outside a benchbook project they do nothing.
 
 The same ledger serves agents that run experiments: each worker records every evaluation, failures included, and
 hands back record ids instead of a long report. The same experiment (config, code and seed) is refused, a new seed
-counts as a replicate, and a result becomes the baseline only after other agents replicate it. In code implementation
+counts as a replicate. By default, new runs are scored against the best single run, even if it is unverified.
+A verified improvement must pass the rerun rule against its comparison baseline. In code implementation
 as in experiments, a failed approach stays in the brief with its failure signature.
 
 ```bash

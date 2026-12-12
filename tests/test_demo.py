@@ -160,7 +160,7 @@ def test_sigterm_and_sighup_also_clean_up(short_tmp: Path, sig: int, serve: bool
             break
     p.send_signal(sig)
     _, err = p.communicate(timeout=60)
-    assert p.returncode in ((0, 130) if serve else (130,)), err
+    assert p.returncode == (0 if serve else 130), err
     assert leftovers(short_tmp) == ([], [])
 
 
@@ -176,7 +176,7 @@ def test_serve_shows_the_same_ledger_on_loopback_and_cleans_up(short_tmp: Path) 
     port = busy.getsockname()[1]
     r = subprocess.run([*DEMO, "--json", "demo", "--serve"], capture_output=True, text=True, env=env, cwd=short_tmp,
                        timeout=60)
-    assert r.returncode == 1 and "--json" in r.stderr
+    assert r.returncode == 1 and "--json" in json.loads(r.stdout)["error"]
     p = subprocess.Popen([*DEMO, "demo", "--serve", "--port", str(port)], stdout=subprocess.PIPE,
                          stderr=subprocess.PIPE, text=True, env=env, cwd=short_tmp, start_new_session=True)
     try:
@@ -201,8 +201,9 @@ def test_serve_shows_the_same_ledger_on_loopback_and_cleans_up(short_tmp: Path) 
     assert leftovers(short_tmp) == ([], [])
 
 
-def test_serve_stops_on_one_ctrl_c_with_a_live_page_open(short_tmp: Path) -> None:
-    """Review of the work order: an open /events stream kept uvicorn waiting after Ctrl+C, silently."""
+@pytest.mark.parametrize("sig", [signal.SIGINT, signal.SIGHUP])
+def test_serve_stops_on_one_signal_with_a_live_page_open(short_tmp: Path, sig: int) -> None:
+    """An open event stream must not keep the server alive after a shutdown signal."""
     import threading
     import urllib.request
 
@@ -221,7 +222,10 @@ def test_serve_stops_on_one_ctrl_c_with_a_live_page_open(short_tmp: Path) -> Non
     reader = threading.Thread(target=read, daemon=True)
     reader.start()
     time.sleep(0.5)
-    os.killpg(p.pid, signal.SIGINT)
+    if sig == signal.SIGHUP:
+        p.send_signal(sig)
+    else:
+        os.killpg(p.pid, sig)
     _, err = p.communicate(timeout=20)
     assert p.returncode == 0, err
     assert leftovers(short_tmp) == ([], [])
@@ -235,3 +239,70 @@ def test_a_long_temp_folder_still_works(tmp_path: Path) -> None:
     r = subprocess.run([*DEMO, "--json", "demo"], capture_output=True, text=True, env=env, cwd=tmp_path, timeout=120)
     assert r.returncode == 0, r.stderr
     assert json.loads(r.stdout)["results"]["scopes"][0]["best_verified"]["mean"] == pytest.approx(0.79)
+
+
+@pytest.mark.parametrize("args", [
+    ["--report", "bad.txt"], ["--serve"], ["--port", "-1"], ["--port", "65536"], ["--port", "bad"], ["--agent="],
+])
+def test_json_input_errors_precede_bootstrap(short_tmp: Path, args: list[str]) -> None:
+    r = subprocess.run([*DEMO, "--json", "demo", *args], capture_output=True, text=True,
+                       env=demo_env(short_tmp), cwd=short_tmp, timeout=60)
+    assert r.returncode == 1
+    error = json.loads(r.stdout)
+    assert error["ok"] is False and args[0].rstrip("=") in error["error"]
+    assert not list((short_tmp / "tmp").glob("benchbook-demo-*"))
+
+
+@pytest.mark.parametrize("sig", [signal.SIGINT, signal.SIGTERM])
+def test_interrupt_during_initdb(short_tmp: Path, sig: int) -> None:
+    """PG_VERSION exists while initdb still owns the directory. Wait to clean up until it finishes."""
+    p = subprocess.Popen([*DEMO, "--json", "demo"], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         text=True, env=demo_env(short_tmp), cwd=short_tmp, start_new_session=True)
+    deadline = time.monotonic() + 60
+    while p.poll() is None and time.monotonic() < deadline:
+        if any((short_tmp / "tmp").glob("benchbook-demo-*/pg/PG_VERSION")):
+            os.killpg(p.pid, sig)
+            break
+        time.sleep(0.005)
+    out, err = p.communicate(timeout=60)
+    assert p.returncode == 130, (out, err)
+    assert "interrupted" in json.loads(out)["error"]
+    assert leftovers(short_tmp) == ([], [])
+
+
+def test_unconfirmed_stop_preserves_cluster(short_tmp: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from benchbook import demo
+    from benchbook.core.ledger import Ledger
+    from benchbook.db import conn
+    from benchbook.errors import BenchbookError
+
+    monkeypatch.setattr(demo, "_short_temp", lambda: str(short_tmp))
+    monkeypatch.setattr(conn, "database_url", lambda: "mock")
+    monkeypatch.setattr(Ledger, "close_all", lambda: None)
+    monkeypatch.setattr(conn, "is_cluster", lambda path: True)
+
+    def refuse(path: Path) -> bool:
+        raise BenchbookError("not confirmed stopped")
+
+    monkeypatch.setattr(conn, "stop_embedded", refuse)
+    cwd, env = Path.cwd(), dict(os.environ)
+    with pytest.raises(BenchbookError, match="not confirmed stopped"), demo.isolated() as tmp:
+        (tmp / "pg").mkdir()
+    assert (tmp / "pg").is_dir()
+    assert cwd == Path.cwd() and env == dict(os.environ)
+
+
+@pytest.mark.parametrize(("payload", "status", "expected"), [
+    ('{"simulation": true}', 0, 0),
+    ('{"simulation": true}', 1, 1),
+    ("", 0, 1),
+    ("not json", 0, 1),
+    ('{"simulation": false}', 0, 1),
+])
+def test_wheel_smoke_checks_demo_status_and_json(payload: str, status: int, expected: int) -> None:
+    script = (Path(__file__).parents[1] / "scripts" / "smoke_wheel.sh").read_text()
+    block = script[script.index("if ! bb --json demo"):script.index('echo "== benchbook demo --report')]
+    stub = 'set -euo pipefail\nbb() { echo "$payload"; return "$status"; }\n'
+    r = subprocess.run(["bash", "-c", stub + block], env={**os.environ, "payload": payload, "status": str(status)},
+                       capture_output=True, timeout=10)
+    assert r.returncode == expected, r.stderr

@@ -446,20 +446,16 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   and line, cross) besides its colour, the HTML report embeds the same SVG without a script, and an htmx refresh
   replaces it with the rest of the page (`hx-sync="this:replace"`, so an older response cannot land after a newer
   one). After the event stream reconnects, the page reloads once, since changes made while it was down sent no event.
-- **Reports list what they write.** `benchbook report` renders the results summary of one scope, not the
-  ledger: a report is meant to leave the machine, so it holds the summary's fields, the verified runs' configuration
-  and `code_ref` (what someone needs to reproduce them) and the decisions, and nothing else (no notes, metrics
-  besides the primary one, artifacts, traces, settings or environment). Agent-written text is filtered for absolute
-  paths, URLs with credentials and local URLs, and secret-looking configuration keys are withheld. The filter is a
-  safety net for common cases, so docs/report.md says to read a report before publishing it. A project with
-  several partitions needs `--partition`: a best taken across dev and holdout would compare what partitions keep
-  apart. HTML is one file with inline CSS and the viewer's SVG chart, and a CSP that forbids every request, so it
-  shows the same offline. Writing goes through a temporary file and a rename, and replacing an existing file needs
-  `--force`. An SVG export of the chart alone is left for later.
+- **Reports export the evidence summary.** `benchbook report` records one scope, the underlying record IDs and
+  the Git revision when available. Experiment configuration can contain arbitrary private data even under ordinary
+  keys, so it stays in the ledger. The report escapes free text and masks common paths and URLs. The reader can
+  review the remaining descriptive text before publishing. HTML uses inline CSS and the viewer's SVG chart and
+  works offline. A new file is private to its owner. Publishing without `--force` uses atomic creation, so it
+  also preserves a file created by another writer while the report was being generated.
 - **`demo --serve`** serves the demo's ledger on 127.0.0.1 without the MCP endpoint until Ctrl+C. A port in use
   takes a free one, and the URL printed is the one bound. SIGHUP is handled like Ctrl+C: when only the demo's
-  process got a signal (a closed terminal, a process manager), the embedded server it started was left running
-  (found taking screenshots, 2026-12-12).
+  process gets a signal, it cleans up its own embedded server. During database initialization it lets the startup
+  subprocess finish before handling the interrupt. Temporary database files are kept if shutdown cannot be confirmed.
 
 ## Code pack verification policy
 

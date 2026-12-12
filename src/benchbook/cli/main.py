@@ -745,7 +745,11 @@ def demo(serve: Annotated[bool, typer.Option("--serve", help="then show it in th
          report: Annotated[Path | None, typer.Option("--report", help="also write the results to this .html or .md "
                                                      "file before the ledger is removed")] = None) -> None:
     """Run the verification cycle on a scripted CPU simulation in a temporary ledger (no model calls)."""
-    if STATE["project"] or STATE["agent"]:
+    if serve and STATE["json"]:
+        die("--serve keeps a viewer running; it cannot be combined with --json")
+    if not 0 <= port <= 65535:
+        die("--port must be between 0 and 65535")
+    if STATE["project"] is not None or STATE["agent"] is not None:
         die("demo runs in its own temporary project; --project and --agent do not apply")
     from ..demo import run
 
@@ -1012,6 +1016,11 @@ def main(argv: list[str] | None = None) -> None:
         if name == "NoArgsIsHelpError":
             sys.exit(0)
         if hasattr(e, "show") and hasattr(e, "exit_code"):
+            if args[:1] == ["demo"] and STATE["json"]:
+                format_message = getattr(e, "format_message", None)
+                message = format_message() if callable(format_message) else str(e)
+                print(json.dumps({"ok": False, "error": message}, ensure_ascii=False))
+                sys.exit(1)
             e.show()
             sys.exit(1)  # usage errors are user errors; 2 is reserved for duplicates
         if name == "Abort":

@@ -13,8 +13,8 @@
 
 - `examples/python-speedup` runs the verification cycle on real timings in about ten seconds, with no model calls: a
   baseline, a faster candidate, a faster candidate that gives a wrong answer (recorded as failed), reruns by other
-  agents, the rerun decision and a report. Its README marks where your own evaluation command, metric and direction
-  go.
+  agents, the rerun decision and a report. It isolates the project's database and checkout from the caller's
+  environment. Its README marks where to supply your evaluation command, metric and direction.
 - `bench/results/2026-12-11-scifact-field-case` records the SciFact swarm's best observed run against its verified
   result, recomputed from the run's ledger. `tests/test_scifact_case.py` checks the figures against the public
   fixture.
@@ -31,25 +31,26 @@
   why the best run is not the verified one, and a chart in which runs, verified improvements and refused claims have
   different shapes. A partitioned project that is not autoresearch no longer shows the autoresearch page with empty
   counts; autoresearch keeps its cards under the panel. An unknown `?p=` is a 404 instead of another partition, and
-  runs without the partition key are a partition of their own, `(none)`. The page reloads once after its live
-  connection comes back, and an older refresh no longer replaces a newer one. Narrow screens get scrollable tables.
+  runs without a partition use `(none)`. A literal `(none)` gets an escaped selector. Live refreshes preserve
+  the selected scope and update its controls together with the results. Narrow screens get scrollable tables.
 
 ### Command line
 
 - `benchbook demo` runs the verification cycle on a scripted CPU simulation, in a temporary ledger it removes at exit:
   a baseline and two candidates, a refused duplicate, reruns by other workers, a lucky single run (0.95) that does not
   reproduce and a configuration that does (0.79), then the results side by side. No model calls, API key, GPU or
-  Docker; `--json` prints one JSON object. It ignores the caller's project and database settings and exits 1 if a
-  verdict differs from the script ([docs/demo.md](docs/demo.md)). `--serve` then shows the same ledger in the
+  Docker. `--json` prints a single result or error object. The demo uses its own database and waits for startup
+  to finish before handling an interrupt. It exits 1 if a verdict differs from the script ([docs/demo.md](docs/demo.md)). `--serve` then shows the same ledger in the
   viewer on 127.0.0.1 (no MCP endpoint) until Ctrl+C.
 - `benchbook report --output results.md|results.html [--partition P] [--force]` writes the results of one partition to
   Markdown or to one HTML file that opens offline (no script, nothing loaded): the summary, the verified runs, the
-  decisions and the limits. Only listed fields are written, and agents' text is filtered (paths, URLs with credentials,
-  local URLs, secret-looking configuration keys) and escaped. An existing file is kept unless `--force`. `benchbook demo
-  --report demo.html` writes the demo's ([docs/report.md](docs/report.md)).
+  decisions and the limits. The raw configuration stays in the ledger. The report includes the Git revision when
+  available and filters common paths and URLs in free text. Files are created with owner-only permissions and
+  replacing an existing regular file requires `--force`. `benchbook demo --report demo.html` writes the demo's
+  report ([docs/report.md](docs/report.md)).
 - `benchbook status` adds, per partition, the best observed run next to the best verified improvement (evidence mean,
   independent mean, the baseline and epsilon it beat, the decision), what the ledger records about an unverified best
-  run (its latest decision and rationale, or the seeds and authors it has against the rerun rule), and the value the
+  run (the applicable current decision and rationale, or its counts of seeds and authors), and the value the
   next run is compared with; `--partition` shows one (`"(none)"` for runs without the key), and an unknown one is an
   error. `--json` adds the same under `results`. It ranks verified observations of core-pack projects too, which
   `v_partition_best` and `ar status` (result claims only) do not.

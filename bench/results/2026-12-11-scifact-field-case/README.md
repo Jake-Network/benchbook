@@ -43,14 +43,16 @@ is one evaluation of the verified configuration.
   the same HyDE first stage with dense `bge-base` alone (0.77904). The best dev run at the end, 0.83148, was recorded at 16:53 KST,
   **after** the decision, in round three. This is not a case of the rule rejecting the top score: the top score was
   never submitted for verification.
-- **Three replicated improvements were refused for a reason since fixed.** Three claims with four to seven seeds by
-  other agents were refused because 0.1.2 compared them with the best single earlier run of any configuration
-  (0.82191, 0.82695). Since 0.2.0 the default baseline is the best replicated configuration, and a lead can name the
-  baseline with `decide --baseline` (DECISIONS.md, "Rerun rule"). Under 0.2.0, `c:21db3622` is still verified
-  against 0.76098 (`tests/test_rerun_baseline.py`).
+- **Replication alone did not guarantee verification.** Three other claims had 4, 4 and 7 dev seeds respectively,
+  each with 3 seeds run by workers other than the original author. The 0.1.2 rerun rule refused them against
+  the best earlier single score (0.82191 or 0.82695). In the 0.2.0 replay, `c:5df8add0` and `c:4a1d242d`
+  pass against the best eligible replicated configuration (0.7990075). For `c:153a3ce0`, no configuration
+  had enough seeds before the original run, so the default still falls back to 0.82191 and refuses the claim.
+  The lead can also name the comparison with `decide --baseline`. The original verified claim `c:21db3622`
+  still passes against 0.76098 (`tests/test_rerun_baseline.py`).
 - **Holdout was used to compare configurations.** The lead evaluated 13 configurations on holdout after the rounds.
   The holdout scores helped pick the owner's recommendation, so they are not an untouched test set.
-- **What is not claimed.** The higher unverified scores are not shown to be wrong: they were not replicated. This is
+- **What is not claimed.** The scores above the verified mean are not thereby shown to be wrong. This is
   one owner's run, not adoption by another team. It does not measure what benchbook adds to a swarm's result. The
   improvements listed here are the swarm's.
 
@@ -59,7 +61,8 @@ is one evaluation of the verified configuration.
 The decisions and the summary can be recomputed without the swarm:
 
 ```bash
-uv run pytest -q tests/test_scifact_case.py tests/test_results.py -k scifact tests/test_rerun_baseline.py
+uv run pytest -q tests/test_scifact_case.py tests/test_rerun_baseline.py
+uv run pytest -q tests/test_results.py -k scifact
 ```
 
 Rerunning the swarm itself is not possible from this repository. The pipeline code and the HyDE prompts are not

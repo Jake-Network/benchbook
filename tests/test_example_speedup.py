@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
-import uuid
 from pathlib import Path
 
 from benchbook import Ledger
@@ -16,11 +15,18 @@ SCRIPT = ROOT / "examples" / "python-speedup" / "walkthrough.sh"
 
 
 def test_walkthrough(db_url: str, tmp_path: Path) -> None:
-    pid = f"speedup-{uuid.uuid4().hex[:6]}"
-    env = {k: v for k, v in os.environ.items() if k != "BENCHBOOK_PROJECT"}
-    env.update(BENCHBOOK_DATABASE_URL=db_url, BB=f"{sys.executable} -m benchbook.cli", PROJECT=pid,
-               TMPDIR=str(tmp_path))
-    r = subprocess.run(["bash", str(SCRIPT)], capture_output=True, text=True, env=env, cwd=tmp_path, timeout=300)
+    pid = "python-speedup"
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    cfg = tmp_path / ".benchbook/config.toml"
+    cfg.parent.mkdir()
+    cfg.write_text('project = "parent"\n')
+    env = dict(os.environ, BENCHBOOK_PROJECT="other", ASSAY_PROJECT="legacy", PROJECT="other",
+               BENCHBOOK_DATABASE_URL="invalid", ASSAY_DATABASE_URL="invalid", PGHOST="invalid",
+               GIT_DIR=str(tmp_path / ".git"), GIT_WORK_TREE=str(tmp_path), TMPDIR=str(tmp_path))
+    # Deliberately inject a test database into the CLI only after the walkthrough cleared the caller's settings.
+    cmd = ["bash", str(SCRIPT), "env", f"BENCHBOOK_DATABASE_URL={db_url}", sys.executable, "-m", "benchbook.cli"]
+    r = subprocess.run(cmd, capture_output=True, text=True, env=env, cwd=tmp_path, timeout=300)
+    assert cfg.read_text() == 'project = "parent"\n'
     assert r.returncode == 0, r.stdout + r.stderr
     assert "early_exit gave a wrong answer" in r.stdout and "wrong answer: early_exit counted 3285" in r.stdout
     lg = Ledger.open(project=pid, agent="human", database_url=db_url)
@@ -35,6 +41,6 @@ def test_walkthrough(db_url: str, tmp_path: Path) -> None:
     assert [x["status"] for x in status] in (["verified"], ["supported"])  # timings decide, not the test
     if status[0]["status"] == "verified":
         assert s.best_verified is not None and s.best_verified.n == 3
-    (report,) = tmp_path.glob("*/speedup-report.md")
+    (report,) = tmp_path.glob("*/example/speedup-report.md")
     assert report.read_text().startswith(f"# benchbook results: {pid}")
     assert not (ROOT / "examples" / "python-speedup" / ".benchbook").exists()

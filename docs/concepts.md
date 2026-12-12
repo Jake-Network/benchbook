@@ -158,8 +158,9 @@ rerun rule. It does not guess a reason the ledger does not hold. It also gives t
 compared with, which is the best single run by default, not the verified result
 ([Outcomes](#outcomes); `outcome_baseline = "verified"` changes that for result claims, which autoresearch writes).
 Runs are counted as total = ok + failed; invalidated runs are counted within those, and refused duplicates, never
-stored, apart. Runs without the partition key form their own scope, `--partition "(none)"`; an unknown
-`--partition` is an error, never replaced by another scope.
+stored, apart. Select runs with a missing or null partition using `--partition '(none)'`. A literal partition value
+of `(none)` is selected with `--partition '\(none)'`. Prefix any partition value beginning with a backslash with
+one more backslash. An unknown selector returns an error. The JSON status lists the available selectors.
 
 ## Duplicates and replicates
 

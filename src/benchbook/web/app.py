@@ -103,7 +103,7 @@ class NotifyHub:
 
 class UnknownPartition(BenchbookError):
     def __init__(self, p: str, parts: list[str]) -> None:
-        super().__init__(f"no partition {p!r}; the partitions are: " + ", ".join([*parts, results.UNCLASSIFIED]))
+        super().__init__(f"no partition {p!r}; the partitions are: " + ", ".join(parts))
 
 
 class Viewer:
@@ -126,80 +126,65 @@ class Viewer:
         partial = request.headers.get("HX-Request") == "true" and request.query_params.get("partial") == "1"
         tpl = self.env.get_template(name)
         parts = ctx.pop("parts", None)
-        if parts is None and self.partitioned:
-            parts = self._partition_list()
-        cur = ctx.pop("cur", None) or self._cur(request, parts or [])
-        return HTMLResponse(tpl.render(request=request, partial=partial, page=name.split(".")[0], parts=parts or [],
-                                       cur=cur, partitioned=self.partitioned, **ctx))
+        if parts is None:
+            parts = self._partitions() if self.partitioned else []
+        cur = ctx["s"].selector if "s" in ctx else self._cur(request, parts)
+        # Keep the selected partition when another one overtakes it in run count. Do not pin the synthetic
+        # "(none)" scope of a brand-new project before it has a run. Replace, never append, refresh parameters.
+        query = dict(request.query_params)
+        if cur is not None and ("s" not in ctx or ctx["s"].runs.total):
+            query["p"] = cur
+        query["partial"] = "1"
+        return HTMLResponse(tpl.render(request=request, partial=partial, page=name.split(".")[0], parts=parts,
+                                       cur=cur, partitioned=bool(parts), refresh_query=urlencode(query), **ctx))
 
     # ------------------------------------------------------------------ partitions (Step 3, §14)
     @property
     def partitioned(self) -> bool:
         return not self.code and bool(self.lg.project.settings.get("partition_key"))
 
-    def _partition_list(self) -> list[str]:
+    def _partitions(self) -> list[str]:
+        """Available selectors. Only the overview supports the separate unclassified scope."""
+        key = self.lg.project.settings.get("partition_key")
+        if not key:
+            return []
         rows = self.lg.sql_internal(
             "SELECT config->>%s AS p, count(*) AS n FROM benchbook.experiments WHERE project_id=%s"
-            " AND config ? %s GROUP BY 1 ORDER BY 2 DESC, 1",
-            (self.lg.project.settings["partition_key"], self.lg.project_id, self.lg.project.settings["partition_key"]))
-        return [r["p"] for r in rows]
+            " AND (config->>%s) IS NOT NULL GROUP BY 1 ORDER BY 2 DESC, 1",
+            (key, self.lg.project_id, key))
+        return [sel for r in rows if (sel := results.selector(r["p"], key)) is not None]
 
     def _cur(self, request: Request, parts: list[str]) -> str | None:
-        """The partition a page shows: ?p=, else the one with the most runs. A ?p= that names no partition raises
-        UnknownPartition (a 404) rather than showing another one in its place. The overview, which can show the runs
-        without the key ('(none)'), reads ?p= itself; a project without partition_key has none to choose."""
-        if not self.partitioned:
-            return None
         p = request.query_params.get("p")
-        if p is None or p == "":
+        if p is None or self.code:
             return parts[0] if parts else None
         if p not in parts:
             raise UnknownPartition(p, parts)
         return p
 
-    def _results(self, partition: str | None) -> tuple[results.Results, results.Scope | None]:
-        """The results summary with its chart; the scope of partition, or the one with the most runs."""
-        res = results.summarize(self.lg, partition if self.partitioned else None, chart=True)
-        scope = max(res.scopes, key=lambda s: s.runs.total) if res.scopes else None
-        return res, scope
-
-    def _results_ctx(self, res: results.Results, scope: results.Scope) -> dict[str, Any]:
-        return {"res": res, "s": scope, "legend": chart.LEGEND,
-                "chart_svg": Markup(chart.svg(scope.chart, res.direction, res.metric))}  # built with escape()
-
     async def results_overview(self, request: Request) -> Response:
-        """An experiment project's overview: the results panel of one scope, its decisions and the activity."""
-        p = request.query_params.get("p") or None
-        try:
-            res, scope = await anyio.to_thread.run_sync(self._results, p)
-        except BenchbookError as e:
-            return PlainTextResponse(str(e), status_code=404)
-        assert scope is not None
-        now = (await self.q("SELECT now() AS t"))[0]["t"]
-        activity = await self._activity()
-        parts = [s for s in res.selectors if s is not None]
-        return self.render("overview.html", request, parts=parts, cur=scope.selector, activity=activity, now=now,
-                           age=_age, **self._results_ctx(res, scope))
-
-    async def partition_overview(self, request: Request) -> Response:
+        """Use the summary snapshot for both the selector and the data, even after a partition_key change."""
         from ..integrations.autoresearch.ops import status as ar_status
 
-        parts = await anyio.to_thread.run_sync(self._partition_list)
-        cur = self._cur(request, parts)
-        st = await anyio.to_thread.run_sync(ar_status, self.lg, cur) if cur else {"partitions": []}
-        ps = st["partitions"][0] if st["partitions"] else None
+        try:
+            res = await anyio.to_thread.run_sync(
+                functools.partial(results.summarize, self.lg, request.query_params.get("p"), chart=True))
+        except BenchbookError as e:
+            return PlainTextResponse(str(e), status_code=404)
+        scope = max(res.scopes, key=lambda s: s.runs.total)
+        parts = [p for p in res.selectors if p is not None]
         ctx: dict[str, Any] = {}
-        if cur is not None:
-            try:
-                res, scope = await anyio.to_thread.run_sync(self._results, cur)
-            except BenchbookError as e:
-                return PlainTextResponse(str(e), status_code=404)
-            if scope is not None:
-                ctx = self._results_ctx(res, scope)
+        name = "overview.html"
+        if self.lg.pack.name == "ml-research" and res.partition_key == "partition" and scope.partition:
+            # The legacy GPU panel and progress API use raw hardware classes, not escaped selectors.
+            st = await anyio.to_thread.run_sync(ar_status, self.lg, scope.partition)
+            ctx["ps"] = st["partitions"][0] if st["partitions"] else None
+            name = "ar_overview.html"
         now = (await self.q("SELECT now() AS t"))[0]["t"]
         activity = await self._activity()
-        return self.render("ar_overview.html", request, ps=ps, parts=parts, cur=cur, activity=activity, now=now,
-                           age=_age, **ctx)
+        svg = chart.svg(scope.chart, res.direction, res.metric)  # escapes all data in the SVG
+        return self.render(name, request, parts=parts, activity=activity, now=now, age=_age, res=res,
+                           s=scope, legend=chart.LEGEND, chart_svg=Markup(svg), **ctx)
 
     async def partition_progress(self, request: Request) -> Response:
         cur = request.query_params.get("p")
@@ -241,8 +226,8 @@ class Viewer:
     async def lineage(self, request: Request) -> Response:
         if (missing := self._not_for_code()) is not None:
             return missing
-        parts = await anyio.to_thread.run_sync(self._partition_list)
-        cur = self._cur(request, parts)
+        parts = await anyio.to_thread.run_sync(self._partitions)
+        cur = results.partition_value(self._cur(request, parts))
         pid = self.lg.project_id
         rows = await self.q("SELECT * FROM benchbook.v_lineage WHERE project_id=%s AND partition=%s"
                             " AND coalesce(seed,0)=0 ORDER BY created_at, id LIMIT 2000", (pid, cur))
@@ -268,17 +253,17 @@ class Viewer:
 
         walk(None, 0)
         on_path = {r["id"] for r in path}
-        return self.render("lineage.html", request, path=path, tree=tree, on_path=on_path, parts=parts, cur=cur,
+        return self.render("lineage.html", request, path=path, tree=tree, on_path=on_path, parts=parts,
                            best=best[0] if best else None)
 
     async def knobs(self, request: Request) -> Response:
         if (missing := self._not_for_code()) is not None:
             return missing
-        parts = await anyio.to_thread.run_sync(self._partition_list)
-        cur = self._cur(request, parts)
+        parts = await anyio.to_thread.run_sync(self._partitions)
+        cur = results.partition_value(self._cur(request, parts))
         rows = await self.q("SELECT * FROM benchbook.v_knob_history WHERE project_id=%s AND partition=%s"
                             " ORDER BY knob, last_at DESC", (self.lg.project_id, cur))
-        return self.render("knobs.html", request, rows=rows, parts=parts, cur=cur)
+        return self.render("knobs.html", request, rows=rows, parts=parts)
 
     def _diff(self, rec: dict[str, Any]) -> list[tuple[str, str]] | None:
         """Unified diff of an experiment's train.py blob against its derived_from parent (§14)."""
@@ -347,8 +332,6 @@ class Viewer:
     async def overview(self, request: Request) -> Response:
         if self.code:
             return await self.code_overview(request)
-        if self.partitioned and self.lg.pack.name == "ml-research":
-            return await self.partition_overview(request)  # autoresearch: its partitions are hardware classes
         return await self.results_overview(request)
 
     async def progress(self, request: Request) -> Response:
@@ -399,7 +382,7 @@ class Viewer:
     def _rerun_detail(self, claim_ref: str) -> dict[str, Any] | None:
         """For a claim's page: the runs its latest decision by oracle rerun compared (its evidence and its baseline's
         runs, each with author, seed, value and whether it is still valid) and the means that decision stored."""
-        from ..core.ledger import _rerun_check
+        from ..core.ledger import _num, _rerun_check
 
         _, cid = self.lg.resolve(claim_ref, ["claim"])
         rows = self.lg.sql_internal(
@@ -412,8 +395,16 @@ class Viewer:
         check = _rerun_check(d["oracle_detail"])
         check = check if isinstance(check, dict) else {}
         # oracle_detail is the decider's JSON: keep only full record uuids, as v_claim_status does
-        base_ids = [i.lower() for i in check.get("baseline_runs") or [] if isinstance(i, str) and _UUID.fullmatch(i)]
-        ids = [str(i) for i in d["evidence_ids"] or []] + base_ids
+        raw_ids = check.get("baseline_runs")
+        if not isinstance(raw_ids, list):
+            raw_ids = []
+        base_ids = [i.lower() for i in raw_ids if isinstance(i, str) and _UUID.fullmatch(i)]
+        orig = check.get("original")
+        orig = orig.lower() if isinstance(orig, str) and _UUID.fullmatch(orig) else None
+        numbers = {k: v for k in ("mean", "rerun_mean", "baseline", "epsilon")
+                   if (v := _num(check.get(k))) is not None}
+        evidence_ids = list(dict.fromkeys(str(i) for i in d["evidence_ids"] or []))
+        ids = evidence_ids + base_ids
         runs = {str(r["id"]): r for r in self.lg.sql_internal(
             "SELECT e.id, e.author, e.seed, e.primary_value, e.run_status, v.id IS NULL AS invalid"
             " FROM benchbook.experiments e LEFT JOIN benchbook.experiments_valid v ON v.id = e.id"
@@ -422,10 +413,11 @@ class Viewer:
         def table(id_list: list[str]) -> list[dict[str, Any]]:
             return [{"id": short("experiment", runs[i]["id"]), "author": runs[i]["author"], "seed": runs[i]["seed"],
                      "value": runs[i]["primary_value"], "invalid": runs[i]["invalid"],
-                     "original": i == check.get("original")} for i in id_list if i in runs]
+                     "original": i == orig, "known": orig is not None} for i in id_list if i in runs]
 
-        return {"decision": short("decision", d["id"]), "status": d["new_status"], "check": check,
-                "evidence": table([str(i) for i in d["evidence_ids"] or []]), "baseline": table(base_ids)}
+        return {"decision": short("decision", d["id"]), "status": d["new_status"], "check": numbers,
+                "source": check["baseline_source"] if isinstance(check.get("baseline_source"), str) else None,
+                "evidence": table(evidence_ids), "baseline": table(base_ids)}
 
     async def record(self, request: Request) -> Response:
         try:
@@ -463,6 +455,8 @@ class Viewer:
             @functools.wraps(page)
             async def handler(request: Request) -> Response:
                 try:
+                    if page != self.overview and not self.code:
+                        await anyio.to_thread.run_sync(self.lg.refresh)
                     return await page(request)  # type: ignore[no-any-return]
                 except UnknownPartition as e:
                     return PlainTextResponse(str(e), status_code=404)

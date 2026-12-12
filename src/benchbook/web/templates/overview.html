@@ -12,7 +12,7 @@
 </tbody></table></div>
 <p class="muted">mean / independent reruns, as the decision stored them</p>
 </div><div>
-<h3>recent activity</h3>
+<h3>recent activity (whole project)</h3>
 <div class="tw"><table class="t"><tbody>
 {% for a in activity %}<tr><td class="muted">{{ age(a.created_at, now) }}</td><td>{{ a.kind }}</td>
 <td>{% if a.kind in ('experiment','claim','decision','source','link') %}<a href="/r/{{ a.id }}">{{ short(a.kind, a.id) }}</a>{% endif %}</td>

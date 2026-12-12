@@ -57,7 +57,14 @@ worker 넷이 기준선, 운 좋은 단일 실행 하나, 재현되는 구성 �
 
 ```bash
 git clone https://github.com/Jake-Network/benchbook && cd benchbook
-uv build --wheel && uvx --python 3.13 --from "$(ls dist/benchbook-*.whl)" benchbook demo
+DIST="$(mktemp -d)"
+uv build --wheel --out-dir "$DIST" && uvx --python 3.13 --from "$DIST"/benchbook-*.whl benchbook demo
+```
+
+같은 셸에서 아래 명령을 실행하면 방금 빌드한 wheel로 [CPU 실습](https://github.com/Jake-Network/benchbook/blob/main/examples/python-speedup/README.md)을 진행한다.
+
+```bash
+bash examples/python-speedup/walkthrough.sh uvx --python 3.13 --from "$DIST"/benchbook-*.whl benchbook
 ```
 
 ```text
@@ -94,8 +101,8 @@ hook은 stderr에 쓰지 않고 exit 0으로 끝난다. 예외는 task를 열어
 ## 실험 swarm에도
 
 같은 원장을 실험하는 에이전트도 쓴다. worker는 실패를 포함해 모든 평가를 기록하고, 긴 보고 대신 record id를 돌려준다.
-같은 실험(config, 코드, seed)은 거부되고, 새 seed는 replicate로 센다. 결과는 다른 에이전트가 재현한 뒤에야 baseline이
-된다. 코드 구현에서도 실험에서도, 실패한 접근은 실패 서명과 함께 brief에 남는다.
+같은 실험(config, 코드, seed)은 거부되고, 새 seed는 replicate로 센다. 기본적으로 새 실행은 검증 여부와 관계없이 최고 단일 실행과 비교한다.
+개선이 검증되려면 판정에 사용한 비교 기준을 상대로 재현 조건을 충족해야 한다. 코드 구현에서도 실험에서도, 실패한 접근은 실패 서명과 함께 brief에 남는다.
 
 ```bash
 benchbook install --no-cli --mcp   # MCP 서버, worker 에이전트, 리드 skill을 더한다

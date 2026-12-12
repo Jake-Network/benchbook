@@ -50,7 +50,8 @@ def _short_temp() -> str:
     <tmp>/benchbook-demo-XXXXXXXX/pg/.s.PGSQL.5432 has to fit in SOCKET_BUDGET (a long TMPDIR made the embedded
     server fail to start on macOS)."""
     base = tempfile.gettempdir()
-    if len(base) + len("/benchbook-demo-12345678/pg/.s.PGSQL.5432") <= SOCKET_BUDGET or not os.path.isdir("/tmp"):
+    size = len(os.fsencode(base)) + len("/benchbook-demo-12345678/pg/.s.PGSQL.5432")
+    if size <= SOCKET_BUDGET or not os.path.isdir("/tmp"):
         return base
     return "/tmp"
 
@@ -74,35 +75,48 @@ def isolated() -> Iterator[Path]:
     variable of the caller removed until the end, so neither the user's project and database nor a libpq setting is
     read or changed. On the way out (success, error, Ctrl+C or SIGTERM) the server started here is stopped and the
     directory removed; the caller's environment and working directory come back. SIGHUP counts as Ctrl+C."""
+    from .checks.rerun import _signals_held
     from .core.ledger import Ledger
-    from .db.conn import is_cluster, stop_embedded
+    from .db.conn import database_url, is_cluster, stop_embedded
+    from .errors import BenchbookError
 
     saved_env, saved_cwd = dict(os.environ), os.getcwd()
-    tmp = Path(tempfile.mkdtemp(prefix="benchbook-demo-", dir=_short_temp()))
-    # SIGTERM, and SIGHUP from a closed terminal, end the demo like Ctrl+C does, through the cleanup below
     caught = [s for s in (getattr(signal, "SIGTERM", None), getattr(signal, "SIGHUP", None)) if s is not None]
     previous = {s: signal.signal(s, _interrupt) for s in caught}
+    tmp = None
     try:
-        for k in [k for k in os.environ if k.startswith(SCRUBBED_PREFIXES)]:
-            del os.environ[k]
-        os.environ["BENCHBOOK_DATA_DIR"] = str(tmp / "pg")
-        os.chdir(tmp)
+        # initdb runs a single-user backend before pg_ctl can stop the server. Let startup finish and
+        # reap its subprocesses before handling a pending Ctrl+C, including a signal to the whole group.
+        with _signals_held():
+            tmp = Path(tempfile.mkdtemp(prefix="benchbook-demo-", dir=_short_temp()))
+            for k in [k for k in os.environ if k.startswith(SCRUBBED_PREFIXES)]:
+                del os.environ[k]
+            os.environ["BENCHBOOK_DATA_DIR"] = str(tmp / "pg")
+            os.chdir(tmp)
+            os.environ["BENCHBOOK_DATABASE_URL"] = database_url()
         yield tmp
     finally:
         try:
-            Ledger.close_all()
-            sockets = _socket_dir(tmp / "pg")
-            if is_cluster(tmp / "pg"):  # none when the server never started: nothing to stop, nothing to import
-                stop_embedded(tmp / "pg")
-            if sockets is not None and sockets.is_dir() and not any(sockets.iterdir()):
-                sockets.rmdir()  # the server's socket directory, named after this data dir: empty once it stopped
+            with _signals_held():
+                os.chdir(saved_cwd)
+                if tmp is not None:
+                    pgdata = tmp / "pg"
+                    try:
+                        Ledger.close_all()
+                    finally:
+                        sockets = _socket_dir(pgdata)
+                        if is_cluster(pgdata) and not stop_embedded(pgdata):
+                            raise BenchbookError(f"could not confirm shutdown of {pgdata}")
+                        if (pgdata / "postmaster.pid").exists():
+                            raise BenchbookError(f"unexpected PostgreSQL PID file; keeping {pgdata}")
+                        if sockets is not None and sockets.is_dir() and not any(sockets.iterdir()):
+                            sockets.rmdir()
+                        shutil.rmtree(tmp)
         finally:
-            os.chdir(saved_cwd)
             os.environ.clear()
             os.environ.update(saved_env)
             for s, handler in previous.items():
                 signal.signal(s, handler)
-            shutil.rmtree(tmp, ignore_errors=True)
 
 
 def scenario(say: Callable[[str], None]) -> tuple[list[dict[str, Any]], Any]:
@@ -245,22 +259,30 @@ def serve(port: int) -> None:
 
     logging.getLogger("uvicorn.error").setLevel(logging.WARNING)
     app = create_app(PROJECT, with_mcp=False, host="127.0.0.1")
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    try:
-        sock.bind(("127.0.0.1", port))
-    except OSError:
-        sock.bind(("127.0.0.1", 0))
-    sock.listen(128)  # connections wait in the backlog until the server takes them, so the URL works once printed
-    url = f"http://127.0.0.1:{sock.getsockname()[1]}/"
-    print(f"\nViewer: {url}\n(Ctrl+C stops it and removes the temporary ledger)", flush=True)
-    # an open page keeps its /events stream alive: without a bound, Ctrl+C would wait for the browser to go
-    server = uvicorn.Server(uvicorn.Config(app, log_level="warning", timeout_graceful_shutdown=1))
-    try:
-        server.run(sockets=[sock])
-    except KeyboardInterrupt:
-        pass  # Ctrl+C is how the viewer ends
-    finally:
-        sock.close()
+    # A signal to a running viewer asks the server to stop. Raising KeyboardInterrupt while
+    # Uvicorn is initializing logging or closing a connection can interrupt its cleanup.
+    server = uvicorn.Server(uvicorn.Config(app, log_config=None, log_level="warning", timeout_graceful_shutdown=1))
+
+    def request_shutdown(signum: int, frame: Any) -> None:
+        server.should_exit = True
+
+    signals = [signal.SIGINT, signal.SIGTERM]
+    if hasattr(signal, "SIGHUP"):
+        signals.append(signal.SIGHUP)
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        try:
+            sock.bind(("127.0.0.1", port))
+        except OSError:
+            sock.bind(("127.0.0.1", 0))
+        sock.listen(128)
+        url = f"http://127.0.0.1:{sock.getsockname()[1]}/"
+        previous = {sig: signal.signal(sig, request_shutdown) for sig in signals}
+        try:
+            print(f"\nViewer: {url}\n(Ctrl+C stops it and removes the temporary ledger)", flush=True)
+            server.run(sockets=[sock])
+        finally:
+            for sig, handler in previous.items():
+                signal.signal(sig, handler)
 
 
 def run(json_out: bool = False, serve_port: int | None = None, report_path: Path | None = None) -> int:
@@ -269,25 +291,18 @@ def run(json_out: bool = False, serve_port: int | None = None, report_path: Path
     from .errors import BenchbookError
 
     t0 = time.perf_counter()
-    lines: list[str] = []
 
     def say(text: str) -> None:
-        if json_out:
-            lines.append(text)
-        else:
+        if not json_out:
             print(text, flush=True)
 
-    if json_out and serve_port is not None:
-        print("error: --serve keeps a viewer running; it cannot be combined with --json", file=sys.stderr)
-        return 1
     target, kind = None, None
     if report_path is not None:  # checked, and made absolute, before the demo moves to its temporary directory
         try:
             kind = reports.format_for(report_path)
             target = reports.check_target(report_path, force=False)
         except BenchbookError as e:
-            print(f"error: --report: {e}", file=sys.stderr)
-            return 1
+            raise BenchbookError(f"--report: {e}") from e
     if not json_out:
         print(SIM_LINE, flush=True)
         print(f"benchbook {__version__} · a temporary ledger in a new directory, removed at exit\n", flush=True)
@@ -309,11 +324,16 @@ def run(json_out: bool = False, serve_port: int | None = None, report_path: Path
         if served:
             return 0
 
-        print("demo interrupted; its temporary ledger was removed", file=sys.stderr)
+        message = "demo interrupted"
+        if json_out:
+            print(json.dumps({"ok": False, "error": message}))
+        else:
+            print(message, file=sys.stderr)
         return 130
     except DemoFailure as e:
-        print(f"error: the demo did not go as scripted: {e}", file=sys.stderr)
-        return 1
+        raise BenchbookError(f"the demo did not go as scripted: {e}") from e
+    except OSError as e:
+        raise BenchbookError(f"demo failed: {e}") from e
     if served:
         return 0
     elapsed = time.perf_counter() - t0

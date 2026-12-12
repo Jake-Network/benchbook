@@ -18,16 +18,15 @@
     <div class="muted">{% if v %}{{ v.baseline_text or v.baseline_source or '' }}{% if v.epsilon is not none %} · epsilon {{ v.epsilon|num }}{% endif %} · <a href="/r/{{ v.decision }}">{{ v.decision }}</a>{% else %}a verified decision records it{% endif %}</div></div>
   <div class="card"><div class="k">Next run compared with</div>
     <div class="v">{{ s.next_baseline.value|num or '—' }}</div>
-    <div class="muted">{{ s.next_baseline.source }}{% if s.next_baseline.run %} · <a href="/r/{{ s.next_baseline.run }}">{{ s.next_baseline.run }}</a>{% endif %}</div></div>
+    <div class="muted">{{ s.next_baseline.source }} · epsilon {{ s.next_baseline.epsilon|num }}{% if s.next_baseline.run %} · <a href="/r/{{ s.next_baseline.run }}">{{ s.next_baseline.run }}</a>{% endif %}</div></div>
 </section>
 <div class="why">
 {% if st and st.state == 'verified' %}<p><b>The best observed run belongs to the verified configuration.</b> {{ st.detail }}.</p>
 {% elif st %}<p><b>Why the best observed run is not the verified one:</b> {{ st.detail|sentence(200) }}{% if st.claim %} (<a href="/r/{{ st.claim }}">{{ st.claim }}</a>){% endif %}</p>
 {% endif %}
 {% if not v %}<p class="muted">A claim is verified when a lead decides <code>verified</code> with oracle <code>rerun</code>: by default {{ res.rerun_min_seeds }} seeds and {{ res.rerun_min_authors }} authors of the same configuration, whose mean and whose independent reruns both beat the baseline by epsilon.</p>{% endif %}
-{% if s.higher_invalidated %}<p class="muted">A higher run, <a href="/r/{{ s.higher_invalidated.id }}">{{ s.higher_invalidated.id }}</a> ({{ s.higher_invalidated.value|num }}), was invalidated and is not counted.</p>{% endif %}
+{% if s.higher_invalidated %}<p class="muted">A {{ 'lower' if res.direction == 'min' else 'higher' }} run, <a href="/r/{{ s.higher_invalidated.id }}">{{ s.higher_invalidated.id }}</a> ({{ s.higher_invalidated.value|num }}), was invalidated and is not counted.</p>{% endif %}
 {% for e in s.excluded %}<p class="muted">Verified but not ranked: <a href="/r/{{ e.claim }}">{{ e.claim }}</a>, {{ e.reason }}.</p>{% endfor %}
-<p class="muted">The next run is compared with the value on the right, not with the verified result: a verified result is what to build on, and the ledger does not adopt it by itself.</p>
 </div>
 {% endif %}
 {% if chart_svg %}<figure class="rchart">{{ chart_svg }}<figcaption class="muted">{{ legend }}{% if s.chart and s.chart.truncated %} · the latest {{ s.chart.runs|length }} runs{% endif %}. Claims verified once and later superseded, retracted or invalidated are not drawn.</figcaption></figure>{% endif %}

@@ -57,7 +57,10 @@ bb() {
 }
 cleanup() {
     # the embedded server outlives the command that started it (`benchbook db stop` is how a user stops it)
-    bb db stop >/dev/null 2>&1 || true
+    if ! bb db stop >/dev/null 2>&1; then
+        echo "smoke: could not confirm database shutdown, keeping $WORK" >&2
+        exit 1
+    fi
     rm -rf -- "$WORK"
 }
 trap cleanup EXIT
@@ -102,7 +105,7 @@ if [[ "$(head -1 <<<"$out")" != "Simulation · scripted workers · no model call
     echo "smoke: benchbook demo did not show the scripted result" >&2
     exit 1
 fi
-if [[ -n "$(bb --json demo | python3 -c 'import json,sys; d=json.load(sys.stdin); print("" if d["simulation"] else "x")')" ]]; then
+if ! bb --json demo | python3 -c 'import json, sys; sys.exit(json.load(sys.stdin)["simulation"] is not True)'; then
     echo "smoke: benchbook --json demo is not one JSON object" >&2
     exit 1
 fi

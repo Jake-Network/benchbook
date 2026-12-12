@@ -226,8 +226,9 @@ def test_partitions_are_shown_apart_and_an_unknown_one_is_a_404(db_url: str) -> 
     with client_for(pid) as client:
         page = client.get("/").text  # the scope with the most runs
         assert "Scope <b>split=dev</b>" in page and ">0.61<" in page and ">0.9<" not in page
-        assert '<option selected>dev</option>' in page and "<option >holdout</option>" in page
-        assert "<option >(none)</option>" in page
+        assert '<option value="dev" selected>dev</option>' in page
+        assert '<option value="holdout">holdout</option>' in page
+        assert '<option value="(none)">(none)</option>' in page
         page = client.get("/?p=holdout").text
         assert "Scope <b>split=holdout</b>" in page and ">0.9<" in page and ">0.61<" not in page
         page = client.get("/?p=(none)").text
@@ -245,7 +246,8 @@ def test_empty_and_unverified_states(db_url: str) -> None:
     w.record_experiment({"m": 1}, {"score": 0.5}, seed=0)
     with client_for(pid) as client:
         page = client.get("/").text
-        assert "nothing verified by rerun yet" in page and "no claim cites this configuration" in page
+        assert "nothing verified by rerun yet" in page
+        assert "no claim cites this configuration in its current evidence" in page
         assert "Scope <b>whole project (no partition_key)</b>" in page
 
 
@@ -295,3 +297,87 @@ def test_a_claim_page_survives_a_rerun_check_with_short_ids(db_url: str) -> None
     with client_for(ab.pid) as client:
         r = client.get(f"/r/c:{str(c)[:8]}")
         assert r.status_code == 200 and "the baseline's runs" in r.text
+
+
+def test_live_overview_pins_scope_and_refreshes_selector(db_url: str) -> None:
+    from html import unescape
+
+    pid = make_project(db_url, settings={"partition_key": "split"})
+    w = Ledger.open(project=pid, agent="w1", database_url=db_url)
+    with client_for(pid) as client:
+        def refresh(page: str) -> str:
+            url = unescape(page.split('hx-get="', 1)[1].split('"', 1)[0])
+            assert url.count("partial=1") == 1
+            return client.get(url, headers={"HX-Request": "true"}).text
+
+        blank = client.get("/").text
+        w.record_experiment({"split": "dev"}, {"score": 0.6}, seed=0)
+        page = refresh(blank)
+        assert "Scope <b>split=dev</b>" in page
+        for seed in (0, 1):
+            w.record_experiment({"split": "test"}, {"score": 0.9}, seed=seed)
+        page = refresh(refresh(page))
+        assert "Scope <b>split=dev</b>" in page and '<option value="dev" selected>dev</option>' in page
+        assert '<option value="test">test</option>' in page and 'href="/lineage?p=dev"' in page
+        assert "Scope <b>split=test</b>" in client.get("/").text
+
+
+def test_live_partition_settings_and_escaped_values(db_url: str) -> None:
+    pid = make_project(db_url)
+    lead = Ledger.open(project=pid, agent="lead", database_url=db_url)
+    w = lead.as_agent("w1")
+    for i, part in enumerate(("dev", "holdout", "(none)", None, "", r"\dev")):
+        w.record_experiment({"split": part, "set": "train"}, {"score": i + 1}, seed=0)
+    with client_for(pid) as client:
+        assert "whole project" in client.get("/").text
+        lead.update_settings({"partition_key": "split"})
+        for sel, score in (("holdout", 2), (r"\(none)", 3), ("(none)", 4), ("", 5), (r"\\dev", 6)):
+            page = client.get("/", params={"p": sel}).text
+            assert f'<option value="{sel}" selected>{sel}</option>' in page and f">{score}</a>" in page
+        for path in ("/", "/experiments", "/knobs", "/lineage"):
+            assert client.get(path, params={"p": "wrong"}).status_code == 404
+            assert client.get(path, params={"p": r"\(none)"}).status_code == 200
+        lead.update_settings({"partition_key": "set"})
+        assert client.get("/?p=dev").status_code == 404
+        assert "Scope <b>set=train</b>" in client.get("/?p=train").text
+        lead.update_settings({"partition_key": None})
+        assert client.get("/?p=train").status_code == 404
+        assert "whole project" in client.get("/").text
+
+
+def test_claim_page_handles_historical_rerun_metadata(db_url: str) -> None:
+    ab = AB(db_url)
+    w = ab.lead.as_agent("w7")
+    run = w.record_experiment({"split": "dev", "method": "Z"}, {"score": 0.5}, seed=0).id
+    with client_for(ab.pid) as client:
+        for i, check in enumerate(({"baseline_runs": 1, "mean": "unknown"},
+                                   {"mean": 0.5, "baseline": 0.3, "epsilon": [], "rerun_mean": "unknown"})):
+            c = w.propose_claim("observation", f"Z {i}", evidence=[(run, "supports")]).id
+            ab.lead.decide(c, "inconclusive", "rerun", "by hand", [run],  # type: ignore[list-item]
+                           oracle_detail={"rerun_check": check})
+            page = client.get(f"/r/c:{str(c)[:8]}")
+            assert page.status_code == 200 and ">evidence<" in page.text
+            assert "the baseline's runs" not in page.text
+            if i:
+                assert "baseline <b>0.3</b>" in page.text
+
+
+def test_direction_and_configured_baseline_in_viewer(db_url: str) -> None:
+    from tests.test_core_ext import cfg, ml_project
+
+    ab = AB(db_url, "min")
+    with client_for(ab.pid) as client:
+        page = client.get(f"/r/c:{str(ab.claim_b)[:8]}").text
+        assert "baseline <b>-0.7</b> − epsilon 0.01" in page
+    pid = ml_project(db_url)
+    lead = Ledger.open(project=pid, agent="lead", database_url=db_url)
+    e = lead.as_agent("w1").record_experiment(cfg("cpu"), {"val_bpb": 1.0}, code_ref="a").id
+    assert e is not None
+    claim = lead.propose_claim("result", "checked by hand", payload={
+        "partition": "cpu", "code_ref": "a", "experiment_ids": [str(e)], "mean": 1.0, "std": 0.0,
+        "n": 1, "origin": str(e)}, evidence=[(e, "supports")])
+    lead.decide(claim.id, "verified", "human", "checked by hand", [e], force=True)
+    with client_for(pid) as client:
+        page = client.get("/").text
+        assert "the verified best result (outcome_baseline = verified)" in page
+        assert "not with the verified result" not in page
