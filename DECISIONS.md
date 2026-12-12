@@ -936,6 +936,18 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
 - **program.benchbook.md** keeps the §9 loop block verbatim (Korean comments, as the spec requires) with an English
   rendering; the rest is upstream `program.md` adapted to the shared loop, with MIT attribution in an HTML comment
   (upstream's README states MIT).
+- **Results summary: observed and verified side by side (core/results.py).** One read gives each scope the best
+  observed run and the best verified improvement, plus the next run's baseline and what the ledger records about an
+  unverified best. Why: in the SciFact swarm (core pack) the viewer showed the best single run, 0.83148, and a count of
+  verified claims; the verified observation (evidence mean 0.79399) appeared nowhere, because `v_partition_best`,
+  `ar status` and the partition chart read result claims only, which only the ml-research pack has. The ranking takes
+  claims whose current status is verified by rerun with a stored `rerun_check` that has a baseline, so other oracles
+  (a human's verified, which `v_partition_best` ranks with the rest) and measurements are left out; a result claim
+  must also pass `v_partition_best`'s check of its payload. A claim with an evidence run invalidated after the
+  decision is listed as not ranked rather than shown with a mean that includes the invalid run (`v_partition_best`
+  keeps it; the summary is stricter because it puts a number next to "verified"). The numbers are the decision's own,
+  never re-judged. The summary is computed in Python over one REPEATABLE READ transaction rather than a new view, so
+  0.3.0 needs no migration and keeps sharing a ledger with 0.2.0 clients.
 - **Simulator.** Noise is drawn fresh per run, runs sleep instead of training, and they print `sim_run_id`, `true_bpb`
   and `lucky` so the e2e can check that nothing started went unrecorded; the e2e's lucky rate (0.15) makes a 1-minute
   run exercise refutation.

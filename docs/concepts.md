@@ -137,6 +137,29 @@ score lower, are recorded as `worse`. `settings.partitions.<value>.epsilon` sets
 epsilon. Changing `partition_key` in a project that already has experiments re-splits the views at once; the
 outcomes already recorded keep the value they were computed with, and `settings set` says so.
 
+## Observed and verified results
+
+`benchbook status` (and the viewer, `benchbook report` and `benchbook demo`) reads every scope (a partition, or the
+whole project without `partition_key`) in one snapshot and puts two numbers side by side:
+
+- **Best observed**: the best finite value of one valid successful run. One run can be lucky.
+- **Best verified improvement**: among claims whose current status is `verified` by oracle `rerun`, whose evidence
+  runs and baseline runs are all still valid, and that beat a baseline (claims with `payload.measurement` do not), the
+  best evidence mean the decision stored (`rerun_check.mean`), with its independent mean (`rerun_mean`, the original
+  author's runs left out), the baseline and epsilon it was compared with, and the decision. Ties go to the earlier
+  decision. A verified claim left out of this ranking is listed with the reason (an evidence run invalidated after the
+  decision, a decision from a release that stored no check).
+
+When the best observed run is not the verified one, the summary says what the ledger records about its
+configuration: the latest decision and its rationale (a rerun the lead refused is usually decided `inconclusive`
+with the refusal as rationale), a claim not decided yet, or no claim at all, with its seeds and authors against the
+rerun rule. It does not guess a reason the ledger does not hold. It also gives the value the next run in the scope is
+compared with, which is the best single run by default, not the verified result
+([Outcomes](#outcomes); `outcome_baseline = "verified"` changes that for result claims, which autoresearch writes).
+Runs are counted as total = ok + failed; invalidated runs are counted within those, and refused duplicates, never
+stored, apart. Runs without the partition key form their own scope, `--partition "(none)"`; an unknown
+`--partition` is an error, never replaced by another scope.
+
 ## Duplicates and replicates
 
 `dedup_key = sha256(canonical config without ignored keys + code_ref)`. The same key with the same seed and an ok

@@ -330,15 +330,21 @@ def settings_set(key: str,
 
 
 @app.command()
-def status() -> None:
-    """One-screen project summary."""
+def status(partition: Annotated[str | None, typer.Option(
+        help="show the results of one partition (a value of settings.partition_key; '(none)' for runs without it)")]
+        = None) -> None:
+    """One-screen project summary, with the best observed run and the best verified improvement per partition."""
+    from ..core import results
+
     lg = ledger(read_only=True)
     if lg.pack.name == "code":
         from ..code import status as code_status
 
         s = code_status.status(lg, _repo_root())
         return emit(s, code_status.render(s))
+    res = results.summarize(lg, partition)  # an unknown partition stops here, before anything is printed
     s = lg.status()
+    s["results"] = res.model_dump(mode="json")
     if STATE["json"]:
         return emit(s)
     b = s["best"]
@@ -349,7 +355,8 @@ def status() -> None:
              f"dedup     {s['dedup']['rejected']} rejected duplicates, {s['dedup']['avoided']} repeat-check matches",
              "claims    " + (", ".join(f"{k} {v}" for k, v in sorted(s["claims"].items())) or "none"),
              "tasks     " + ", ".join(f"{k} {v}" for k, v in sorted(s["tasks"].items())),
-             "active    " + (", ".join(s["active_agents"]) or "none in the last 15 min")]
+             "active    " + (", ".join(s["active_agents"]) or "none in the last 15 min"),
+             "", *results.text(res)]
     print("\n".join(lines))
 
 

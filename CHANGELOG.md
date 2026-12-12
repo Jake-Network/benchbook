@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Command line
+
+- `benchbook status` adds, per partition, the best observed run next to the best verified improvement (evidence mean,
+  independent mean, the baseline and epsilon it beat, the decision), what the ledger records about an unverified best
+  run (its latest decision and rationale, or the seeds and authors it has against the rerun rule), and the value the
+  next run is compared with; `--partition` shows one (`"(none)"` for runs without the key), and an unknown one is an
+  error. `--json` adds the same under `results`. It ranks verified observations of core-pack projects too, which
+  `v_partition_best` and `ar status` (result claims only) do not.
+
 ## 0.2.0 - 2026-12-12
 
 ### Upgrading from 0.1.2
