@@ -424,7 +424,9 @@ class Viewer:
             rec = await anyio.to_thread.run_sync(self.lg.get, request.path_params["rid"])
         except BenchbookError as e:
             return PlainTextResponse(str(e), status_code=404)
-        rerun = await anyio.to_thread.run_sync(self._rerun_detail, rec["id"]) if rec["kind"] == "claim" else None
+        # the full id: the short one names two claims once their uuids share a prefix (resolve raises Ambiguous)
+        rerun = (await anyio.to_thread.run_sync(self._rerun_detail, str(rec["record"]["id"]))
+                 if rec["kind"] == "claim" else None)
         diff = await anyio.to_thread.run_sync(self._diff, rec)
         verdict = None
         if self.code and rec["kind"] == "experiment":

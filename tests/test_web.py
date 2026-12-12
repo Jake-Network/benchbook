@@ -362,6 +362,26 @@ def test_claim_page_handles_historical_rerun_metadata(db_url: str) -> None:
                 assert "baseline <b>0.3</b>" in page.text
 
 
+def test_a_claim_page_opens_when_another_claim_shares_its_short_id(db_url: str) -> None:
+    """Review finding: the page resolved the claim's short id a second time, which is ambiguous once two claims share
+    the first 8 hex digits, and returned 500 even when opened by the full uuid."""
+    import uuid
+
+    import psycopg
+
+    ab = AB(db_url)
+    first = str(ab.claim_b)
+    twin = first[:8] + str(uuid.uuid4())[8:]
+    with psycopg.connect(db_url, autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO benchbook.claims SELECT (jsonb_populate_record(NULL::benchbook.claims, to_jsonb(c)"
+            " || jsonb_build_object('id', %s::text, 'statement', 'twin', 'statement_hash', md5(%s::text)))).*"
+            " FROM benchbook.claims c WHERE c.id = %s", (twin, twin, first))
+    with client_for(ab.pid) as client:
+        r = client.get(f"/r/{first}")
+        assert r.status_code == 200 and "what the rerun decision compared" in r.text
+
+
 def test_direction_and_configured_baseline_in_viewer(db_url: str) -> None:
     from tests.test_core_ext import cfg, ml_project
 
