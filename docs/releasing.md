@@ -114,9 +114,6 @@ steps 4 and 5 depend on the rename in step 3.
   checks the `mcp-name` line of the README that PyPI shows for this version, so it comes after the upload:
   `mcp-publisher login github`, then `mcp-publisher publish integrations/mcp-registry/server.json`.
 - [ ] The check under "Phase 0 exit condition" passes on a machine that installs from PyPI.
-- [ ] The first release with `benchbook demo`: once `uvx --python 3.13 benchbook demo` runs from PyPI on a machine
-  that never had benchbook, replace the clone-and-build lines of the demo in `README.md`, `README.ko.md` and
-  `docs/demo.md` with that one line (they say "until a release includes it").
 
 A release candidate (`v0.1.0rc1`) goes through the same three jobs and is a way to rehearse the pipeline. It is a
 real upload: it creates the PyPI project, and that version number is used for good. uv and pip install a

@@ -4,14 +4,6 @@
 uvx --python 3.13 benchbook demo
 ```
 
-Until a release with `benchbook demo` is on PyPI, build it from a checkout.
-
-```bash
-DIST="$(mktemp -d)"
-uv build --wheel --out-dir "$DIST"
-uvx --python 3.13 --from "$DIST"/benchbook-*.whl benchbook demo
-```
-
 <p align="center"><img src="assets/research-demo.gif" width="800" alt="A 24-second silent loop of benchbook demo, a simulation with scripted workers and no model calls: four workers record runs and method A scores 0.95 once; reruns by other workers average 0.665 for A, which is refused, and 0.785 for B, which is verified; the viewer shows best observed 0.95 next to best verified 0.79; the verified claim's page lists its runs and baseline"></p>
 
 The demo needs no model, API key, GPU or Docker. It runs the verification cycle in a few seconds, in a temporary ledger
