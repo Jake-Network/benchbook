@@ -42,6 +42,19 @@ def evaluate(method: str, seed: int) -> float:
     return round(TRUE_SCORE[method] + NOISE[(method, seed)], 6)
 
 
+SOCKET_BUDGET = 103  # bytes in a Unix socket path on macOS (104 with the final NUL); Linux allows 107
+
+
+def _short_temp() -> str:
+    """The temporary folder, or /tmp when it is too long for the server's socket, which lives in the data folder:
+    <tmp>/benchbook-demo-XXXXXXXX/pg/.s.PGSQL.5432 has to fit in SOCKET_BUDGET (a long TMPDIR made the embedded
+    server fail to start on macOS)."""
+    base = tempfile.gettempdir()
+    if len(base) + len("/benchbook-demo-12345678/pg/.s.PGSQL.5432") <= SOCKET_BUDGET or not os.path.isdir("/tmp"):
+        return base
+    return "/tmp"
+
+
 def _socket_dir(pgdata: Path) -> Path | None:
     """The socket directory of the server running in pgdata (line 5 of postmaster.pid), or None."""
     try:
@@ -65,7 +78,7 @@ def isolated() -> Iterator[Path]:
     from .db.conn import is_cluster, stop_embedded
 
     saved_env, saved_cwd = dict(os.environ), os.getcwd()
-    tmp = Path(tempfile.mkdtemp(prefix="benchbook-demo-"))
+    tmp = Path(tempfile.mkdtemp(prefix="benchbook-demo-", dir=_short_temp()))
     # SIGTERM, and SIGHUP from a closed terminal, end the demo like Ctrl+C does, through the cleanup below
     caught = [s for s in (getattr(signal, "SIGTERM", None), getattr(signal, "SIGHUP", None)) if s is not None]
     previous = {s: signal.signal(s, _interrupt) for s in caught}
