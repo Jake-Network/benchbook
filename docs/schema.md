@@ -12,7 +12,7 @@ before Alembic runs; there is no revision number for that step. See
 
 | table | what | mutable |
 |---|---|---|
-| `projects` | goal, primary metric and direction, improve epsilon, pack, settings (`config_schema`, `lease_seconds`, `max_lease_seconds`, `worker_intents`, `partition_key`, `partitions`, `rerun_min_seeds`, `rerun_min_authors`, `blob_max_bytes`; autoresearch: `outcome_baseline`, `epsilon_floor`, `replicates`, `knob_ignore`, `ar_partition_aliases`, `last_knobs`, `last_code_hash`, `last_code_hashes`) | settings only, through `update_settings` or `benchbook settings set` |
+| `projects` | goal, primary metric and direction, improve epsilon, pack, settings (`config_schema`, `lease_seconds`, `max_lease_seconds`, `worker_intents`, `partition_key`, `partitions`, `rerun_min_seeds`, `rerun_min_authors`, `blob_max_bytes`, `outcome_baseline` (`verified`, the default, or `best`); autoresearch: `epsilon_floor`, `replicates`, `knob_ignore`, `ar_partition_aliases`, `last_knobs`, `last_code_hash`, `last_code_hashes`) | settings only, through `update_settings` or `benchbook settings set` |
 | `agents` | contributor identity per project, `role` in worker / orchestrator / human / harness; `token_hash`, the SHA-256 of the agent's token when one was issued (`benchbook agent add`), never readable by `benchbook_writer` | `token_hash` only, by the owner (`benchbook agent add --rotate`, `benchbook agent revoke`) |
 | `tasks` | unit of work with a lease (`lease_owner`, `lease_expires_at`, `attempts`) | lease fields, through SDK functions only |
 | `task_events` | audit log of task changes (created, claimed, heartbeat, expired, done, failed, cancelled) | no |

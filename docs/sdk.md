@@ -52,8 +52,8 @@ for the required brief structure raises `ValidationFailed`.
 
 Ids: every call accepts a short id (`e:91c0a2f1`) or a full UUID. Errors: `ValidationFailed` (with `.problems`, one
 line per bad field), `NotFound`, `Ambiguous`, `PermissionDenied` (and its subclass `InvalidAgentToken`: the database
-rejected the token for this project), `LeaseLost`, `InvalidTransition`, `Conflict`, all subclasses of
-`BenchbookError`.
+rejected the token for this project), `LeaseLost`, `InvalidTransition` (with `.check`, the rerun_check a refused
+`verified` by rerun would have stored), `Conflict`, all subclasses of `BenchbookError`.
 
 A full loop is in `examples/sdk-loop/loop.py`.
 

@@ -13,7 +13,7 @@ tr.o-improved td:nth-child(3){color:#1a7f37;font-weight:600}tr.o-failed td:nth-c
 .col{min-width:230px;flex:1;background:#fafafa;border-radius:8px;padding:8px}.col h4{margin:2px 0 8px}
 .claim{background:#fff;border:1px solid #e5e5e5;border-left:4px solid #bbb;border-radius:6px;padding:8px;margin-bottom:8px}
 .s-verified{border-left-color:#1a7f37}.s-supported{border-left-color:#2f6fed}.s-refuted{border-left-color:#c33}
-a.cardlink{color:inherit;text-decoration:none}.two{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+a.cardlink{color:inherit;text-decoration:none}.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
 pre{background:#f7f7f7;padding:10px;border-radius:6px;overflow:auto;font-size:12px}
 #chart{margin:6px 0 10px}
 .card.bad{border-color:#c33}.card.bad .v{color:#c33}a.v-fail,a.v-error{color:#c33;font-weight:600}a.v-pass{color:#1a7f37}
@@ -23,3 +23,10 @@ tr.st-rerun_mismatch td:nth-child(2){color:#c33;font-weight:600}tr.st-verified t
 pre.diff .add{color:#1a7f37;background:#effaf1}pre.diff .del{color:#c33;background:#fdf0f0}pre.diff .hunk{color:#6a4fc3}
 ul.tree{list-style:none;padding:0;font-size:13px}ul.tree li{padding:1px 0}ul.tree li.onpath{font-weight:600}
 ul.tree .cfg{font-family:ui-monospace,monospace;font-size:12px}ul.tree .o-improved .oc,ul.tree li.o-improved .oc{color:#1a7f37}
+.scope{font-size:13px;color:#444;margin:0 0 10px}.results{margin-bottom:18px}.empty{padding:12px;background:#fafafa;border-radius:8px}
+.rcards .card{flex:1 1 200px}.card.good{border-color:#1a7f37}.card.good .v a{color:#1a7f37}
+.why{margin:10px 0}.why p{margin:4px 0}.rchart{margin:8px 0}.rchart svg{width:100%;height:auto;max-height:300px}
+td.st-verified{color:#1a7f37;font-weight:600}td.st-refuted,td.st-inconclusive{color:#c33}
+.tw{overflow-x:auto}
+@media (max-width:600px){.two{grid-template-columns:minmax(0,1fr)}header{flex-wrap:wrap;gap:8px}main{padding:12px}.card .v{font-size:22px}
+nav{overflow-x:auto;white-space:nowrap;min-width:0;max-width:100%}nav a{margin-right:8px}.rchart{overflow-x:auto}.rchart svg{min-width:640px}.tw table.t{min-width:560px}}

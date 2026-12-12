@@ -12,6 +12,7 @@ from benchbook.errors import BenchbookError
 from benchbook.web.app import NotifyHub, allowed_hosts, create_app
 from tests.conftest import make_project
 from tests.test_code_brief import _verify, agent, attempt
+from tests.test_results import AB
 
 MCP_INIT = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
     "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}}
@@ -27,7 +28,7 @@ def test_pages(lead: Ledger, worker: Ledger) -> None:
     app = create_app(lead.project_id, with_mcp=True)
     with TestClient(app, base_url="http://127.0.0.1:7466") as client:  # MCP checks the Host header
         r = client.get("/")
-        assert r.status_code == 200 and "2.5" in r.text and "best-so-far" in r.text
+        assert r.status_code == 200 and "2.5" in r.text and "Best observed" in r.text
         assert client.get("/api/progress").json()["best"] == [2.5]
         r = client.get("/experiments?outcome=improved")
         assert r.status_code == 200 and f"e:{str(e.id)[:8]}" in r.text
@@ -181,3 +182,222 @@ def test_event_clients_share_one_listen_connection(lead: Ledger) -> None:
 
     asyncio.run(run())
     assert hub.connects == 1
+
+
+def client_for(pid: str) -> TestClient:
+    return TestClient(create_app(pid, with_mcp=False), base_url="http://127.0.0.1:7466")
+
+
+def test_the_overview_puts_observed_and_verified_side_by_side(db_url: str) -> None:
+    ab = AB(db_url)
+    with client_for(ab.pid) as client:
+        page = client.get("/").text
+        for needle in ("Scope <b>split=dev</b>", "Best observed", ">0.95<", "Best verified improvement", ">0.79<",
+                       "independent reruns 0.785", "Compared with when decided", "epsilon 0.01",
+                       "Next run compared with", "Why the best observed run is not the verified one",
+                       "independent reruns 0.665", "<svg class=\"chart\"", "verified c:", "inconclusive c:",
+                       "recent decisions"):
+            assert needle in page, needle
+        # the order a reader meets them in: scope, numbers, reason, chart, decisions
+        order = [page.index(k) for k in ("Scope <b>", "Best observed", "Best verified improvement",
+                                         "Why the best observed", "<svg", "recent decisions")]
+        assert order == sorted(order)
+        assert client.get("/mcp").status_code == 404  # with_mcp=False
+        part = client.get("/?p=dev&partial=1", headers={"HX-Request": "true"})
+        assert "<html" not in part.text and 'hx-sync="this:replace"' in part.text and ">0.79<" in part.text
+        # the claim's page shows the runs the rerun decisions compared, for the refused claim too
+        rec = client.get(f"/r/c:{str(ab.claim_a)[:8]}").text
+        assert "what the rerun decision compared" in rec and "inconclusive" in rec
+        assert "<b>0.76</b>" in rec and "<b>0.665</b>" in rec and "<b>0.7</b>" in rec
+        assert rec.count(">original<") == 1 and rec.count(">rerun<") == 2 and "the baseline's runs" in rec
+        # a new decision shows up on the next read: invalidating the baseline run takes B out
+        ab.lead.decide(ab.base, "invalidated", "human", "wrong data")
+        page = client.get("/").text
+        assert "nothing verified by rerun yet" in page and "A higher run" not in page
+
+
+def test_partitions_are_shown_apart_and_an_unknown_one_is_a_404(db_url: str) -> None:
+    pid = make_project(db_url, epsilon=0.0, settings={"partition_key": "split"})
+    w = Ledger.open(project=pid, agent="w1", database_url=db_url)
+    for s, v in ((0, 0.6), (1, 0.61)):
+        w.record_experiment({"split": "dev", "m": 1}, {"score": v}, seed=s)
+    w.record_experiment({"split": "holdout", "m": 1}, {"score": 0.9}, seed=0)
+    w.record_experiment({"m": 2}, {"score": 0.99}, seed=0)
+    with client_for(pid) as client:
+        page = client.get("/").text  # the scope with the most runs
+        assert "Scope <b>split=dev</b>" in page and ">0.61<" in page and ">0.9<" not in page
+        assert '<option value="dev" selected>dev</option>' in page
+        assert '<option value="holdout">holdout</option>' in page
+        assert '<option value="(none)">(none)</option>' in page
+        page = client.get("/?p=holdout").text
+        assert "Scope <b>split=holdout</b>" in page and ">0.9<" in page and ">0.61<" not in page
+        page = client.get("/?p=(none)").text
+        assert "Scope <b>runs without split</b>" in page and ">0.99<" in page
+        missing = client.get("/?p=Dev")
+        assert missing.status_code == 404 and "no partition 'Dev'" in missing.text
+
+
+def test_empty_and_unverified_states(db_url: str) -> None:
+    pid = make_project(db_url)
+    with client_for(pid) as client:
+        page = client.get("/").text
+        assert "No successful run" in page and "benchbook demo" in page and "<svg" not in page
+    w = Ledger.open(project=pid, agent="w1", database_url=db_url)
+    w.record_experiment({"m": 1}, {"score": 0.5}, seed=0)
+    with client_for(pid) as client:
+        page = client.get("/").text
+        assert "nothing verified by rerun yet" in page
+        assert "no claim cites this configuration in its current evidence" in page
+        assert "Scope <b>whole project (no partition_key)</b>" in page
+
+
+def test_an_autoresearch_page_keeps_its_cards_under_the_results(db_url: str) -> None:
+    from tests.test_core_ext import cfg, ml_project
+
+    pid = ml_project(db_url)
+    w = Ledger.open(project=pid, agent="w1", database_url=db_url)
+    w.record_experiment(cfg("h100/x"), {"val_bpb": 1.0}, code_ref="a")
+    with client_for(pid) as client:
+        page = client.get("/").text
+        assert "Best observed" in page and "awaiting replication" in page
+        assert page.index("Best observed") < page.index("awaiting replication")
+        assert client.get("/lineage?p=nope").status_code == 404
+
+
+def test_unknown_or_unclassified_partitions_never_give_a_500(db_url: str) -> None:
+    """Review of the work order: an unknown ?p= raised on pages that render() serves, and '(none)' reached pages that
+    do not map it."""
+    from tests.test_core_ext import cfg, ml_project
+
+    pid = make_project(db_url, settings={"partition_key": "split"})
+    w = Ledger.open(project=pid, agent="w1", database_url=db_url)
+    w.record_experiment({"split": "dev"}, {"score": 0.5}, seed=0)
+    w.record_experiment({"x": 1}, {"score": 0.4}, seed=0)
+    with client_for(pid) as client:
+        for path in ("/experiments", "/claims", "/tasks", "/lineage", "/knobs"):
+            r = client.get(f"{path}?p=old")
+            assert r.status_code == 404 and "no partition 'old'" in r.text, path
+        page = client.get("/?p=(none)").text
+        assert "runs without split" in page  # the nav does not carry '(none)' to pages that cannot show it
+        assert 'href="/experiments?p=' not in page and 'href="/lineage?p=' not in page
+    ml = ml_project(db_url)
+    Ledger.open(project=ml, agent="w1", database_url=db_url).record_experiment(cfg("h100/x"), {"val_bpb": 1.0},
+                                                                               code_ref="a")
+    with client_for(ml) as client:
+        assert client.get("/?p=(none)").status_code == 404
+
+
+def test_a_claim_page_survives_a_rerun_check_with_short_ids(db_url: str) -> None:
+    ab = AB(db_url)
+    w = ab.lead.as_agent("w7")
+    run = w.record_experiment({"split": "dev", "method": "Z"}, {"score": 0.5}, seed=0).id
+    c = w.propose_claim("observation", "Z is fine", evidence=[(run, "supports")]).id
+    ab.lead.decide(c, "inconclusive", "rerun", "by hand", [run],  # type: ignore[list-item]
+                   oracle_detail={"rerun_check": {"baseline_runs": ["e:1a2b3c4d", 7, str(ab.base)], "mean": 0.5}})
+    with client_for(ab.pid) as client:
+        r = client.get(f"/r/c:{str(c)[:8]}")
+        assert r.status_code == 200 and "the baseline's runs" in r.text
+
+
+def test_live_overview_pins_scope_and_refreshes_selector(db_url: str) -> None:
+    from html import unescape
+
+    pid = make_project(db_url, settings={"partition_key": "split"})
+    w = Ledger.open(project=pid, agent="w1", database_url=db_url)
+    with client_for(pid) as client:
+        def refresh(page: str) -> str:
+            url = unescape(page.split('hx-get="', 1)[1].split('"', 1)[0])
+            assert url.count("partial=1") == 1
+            return client.get(url, headers={"HX-Request": "true"}).text
+
+        blank = client.get("/").text
+        w.record_experiment({"split": "dev"}, {"score": 0.6}, seed=0)
+        page = refresh(blank)
+        assert "Scope <b>split=dev</b>" in page
+        for seed in (0, 1):
+            w.record_experiment({"split": "test"}, {"score": 0.9}, seed=seed)
+        page = refresh(refresh(page))
+        assert "Scope <b>split=dev</b>" in page and '<option value="dev" selected>dev</option>' in page
+        assert '<option value="test">test</option>' in page and 'href="/lineage?p=dev"' in page
+        assert "Scope <b>split=test</b>" in client.get("/").text
+
+
+def test_live_partition_settings_and_escaped_values(db_url: str) -> None:
+    pid = make_project(db_url)
+    lead = Ledger.open(project=pid, agent="lead", database_url=db_url)
+    w = lead.as_agent("w1")
+    for i, part in enumerate(("dev", "holdout", "(none)", None, "", r"\dev")):
+        w.record_experiment({"split": part, "set": "train"}, {"score": i + 1}, seed=0)
+    with client_for(pid) as client:
+        assert "whole project" in client.get("/").text
+        lead.update_settings({"partition_key": "split"})
+        for sel, score in (("holdout", 2), (r"\(none)", 3), ("(none)", 4), ("", 5), (r"\\dev", 6)):
+            page = client.get("/", params={"p": sel}).text
+            assert f'<option value="{sel}" selected>{sel}</option>' in page and f">{score}</a>" in page
+        for path in ("/", "/experiments", "/knobs", "/lineage"):
+            assert client.get(path, params={"p": "wrong"}).status_code == 404
+            assert client.get(path, params={"p": r"\(none)"}).status_code == 200
+        lead.update_settings({"partition_key": "set"})
+        assert client.get("/?p=dev").status_code == 404
+        assert "Scope <b>set=train</b>" in client.get("/?p=train").text
+        lead.update_settings({"partition_key": None})
+        assert client.get("/?p=train").status_code == 404
+        assert "whole project" in client.get("/").text
+
+
+def test_claim_page_handles_historical_rerun_metadata(db_url: str) -> None:
+    ab = AB(db_url)
+    w = ab.lead.as_agent("w7")
+    run = w.record_experiment({"split": "dev", "method": "Z"}, {"score": 0.5}, seed=0).id
+    with client_for(ab.pid) as client:
+        for i, check in enumerate(({"baseline_runs": 1, "mean": "unknown"},
+                                   {"mean": 0.5, "baseline": 0.3, "epsilon": [], "rerun_mean": "unknown"})):
+            c = w.propose_claim("observation", f"Z {i}", evidence=[(run, "supports")]).id
+            ab.lead.decide(c, "inconclusive", "rerun", "by hand", [run],  # type: ignore[list-item]
+                           oracle_detail={"rerun_check": check})
+            page = client.get(f"/r/c:{str(c)[:8]}")
+            assert page.status_code == 200 and ">evidence<" in page.text
+            assert "the baseline's runs" not in page.text
+            if i:
+                assert "baseline <b>0.3</b>" in page.text
+
+
+def test_a_claim_page_opens_when_another_claim_shares_its_short_id(db_url: str) -> None:
+    """Review finding: the page resolved the claim's short id a second time, which is ambiguous once two claims share
+    the first 8 hex digits, and returned 500 even when opened by the full uuid."""
+    import uuid
+
+    import psycopg
+
+    ab = AB(db_url)
+    first = str(ab.claim_b)
+    twin = first[:8] + str(uuid.uuid4())[8:]
+    with psycopg.connect(db_url, autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO benchbook.claims SELECT (jsonb_populate_record(NULL::benchbook.claims, to_jsonb(c)"
+            " || jsonb_build_object('id', %s::text, 'statement', 'twin', 'statement_hash', md5(%s::text)))).*"
+            " FROM benchbook.claims c WHERE c.id = %s", (twin, twin, first))
+    with client_for(ab.pid) as client:
+        r = client.get(f"/r/{first}")
+        assert r.status_code == 200 and "what the rerun decision compared" in r.text
+
+
+def test_direction_and_configured_baseline_in_viewer(db_url: str) -> None:
+    from tests.test_core_ext import cfg, ml_project
+
+    ab = AB(db_url, "min")
+    with client_for(ab.pid) as client:
+        page = client.get(f"/r/c:{str(ab.claim_b)[:8]}").text
+        assert "baseline <b>-0.7</b> − epsilon 0.01" in page
+    pid = ml_project(db_url)
+    lead = Ledger.open(project=pid, agent="lead", database_url=db_url)
+    e = lead.as_agent("w1").record_experiment(cfg("cpu"), {"val_bpb": 1.0}, code_ref="a").id
+    assert e is not None
+    claim = lead.propose_claim("result", "checked by hand", payload={
+        "partition": "cpu", "code_ref": "a", "experiment_ids": [str(e)], "mean": 1.0, "std": 0.0,
+        "n": 1, "origin": str(e)}, evidence=[(e, "supports")])
+    lead.decide(claim.id, "verified", "human", "checked by hand", [e], force=True)
+    with client_for(pid) as client:
+        page = client.get("/").text
+        assert "the verified best result claim (the default)" in page
+        assert "not with the verified result" not in page

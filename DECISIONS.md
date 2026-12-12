@@ -29,6 +29,15 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   beside (your orchestrator, your tests and reviewers, agent memory and tracing) instead of a list of what it is not,
   because a list of negatives reads as a list of shortcomings. The limits stay where they apply: a re-run checks only
   the declared checks, and the guarantees catch mistakes (concepts.md, "Honest limits").
+- **A second start path: the experiment demo.** Under "Start", after the coding start, the README offers
+  `benchbook demo`: the verification cycle on scripted values in a few seconds, with a text example of its result, a
+  silent 24-second loop and `--serve`. The pitch and the first install stay the coding re-run (owner
+  decision, 2026-12-12). A research-first top screen was proposed for this release. The owner kept the coding pitch
+  until people new to benchbook have been shown both and their choices recorded (the growth work order's user test).
+  A pitch change also changes what PyPI shows. The demo line builds from a clone until a release includes the command,
+  because a README line that fails for every reader of PyPI 0.2.0 costs more than a longer line. docs/releasing.md
+  has the step that shortens it. Claims stay as in the coding section: the SciFact field record is quoted as one
+  owner's run, not a benchmark, with its limits linked.
 - **The first install is the hook plugin alone.** The README's start is `uvx --python 3.13 benchbook install` (the
   CLI and the `benchbook@benchbook` hook plugin) and `benchbook init`; the `benchbook-mcp` plugin is named in the
   experiment swarm's start only. Why: the re-run of a reported `DONE <sha>` needs only the hooks (SubagentStop and
@@ -211,6 +220,12 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
     seeds) could otherwise hide it. In the swarm this verifies two of the three refused claims; `c:153a3ce0`, whose
     original ran before the first stage had its third seed, still needs `baseline_ids`. `c:21db3622`, verified
     against 0.76098, is unchanged.
+  - *Why a refusal carries its numbers.* A refused `verified` writes nothing, so the reason a high score is not
+    verified lived only in the lead's context. `InvalidTransition.check` holds the rerun_check the decision would
+    have stored, and the lead can keep it with the decision it records instead (`inconclusive`,
+    `oracle_detail.rerun_check`), as `benchbook demo` does; the results summary then shows the means and baseline
+    next to that claim. No decision is written for the lead: whether a refusal means inconclusive or refuted is its
+    call (the refusal text says which fits).
 - **One lock for claims and experiments.** Claim transitions, experiment appends and invalidations share the project
   transaction lock. The latest decision's evidence controls `evidence_invalidated` (support links when it has none).
   A verified decision by rerun also rests on its baseline: `rerun_check.baseline_runs` lists the runs the baseline
@@ -419,6 +434,21 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   removed. `.benchbook/` goes only when `git ls-files` exits 0 with nothing tracked there: a failing git prints nothing,
   which must not read as "untracked". `--purge` removes a cluster, not any directory: it needs `PG_VERSION` and
   `pg_ctl status` saying no server runs, and otherwise keeps the directory and says why.
+
+- **Viewer: the results panel comes first.** An experiment project's overview opens with the results summary of one
+  scope, in the order a reader needs it: the scope and metric, best observed, best verified improvement, what that
+  verdict was compared with, the next run's baseline, why the best observed run is not the verified one, then the
+  chart and the decisions. A partitioned project that is not autoresearch gets this page per partition. Before, it
+  got the autoresearch page, whose figures read `config.partition`, so a `partition_key = "split"` project showed
+  empty counts. Autoresearch keeps its cards below the panel. A `?p=` that names no partition is a 404 that lists
+  the partitions, rather than the first partition shown in its place; runs without the key are their own scope,
+  `(none)`. The chart is SVG drawn on the server, not uPlot: each kind of point has its own shape (circle, diamond
+  and line, cross) besides its colour, and an htmx refresh replaces it with the rest of the page
+  (`hx-sync="this:replace"`, so an older response cannot land after a newer one). After the event stream reconnects, the page reloads once, since changes made while it was down sent no event.
+- **`demo --serve`** serves the demo's ledger on 127.0.0.1 without the MCP endpoint until Ctrl+C. A port in use
+  takes a free one, and the URL printed is the one bound. SIGHUP is handled like Ctrl+C: when only the demo's
+  process gets a signal, it cleans up its own embedded server. During database initialization it lets the startup
+  subprocess finish before handling the interrupt. Temporary database files are kept if shutdown cannot be confirmed.
 
 ## Code pack verification policy
 
@@ -888,8 +918,17 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   JSON with `--json`) and puts notes on stderr. Metrics are read only from existing formats (`parse_summary` lines, a
   last-line JSON object whose `value` is the primary metric and whose `seed` is not a metric); the command gets `BENCHBOOK_EXP_CONFIG` and `BENCHBOOK_EXP_SEED`.
 - **Partition-aware outcome.** The epsilon is `settings.partitions[p].epsilon`, else `improve_epsilon`, re-read inside
-  the writer's lock because calibration runs in another process. `outcome_baseline = "verified"` (set by `ar init`)
-  compares with the partition's best verified mean, and with the raw best before anything is verified.
+  the writer's lock because calibration runs in another process.
+- **Outcomes against the verified best (the default).** A new run is compared with its scope's best verified
+  improvement (results.next_baseline: the results summary's own ranking, so `status` shows the number runs are
+  scored against), with the best single run before anything is verified; `outcome_baseline = "best"` keeps the best
+  single run. Why: the best single run is often a lucky seed. Against it, every honest run after it is `worse`, so
+  outcomes and the brief's "improved" said nothing once a lucky run existed, and the demo ended on a number the
+  ledger itself had refused to verify. `outcome_baseline = "verified"` existed for autoresearch, but it read
+  `v_partition_best`, which holds result claims only, so in a core-pack project it changed nothing. A verified result
+  claim the ranking leaves out (another oracle, or a decision without `rerun_check`) is still the baseline when
+  nothing ranks, as autoresearch has compared with it so far. Outcomes are computed at write time, so 0.2.0 clients
+  writing to the same ledger keep comparing with the best single run until they upgrade.
 - **Intents** are tasks inserted as `claimed` by their creator (`max_attempts` 1, tag `intent`).
   `create_intent(..., exclusive=[field])` refuses a live intent with the same `spec[field]`, under an advisory lock;
   `ar` uses `partition|knob changes` for claims and `partition|code hash` for runs.
@@ -936,6 +975,30 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
 - **program.benchbook.md** keeps the §9 loop block verbatim (Korean comments, as the spec requires) with an English
   rendering; the rest is upstream `program.md` adapted to the shared loop, with MIT attribution in an HTML comment
   (upstream's README states MIT).
+- **Results summary: observed and verified side by side (core/results.py).** One read gives each scope the best
+  observed run and the best verified improvement, plus the next run's baseline and what the ledger records about an
+  unverified best. Why: in the SciFact swarm (core pack) the viewer showed the best single run, 0.83148, and a count of
+  verified claims; the verified observation (evidence mean 0.79399) appeared nowhere, because `v_partition_best`,
+  `ar status` and the partition chart read result claims only, which only the ml-research pack has. The ranking takes
+  claims whose current status is verified by rerun with a stored `rerun_check` that has a baseline, so other oracles
+  (a human's verified, which `v_partition_best` ranks with the rest) and measurements are left out; a result claim
+  must also pass `v_partition_best`'s check of its payload. A claim with an evidence run invalidated after the
+  decision is listed as not ranked rather than shown with a mean that includes the invalid run (`v_partition_best`
+  keeps it; the summary is stricter because it puts a number next to "verified"). The numbers are the decision's own,
+  never re-judged. The summary is computed in Python over one REPEATABLE READ transaction rather than a new view, so
+  0.3.0 needs no migration and keeps sharing a ledger with 0.2.0 clients.
+- **`benchbook demo` runs the real ledger on scripted values.** Four workers and a lead call the SDK in one process
+  against an embedded Postgres in a new temporary directory: recording, the duplicate refusal, the rerun rule and the
+  decisions are the product's own code, and the demo exits 1 when a verdict differs from its script. The values come
+  from a table (a true score per method plus a fixed noise term per seed), not from model calls or random draws, so
+  every machine shows the same numbers; the first line says it is a simulation. Why not the autoresearch simulator
+  (`examples/autoresearch-sim`): it needs git worktrees, subprocess workers and timing, and its outcome varies from
+  run to run, while the demo has to show one fixed contrast (A: one lucky run; B: replicated) in a few seconds.
+  Isolation: every `BENCHBOOK_*`, `ASSAY_*` and `PG*` variable is removed for the run (a libpq variable such as
+  `PGOPTIONS` or `PGHOST` would otherwise reach the embedded server's connections), the working directory is the
+  temporary one, and the server started there is stopped and the directory removed on success, error, Ctrl+C and
+  SIGTERM; `--project` and `--agent` are refused rather than ignored. A run took 1.6 s after installation
+  (WSL2, 2026-12-12), almost all of it creating and migrating the database.
 - **Simulator.** Noise is drawn fresh per run, runs sleep instead of training, and they print `sim_run_id`, `true_bpb`
   and `lucky` so the e2e can check that nothing started went unrecorded; the e2e's lucky rate (0.15) makes a 1-minute
   run exercise refutation.

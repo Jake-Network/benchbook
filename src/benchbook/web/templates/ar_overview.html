@@ -1,5 +1,6 @@
 {% extends "base.html" %}{% block content %}
 <p class="goal">{{ project.goal }}</p>
+{% if s %}{% include "_results.html" %}{% endif %}
 {% if ps %}
 <section class="cards">
   <div class="card"><div class="k">verified best {{ project.primary_metric }} ({{ project.metric_direction }})</div>
@@ -17,7 +18,7 @@
     <div class="muted">{% if ps.calibration %}epsilon · sigma {{ ps.calibration.sigma|num }} · n={{ ps.calibration.n }}{% else %}calibration pending{% endif %}</div></div>
 </section>
 <h3>verified best (steps) · candidates (hollow) · refuted or inconclusive (red)</h3>
-<div id="chart" data-src="/api/partition_progress?p={{ cur|urlencode }}"></div>
+<div id="chart" data-src="/api/partition_progress?p={{ s.partition|urlencode }}"></div>
 <div class="two"><div>
 <h3>in flight</h3>
 <table class="t"><tbody>{% for f in ps.in_flight %}<tr><td>{{ f.agent }}</td><td>{{ f.idea }}</td>
@@ -26,7 +27,7 @@
 <h3>candidates awaiting replication</h3>
 <table class="t"><tbody>{% for c in ps.candidates %}<tr><td><a href="/r/{{ c.id }}">{{ c.id }}</a></td><td>{{ c.value|num }}</td><td>{{ c.author }}</td><td class="cfg">{{ c.code }}</td></tr>{% else %}<tr><td class="muted">none</td></tr>{% endfor %}</tbody></table>
 </div><div>
-<h3>recent activity</h3>
+<h3>recent activity (whole project)</h3>
 <table class="t"><tbody>
 {% for a in activity %}<tr><td class="muted">{{ age(a.created_at, now) }}</td><td>{{ a.kind }}</td>
 <td>{% if a.kind in ('experiment','claim','decision','source','link') %}<a href="/r/{{ a.id }}">{{ short(a.kind, a.id) }}</a>{% endif %}</td>

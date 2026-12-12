@@ -161,7 +161,8 @@ values are flagged.
 
 ## Viewer
 
-`benchbook serve` (http://127.0.0.1:7466) shows, per partition: the verified-best staircase with candidates and
+`benchbook serve` (http://127.0.0.1:7466) shows, per partition, the results panel every experiment project has
+([concepts](concepts.md#observed-and-verified-results)), then the verified-best staircase with candidates and
 refuted results, counters (verified best, waiting for replication, in flight, duplicates blocked and GPU
 minutes saved, replication share), work in progress, a lineage page (the path from the verified best to the
 root, and the whole tree), a knob history table, and for each run the `train.py` diff against its parent.

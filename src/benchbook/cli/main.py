@@ -330,15 +330,21 @@ def settings_set(key: str,
 
 
 @app.command()
-def status() -> None:
-    """One-screen project summary."""
+def status(partition: Annotated[str | None, typer.Option(
+        help="show the results of one partition (a value of settings.partition_key; '(none)' for runs without it)")]
+        = None) -> None:
+    """One-screen project summary, with the best observed run and the best verified improvement per partition."""
+    from ..core import results
+
     lg = ledger(read_only=True)
     if lg.pack.name == "code":
         from ..code import status as code_status
 
         s = code_status.status(lg, _repo_root())
         return emit(s, code_status.render(s))
+    res = results.summarize(lg, partition)  # an unknown partition stops here, before anything is printed
     s = lg.status()
+    s["results"] = res.model_dump(mode="json")
     if STATE["json"]:
         return emit(s)
     b = s["best"]
@@ -349,7 +355,8 @@ def status() -> None:
              f"dedup     {s['dedup']['rejected']} rejected duplicates, {s['dedup']['avoided']} repeat-check matches",
              "claims    " + (", ".join(f"{k} {v}" for k, v in sorted(s["claims"].items())) or "none"),
              "tasks     " + ", ".join(f"{k} {v}" for k, v in sorted(s["tasks"].items())),
-             "active    " + (", ".join(s["active_agents"]) or "none in the last 15 min")]
+             "active    " + (", ".join(s["active_agents"]) or "none in the last 15 min"),
+             "", *results.text(res)]
     print("\n".join(lines))
 
 
@@ -707,6 +714,23 @@ def serve(host: Annotated[str, typer.Option()] = "127.0.0.1",
 
 
 @app.command()
+def demo(serve: Annotated[bool, typer.Option("--serve", help="then show it in the viewer on 127.0.0.1 until Ctrl+C")]
+         = False,
+         port: Annotated[int, typer.Option(help="the viewer's port with --serve; a port in use takes a free one")]
+         = 7466) -> None:
+    """Run the verification cycle on a scripted CPU simulation in a temporary ledger (no model calls)."""
+    if serve and STATE["json"]:
+        die("--serve keeps a viewer running; it cannot be combined with --json")
+    if not 0 <= port <= 65535:
+        die("--port must be between 0 and 65535")
+    if STATE["project"] is not None or STATE["agent"] is not None:
+        die("demo runs in its own temporary project; --project and --agent do not apply")
+    from ..demo import run
+
+    raise typer.Exit(run(json_out=bool(STATE["json"]), serve_port=port if serve else None))
+
+
+@app.command()
 def mcp(toolset: Annotated[str, typer.Option(help="worker|orchestrator|all")] = "all") -> None:
     """stdio MCP server (Claude Code starts this)."""
     from ..mcp_server import run_stdio
@@ -966,6 +990,11 @@ def main(argv: list[str] | None = None) -> None:
         if name == "NoArgsIsHelpError":
             sys.exit(0)
         if hasattr(e, "show") and hasattr(e, "exit_code"):
+            if args[:1] == ["demo"] and STATE["json"]:
+                format_message = getattr(e, "format_message", None)
+                message = format_message() if callable(format_message) else str(e)
+                print(json.dumps({"ok": False, "error": message}, ensure_ascii=False))
+                sys.exit(1)
             e.show()
             sys.exit(1)  # usage errors are user errors; 2 is reserved for duplicates
         if name == "Abort":

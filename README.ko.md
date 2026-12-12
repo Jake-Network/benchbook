@@ -49,6 +49,33 @@ benchbook이 틀린 DONE을 잡았거나 놓쳤다면
 [field report](https://github.com/Jake-Network/benchbook/issues/new?template=field-report.yml)로 알려 달라. 이 보고가 다음에
 만들 것을 정한다. 버그와 pull request는 [CONTRIBUTING.md](https://github.com/Jake-Network/benchbook/blob/main/CONTRIBUTING.md)에 적었다.
 
+### 실험 쪽을 먼저 몇 초 만에 보기
+
+`benchbook demo`는 검증 사이클을 스크립트로 정한 값으로 임시 원장에서 돌린다. 모델 호출, API 키, GPU, Docker가 필요 없다.
+worker 넷이 기준선, 운 좋은 단일 실행 하나, 재현되는 구성 하나를 기록하고, 그중 왜 하나만 검증되는지를 보여 준다.
+이 명령이 들어간 릴리스가 나오기 전에는 clone에서 돌린다. 나온 뒤에는 `uvx --python 3.13 benchbook demo`다.
+
+```bash
+git clone https://github.com/Jake-Network/benchbook && cd benchbook
+DIST="$(mktemp -d)"
+uv build --wheel --out-dir "$DIST" && uvx --python 3.13 --from "$DIST"/benchbook-*.whl benchbook demo
+```
+
+```text
+Simulation · scripted workers · no model calls
+...
+  best observed           0.95  e:…  by worker-2, seed 0 (one run)
+    why not verified      inconclusive (rerun): ... mean 0.76 over 3 runs, independent reruns 0.665.
+  best verified           0.79  c:…  evidence mean over 3 runs, independent reruns 0.785
+    compared with         e:… (mean 0.7, n 1), epsilon 0.01
+  next run compared with  0.79 c:…, epsilon 0.01: the best verified improvement (the default)
+```
+
+`--serve`는 같은 원장을 viewer로 보여 준다
+([demo](https://github.com/Jake-Network/benchbook/blob/main/docs/demo.md)).
+
+<p align="center"><img src="https://raw.githubusercontent.com/Jake-Network/benchbook/main/docs/assets/research-demo.gif" width="720" alt="benchbook demo를 24초 동안 소리 없이 보여 주는 반복 영상. 스크립트로 움직이는 worker를 쓰는 시뮬레이션이고 모델 호출은 없다. worker 넷이 실행을 기록하고 방법 A가 한 번 0.95를 낸다. 다른 worker의 재실행 평균은 A가 0.665로 거절되고 B가 0.785로 검증된다. viewer는 최고 관측 0.95와 최고 검증 0.79를 나란히 보여 주고, 검증된 claim의 페이지는 근거 실행과 기준선을 보여 준다"></p>
+
 ## 얻는 것
 
 - **보고가 인정되기 전의 재실행.** 보고된 커밋을 깨끗한 worktree에 꺼내 선언된 검사를 돌린다. 결과(검증됨, 또는 실패한
@@ -68,8 +95,8 @@ hook은 stderr에 쓰지 않고 exit 0으로 끝난다. 예외는 task를 열어
 ## 실험 swarm에도
 
 같은 원장을 실험하는 에이전트도 쓴다. worker는 실패를 포함해 모든 평가를 기록하고, 긴 보고 대신 record id를 돌려준다.
-같은 실험(config, 코드, seed)은 거부되고, 새 seed는 replicate로 센다. 결과는 다른 에이전트가 재현한 뒤에야 baseline이
-된다. 코드 구현에서도 실험에서도, 실패한 접근은 실패 서명과 함께 brief에 남는다.
+같은 실험(config, 코드, seed)은 거부되고, 새 seed는 replicate로 센다. 다른 에이전트의 재실행이 기준선을 넘으면 결과가 검증되고,
+새 실행은 운 좋은 단일 실행이 아니라 가장 좋은 검증된 결과와 비교한다(아직 검증된 것이 없으면 가장 좋은 실행). 코드 구현에서도 실험에서도, 실패한 접근은 실패 서명과 함께 brief에 남는다.
 
 ```bash
 benchbook install --no-cli --mcp   # MCP 서버, worker 에이전트, 리드 skill을 더한다
@@ -78,6 +105,8 @@ benchbook init --goal "Minimise validation loss" --metric val_loss --direction m
 
 그다음 Claude Code에서 `/benchbook-mcp:benchbook-lead Minimise val_loss of train.py; 3 rounds, 4 workers`, 지켜보려면
 `benchbook serve`(http://127.0.0.1:7466). GPU 여러 대에서는 [autoresearch](https://github.com/Jake-Network/benchbook/blob/main/docs/autoresearch.md).
+
+`benchbook status`와 viewer는 가장 좋은 단일 실행과 가장 좋은 검증된 개선을 나란히 놓고 둘이 다른 이유를 보여 준다.
 
 ## 리드가 쓰는 명령
 
@@ -104,6 +133,9 @@ CLI는 하네스 없이도 쓸 수 있다.
 - **실험 swarm: 리드가 읽는 보고 token은 절반 이하**이고, worker 8명과 16명에서 리드 context 최대치가 더 낮다
   ([결과](https://github.com/Jake-Network/benchbook/blob/main/docs/results.md#benchmark-experiment-swarms)).
 - **실험 swarm: API 비용은 일반 subagent와 비슷하다**(worker 8명, 각 3회, 0.96배).
+- **실제 swarm 하나에서 최고 실행과 검증된 결과가 달랐다.** worker 14명의 SciFact 검색 swarm에서 dev 최고 실행은
+  0.83148이었다. 이 값은 실행 한 번이고 검증에 올라간 적이 없다. rerun으로 검증된 구성은 dev에서 seed 3개, 에이전트 2명의
+  평균이 0.79399였다([현장 기록](https://github.com/Jake-Network/benchbook/blob/main/bench/results/2026-12-11-scifact-field-case/README.md), 소유자 한 명의 실행이며 벤치마크가 아니다).
 - **재시작 너머의 기억은 증명되지 않았다.** 한 번씩 돌린 파일럿 네 번에서 brief를 읽은 리드는 진행 파일을 쓴 리드보다
   상태 질문에 덜 답했다.
 
@@ -139,6 +171,7 @@ CLI는 하네스 없이도 쓸 수 있다.
   유지한다.
 - [여러 GPU의 autoresearch](https://github.com/Jake-Network/benchbook/blob/main/docs/autoresearch.md): 여러 autoresearch 에이전트가 원장 하나를 함께 쓴다.
   pi-autoresearch 같은 [skill](https://github.com/Jake-Network/benchbook/blob/main/docs/autoresearch-skills.md)도 여기에 기록한다.
+- [demo](https://github.com/Jake-Network/benchbook/blob/main/docs/demo.md): 스크립트로 정한 값으로 몇 초 만에 도는 검증 사이클.
 - [circle packing 데모](https://github.com/Jake-Network/benchbook/blob/main/examples/circle-packing/README.md): CPU에서 도는 실험 swarm. 스크립트로 1분, 또는
   Claude Code로.
 - [결과](https://github.com/Jake-Network/benchbook/blob/main/docs/results.md): 모든 측정과 방법, 원본 보고서.

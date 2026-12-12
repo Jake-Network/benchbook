@@ -109,7 +109,8 @@ _SETTING_RULES: dict[str, Callable[[Any], str | None]] = {
     "lease_seconds": _whole(1, _LEASE_MAX), "max_lease_seconds": _whole(1, _LEASE_MAX), "rerun_min_seeds": _whole(1),
     "rerun_min_authors": _whole(1), "blob_max_bytes": _whole(1), "replicates": _whole(0),
     "partition_key": lambda v: None if isinstance(v, str) and v.strip() else "must be a non-empty string",
-    "worker_intents": _of(bool, "true or false"), "outcome_baseline": _of(str, "a string"),
+    "worker_intents": _of(bool, "true or false"),
+    "outcome_baseline": lambda v: None if v in ("verified", "best") else 'must be "verified" or "best"',
     "partitions": _of(dict, "an object"), "ar_partition_aliases": _of(dict, "an object"),
     "epsilon_floor": lambda v: None if _num(v) is not None and v >= 0 else "must be a number >= 0",
     "knob_ignore": lambda v: (None if isinstance(v, list) and all(isinstance(x, str) for x in v)
@@ -1161,16 +1162,12 @@ class Ledger:
         return leases[0].id if len(leases) == 1 else None
 
     def _baseline(self, conn: psycopg.Connection[Any], settings: dict[str, Any], part: str | None) -> float | None:
-        """The value a new result is compared with: the best in its partition (C1), or with
-        settings.outcome_baseline='verified' the best replicated mean when there is one."""
-        if settings.get("outcome_baseline") == "verified":
-            r = conn.execute("SELECT mean FROM benchbook.v_partition_best WHERE project_id=%s AND status='verified'"
-                             " AND rank=1 AND partition IS NOT DISTINCT FROM %s", (self.project_id, part)).fetchone()
-            if r is not None and r["mean"] is not None:
-                return float(r["mean"])
-        b = conn.execute("SELECT primary_value FROM benchbook.v_best WHERE project_id=%s"
-                         " AND partition IS NOT DISTINCT FROM %s", (self.project_id, part)).fetchone()
-        return None if b is None else float(b["primary_value"])
+        """The value a new result is compared with in its partition (C1): the best verified improvement, or the best
+        single run before anything is verified or with settings.outcome_baseline='best' (results.next_baseline)."""
+        from .results import next_baseline
+
+        d = conn.execute("SELECT metric_direction FROM benchbook.projects WHERE id=%s", (self.project_id,)).fetchone()
+        return next_baseline(conn, self.project_id, settings, part, d is None or d["metric_direction"] != "min")[0]
 
     def baseline(self, partition: str | None = None) -> tuple[float | None, float]:
         """(baseline value, epsilon) that record_experiment would use for this partition right now."""
@@ -1787,7 +1784,7 @@ class Ledger:
 
         out.update(baseline=base, baseline_source=source, epsilon=eps)
         if not beats(mean) or not beats(rerun_mean):
-            raise InvalidTransition(_refusal(out, len(runs), min_seeds))
+            raise InvalidTransition(_refusal(out, len(runs), min_seeds), check=out)
         return out
 
     # ------------------------------------------------------------------ reads

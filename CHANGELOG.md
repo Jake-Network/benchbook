@@ -1,5 +1,60 @@
 # Changelog
 
+## Unreleased
+
+### Upgrading from 0.2.0
+
+- New runs are scored against the best verified improvement of their scope, not the best single run (below). To keep
+  the old comparison: `benchbook settings set outcome_baseline best --as lead`. Outcomes already recorded keep their
+  value, and 0.2.0 clients sharing the ledger use the old comparison until they upgrade.
+
+### Project
+
+- The README and README.ko.md add a second start path under "Start": `benchbook demo`, with a text example of its
+  result and a silent 24-second loop (`docs/assets/research-demo.gif`); the coding pitch stays first. The experiment
+  section points to the results summary, and "Measured so far" adds the SciFact field record.
+
+### Examples and results
+
+- `bench/results/2026-12-11-scifact-field-case` records the SciFact swarm's best observed run against its verified
+  result, recomputed from the run's ledger. `tests/test_scifact_case.py` checks the figures against the public
+  fixture.
+
+### Ledger and SDK
+
+- A `verified` by rerun refused for not beating its baseline raises `InvalidTransition` with `.check`, the rerun_check
+  the decision would have stored, so the lead can keep the numbers with the `inconclusive` decision it records instead.
+- A new run's outcome (`improved`, `no_change`, `worse`) is computed against the scope's best verified improvement,
+  the evidence mean that `benchbook status` shows as best verified, and against the best single run only while
+  nothing in the scope is verified. Before, it was the best single run, so one lucky seed made every later run
+  `worse`; `outcome_baseline = "verified"` covered result claims only and did nothing in core-pack projects.
+  `outcome_baseline` accepts `verified` (the default) or `best`.
+
+### Viewer
+
+- An experiment project's overview opens with the results panel of one partition: best observed, best verified
+  improvement (evidence mean, independent mean, the decision), what it was compared with, the next run's baseline,
+  why the best run is not the verified one, and a chart in which runs, verified improvements and refused claims have
+  different shapes. A partitioned project that is not autoresearch no longer shows the autoresearch page with empty
+  counts; autoresearch keeps its cards under the panel. An unknown `?p=` is a 404 instead of another partition, and
+  runs without a partition use `(none)`. A literal `(none)` gets an escaped selector. Live refreshes preserve
+  the selected scope and update its controls together with the results. Narrow screens get scrollable tables.
+
+### Command line
+
+- `benchbook demo` runs the verification cycle on a scripted CPU simulation, in a temporary ledger it removes at exit:
+  a baseline and two candidates, a refused duplicate, reruns by other workers, a lucky single run (0.95) that does not
+  reproduce and a configuration that does (0.79), then the results side by side. No model calls, API key, GPU or
+  Docker. `--json` prints a single result or error object. The demo uses its own database and waits for startup
+  to finish before handling an interrupt. It exits 1 if a verdict differs from the script ([docs/demo.md](docs/demo.md)). `--serve` then shows the same ledger in the
+  viewer on 127.0.0.1 (no MCP endpoint) until Ctrl+C.
+- `benchbook status` adds, per partition, the best observed run next to the best verified improvement (evidence mean,
+  independent mean, the baseline and epsilon it beat, the decision), what the ledger records about an unverified best
+  run (the applicable current decision and rationale, or its counts of seeds and authors), and the value the
+  next run is compared with; `--partition` shows one (`"(none)"` for runs without the key), and an unknown one is an
+  error. `--json` adds the same under `results`. It ranks verified observations of core-pack projects too, which
+  `v_partition_best` and `ar status` (result claims only) do not.
+
 ## 0.2.0 - 2026-12-12
 
 ### Upgrading from 0.1.2

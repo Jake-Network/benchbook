@@ -122,8 +122,10 @@ are flagged `evidence_invalidated`, and so is a claim verified by rerun when any
 
 ## Outcomes
 
-The server computes each experiment's outcome when it is recorded, against the current best (excluding
-invalidated runs): `improved` (beyond `improve_epsilon`), `no_change`, `worse`, `failed` (run_status not ok) or
+The server computes each experiment's outcome when it is recorded, against the baseline of its scope: the best
+verified improvement ([Observed and verified results](#observed-and-verified-results)), or the best valid run while
+nothing in the scope is verified. `settings set outcome_baseline best` compares with the best valid run always.
+Outcomes: `improved` (beyond `improve_epsilon`), `no_change`, `worse`, `failed` (run_status not ok) or
 `unscored` (no primary metric). Authors cannot set it.
 
 ## Partitions
@@ -136,6 +138,31 @@ run, not with the best dev result. Without it, every run competes with every oth
 score lower, are recorded as `worse`. `settings.partitions.<value>.epsilon` sets a partition's own improve
 epsilon. Changing `partition_key` in a project that already has experiments re-splits the views at once; the
 outcomes already recorded keep the value they were computed with, and `settings set` says so.
+
+## Observed and verified results
+
+`benchbook status` (and the viewer and `benchbook demo`) reads every scope (a partition, or the
+whole project without `partition_key`) in one snapshot and puts two numbers side by side:
+
+- **Best observed**: the best finite value of one valid successful run. One run can be lucky.
+- **Best verified improvement**: among claims whose current status is `verified` by oracle `rerun`, whose evidence
+  runs and baseline runs are all still valid, and that beat a baseline (claims with `payload.measurement` do not), the
+  best evidence mean the decision stored (`rerun_check.mean`), with its independent mean (`rerun_mean`, the original
+  author's runs left out), the baseline and epsilon it was compared with, and the decision. Ties go to the earlier
+  decision. A verified claim left out of this ranking is listed with the reason (an evidence or baseline run invalidated after
+  the decision, a decision from a release that stored no check). A claim verified by another oracle (a person's
+  `human`, say) is not ranked as an improvement either, and the summary says so when it covers the best run.
+
+When the best observed run is not the verified one, the summary says what the ledger records about its
+configuration: the latest decision and its rationale (a rerun the lead refused is usually decided `inconclusive`
+with the refusal as rationale), a claim not decided yet, or no claim at all, with its seeds and authors against the
+rerun rule. It does not guess a reason the ledger does not hold. It also gives the value the next run in the scope is
+compared with: the best verified improvement's evidence mean, or the best single run while nothing is verified
+([Outcomes](#outcomes)).
+Runs are counted as total = ok + failed; invalidated runs are counted within those, and refused duplicates, never
+stored, apart. Select runs with a missing or null partition using `--partition '(none)'`. A literal partition value
+of `(none)` is selected with `--partition '\(none)'`. Prefix any partition value beginning with a backslash with
+one more backslash. An unknown selector returns an error. The JSON status lists the available selectors.
 
 ## Duplicates and replicates
 
