@@ -240,7 +240,8 @@ def serve(port: int) -> None:
     sock.listen(128)  # connections wait in the backlog until the server takes them, so the URL works once printed
     url = f"http://127.0.0.1:{sock.getsockname()[1]}/"
     print(f"\nViewer: {url}\n(Ctrl+C stops it and removes the temporary ledger)", flush=True)
-    server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
+    # an open page keeps its /events stream alive: without a bound, Ctrl+C would wait for the browser to go
+    server = uvicorn.Server(uvicorn.Config(app, log_level="warning", timeout_graceful_shutdown=1))
     try:
         server.run(sockets=[sock])
     except KeyboardInterrupt:

@@ -186,3 +186,29 @@ def test_serve_shows_the_same_ledger_on_loopback_and_cleans_up(tmp_path: Path) -
         _, err = p.communicate(timeout=60)
     assert p.returncode == 0, err
     assert leftovers(tmp_path) == ([], [])
+
+
+def test_serve_stops_on_one_ctrl_c_with_a_live_page_open(tmp_path: Path) -> None:
+    """Review of the work order: an open /events stream kept uvicorn waiting after Ctrl+C, silently."""
+    import threading
+    import urllib.request
+
+    env = demo_env(tmp_path)
+    p = subprocess.Popen([*DEMO, "demo", "--serve", "--port", "0"], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         text=True, env=env, cwd=tmp_path, start_new_session=True)
+    assert p.stdout is not None
+    url = next(line.split()[1] for line in p.stdout if line.startswith("Viewer: "))
+    stream = urllib.request.urlopen(url + "events", timeout=30)
+    def read() -> None:
+        try:
+            stream.read()
+        except Exception:  # the stream ends when the server goes
+            pass
+
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    time.sleep(0.5)
+    os.killpg(p.pid, signal.SIGINT)
+    _, err = p.communicate(timeout=20)
+    assert p.returncode == 0, err
+    assert leftovers(tmp_path) == ([], [])
