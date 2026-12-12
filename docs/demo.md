@@ -7,6 +7,8 @@ uvx --python 3.13 benchbook demo
 Until a release with `benchbook demo` is on PyPI, build it from a checkout:
 `uv build --wheel && uvx --python 3.13 --from "$(ls dist/benchbook-*.whl)" benchbook demo`.
 
+<p align="center"><img src="assets/research-demo.gif" width="800" alt="A 30-second silent loop of benchbook demo, a simulation with scripted workers and no model calls: four workers record runs and method A scores 0.95 once; reruns by other workers average 0.665 for A, which is refused, and 0.785 for B, which is verified; the viewer shows best observed 0.95 next to best verified 0.79; the verified claim's page lists its runs and baseline; the offline HTML report"></p>
+
 The demo needs no model, API key, GPU or Docker. It runs the verification cycle in a few seconds, in a temporary ledger
 that it removes when it ends, and shows why the configuration with the highest single score is not the one that was
 verified.
@@ -80,3 +82,7 @@ what to replace with your own. The demo's calls are the ones a real loop makes:
 The SDK is in [sdk.md](sdk.md) and the rerun rule in [concepts.md](concepts.md#claim-lifecycle). An autoresearch
 checkout runs the cycle with `benchbook ar` ([autoresearch.md](autoresearch.md)). Coding agents use the re-run of a
 reported `DONE` instead ([code.md](code.md)).
+
+Where did it help, or where did you stop? The
+[experiment feedback form](https://github.com/Jake-Network/benchbook/issues/new?template=experiment-feedback.yml)
+asks four optional questions and no logs.

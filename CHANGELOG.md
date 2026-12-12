@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Project
+
+- The README and README.ko.md add a second start path under "Start": `benchbook demo`, with a text example of its
+  result and a silent 30-second loop (`docs/assets/research-demo.gif`); the coding pitch stays first. The experiment
+  section points to the results summary, reports and `examples/python-speedup`, and "Measured so far" adds the
+  SciFact field record. A new optional issue form, "Experiment feedback", asks four questions and no logs.
+
 ### Examples and results
 
 - `examples/python-speedup` runs the verification cycle on real timings in about ten seconds, with no model calls: a

@@ -50,6 +50,33 @@ Did benchbook catch a DONE that did not hold, or miss one? A
 [field report](https://github.com/Jake-Network/benchbook/issues/new?template=field-report.yml) decides what gets built
 next; [CONTRIBUTING.md](https://github.com/Jake-Network/benchbook/blob/main/CONTRIBUTING.md) covers bugs and pull requests.
 
+### Or see the experiment side in a few seconds
+
+`benchbook demo` runs the verification cycle on scripted values in a temporary ledger, with no model calls, API key,
+GPU or Docker. Four workers record a baseline, a lucky single run and a configuration that replicates. The demo
+then shows why only one of them is verified. Until a release includes it, run it from a clone; after that it is
+`uvx --python 3.13 benchbook demo`.
+
+```bash
+git clone https://github.com/Jake-Network/benchbook && cd benchbook
+uv build --wheel && uvx --python 3.13 --from "$(ls dist/benchbook-*.whl)" benchbook demo
+```
+
+```text
+Simulation · scripted workers · no model calls
+...
+  best observed           0.95  e:…  by worker-2, seed 0 (one run)
+    why not verified      inconclusive (rerun): ... mean 0.76 over 3 runs, independent reruns 0.665.
+  best verified           0.79  c:…  evidence mean over 3 runs, independent reruns 0.785
+    compared with         e:… (mean 0.7, n 1), epsilon 0.01
+  next run compared with  0.95 e:…, epsilon 0.01: the best single run in the scope (the default)
+```
+
+`--serve` shows the same ledger in the viewer, and `--report demo.html` writes it to one offline file
+([demo](https://github.com/Jake-Network/benchbook/blob/main/docs/demo.md)).
+
+<p align="center"><img src="https://raw.githubusercontent.com/Jake-Network/benchbook/main/docs/assets/research-demo.gif" width="720" alt="A 30-second silent loop of benchbook demo, a simulation with scripted workers and no model calls: four workers record runs and method A scores 0.95 once; reruns by other workers average 0.665 for A, which is refused, and 0.785 for B, which is verified; the viewer shows best observed 0.95 next to best verified 0.79; the verified claim's page lists its runs and baseline; the offline HTML report"></p>
+
 ## What you get
 
 - **A re-run before the report counts.** The reported commit is checked out in a clean worktree and your declared
@@ -82,6 +109,11 @@ benchbook init --goal "Minimise validation loss" --metric val_loss --direction m
 Then in Claude Code `/benchbook-mcp:benchbook-lead Minimise val_loss of train.py; 3 rounds, 4 workers`, and
 `benchbook serve` to watch at http://127.0.0.1:7466. On many GPUs: [autoresearch](https://github.com/Jake-Network/benchbook/blob/main/docs/autoresearch.md).
 
+`benchbook status` and the viewer put the best single run next to the best verified improvement, with the reason
+they differ, and `benchbook report` writes them to a Markdown or offline HTML file. To try the cycle on your own
+CPU, [examples/python-speedup](https://github.com/Jake-Network/benchbook/blob/main/examples/python-speedup/README.md) runs it with real timings in about ten seconds,
+and its README shows where your evaluation command, metric and direction go.
+
 ## Commands for the lead
 
 ```bash
@@ -108,6 +140,10 @@ Codex, Cursor, Gemini CLI, OpenCode and Pi get the brief and the check recording
 - **Experiment swarms: the lead reads less than half the report tokens**, and its peak context is lower at 8 and 16
   workers ([results](https://github.com/Jake-Network/benchbook/blob/main/docs/results.md#benchmark-experiment-swarms)).
 - **Experiment swarms: about the same API cost as plain subagents** (0.96x at 8 workers, 3 runs each).
+- **In one real swarm the best run and the verified result differed.** A 14-worker SciFact retrieval swarm's best
+  dev run was 0.83148, a single run never submitted for verification. The configuration it verified by rerun had a
+  dev mean of 0.79399 over three seeds by two agents
+  ([field record](https://github.com/Jake-Network/benchbook/blob/main/bench/results/2026-12-11-scifact-field-case/README.md); one owner's run, not a benchmark).
 - **Memory across restarts is not proven.** In four one-trial pilots a lead reading the brief answered fewer state
   questions than one keeping progress files.
 
@@ -148,6 +184,10 @@ Each page and when to read it:
   one summary comment on it.
 - [autoresearch on many GPUs](https://github.com/Jake-Network/benchbook/blob/main/docs/autoresearch.md): many autoresearch agents on one shared ledger;
   [skills](https://github.com/Jake-Network/benchbook/blob/main/docs/autoresearch-skills.md) such as pi-autoresearch record into it too.
+- [Demo](https://github.com/Jake-Network/benchbook/blob/main/docs/demo.md) and [reports](https://github.com/Jake-Network/benchbook/blob/main/docs/report.md): the verification cycle on scripted values in a few
+  seconds, and the results of a project as a Markdown or offline HTML file.
+- [Python speed-up example](https://github.com/Jake-Network/benchbook/blob/main/examples/python-speedup/README.md): the same cycle on real CPU timings, with the
+  places to put your own evaluation.
 - [Circle-packing demo](https://github.com/Jake-Network/benchbook/blob/main/examples/circle-packing/README.md): an experiment swarm on a CPU, scripted in one
   minute or with Claude Code.
 - [Results](https://github.com/Jake-Network/benchbook/blob/main/docs/results.md): every measurement with its method and raw reports.
