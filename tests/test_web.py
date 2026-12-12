@@ -205,6 +205,11 @@ def test_the_overview_puts_observed_and_verified_side_by_side(db_url: str) -> No
         assert client.get("/mcp").status_code == 404  # with_mcp=False
         part = client.get("/?p=dev&partial=1", headers={"HX-Request": "true"})
         assert "<html" not in part.text and 'hx-sync="this:replace"' in part.text and ">0.79<" in part.text
+        # the claim's page shows the runs the rerun decisions compared, for the refused claim too
+        rec = client.get(f"/r/c:{str(ab.claim_a)[:8]}").text
+        assert "what the rerun decision compared" in rec and "inconclusive" in rec
+        assert "<b>0.76</b>" in rec and "<b>0.665</b>" in rec and "<b>0.7</b>" in rec
+        assert rec.count(">original<") == 1 and rec.count(">rerun<") == 2 and "the baseline's runs" in rec
         # a new decision shows up on the next read: invalidating the baseline run takes B out
         ab.lead.decide(ab.base, "invalidated", "human", "wrong data")
         page = client.get("/").text

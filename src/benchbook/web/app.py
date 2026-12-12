@@ -390,11 +390,42 @@ class Viewer:
             " priority DESC, created_at", (self.lg.project_id,))
         return self.render("tasks.html", request, rows=rows)
 
+    def _rerun_detail(self, claim_ref: str) -> dict[str, Any] | None:
+        """For a claim's page: the runs its latest decision by oracle rerun compared (its evidence and its baseline's
+        runs, each with author, seed, value and whether it is still valid) and the means that decision stored."""
+        from ..core.ledger import _rerun_check
+
+        _, cid = self.lg.resolve(claim_ref, ["claim"])
+        rows = self.lg.sql_internal(
+            "SELECT id, new_status, evidence_ids, oracle_detail, created_at FROM benchbook.decisions"
+            " WHERE project_id=%s AND target_type='claim' AND target_id=%s AND oracle='rerun'"
+            " ORDER BY created_at DESC, id DESC LIMIT 1", (self.lg.project_id, cid))
+        if not rows:
+            return None
+        d = rows[0]
+        check = _rerun_check(d["oracle_detail"])
+        check = check if isinstance(check, dict) else {}
+        base_ids = [i for i in check.get("baseline_runs") or [] if isinstance(i, str)]
+        ids = [str(i) for i in d["evidence_ids"] or []] + base_ids
+        runs = {str(r["id"]): r for r in self.lg.sql_internal(
+            "SELECT e.id, e.author, e.seed, e.primary_value, e.run_status, v.id IS NULL AS invalid"
+            " FROM benchbook.experiments e LEFT JOIN benchbook.experiments_valid v ON v.id = e.id"
+            " WHERE e.project_id=%s AND e.id = ANY(%s::uuid[])", (self.lg.project_id, ids))} if ids else {}
+
+        def table(id_list: list[str]) -> list[dict[str, Any]]:
+            return [{"id": short("experiment", runs[i]["id"]), "author": runs[i]["author"], "seed": runs[i]["seed"],
+                     "value": runs[i]["primary_value"], "invalid": runs[i]["invalid"],
+                     "original": i == check.get("original")} for i in id_list if i in runs]
+
+        return {"decision": short("decision", d["id"]), "status": d["new_status"], "check": check,
+                "evidence": table([str(i) for i in d["evidence_ids"] or []]), "baseline": table(base_ids)}
+
     async def record(self, request: Request) -> Response:
         try:
             rec = await anyio.to_thread.run_sync(self.lg.get, request.path_params["rid"])
         except BenchbookError as e:
             return PlainTextResponse(str(e), status_code=404)
+        rerun = await anyio.to_thread.run_sync(self._rerun_detail, rec["id"]) if rec["kind"] == "claim" else None
         diff = await anyio.to_thread.run_sync(self._diff, rec)
         verdict = None
         if self.code and rec["kind"] == "experiment":
@@ -402,7 +433,7 @@ class Viewer:
 
             verdict = run_line(rec["record"]["run_status"], rec["record"]["metrics"])
             rec["record"].pop("outcome", None)  # computed against a best value, which a check run does not have
-        return self.render("record.html", request, r=rec, diff=diff, verdict=verdict)
+        return self.render("record.html", request, r=rec, diff=diff, verdict=verdict, rerun=rerun)
 
     # ------------------------------------------------------------------ live updates
     async def events(self, request: Request) -> Response:
