@@ -88,7 +88,9 @@ class Excluded(_M):
 
 class ObservedStatus(_M):
     """What the ledger records about the configuration of the best observed run. state is one of verified,
-    verified_excluded, refuted, inconclusive, supported, proposed, retracted, superseded, not_claimed."""
+    verified_excluded (verified by rerun, left out of the ranking with a reason), verified_unranked (verified by
+    another oracle, or a measurement), refuted, inconclusive, supported, proposed, retracted, superseded,
+    not_claimed."""
     state: str
     claim: str | None
     detail: str
@@ -304,7 +306,12 @@ def summarize(lg: Ledger, partition: str | None = None, *, all_scopes: bool = Tr
         claim_scopes: dict[Any, set[str | None]] = {}
         for c in claims:
             claim_scopes[c["id"]] = {runs[i]["part"] for i in cited.get(c["id"], ()) if i in runs}
-            if c["status"] == "verified" and c["last_oracle"] == "rerun" and not c["evidence_invalidated"]:
+            if c["status"] == "verified" and c["last_oracle"] == "rerun" and c["evidence_invalidated"]:
+                reason = ("its evidence, or the runs its baseline came from, were invalidated after the decision; "
+                          "decide again")
+                for part_of in claim_scopes[c["id"]] or {None}:
+                    excluded.setdefault(part_of, []).append(Excluded(claim=short("claim", c["id"]), reason=reason))
+            elif c["status"] == "verified" and c["last_oracle"] == "rerun":
                 v, why, scope = _verified(c, runs, valid_results)
                 if v is not None:
                     verified.setdefault(scope, []).append(v)
@@ -487,6 +494,10 @@ def _observed_status(conn: Any, pid: str, pk: str | None, part: str | None, best
         cid = short("claim", c["id"])
         if state in ("refuted", "inconclusive"):
             detail = f"{state} ({c['last_oracle']}): {why}"
+        elif state == "verified":  # by another oracle, or a measurement: not ranked as an improvement
+            state = "verified_unranked"
+            detail = (f"verified by oracle {c['last_oracle']}, which is not ranked: the ranking takes rerun decisions "
+                      f"that beat a baseline: {why}")
         elif state == "supported":
             detail = f"claimed and supported, not verified: {_needs(seeds, authors, min_seeds, min_authors)}"
         else:

@@ -147,8 +147,9 @@ whole project without `partition_key`) in one snapshot and puts two numbers side
   runs and baseline runs are all still valid, and that beat a baseline (claims with `payload.measurement` do not), the
   best evidence mean the decision stored (`rerun_check.mean`), with its independent mean (`rerun_mean`, the original
   author's runs left out), the baseline and epsilon it was compared with, and the decision. Ties go to the earlier
-  decision. A verified claim left out of this ranking is listed with the reason (an evidence run invalidated after the
-  decision, a decision from a release that stored no check).
+  decision. A verified claim left out of this ranking is listed with the reason (an evidence or baseline run invalidated after
+  the decision, a decision from a release that stored no check). A claim verified by another oracle (a person's
+  `human`, say) is not ranked as an improvement either, and the summary says so when it covers the best run.
 
 When the best observed run is not the verified one, the summary says what the ledger records about its
 configuration: the latest decision and its rationale (a rerun the lead refused is usually decided `inconclusive`

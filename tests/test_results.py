@@ -282,3 +282,29 @@ def test_status_shows_the_results_and_refuses_an_unknown_partition(ab: AB, db_ur
     assert scope["best_verified"]["claim"] == short("claim", ab.claim_b)
     r = cli("status", "--partition", "Dev")
     assert r.returncode == 1 and "no partition 'Dev'" in r.stderr and r.stdout == ""
+
+
+def test_a_verified_claim_whose_baseline_was_invalidated_is_listed_with_its_reason(ab: AB) -> None:
+    """Review of the work order: an evidence_invalidated claim fell out silently, and the best observed run of its
+    configuration was reported as verified."""
+    ab.lead.decide(ab.a[0], "invalidated", "human", "lucky seed was a bug")  # B's 0.80 becomes the best observed
+    ab.lead.decide(ab.base, "invalidated", "human", "wrong data")
+    (s,) = results.summarize(ab.lead).scopes
+    assert s.best_observed is not None and s.best_observed.value == 0.80
+    assert s.best_verified is None
+    assert [e.claim for e in s.excluded] == [short("claim", ab.claim_b)]
+    assert "invalidated after the decision" in s.excluded[0].reason
+    st = s.observed_status
+    assert st is not None and st.state == "verified_excluded" and st.claim == short("claim", ab.claim_b)
+
+
+def test_a_claim_verified_by_another_oracle_is_not_called_the_verified_configuration(db_url: str) -> None:
+    pid = make_project(db_url, epsilon=0.0)
+    lead = Ledger.open(project=pid, agent="lead", database_url=db_url)
+    run = lead.as_agent("w1").record_experiment({"m": 1}, {"score": 0.9}, seed=0).id
+    c = lead.as_agent("w1").propose_claim("observation", "m=1 is good", evidence=[(run, "supports")]).id
+    lead.decide(c, "verified", "human", "looked at it", [run], force=True)  # type: ignore[list-item]
+    (s,) = results.summarize(lead).scopes
+    assert s.best_verified is None
+    assert s.observed_status is not None and s.observed_status.state == "verified_unranked"
+    assert "oracle human" in s.observed_status.detail
