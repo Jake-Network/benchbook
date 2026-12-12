@@ -63,12 +63,6 @@ DIST="$(mktemp -d)"
 uv build --wheel --out-dir "$DIST" && uvx --python 3.13 --from "$DIST"/benchbook-*.whl benchbook demo
 ```
 
-To try the [CPU walkthrough](https://github.com/Jake-Network/benchbook/blob/main/examples/python-speedup/README.md) with that same wheel, run this in the same shell:
-
-```bash
-bash examples/python-speedup/walkthrough.sh uvx --python 3.13 --from "$DIST"/benchbook-*.whl benchbook
-```
-
 ```text
 Simulation · scripted workers · no model calls
 ...
@@ -79,10 +73,10 @@ Simulation · scripted workers · no model calls
   next run compared with  0.95 e:…, epsilon 0.01: the best single run in the scope (the default)
 ```
 
-`--serve` shows the same ledger in the viewer, and `--report demo.html` writes it to one offline file
+`--serve` shows the same ledger in the viewer
 ([demo](https://github.com/Jake-Network/benchbook/blob/main/docs/demo.md)).
 
-<p align="center"><img src="https://raw.githubusercontent.com/Jake-Network/benchbook/main/docs/assets/research-demo.gif" width="720" alt="A 30-second silent loop of benchbook demo, a simulation with scripted workers and no model calls: four workers record runs and method A scores 0.95 once; reruns by other workers average 0.665 for A, which is refused, and 0.785 for B, which is verified; the viewer shows best observed 0.95 next to best verified 0.79; the verified claim's page lists its runs and baseline; the offline HTML report"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/Jake-Network/benchbook/main/docs/assets/research-demo.gif" width="720" alt="A 24-second silent loop of benchbook demo, a simulation with scripted workers and no model calls: four workers record runs and method A scores 0.95 once; reruns by other workers average 0.665 for A, which is refused, and 0.785 for B, which is verified; the viewer shows best observed 0.95 next to best verified 0.79; the verified claim's page lists its runs and baseline"></p>
 
 ## What you get
 
@@ -118,9 +112,7 @@ Then in Claude Code `/benchbook-mcp:benchbook-lead Minimise val_loss of train.py
 `benchbook serve` to watch at http://127.0.0.1:7466. On many GPUs: [autoresearch](https://github.com/Jake-Network/benchbook/blob/main/docs/autoresearch.md).
 
 `benchbook status` and the viewer put the best single run next to the best verified improvement, with the reason
-they differ, and `benchbook report` writes them to a Markdown or offline HTML file. To try the cycle on your own
-CPU, [examples/python-speedup](https://github.com/Jake-Network/benchbook/blob/main/examples/python-speedup/README.md) runs it with real timings in about ten seconds,
-and its README shows where your evaluation command, metric and direction go.
+they differ.
 
 ## Commands for the lead
 
@@ -192,10 +184,7 @@ Each page and when to read it:
   one summary comment on it.
 - [autoresearch on many GPUs](https://github.com/Jake-Network/benchbook/blob/main/docs/autoresearch.md): many autoresearch agents on one shared ledger;
   [skills](https://github.com/Jake-Network/benchbook/blob/main/docs/autoresearch-skills.md) such as pi-autoresearch record into it too.
-- [Demo](https://github.com/Jake-Network/benchbook/blob/main/docs/demo.md) and [reports](https://github.com/Jake-Network/benchbook/blob/main/docs/report.md): the verification cycle on scripted values in a few
-  seconds, and the results of a project as a Markdown or offline HTML file.
-- [Python speed-up example](https://github.com/Jake-Network/benchbook/blob/main/examples/python-speedup/README.md): the same cycle on real CPU timings, with the
-  places to put your own evaluation.
+- [Demo](https://github.com/Jake-Network/benchbook/blob/main/docs/demo.md): the verification cycle on scripted values in a few seconds.
 - [Circle-packing demo](https://github.com/Jake-Network/benchbook/blob/main/examples/circle-packing/README.md): an experiment swarm on a CPU, scripted in one
   minute or with Claude Code.
 - [Results](https://github.com/Jake-Network/benchbook/blob/main/docs/results.md): every measurement with its method and raw reports.

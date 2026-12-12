@@ -211,8 +211,6 @@ def test_scopes_are_kept_apart_and_chosen_explicitly(db_url: str) -> None:
     assert s.partition is None and s.best_observed is not None and s.best_observed.value == 0.99
     with pytest.raises(BenchbookError, match="no partition 'hold'"):
         results.summarize(w, "hold")
-    with pytest.raises(BenchbookError, match="choose one with --partition"):
-        results.summarize(w, all_scopes=False)
 
 
 def test_an_unreplicated_best_says_what_the_rule_needs(db_url: str) -> None:

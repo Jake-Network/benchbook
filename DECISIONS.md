@@ -31,7 +31,7 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   the declared checks, and the guarantees catch mistakes (concepts.md, "Honest limits").
 - **A second start path: the experiment demo.** Under "Start", after the coding start, the README offers
   `benchbook demo`: the verification cycle on scripted values in a few seconds, with a text example of its result, a
-  silent 30-second loop, `--serve` and `--report`. The pitch and the first install stay the coding re-run (owner
+  silent 24-second loop and `--serve`. The pitch and the first install stay the coding re-run (owner
   decision, 2026-12-12). A research-first top screen was proposed for this release. The owner kept the coding pitch
   until people new to benchbook have been shown both and their choices recorded (the growth work order's user test).
   A pitch change also changes what PyPI shows. The demo line builds from a clone until a release includes the command,
@@ -443,15 +443,8 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   empty counts. Autoresearch keeps its cards below the panel. A `?p=` that names no partition is a 404 that lists
   the partitions, rather than the first partition shown in its place; runs without the key are their own scope,
   `(none)`. The chart is SVG drawn on the server, not uPlot: each kind of point has its own shape (circle, diamond
-  and line, cross) besides its colour, the HTML report embeds the same SVG without a script, and an htmx refresh
-  replaces it with the rest of the page (`hx-sync="this:replace"`, so an older response cannot land after a newer
-  one). After the event stream reconnects, the page reloads once, since changes made while it was down sent no event.
-- **Reports export the evidence summary.** `benchbook report` records one scope, the underlying record IDs and
-  the Git revision when available. Experiment configuration can contain arbitrary private data even under ordinary
-  keys, so it stays in the ledger. The report escapes free text and masks common paths and URLs. The reader can
-  review the remaining descriptive text before publishing. HTML uses inline CSS and the viewer's SVG chart and
-  works offline. A new file is private to its owner. Publishing without `--force` uses atomic creation, so it
-  also preserves a file created by another writer while the report was being generated.
+  and line, cross) besides its colour, and an htmx refresh replaces it with the rest of the page
+  (`hx-sync="this:replace"`, so an older response cannot land after a newer one). After the event stream reconnects, the page reloads once, since changes made while it was down sent no event.
 - **`demo --serve`** serves the demo's ledger on 127.0.0.1 without the MCP endpoint until Ctrl+C. A port in use
   takes a free one, and the URL printed is the one bound. SIGHUP is handled like Ctrl+C: when only the demo's
   process gets a signal, it cleans up its own embedded server. During database initialization it lets the startup

@@ -1,4 +1,4 @@
-"""One read of a project's results, shared by `benchbook status`, the viewer, `benchbook report` and `benchbook demo`
+"""One read of a project's results, shared by `benchbook status`, the viewer and `benchbook demo`
 (DECISIONS.md, "Results summary").
 
 For each scope (one partition, or the whole project when settings.partition_key is not set) it gives:
@@ -147,7 +147,7 @@ class Mark(_M):
 
 
 class Chart(_M):
-    """What the viewer and the HTML report draw: the scope's valid successful runs (the latest CHART_RUNS), the
+    """What the viewer draws: the scope's valid successful runs (the latest CHART_RUNS), the
     claims verified now at the time each was decided, and the claims decided refuted or inconclusive at their decision
     time, at the mean their decision stored. A claim verified once and later superseded, retracted or invalidated is
     not drawn: the ledger does not keep a "verified best" for past moments."""
@@ -226,10 +226,9 @@ def label(partition: str | None, key: str | None) -> str:
     return f"{key}={partition}" if partition is not None else f"runs without {key}"
 
 
-def summarize(lg: Ledger, partition: str | None = None, *, all_scopes: bool = True, chart: bool = False) -> Results:
+def summarize(lg: Ledger, partition: str | None = None, *, chart: bool = False) -> Results:
     """Read the results. partition selects one scope by its selector (see selector()); an unknown one raises
-    BenchbookError before anything is shown. all_scopes=False with partition None requires a project with a single
-    scope, as a report does. chart=True adds each scope's chart data (Scope.chart)."""
+    BenchbookError before anything is shown. chart=True adds each scope's chart data (Scope.chart)."""
     from .._version import __version__
     from .ledger import partition_epsilon
 
@@ -267,9 +266,6 @@ def summarize(lg: Ledger, partition: str | None = None, *, all_scopes: bool = Tr
                 raise BenchbookError(f"no partition {partition!r} in {pk}; the scopes are: "
                                      + ", ".join(str(s) for s in selectors))
             parts = [partition_value(partition)]
-        elif not all_scopes and len(parts) > 1:
-            raise BenchbookError(f"this project has {len(parts)} scopes of {pk}; choose one with --partition ("
-                                 + ", ".join(str(s) for s in selectors) + ")")
 
         order = "CASE WHEN %(min)s THEN e.primary_value ELSE -e.primary_value END, e.created_at, e.id"
         finite = ("e.run_status = 'ok' AND e.primary_value IS NOT NULL"

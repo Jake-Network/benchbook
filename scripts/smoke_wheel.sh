@@ -110,15 +110,6 @@ if ! bb --json demo | python3 -c 'import json, sys; sys.exit(json.load(sys.stdin
     exit 1
 fi
 
-echo "== benchbook demo --report (one offline HTML file)"
-bb demo --report "$WORK/demo.html" >/dev/null
-grep -q "Simulation · scripted workers · no model calls" "$WORK/demo.html" \
-    || { echo "smoke: demo --report wrote no simulation report" >&2; exit 1; }
-if grep -Eq '<(script|img|link)\b' "$WORK/demo.html"; then
-    echo "smoke: the demo report loads something" >&2
-    exit 1
-fi
-
 echo "== benchbook install --dry-run"
 out="$(bb install --dry-run)"
 printf '%s\n' "$out"

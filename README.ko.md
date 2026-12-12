@@ -61,12 +61,6 @@ DIST="$(mktemp -d)"
 uv build --wheel --out-dir "$DIST" && uvx --python 3.13 --from "$DIST"/benchbook-*.whl benchbook demo
 ```
 
-같은 셸에서 아래 명령을 실행하면 방금 빌드한 wheel로 [CPU 실습](https://github.com/Jake-Network/benchbook/blob/main/examples/python-speedup/README.md)을 진행한다.
-
-```bash
-bash examples/python-speedup/walkthrough.sh uvx --python 3.13 --from "$DIST"/benchbook-*.whl benchbook
-```
-
 ```text
 Simulation · scripted workers · no model calls
 ...
@@ -77,10 +71,10 @@ Simulation · scripted workers · no model calls
   next run compared with  0.95 e:…, epsilon 0.01: the best single run in the scope (the default)
 ```
 
-`--serve`는 같은 원장을 viewer로 보여 주고, `--report demo.html`은 오프라인 파일 하나로 쓴다
+`--serve`는 같은 원장을 viewer로 보여 준다
 ([demo](https://github.com/Jake-Network/benchbook/blob/main/docs/demo.md)).
 
-<p align="center"><img src="https://raw.githubusercontent.com/Jake-Network/benchbook/main/docs/assets/research-demo.gif" width="720" alt="benchbook demo를 30초 동안 소리 없이 보여 주는 반복 영상. 스크립트로 움직이는 worker를 쓰는 시뮬레이션이고 모델 호출은 없다. worker 넷이 실행을 기록하고 방법 A가 한 번 0.95를 낸다. 다른 worker의 재실행 평균은 A가 0.665로 거절되고 B가 0.785로 검증된다. viewer는 최고 관측 0.95와 최고 검증 0.79를 나란히 보여 주고, 검증된 claim의 페이지는 근거 실행과 기준선을 보여 주며, 마지막은 오프라인 HTML 보고서다"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/Jake-Network/benchbook/main/docs/assets/research-demo.gif" width="720" alt="benchbook demo를 24초 동안 소리 없이 보여 주는 반복 영상. 스크립트로 움직이는 worker를 쓰는 시뮬레이션이고 모델 호출은 없다. worker 넷이 실행을 기록하고 방법 A가 한 번 0.95를 낸다. 다른 worker의 재실행 평균은 A가 0.665로 거절되고 B가 0.785로 검증된다. viewer는 최고 관측 0.95와 최고 검증 0.79를 나란히 보여 주고, 검증된 claim의 페이지는 근거 실행과 기준선을 보여 준다"></p>
 
 ## 얻는 것
 
@@ -113,9 +107,6 @@ benchbook init --goal "Minimise validation loss" --metric val_loss --direction m
 `benchbook serve`(http://127.0.0.1:7466). GPU 여러 대에서는 [autoresearch](https://github.com/Jake-Network/benchbook/blob/main/docs/autoresearch.md).
 
 `benchbook status`와 viewer는 가장 좋은 단일 실행과 가장 좋은 검증된 개선을 나란히 놓고 둘이 다른 이유를 보여 준다.
-`benchbook report`는 이를 Markdown이나 오프라인 HTML 파일로 쓴다. 자기 CPU에서 사이클을 돌려 보려면
-[examples/python-speedup](https://github.com/Jake-Network/benchbook/blob/main/examples/python-speedup/README.md)이 실제 시간 측정으로 10초 안팎에 돌린다. 평가 명령,
-지표, 방향을 어디서 바꾸는지도 그 README에 있다.
 
 ## 리드가 쓰는 명령
 
@@ -180,10 +171,7 @@ CLI는 하네스 없이도 쓸 수 있다.
   유지한다.
 - [여러 GPU의 autoresearch](https://github.com/Jake-Network/benchbook/blob/main/docs/autoresearch.md): 여러 autoresearch 에이전트가 원장 하나를 함께 쓴다.
   pi-autoresearch 같은 [skill](https://github.com/Jake-Network/benchbook/blob/main/docs/autoresearch-skills.md)도 여기에 기록한다.
-- [demo](https://github.com/Jake-Network/benchbook/blob/main/docs/demo.md)와 [report](https://github.com/Jake-Network/benchbook/blob/main/docs/report.md): 스크립트로 정한 값으로 몇 초 만에 도는 검증 사이클, 그리고
-  프로젝트 결과를 Markdown이나 오프라인 HTML 파일로 쓰는 법.
-- [Python 속도 개선 예제](https://github.com/Jake-Network/benchbook/blob/main/examples/python-speedup/README.md): 같은 사이클을 실제 CPU 시간 측정으로 돌리고, 자기 평가를
-  넣을 자리를 보여 준다.
+- [demo](https://github.com/Jake-Network/benchbook/blob/main/docs/demo.md): 스크립트로 정한 값으로 몇 초 만에 도는 검증 사이클.
 - [circle packing 데모](https://github.com/Jake-Network/benchbook/blob/main/examples/circle-packing/README.md): CPU에서 도는 실험 swarm. 스크립트로 1분, 또는
   Claude Code로.
 - [결과](https://github.com/Jake-Network/benchbook/blob/main/docs/results.md): 모든 측정과 방법, 원본 보고서.

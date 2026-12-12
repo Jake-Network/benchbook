@@ -242,7 +242,7 @@ def test_a_long_temp_folder_still_works(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("args", [
-    ["--report", "bad.txt"], ["--serve"], ["--port", "-1"], ["--port", "65536"], ["--port", "bad"], ["--agent="],
+    ["--serve"], ["--port", "-1"], ["--port", "65536"], ["--port", "bad"], ["--agent="],
 ])
 def test_json_input_errors_precede_bootstrap(short_tmp: Path, args: list[str]) -> None:
     r = subprocess.run([*DEMO, "--json", "demo", *args], capture_output=True, text=True,
@@ -301,7 +301,7 @@ def test_unconfirmed_stop_preserves_cluster(short_tmp: Path, monkeypatch: pytest
 ])
 def test_wheel_smoke_checks_demo_status_and_json(payload: str, status: int, expected: int) -> None:
     script = (Path(__file__).parents[1] / "scripts" / "smoke_wheel.sh").read_text()
-    block = script[script.index("if ! bb --json demo"):script.index('echo "== benchbook demo --report')]
+    block = script[script.index("if ! bb --json demo"):script.index('echo "== benchbook install --dry-run')]
     stub = 'set -euo pipefail\nbb() { echo "$payload"; return "$status"; }\n'
     r = subprocess.run(["bash", "-c", stub + block], env={**os.environ, "payload": payload, "status": str(status)},
                        capture_output=True, timeout=10)

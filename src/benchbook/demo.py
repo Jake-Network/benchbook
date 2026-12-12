@@ -285,8 +285,7 @@ def serve(port: int) -> None:
                 signal.signal(sig, handler)
 
 
-def run(json_out: bool = False, serve_port: int | None = None, report_path: Path | None = None) -> int:
-    from . import report as reports
+def run(json_out: bool = False, serve_port: int | None = None) -> int:
     from ._version import __version__
     from .errors import BenchbookError
 
@@ -296,13 +295,6 @@ def run(json_out: bool = False, serve_port: int | None = None, report_path: Path
         if not json_out:
             print(text, flush=True)
 
-    target, kind = None, None
-    if report_path is not None:  # checked, and made absolute, before the demo moves to its temporary directory
-        try:
-            kind = reports.format_for(report_path)
-            target = reports.check_target(report_path, force=False)
-        except BenchbookError as e:
-            raise BenchbookError(f"--report: {e}") from e
     if not json_out:
         print(SIM_LINE, flush=True)
         print(f"benchbook {__version__} · a temporary ledger in a new directory, removed at exit\n", flush=True)
@@ -310,12 +302,6 @@ def run(json_out: bool = False, serve_port: int | None = None, report_path: Path
     try:
         with isolated():
             steps, res = scenario(say)
-            if target is not None and kind is not None:
-                from .core import results
-
-                full = results.summarize(_lead(), chart=kind == "html")
-                reports.write(target, reports.render(full, full.scopes[0], kind, simulation=True), force=False)
-                say(f"wrote {target}")
             if serve_port is not None:
                 report(res, time.perf_counter() - t0)
                 served = True
@@ -339,12 +325,11 @@ def run(json_out: bool = False, serve_port: int | None = None, report_path: Path
     elapsed = time.perf_counter() - t0
     if json_out:
         print(json.dumps({"simulation": True, "note": SIM_LINE, "version": __version__, "steps": steps,
-                          "results": res.model_dump(mode="json"), "elapsed_s": round(elapsed, 2),
-                          "report": str(target) if target else None}, ensure_ascii=False))
+                          "results": res.model_dump(mode="json"), "elapsed_s": round(elapsed, 2)},
+                         ensure_ascii=False))
         return 0
     report(res, elapsed)
     print("  benchbook demo --serve             the same cycle, then its ledger in the viewer")
-    print("  benchbook demo --report demo.html  the same cycle, written to a file you can share")
     print(f"  your own project: {DOCS}")
     return 0
 

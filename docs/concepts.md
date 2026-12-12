@@ -139,7 +139,7 @@ outcomes already recorded keep the value they were computed with, and `settings 
 
 ## Observed and verified results
 
-`benchbook status` (and the viewer, `benchbook report` and `benchbook demo`) reads every scope (a partition, or the
+`benchbook status` (and the viewer and `benchbook demo`) reads every scope (a partition, or the
 whole project without `partition_key`) in one snapshot and puts two numbers side by side:
 
 - **Best observed**: the best finite value of one valid successful run. One run can be lucky.

@@ -1,5 +1,5 @@
-"""The results chart as inline SVG: drawn on the server, so the viewer and the offline HTML report show the same picture
-without a script. Every kind of point has its own shape and a text legend, not only a colour."""
+"""The results chart as inline SVG, drawn on the server without a script. Every kind of point has its own shape and
+a text legend, not only a colour."""
 from __future__ import annotations
 
 from datetime import datetime

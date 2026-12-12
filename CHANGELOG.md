@@ -5,16 +5,11 @@
 ### Project
 
 - The README and README.ko.md add a second start path under "Start": `benchbook demo`, with a text example of its
-  result and a silent 30-second loop (`docs/assets/research-demo.gif`); the coding pitch stays first. The experiment
-  section points to the results summary, reports and `examples/python-speedup`, and "Measured so far" adds the
-  SciFact field record. A new optional issue form, "Experiment feedback", asks four questions and no logs.
+  result and a silent 24-second loop (`docs/assets/research-demo.gif`); the coding pitch stays first. The experiment
+  section points to the results summary, and "Measured so far" adds the SciFact field record.
 
 ### Examples and results
 
-- `examples/python-speedup` runs the verification cycle on real timings in about ten seconds, with no model calls: a
-  baseline, a faster candidate, a faster candidate that gives a wrong answer (recorded as failed), reruns by other
-  agents, the rerun decision and a report. It isolates the project's database and checkout from the caller's
-  environment. Its README marks where to supply your evaluation command, metric and direction.
 - `bench/results/2026-12-11-scifact-field-case` records the SciFact swarm's best observed run against its verified
   result, recomputed from the run's ledger. `tests/test_scifact_case.py` checks the figures against the public
   fixture.
@@ -42,12 +37,6 @@
   Docker. `--json` prints a single result or error object. The demo uses its own database and waits for startup
   to finish before handling an interrupt. It exits 1 if a verdict differs from the script ([docs/demo.md](docs/demo.md)). `--serve` then shows the same ledger in the
   viewer on 127.0.0.1 (no MCP endpoint) until Ctrl+C.
-- `benchbook report --output results.md|results.html [--partition P] [--force]` writes the results of one partition to
-  Markdown or to one HTML file that opens offline (no script, nothing loaded): the summary, the verified runs, the
-  decisions and the limits. The raw configuration stays in the ledger. The report includes the Git revision when
-  available and filters common paths and URLs in free text. Files are created with owner-only permissions and
-  replacing an existing regular file requires `--force`. `benchbook demo --report demo.html` writes the demo's
-  report ([docs/report.md](docs/report.md)).
 - `benchbook status` adds, per partition, the best observed run next to the best verified improvement (evidence mean,
   independent mean, the baseline and epsilon it beat, the decision), what the ledger records about an unverified best
   run (the applicable current decision and rationale, or its counts of seeds and authors), and the value the
