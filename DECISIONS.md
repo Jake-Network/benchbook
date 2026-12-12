@@ -918,8 +918,17 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   JSON with `--json`) and puts notes on stderr. Metrics are read only from existing formats (`parse_summary` lines, a
   last-line JSON object whose `value` is the primary metric and whose `seed` is not a metric); the command gets `BENCHBOOK_EXP_CONFIG` and `BENCHBOOK_EXP_SEED`.
 - **Partition-aware outcome.** The epsilon is `settings.partitions[p].epsilon`, else `improve_epsilon`, re-read inside
-  the writer's lock because calibration runs in another process. `outcome_baseline = "verified"` (set by `ar init`)
-  compares with the partition's best verified mean, and with the raw best before anything is verified.
+  the writer's lock because calibration runs in another process.
+- **Outcomes against the verified best (the default).** A new run is compared with its scope's best verified
+  improvement (results.next_baseline: the results summary's own ranking, so `status` shows the number runs are
+  scored against), with the best single run before anything is verified; `outcome_baseline = "best"` keeps the best
+  single run. Why: the best single run is often a lucky seed. Against it, every honest run after it is `worse`, so
+  outcomes and the brief's "improved" said nothing once a lucky run existed, and the demo ended on a number the
+  ledger itself had refused to verify. `outcome_baseline = "verified"` existed for autoresearch, but it read
+  `v_partition_best`, which holds result claims only, so in a core-pack project it changed nothing. A verified result
+  claim the ranking leaves out (another oracle, or a decision without `rerun_check`) is still the baseline when
+  nothing ranks, as autoresearch has compared with it so far. Outcomes are computed at write time, so 0.2.0 clients
+  writing to the same ledger keep comparing with the best single run until they upgrade.
 - **Intents** are tasks inserted as `claimed` by their creator (`max_attempts` 1, tag `intent`).
   `create_intent(..., exclusive=[field])` refuses a live intent with the same `spec[field]`, under an advisory lock;
   `ar` uses `partition|knob changes` for claims and `partition|code hash` for runs.

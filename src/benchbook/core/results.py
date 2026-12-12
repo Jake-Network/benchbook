@@ -17,7 +17,7 @@ import math
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from datetime import datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from pydantic import BaseModel, ConfigDict
 
@@ -282,61 +282,7 @@ def summarize(lg: Ledger, partition: str | None = None, *, chart: bool = False) 
             f" AND {finite} ORDER BY e.config ->> %(pk)s::text, {order}",
             {"pk": pk, "p": pid, "min": not maximize})}
 
-        claims = conn.execute(
-            "SELECT s.id, s.kind, s.status, s.last_oracle, s.last_decided_by, s.decided_at, s.evidence_invalidated,"
-            " c.statement, c.payload, d.id AS decision_id, d.rationale, d.evidence_ids, d.oracle_detail"
-            " FROM benchbook.v_claim_status s JOIN benchbook.claims c ON c.id = s.id AND c.project_id = s.project_id"
-            " LEFT JOIN LATERAL (SELECT * FROM benchbook.decisions d WHERE d.project_id = s.project_id"
-            "   AND d.target_type = 'claim' AND d.target_id = s.id AND d.created_at = s.decided_at"
-            "   ORDER BY d.id DESC LIMIT 1) d ON true"
-            " WHERE s.project_id = %s", (pid,)).fetchall()
-        # Decisions judge their own evidence, not everything ever linked to the claim. A later support
-        # link must not give an unrelated configuration the verdict, even in the same partition.
-        cited = {c["id"]: set(c["evidence_ids"] or []) for c in claims}
-        # With no explicit evidence, keep the proposal's supporting runs as they were at decision time.
-        fallback = {c["id"]: c["decided_at"] for c in claims if not c["evidence_ids"]}
-        for r in conn.execute(
-                "SELECT dst_id, src_id, created_at FROM benchbook.links WHERE project_id = %s AND dst_type = 'claim'"
-                " AND src_type = 'experiment' AND relation = 'supports'", (pid,)):
-            if r["dst_id"] not in fallback:
-                continue
-            cutoff = fallback[r["dst_id"]]
-            if cutoff is None or r["created_at"] <= cutoff:
-                cited[r["dst_id"]].add(r["src_id"])
-        run_ids = list({i for ids in cited.values() for i in ids})
-        runs = {r["id"]: r for r in conn.execute(
-            "SELECT e.id, e.dedup_key, e.config, e.config ->> %(pk)s::text AS part, e.author, e.seed, e.primary_value,"
-            " e.run_status, e.code_ref, v.id IS NULL AS invalid FROM benchbook.experiments e"
-            " LEFT JOIN benchbook.experiments_valid v ON v.id = e.id"
-            " WHERE e.project_id = %(p)s AND e.id = ANY(%(ids)s)",
-            {"pk": pk, "p": pid, "ids": run_ids})} if run_ids else {}
-        valid_results = {r["ref_id"] for r in conn.execute(
-            "SELECT ref_id FROM benchbook.v_partition_best WHERE project_id = %s AND status = 'verified'", (pid,))}
-
-        verified: dict[str | None, list[Verified]] = {}
-        excluded: dict[str | None, list[Excluded]] = {}
-        claim_scopes: dict[Any, set[str | None]] = {}
-        ranked_by_id: dict[Any, Verified] = {}
-        reasons: dict[Any, str] = {}
-        for c in claims:
-            claim_scopes[c["id"]] = {runs[i]["part"] for i in cited.get(c["id"], ()) if i in runs}
-            if c["status"] == "verified" and c["last_oracle"] == "rerun" and c["evidence_invalidated"]:
-                reason = ("its evidence, or the runs its baseline came from, were invalidated after the decision; "
-                          "decide again")
-                reasons[c["id"]] = reason
-                for part_of in claim_scopes[c["id"]] or {None}:
-                    excluded.setdefault(part_of, []).append(Excluded(claim=short("claim", c["id"]), reason=reason))
-            elif c["status"] == "verified" and c["last_oracle"] == "rerun":
-                v, why, scope = _verified(c, runs, valid_results)
-                if v is not None:
-                    ranked_by_id[c["id"]] = v
-                    verified.setdefault(scope, []).append(v)
-                elif why is not None:
-                    reasons[c["id"]] = why
-                    for s in (claim_scopes[c["id"]] or {scope}):
-                        excluded.setdefault(s, []).append(Excluded(claim=short("claim", c["id"]), reason=why))
-        for vs in verified.values():
-            vs.sort(key=lambda v: (-v.mean if maximize else v.mean, v.decided_at, v.decision))
+        claims, cited, runs, verified, excluded, claim_scopes, ranked_by_id, reasons = _rank(conn, pid, pk, maximize)
 
         scopes = []
         for part in parts:
@@ -350,8 +296,7 @@ def summarize(lg: Ledger, partition: str | None = None, *, chart: bool = False) 
             if b is not None:
                 status = _observed_status(conn, pid, pk, part, b, claims, cited, runs, ranked_by_id, reasons,
                                           min_seeds, min_authors)
-            base = lg._baseline(conn, st, part)
-            source, base_run = _baseline_source(conn, pid, st, part, base)
+            base, source, base_run = next_baseline(conn, pid, st, part, maximize, vs)
             judged = [c for c in claims if c["decided_at"] is not None and part in claim_scopes.get(c["id"], set())]
             judged.sort(key=lambda c: (c["decided_at"], c["decision_id"]), reverse=True)
             drawn = _chart(conn, pid, pk, part, vs, judged) if chart else None
@@ -368,6 +313,103 @@ def summarize(lg: Ledger, partition: str | None = None, *, chart: bool = False) 
             taken_at=prow["taken_at"], version=__version__, project=pid, goal=prow["goal"],
             metric=prow["primary_metric"], direction=prow["metric_direction"], partition_key=pk,
             rerun_min_seeds=min_seeds, rerun_min_authors=min_authors, selectors=selectors, scopes=scopes)
+
+
+class _Ranking(NamedTuple):
+    claims: list[dict[str, Any]]
+    cited: dict[Any, set[Any]]
+    runs: dict[Any, dict[str, Any]]
+    verified: dict[str | None, list[Verified]]
+    excluded: dict[str | None, list[Excluded]]
+    claim_scopes: dict[Any, set[str | None]]
+    ranked_by_id: dict[Any, Verified]
+    reasons: dict[Any, str]
+
+
+def _rank(conn: Any, pid: str, pk: str | None, maximize: bool) -> _Ranking:
+    """The verified improvements of every scope, best first, and the verified claims left out with the reason: the
+    one ranking that status shows as best verified and that new runs are compared with (next_baseline)."""
+    claims = conn.execute(
+        "SELECT s.id, s.kind, s.status, s.last_oracle, s.last_decided_by, s.decided_at, s.evidence_invalidated,"
+        " c.statement, c.payload, d.id AS decision_id, d.rationale, d.evidence_ids, d.oracle_detail"
+        " FROM benchbook.v_claim_status s JOIN benchbook.claims c ON c.id = s.id AND c.project_id = s.project_id"
+        " LEFT JOIN LATERAL (SELECT * FROM benchbook.decisions d WHERE d.project_id = s.project_id"
+        "   AND d.target_type = 'claim' AND d.target_id = s.id AND d.created_at = s.decided_at"
+        "   ORDER BY d.id DESC LIMIT 1) d ON true"
+        " WHERE s.project_id = %s", (pid,)).fetchall()
+    # Decisions judge their own evidence, not everything ever linked to the claim. A later support
+    # link must not give an unrelated configuration the verdict, even in the same partition.
+    cited = {c["id"]: set(c["evidence_ids"] or []) for c in claims}
+    # With no explicit evidence, keep the proposal's supporting runs as they were at decision time.
+    fallback = {c["id"]: c["decided_at"] for c in claims if not c["evidence_ids"]}
+    for r in conn.execute(
+            "SELECT dst_id, src_id, created_at FROM benchbook.links WHERE project_id = %s AND dst_type = 'claim'"
+            " AND src_type = 'experiment' AND relation = 'supports'", (pid,)):
+        if r["dst_id"] not in fallback:
+            continue
+        cutoff = fallback[r["dst_id"]]
+        if cutoff is None or r["created_at"] <= cutoff:
+            cited[r["dst_id"]].add(r["src_id"])
+    run_ids = list({i for ids in cited.values() for i in ids})
+    runs = {r["id"]: r for r in conn.execute(
+        "SELECT e.id, e.dedup_key, e.config, e.config ->> %(pk)s::text AS part, e.author, e.seed, e.primary_value,"
+        " e.run_status, e.code_ref, v.id IS NULL AS invalid FROM benchbook.experiments e"
+        " LEFT JOIN benchbook.experiments_valid v ON v.id = e.id"
+        " WHERE e.project_id = %(p)s AND e.id = ANY(%(ids)s)",
+        {"pk": pk, "p": pid, "ids": run_ids})} if run_ids else {}
+    valid_results = {r["ref_id"] for r in conn.execute(
+        "SELECT ref_id FROM benchbook.v_partition_best WHERE project_id = %s AND status = 'verified'", (pid,))}
+
+    verified: dict[str | None, list[Verified]] = {}
+    excluded: dict[str | None, list[Excluded]] = {}
+    claim_scopes: dict[Any, set[str | None]] = {}
+    ranked_by_id: dict[Any, Verified] = {}
+    reasons: dict[Any, str] = {}
+    for c in claims:
+        claim_scopes[c["id"]] = {runs[i]["part"] for i in cited.get(c["id"], ()) if i in runs}
+        if c["status"] == "verified" and c["last_oracle"] == "rerun" and c["evidence_invalidated"]:
+            reason = ("its evidence, or the runs its baseline came from, were invalidated after the decision; "
+                      "decide again")
+            reasons[c["id"]] = reason
+            for part_of in claim_scopes[c["id"]] or {None}:
+                excluded.setdefault(part_of, []).append(Excluded(claim=short("claim", c["id"]), reason=reason))
+        elif c["status"] == "verified" and c["last_oracle"] == "rerun":
+            v, why, scope = _verified(c, runs, valid_results)
+            if v is not None:
+                ranked_by_id[c["id"]] = v
+                verified.setdefault(scope, []).append(v)
+            elif why is not None:
+                reasons[c["id"]] = why
+                for s in (claim_scopes[c["id"]] or {scope}):
+                    excluded.setdefault(s, []).append(Excluded(claim=short("claim", c["id"]), reason=why))
+    for vs in verified.values():
+        vs.sort(key=lambda v: (-v.mean if maximize else v.mean, v.decided_at, v.decision))
+    return _Ranking(claims, cited, runs, verified, excluded, claim_scopes, ranked_by_id, reasons)
+
+
+def next_baseline(conn: Any, pid: str, st: dict[str, Any], part: str | None, maximize: bool,
+                  ranked: list[Verified] | None = None) -> tuple[float | None, str, str | None]:
+    """(value, where it comes from, record id) a new run in this scope is compared with. By default the best verified
+    improvement (its evidence mean), or before anything is verified the best single run; outcome_baseline = "best"
+    keeps the best single run (DECISIONS.md, "Outcomes against the verified best")."""
+    if st.get("outcome_baseline", "verified") != "best":
+        if ranked is None:
+            ranked = _rank(conn, pid, st.get("partition_key") or None, maximize).verified.get(part, [])
+        if ranked:
+            return ranked[0].mean, "the best verified improvement (the default)", ranked[0].claim
+        r = conn.execute("SELECT ref_id, mean FROM benchbook.v_partition_best WHERE project_id=%s AND status='verified'"
+                         " AND rank=1 AND partition IS NOT DISTINCT FROM %s", (pid, part)).fetchone()
+        # A verified result claim the ranking leaves out (another oracle, or a decision that stored no rerun_check),
+        # which autoresearch projects have always been compared with.
+        if r is not None and r["mean"] is not None:
+            return float(r["mean"]), "the verified best result claim (the default)", short("claim", r["ref_id"])
+    b = conn.execute("SELECT id, primary_value FROM benchbook.v_best WHERE project_id=%s"
+                     " AND partition IS NOT DISTINCT FROM %s", (pid, part)).fetchone()
+    if b is None:
+        return None, "none yet: the next successful run sets it", None
+    source = ("the best single run in the scope (outcome_baseline = best)" if st.get("outcome_baseline") == "best"
+              else "the best single run: nothing in the scope is verified yet")
+    return float(b["primary_value"]), source, short("experiment", b["id"])
 
 
 def _chart(conn: Any, pid: str, pk: str | None, part: str | None, verified: list[Verified],
@@ -536,20 +578,6 @@ def _needs(seeds: int, authors: int, min_seeds: int, min_authors: int) -> str:
     if seeds >= min_seeds and authors >= min_authors:
         return f"{have}, enough runs for the rerun rule; no verified decision yet"
     return f"{have}; the rerun rule needs {min_seeds} seeds and {min_authors} authors"
-
-
-def _baseline_source(conn: Any, pid: str, st: dict[str, Any], part: str | None,
-                     value: float | None) -> tuple[str, str | None]:
-    if value is None:
-        return "none yet: the next successful run sets it", None
-    if st.get("outcome_baseline") == "verified":
-        r = conn.execute("SELECT ref_id, mean FROM benchbook.v_partition_best WHERE project_id=%s AND status='verified'"
-                         " AND rank=1 AND partition IS NOT DISTINCT FROM %s", (pid, part)).fetchone()
-        if r is not None and r["mean"] is not None:
-            return "the verified best result (outcome_baseline = verified)", short("claim", r["ref_id"])
-    b = conn.execute("SELECT id FROM benchbook.v_best WHERE project_id=%s AND partition IS NOT DISTINCT FROM %s",
-                     (pid, part)).fetchone()
-    return "the best single run in the scope (the default)", short("experiment", b["id"]) if b else None
 
 
 def _judgement(c: dict[str, Any]) -> Judgement:

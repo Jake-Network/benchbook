@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Upgrading from 0.2.0
+
+- New runs are scored against the best verified improvement of their scope, not the best single run (below). To keep
+  the old comparison: `benchbook settings set outcome_baseline best --as lead`. Outcomes already recorded keep their
+  value, and 0.2.0 clients sharing the ledger use the old comparison until they upgrade.
+
 ### Project
 
 - The README and README.ko.md add a second start path under "Start": `benchbook demo`, with a text example of its
@@ -18,6 +24,11 @@
 
 - A `verified` by rerun refused for not beating its baseline raises `InvalidTransition` with `.check`, the rerun_check
   the decision would have stored, so the lead can keep the numbers with the `inconclusive` decision it records instead.
+- A new run's outcome (`improved`, `no_change`, `worse`) is computed against the scope's best verified improvement,
+  the evidence mean that `benchbook status` shows as best verified, and against the best single run only while
+  nothing in the scope is verified. Before, it was the best single run, so one lucky seed made every later run
+  `worse`; `outcome_baseline = "verified"` covered result claims only and did nothing in core-pack projects.
+  `outcome_baseline` accepts `verified` (the default) or `best`.
 
 ### Viewer
 

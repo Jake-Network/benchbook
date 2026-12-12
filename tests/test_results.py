@@ -82,8 +82,8 @@ def test_ab_observed_and_verified_differ(ab: AB) -> None:
     assert v.baseline_text is not None and short("experiment", ab.base) in v.baseline_text
     assert [e.original for e in v.evidence].count(True) == 1
     nb = s.next_baseline
-    assert nb.value == 0.95 and nb.epsilon == 0.01 and nb.run == short("experiment", ab.a[0])
-    assert "best single run" in nb.source
+    assert nb.value == pytest.approx(0.79) and nb.epsilon == 0.01 and nb.run == short("claim", ab.claim_b)
+    assert nb.source == "the best verified improvement (the default)"
     assert [j.status for j in s.judgements] == ["verified", "inconclusive"]  # current status, latest first
     # the refusal's numbers, kept by the lead with its inconclusive decision (InvalidTransition.check)
     ja = s.judgements[1]
@@ -94,12 +94,46 @@ def test_ab_observed_and_verified_differ(ab: AB) -> None:
         assert needle in text
 
 
+def test_new_runs_are_compared_with_the_verified_improvement_by_default(ab: AB, db_url: str) -> None:
+    """A run between the verified 0.79 and A's unreproduced 0.95 is an improvement on what was verified. Before the
+    default changed it was recorded worse against the lucky single run, and in a core-pack project
+    outcome_baseline = verified changed nothing, since only result claims reached v_partition_best."""
+    w = ab.lead.as_agent("w5")
+    assert ab.lead.baseline("dev") == (pytest.approx(0.79), 0.01)
+    r = w.record_experiment({"split": "dev", "method": "C"}, {"score": 0.85}, seed=0)
+    assert r.outcome == "improved" and r.is_new_best
+    assert w.record_experiment({"split": "dev", "method": "D"}, {"score": 0.795}, seed=0).outcome == "no_change"
+    ab.lead.update_settings({"outcome_baseline": "best"})
+    assert ab.lead.baseline("dev") == (0.95, 0.01)
+    assert w.record_experiment({"split": "dev", "method": "E"}, {"score": 0.85}, seed=0).outcome == "worse"
+    (s,) = results.summarize(ab.lead).scopes
+    assert s.next_baseline.value == 0.95 and "outcome_baseline = best" in s.next_baseline.source
+
+
+def test_before_anything_is_verified_the_best_single_run_is_the_baseline(db_url: str) -> None:
+    pid = make_project(db_url, epsilon=0.0)
+    w = Ledger.open(project=pid, agent="w1", database_url=db_url)
+    w.record_experiment({"m": 1}, {"score": 0.6}, seed=0)
+    assert w.record_experiment({"m": 2}, {"score": 0.5}, seed=0).outcome == "worse"
+    (s,) = results.summarize(w).scopes
+    assert s.next_baseline.value == 0.6
+    assert s.next_baseline.source == "the best single run: nothing in the scope is verified yet"
+
+
+def test_outcome_baseline_takes_verified_or_best(db_url: str) -> None:
+    from benchbook.core.ledger import settings_problems
+
+    assert settings_problems({"outcome_baseline": "verified"}) == settings_problems({"outcome_baseline": "best"}) == []
+    assert settings_problems({"outcome_baseline": "raw"}) == [
+        'outcome_baseline: must be "verified" or "best" (got "raw")']
+
+
 def test_minimize_mirrors_maximize(db_url: str) -> None:
     ab = AB(db_url, direction="min")
     (s,) = results.summarize(ab.lead).scopes
     assert s.best_observed is not None and s.best_observed.value == -0.95
     assert s.best_verified is not None and s.best_verified.mean == pytest.approx(-0.79)
-    assert s.next_baseline.value == -0.95
+    assert s.next_baseline.value == pytest.approx(-0.79)
 
 
 def test_a_baseline_run_invalidated_after_the_decision_unranks_the_claim(ab: AB) -> None:
@@ -243,7 +277,7 @@ def test_a_result_claim_of_the_ml_research_pack(db_url: str) -> None:
     assert s.best_verified.kind == "result" and s.best_verified.mean == pytest.approx(mean)
     assert s.best_observed is not None and s.best_observed.value == 2.80
     assert s.observed_status is not None and s.observed_status.state == "verified"
-    assert "verified best result" in s.next_baseline.source and s.next_baseline.value == pytest.approx(mean)
+    assert "best verified improvement" in s.next_baseline.source and s.next_baseline.value == pytest.approx(mean)
 
 
 def test_the_scifact_swarm(db_url: str) -> None:
@@ -273,7 +307,7 @@ def test_status_shows_the_results_and_refuses_an_unknown_partition(ab: AB, db_ur
     assert r.returncode == 0, r.stderr
     assert "split=dev: 7 runs" in r.stdout and "best observed           0.95" in r.stdout
     assert "best verified           0.79" in r.stdout and "independent reruns 0.785" in r.stdout
-    assert "next run compared with  0.95" in r.stdout
+    assert "next run compared with  0.79" in r.stdout
     r = cli("--json", "status", "--partition", "dev")
     assert r.returncode == 0, r.stderr
     (scope,) = json.loads(r.stdout)["results"]["scopes"]

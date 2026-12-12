@@ -379,5 +379,5 @@ def test_direction_and_configured_baseline_in_viewer(db_url: str) -> None:
     lead.decide(claim.id, "verified", "human", "checked by hand", [e], force=True)
     with client_for(pid) as client:
         page = client.get("/").text
-        assert "the verified best result (outcome_baseline = verified)" in page
+        assert "the verified best result claim (the default)" in page
         assert "not with the verified result" not in page

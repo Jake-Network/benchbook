@@ -68,7 +68,8 @@ def test_three_runs_give_the_same_result_and_leave_nothing(short_tmp: Path) -> N
     assert out["simulation"] is True and out["note"] == "Simulation · scripted workers · no model calls"
     (s,) = out["results"]["scopes"]
     assert s["best_observed"]["value"] == 0.95 and s["best_verified"]["mean"] == pytest.approx(0.79)
-    assert s["best_verified"]["rerun_mean"] == pytest.approx(0.785) and s["next_baseline"]["value"] == 0.95
+    assert s["best_verified"]["rerun_mean"] == pytest.approx(0.785)
+    assert s["next_baseline"]["value"] == pytest.approx(0.79)  # the verified result, not A's single 0.95
     assert s["runs"]["duplicates_rejected"] == 1
     refused = next(x for x in out["steps"] if x["step"] == "verify" and not x["verified"])
     assert "independent reruns 0.665" in refused["refusal"] and refused["status"] == "inconclusive"
@@ -84,7 +85,7 @@ def test_text_output_starts_with_the_simulation_line(short_tmp: Path) -> None:
     assert lines[0] == "Simulation · scripted workers · no model calls"
     text = r.stdout
     for needle in ("best observed           0.95", "best verified           0.79", "independent reruns 0.785",
-                   "refused, duplicate of e:", "the lead records A inconclusive", "next run compared with  0.95",
+                   "refused, duplicate of e:", "the lead records A inconclusive", "next run compared with  0.79",
                    "Why the two differ", "independent reruns average 0.665, not above 0.7 + 0.01"):
         assert needle in text
 

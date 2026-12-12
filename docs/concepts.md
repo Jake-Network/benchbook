@@ -122,8 +122,10 @@ are flagged `evidence_invalidated`, and so is a claim verified by rerun when any
 
 ## Outcomes
 
-The server computes each experiment's outcome when it is recorded, against the current best (excluding
-invalidated runs): `improved` (beyond `improve_epsilon`), `no_change`, `worse`, `failed` (run_status not ok) or
+The server computes each experiment's outcome when it is recorded, against the baseline of its scope: the best
+verified improvement ([Observed and verified results](#observed-and-verified-results)), or the best valid run while
+nothing in the scope is verified. `settings set outcome_baseline best` compares with the best valid run always.
+Outcomes: `improved` (beyond `improve_epsilon`), `no_change`, `worse`, `failed` (run_status not ok) or
 `unscored` (no primary metric). Authors cannot set it.
 
 ## Partitions
@@ -155,8 +157,8 @@ When the best observed run is not the verified one, the summary says what the le
 configuration: the latest decision and its rationale (a rerun the lead refused is usually decided `inconclusive`
 with the refusal as rationale), a claim not decided yet, or no claim at all, with its seeds and authors against the
 rerun rule. It does not guess a reason the ledger does not hold. It also gives the value the next run in the scope is
-compared with, which is the best single run by default, not the verified result
-([Outcomes](#outcomes); `outcome_baseline = "verified"` changes that for result claims, which autoresearch writes).
+compared with: the best verified improvement's evidence mean, or the best single run while nothing is verified
+([Outcomes](#outcomes)).
 Runs are counted as total = ok + failed; invalidated runs are counted within those, and refused duplicates, never
 stored, apart. Select runs with a missing or null partition using `--partition '(none)'`. A literal partition value
 of `(none)` is selected with `--partition '\(none)'`. Prefix any partition value beginning with a backslash with

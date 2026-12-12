@@ -68,7 +68,7 @@ Simulation · scripted workers · no model calls
     why not verified      inconclusive (rerun): ... mean 0.76 over 3 runs, independent reruns 0.665.
   best verified           0.79  c:…  evidence mean over 3 runs, independent reruns 0.785
     compared with         e:… (mean 0.7, n 1), epsilon 0.01
-  next run compared with  0.95 e:…, epsilon 0.01: the best single run in the scope (the default)
+  next run compared with  0.79 c:…, epsilon 0.01: the best verified improvement (the default)
 ```
 
 `--serve`는 같은 원장을 viewer로 보여 준다
@@ -95,8 +95,8 @@ hook은 stderr에 쓰지 않고 exit 0으로 끝난다. 예외는 task를 열어
 ## 실험 swarm에도
 
 같은 원장을 실험하는 에이전트도 쓴다. worker는 실패를 포함해 모든 평가를 기록하고, 긴 보고 대신 record id를 돌려준다.
-같은 실험(config, 코드, seed)은 거부되고, 새 seed는 replicate로 센다. 기본적으로 새 실행은 검증 여부와 관계없이 최고 단일 실행과 비교한다.
-개선이 검증되려면 판정에 사용한 비교 기준을 상대로 재현 조건을 충족해야 한다. 코드 구현에서도 실험에서도, 실패한 접근은 실패 서명과 함께 brief에 남는다.
+같은 실험(config, 코드, seed)은 거부되고, 새 seed는 replicate로 센다. 다른 에이전트의 재실행이 기준선을 넘으면 결과가 검증되고,
+새 실행은 운 좋은 단일 실행이 아니라 가장 좋은 검증된 결과와 비교한다(아직 검증된 것이 없으면 가장 좋은 실행). 코드 구현에서도 실험에서도, 실패한 접근은 실패 서명과 함께 brief에 남는다.
 
 ```bash
 benchbook install --no-cli --mcp   # MCP 서버, worker 에이전트, 리드 skill을 더한다

@@ -243,8 +243,9 @@ def why_lines(res: Any) -> list[str]:
             f"({j.decision}), which is not refuted.",
             f"The best verified {v.mean:.6g} is the mean of {v.n} runs of another configuration; its "
             f"independent reruns alone average {v.rerun_mean:.6g}, above {v.baseline:.6g} + {v.epsilon:g}.",
-            f"The next run is still compared with {s.next_baseline.value:.6g}: "
-            f"{s.next_baseline.source}. A verified result is what to build on; the ledger does not adopt it by itself."]
+            f"The next run is compared with {s.next_baseline.value:.6g}, {s.next_baseline.source}: a run above "
+            f"{s.next_baseline.value + s.next_baseline.epsilon:.6g} is recorded improved even though A's single "
+            f"{b.value:.6g} is higher, because that one did not reproduce."]
 
 
 def serve(port: int) -> None:
@@ -329,7 +330,7 @@ def run(json_out: bool = False, serve_port: int | None = None) -> int:
                          ensure_ascii=False))
         return 0
     report(res, elapsed)
-    print("  benchbook demo --serve             the same cycle, then its ledger in the viewer")
+    print("  benchbook demo --serve  the same cycle, then its ledger in the viewer")
     print(f"  your own project: {DOCS}")
     return 0
 

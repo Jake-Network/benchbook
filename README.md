@@ -70,7 +70,7 @@ Simulation · scripted workers · no model calls
     why not verified      inconclusive (rerun): ... mean 0.76 over 3 runs, independent reruns 0.665.
   best verified           0.79  c:…  evidence mean over 3 runs, independent reruns 0.785
     compared with         e:… (mean 0.7, n 1), epsilon 0.01
-  next run compared with  0.95 e:…, epsilon 0.01: the best single run in the scope (the default)
+  next run compared with  0.79 c:…, epsilon 0.01: the best verified improvement (the default)
 ```
 
 `--serve` shows the same ledger in the viewer
@@ -99,8 +99,8 @@ shorter rewrite; outside a benchbook project they do nothing.
 
 The same ledger serves agents that run experiments: each worker records every evaluation, failures included, and
 hands back record ids instead of a long report. The same experiment (config, code and seed) is refused, a new seed
-counts as a replicate. By default, new runs are scored against the best single run, even if it is unverified.
-A verified improvement must pass the rerun rule against its comparison baseline. In code implementation
+counts as a replicate. A result is verified when reruns by other agents beat its baseline, and new runs are scored
+against the best verified result, not against a lucky single run (until something is verified, the best run). In code implementation
 as in experiments, a failed approach stays in the brief with its failure signature.
 
 ```bash

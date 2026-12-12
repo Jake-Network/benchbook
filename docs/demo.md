@@ -47,8 +47,9 @@ The same summary as `benchbook status` ([concepts](concepts.md#observed-and-veri
 
 - **best observed** 0.95: one run of A, and what the ledger records about it (the refusal).
 - **best verified** 0.79: B's evidence mean, its independent mean, the baseline it beat and the decision.
-- **next run compared with** 0.95. A new run's outcome is computed against the best single run by default. A verified
-  result is what to build on, but the ledger does not adopt it by itself.
+- **next run compared with** 0.79: B's verified result, not A's 0.95. A new run above 0.80 is recorded `improved`
+  even though one run of A scored higher, because that run did not reproduce. Before anything is verified, runs are
+  compared with the best single run, which is why B's first 0.80 was recorded `worse`.
 
 Exit status 0 means every verdict came back as scripted. A failed candidate is part of the script, not an error. Exit 1
 means a verdict differed or the demo could not run. Exit 130 indicates an interrupt before the viewer started.
