@@ -1,7 +1,7 @@
 # Benchbook hooks for Codex CLI
 
 ```bash
-uv tool install --python 3.13 benchbook
+uv tool install benchbook
 benchbook install --no-cli --harness codex     # merges hooks.json into $CODEX_HOME/hooks.json (default ~/.codex)
 ```
 

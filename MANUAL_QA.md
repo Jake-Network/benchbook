@@ -12,12 +12,12 @@ with an installed plugin.
 
 ## First-run checklist
 
-Before a release, follow README.md's "Start" as a new user would, in a clean container with only uv and git and no
+Before a release, follow README.md's two setup commands as a new user would, in a clean container with only uv and git and no
 Claude Code, once from PyPI and once from a wheel of the release commit (`uv build`, then mount `dist/`):
 
 ```bash
 docker run --rm -it -v "$PWD/dist:/dist:ro" ghcr.io/astral-sh/uv:debian bash
-uv tool install --python 3.13 benchbook            # or /dist/benchbook-<version>-py3-none-any.whl
+uv tool install benchbook            # or /dist/benchbook-<version>-py3-none-any.whl
 benchbook --version
 benchbook install --no-cli --mcp
 git config --global user.email qa@example.com && git config --global user.name qa
@@ -54,12 +54,12 @@ points it at `/usr/local/bin`), uv warns that `~/.local/bin` is not on PATH; the
 The Quickstart through uvx, as root and as that user:
 
 ```bash
-uvx --python 3.13 benchbook install                  # PyPI
+uvx benchbook install                  # PyPI
 cd your-repo && benchbook init                       # in a new shell
 ```
 
 To try a wheel this way, build it with a release version (`SETUPTOOLS_SCM_PRETEND_VERSION=X.Y.Z uv build`) and run
-`UV_FIND_LINKS=/dist uvx --python 3.13 --from /dist/benchbook-X.Y.Z-py3-none-any.whl benchbook install`: install
+`UV_FIND_LINKS=/dist uvx --from /dist/benchbook-X.Y.Z-py3-none-any.whl benchbook install`: install
 installs the CLI again as `benchbook==X.Y.Z`, which only that folder has. A development build has no source to install
 from, so install prints "kept the current benchbook CLI" and leaves none behind. Expected:
 

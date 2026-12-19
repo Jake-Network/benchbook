@@ -1,7 +1,7 @@
 # Demo: the best run and the verified one
 
 ```bash
-uvx --python 3.13 benchbook demo
+uvx benchbook demo
 ```
 
 <p align="center"><img src="assets/research-demo.gif" width="800" alt="A 24-second silent loop of benchbook demo, a simulation with scripted workers and no model calls: four workers record runs and method A scores 0.95 once; reruns by other workers average 0.665 for A, which is refused, and 0.785 for B, which is verified; the viewer shows best observed 0.95 next to best verified 0.79; the verified claim's page lists its runs and baseline"></p>

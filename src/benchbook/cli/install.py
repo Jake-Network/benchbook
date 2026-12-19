@@ -224,7 +224,7 @@ def install(harness: str = "claude-code", *, dry_run: bool = False, mcp: bool = 
                 _path_note(plan)
         else:
             plan.done.append(f"kept the current benchbook CLI: build {version()} has no source to install it from "
-                             f"again (a local or modified checkout); install one with uv tool install --python 3.13 "
+                             f"again (a local or modified checkout); install one with uv tool install "
                              f"--from {GIT_SOURCE} benchbook, or pass --no-cli")
     if harness == "claude-code":
         plugins = [PLUGINS[0], *([PLUGINS[1]] if mcp else [])]

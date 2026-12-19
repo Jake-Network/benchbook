@@ -1,7 +1,7 @@
 # Benchbook hooks for Cursor
 
 ```bash
-uv tool install --python 3.13 benchbook
+uv tool install benchbook
 benchbook install --no-cli --harness cursor    # merges hooks.json into ~/.cursor/hooks.json
 ```
 
