@@ -54,8 +54,11 @@ def test_services_with_ports_become_commented_probes(tmp_path: Path, text: str, 
     [line] = [x for x in toml.splitlines() if x.startswith("# prepare = ")]
     probe = f"docker compose -p {project} ps --status running --services | grep -qx"
     assert line == "# prepare = " + '"' + " && ".join(["uv sync --frozen", *(f"{probe} {s}" for s in services)]) + '"'
-    # uncommented, it is the [verify] table init would have written with the probes
-    assert tomllib.loads(line[2:])["prepare"].endswith(f"{probe} {services[-1]}")
+    # done as the comment says (review of work order 6: uncommenting beside the proposed prepare made a duplicate key,
+    # and every command that loads config.toml failed)
+    assert "put this line in place of the prepare line above" in toml
+    done = toml.replace('prepare = "uv sync --frozen"\n', "").replace(line, line[2:])
+    assert tomllib.loads(done)["verify"]["prepare"].endswith(f"{probe} {services[-1]}")
     profile_lines = [x for x in toml.splitlines() if x.startswith("# profile services")]
     assert [s for s in profiled if any(f"{probe} {s}" in x for x in profile_lines)] == profiled
     assert bool(profile_lines) == bool(profiled)
@@ -65,7 +68,9 @@ def test_no_prepare_still_gets_a_verify_table_for_the_comments(tmp_path: Path) -
     (tmp_path / COMPOSE_FILES[0]).write_text(PLAIN)
     toml = Proposal(checks={"unit": "make test"}, services=compose_services(tmp_path)).toml()
     assert "[verify]" in toml and tomllib.loads(toml)["verify"] == {}
-    assert toml.count("# prepare = ") == 1 and '"docker compose -p ' in toml
+    assert toml.count("# prepare = ") == 1 and '"docker compose -p ' in toml and "and uncomment:" in toml
+    [line] = [x for x in toml.splitlines() if x.startswith("# prepare = ")]
+    assert "docker compose" in tomllib.loads(toml.replace(line, line[2:]))["verify"]["prepare"]
 
 
 def test_init_proposes_them_with_the_checks(tmp_path: Path) -> None:

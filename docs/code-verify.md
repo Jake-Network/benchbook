@@ -205,8 +205,9 @@ its own (`curl -sf ... || exit 75`). Each re-run probes again: none of this is c
 `benchbook init` reads a compose file at the repository root (`compose.yaml`, `compose.yml`, `docker-compose.yml`,
 `docker-compose.yaml`) and, for its services that publish ports, writes such a `prepare` line into `[verify]` as a
 comment, `docker compose -p <project> ps --status running --services | grep -qx <service>` per service after the
-proposed `prepare`; services under a profile are on a comment line of their own. Uncomment it with the services the
-tests use: a service they never use would make every re-run an environment failure. `benchbook doctor` warns (`WARN
+proposed `prepare`; services under a profile are on a comment line of their own. Keep the services the tests use and
+put the line in place of the proposed `prepare` (two `prepare` keys are not valid TOML), or uncomment it when none was
+proposed: a service they never use would make every re-run an environment failure. `benchbook doctor` warns (`WARN
 service probe`) when 3 or more pieces failed one environment suspected failure in the last 7 days and `prepare` checks
 no service, with the line to add.
 

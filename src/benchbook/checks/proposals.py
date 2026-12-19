@@ -432,7 +432,8 @@ class Compose:
         re-run fail as an environment failure."""
         out = [f"# {self.file} publishes ports for these services. Checked at the end of prepare, a service",
                "# that is down makes a re-run an environment failure, not the piece's failure",
-               "# (docs/code-verify.md). Keep the services the tests use and uncomment:"]
+               "# (docs/code-verify.md). Keep the services the tests use and "
+               + ("put this line in place of the prepare line above:" if prepare else "uncomment:")]
         if self.services:
             out.append("# prepare = " + json.dumps(" && ".join([*([prepare] if prepare else []),
                                                                  *map(self.probe, self.services)])))
