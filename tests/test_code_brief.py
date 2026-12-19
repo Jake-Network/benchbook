@@ -691,15 +691,19 @@ def test_a_cherry_picked_piece_reads_merged(db_url: str, code: str, repo: Path,
     out = compile_brief(lg, None, 2000, now=now, log=False, repo=repo)
     assert _line(out, f"media-upload at {tip[:12]}").endswith(" · merged (cherry-pick), changed since (1 commit)")
     assert _line(out, f"auth-refresh at {other[:12]}").endswith(" · not merged into this branch")
-    assert _line(out, f"picked at {tip[:12]}").endswith("checked: none) · merged (cherry-pick)")
+    # usage check 2026-12-19 §1.1: an undecided completion HEAD has is counted, not listed (nobody decides it)
+    reported = out.split("\n## Reported done, not re-run ")[1].split("\n## ")[0]
+    assert reported.startswith("(1 of 1)\n") and reported.endswith("\n(2 merged without a decision)\n")
     assert _line(out, f"unmerged at {other[:12]}").endswith("checked: none)")
-    assert _line(out, f"ancestor at {base[:12]}").endswith("checked: none) · merged into HEAD")
-    # the patch comparisons share one time limit: past it a verified line keeps what HEAD's history says
+    assert f"picked at {tip[:12]}" not in out and f"ancestor at {base[:12]}" not in out
+    # the patch comparisons share one time limit: past it a verified line keeps what HEAD's history says, and a
+    # cherry-picked completion is listed again (its commit is not in HEAD's history)
     monkeypatch.setattr(code_brief, "PATCH_TIMEOUT", 0.0)
     out = compile_brief(lg, None, 2000, now=now, log=False, repo=repo)
     assert _line(out, f"media-upload at {tip[:12]}").endswith(" · not merged into this branch")
     assert _line(out, f"auth-refresh at {other[:12]}").endswith(" · not merged into this branch")
     assert _line(out, f"picked at {tip[:12]}").endswith("checked: none)")
+    assert "(1 merged without a decision)" in out and f"ancestor at {base[:12]}" not in out
 
 
 def test_a_patch_that_differs_only_in_whitespace_is_not_a_cherry_pick(db_url: str, code: str, repo: Path) -> None:
@@ -741,7 +745,32 @@ def test_slow_git_calls_before_a_patch_comparison_leave_it_its_time(db_url: str,
     monkeypatch.setattr(code_brief, "_git_ok", slow)
     out = compile_brief(lg, None, 2000, log=False, repo=repo)
     assert _line(out, f"media-upload at {tip[:12]}").endswith(" · merged (cherry-pick), changed since (1 commit)")
-    assert _line(out, f"picked at {tip[:12]}").endswith("checked: none) · merged (cherry-pick)")
+    assert f"picked at {tip[:12]}" not in out and "(2 merged without a decision)" in out
+
+
+def test_merged_undecided_completions_are_counted_not_listed(db_url: str, code: str, repo: Path) -> None:
+    """Usage check 2026-12-19 §1.1: all eight lines of a field brief's "Re-run, not decided" were merged pieces
+    nobody would decide. One merged and one unmerged undecided completion, each re-run once: only the unmerged one is
+    listed, and the merged one is a count; without a checkout both are listed."""
+    base = git(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-qb", "side")
+    _commit(repo, "src/app/modules/auth/login.py", "v2\n")
+    other = git(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "main")
+    a = agent(db_url, code, "impl-a")
+    ids = {}
+    for piece, sha in (("merged-piece", base), ("open-piece", other)):
+        ids[piece] = a.propose_claim("completion", f"{piece} is complete", payload={"piece": piece, "commit": sha},
+                                     tags=[f"piece:{piece}"]).id
+        verifier = agent(db_url, code, "verifier", "harness")
+        verifier.link(attempt(verifier, piece, status="ok", sha=sha).experiment_id, "supports", ids[piece])
+    lg = agent(db_url, code, "reader")
+    out = compile_brief(lg, None, 2000, log=False, repo=repo)
+    rerun = out.split("\n## Re-run, not decided ")[1].split("\n## ")[0]
+    assert rerun.startswith("(1 of 1)\n- open-piece at ") and rerun.endswith("\n(1 merged without a decision)\n")
+    assert short("claim", ids["merged-piece"]) not in out
+    out = compile_brief(lg, None, 2000, log=False)
+    assert "## Re-run, not decided (2 of 2)" in out and "merged without a decision" not in out
 
 
 def test_a_reported_completion_comes_second_checked_none(db_url: str, code: str, ledger: dict[str, Any]) -> None:

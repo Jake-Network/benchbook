@@ -332,9 +332,11 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   longer timeout, another command or name), and then no run has the old one again.
 - **Undecided completions leave the brief after 3 days** (`RECENT_DAYS`) and are only counted. In a field repository
   eleven completions, all merged and none decided, took most of every session's brief within four days. Recognising the
-  merge instead does not work in general: a clean cherry-pick keeps the patch id, so such a line says `merged
-  (cherry-pick)` (`merged into HEAD` for the commit itself), but squashes and review fixes change it, and a mark is
-  not a decision. Recording the integration at the merge gate would add a record kind that also counts commands that
+  merge instead does not work in general: a clean cherry-pick keeps the patch id, but squashes and review fixes
+  change it, and recognising a merge is not a decision. Where it is recognised (`--here`: the commit in HEAD's
+  history, or picked), the line is only counted, `(N merged without a decision)`: a later field brief's eight
+  undecided lines were all merged, and a mark on each still left them in the list as work. The completion stays
+  undecided; `benchbook status` counts such pieces apart in a checkout. Recording the integration at the merge gate would add a record kind that also counts commands that
   failed. The cost:
   a completion that still needs a person is after 3 days only a number and a search command. "Re-run, not decided" has
   one line per piece, its newest completion among the recent ones: a piece judged recent by one commit and shown by

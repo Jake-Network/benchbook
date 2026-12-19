@@ -71,6 +71,11 @@ ORDER BY array_position(ARRAY['rerun_mismatch', 'rerun_undecided', 'reported_onl
          l.created_at DESC, p.piece
 LIMIT %(n)s
 """
+# The commit each undecided piece is counted at (rerun_undecided, reported_only): status counts those HEAD has apart.
+UNDECIDED_COMMITS = PIECE_STATES + """
+SELECT p.state, l.commit FROM pieces p JOIN latest l USING (piece)
+WHERE p.state IN ('rerun_undecided', 'reported_only')
+"""
 STATE_LABELS = {"verified": "verified", "rerun_undecided": "re-run not decided", "reported_only": "reported only",
                 "rerun_mismatch": "rerun mismatch"}
 
@@ -127,14 +132,35 @@ def pieces(lg: Ledger, limit: int = 200) -> list[dict[str, Any]]:
     return rows
 
 
+def merged_undecided(lg: Ledger, repo: Path) -> dict[str, int]:
+    """Of the undecided pieces, how many are counted at a commit HEAD has, by state: in HEAD's history as the code
+    brief reads it (one git call), or by cherry-pick within the brief's patch time (Patches). Nobody decides a merged
+    piece (usage check 2026-12-19 §1.1). Zeros outside a git checkout."""
+    from ..packs.code.brief import Patches, merged_commits
+
+    out = {"rerun_undecided": 0, "reported_only": 0}
+    history = set(merged_commits(repo))
+    if not history:
+        return out
+    with lg._conn() as conn:
+        rows = conn.execute(UNDECIDED_COMMITS, {"project": lg.project_id}).fetchall()
+    patches = Patches(repo)
+    for r in rows:
+        if r["commit"] in history or patches.copy(r["commit"]):
+            out[r["state"]] += 1
+    return out
+
+
 def status(lg: Ledger, root: Path) -> dict[str, Any]:
     from ..cli.doctor import hook_health
 
     current = counts(lg)
+    merged = merged_undecided(lg, root)
     h = hook_health(root)
     return {"project": lg.project_id, "goal": lg.project.goal, "pack": "code", "pieces": {
         "verified": current["verified"], "rerun_undecided": current["rerun_undecided"],
-        "reported_only": current["reported_only"], "rerun_mismatch": current["rerun_mismatch"]},
+        "reported_only": current["reported_only"], "rerun_mismatch": current["rerun_mismatch"],
+        **{f"{k}_merged": v for k, v in merged.items()}},
         "open_findings": current["open_findings"],
         "spool": {"pending": h.pending, "dead": h.dead, "stuck": h.stuck}, "hook_failures_24h": h.failures}
 
@@ -143,12 +169,17 @@ def render(s: dict[str, Any]) -> str:
     p, spool = s["pieces"], s["spool"]
     return "\n".join([
         f"{s['project']}: {s['goal']}",
-        f"pieces    {p['verified']} verified, {p['rerun_undecided']} re-run not decided, {p['reported_only']} reported "
-        f"only, {p['rerun_mismatch']} rerun mismatch",
+        f"pieces    {p['verified']} verified, {p['rerun_undecided']} re-run not decided"
+        f"{_merged(p, 'rerun_undecided')}, {p['reported_only']} reported only{_merged(p, 'reported_only')}, "
+        f"{p['rerun_mismatch']} rerun mismatch",
         f"findings  {s['open_findings']} open out-of-scope",
         f"spool     {spool['pending']} pending, {spool['dead']} dead, {spool['stuck']} overdue",
         f"hooks     {s['hook_failures_24h']} failure line(s) in the last 24h",
     ])
+
+
+def _merged(p: dict[str, Any], state: str) -> str:
+    return f" ({n} merged into HEAD)" if (n := p.get(f"{state}_merged")) else ""
 
 
 def recording_warning(root: Path) -> str:

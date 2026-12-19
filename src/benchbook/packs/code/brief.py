@@ -62,9 +62,11 @@ PATCH_TIMEOUT = GIT_TIMEOUT  # seconds that all patch comparisons of one brief s
 # as "HEAD moved, so the verification no longer applies".
 UNCHANGED = "applies at HEAD"
 _TEST_FILE = re.compile(r"([\w./-]+?)::")
-# Undecided completions older than this are counted on one line. Nothing closes one whose piece was merged: its line
-# says MERGED, or PICKED when HEAD has the commit's patches under other commits (a clean cherry-pick), but a squash or a
-# review fix changes the patch as well, so a merge is not recognised in general and only a person's decision closes it.
+# Undecided completions older than this are counted on one line. Nothing closes one whose piece was merged. With a
+# checkout, one whose commit HEAD has (MERGED, or PICKED when HEAD has the commit's patches under other commits: a clean
+# cherry-pick) is counted on one line instead of listed (fold_merged): a field brief's eight undecided lines were all
+# merged, and nobody decides a merged piece. A squash or a review fix changes the patch as well, so such a merge is
+# not recognised and its line stays.
 RECENT_DAYS = 3
 FETCH = 200  # rows read per section; the section's total counts all of them
 # Pieces whose discarded approaches share one failure signature that the brief lists as one line: 14 field pieces that
@@ -425,6 +427,21 @@ def merge_mark(repo: Path, commit: str | None, patches: Patches) -> str | None:
     return PICKED if ancestor == 1 and patches.copy(commit) else None
 
 
+def fold_merged(repo: Path, rows: list[dict[str, Any]], shown: int, history: set[str],
+                patches: Patches) -> tuple[list[dict[str, Any]], int]:
+    """The undecided completions without those whose commit HEAD has, and how many were left out. A commit in HEAD's
+    history read once (history, merged_commits) costs no git call; the others are checked with merge_mark only until
+    shown lines are kept, so past the lines the section shows a deeper ancestor or a cherry-pick is not counted."""
+    kept: list[dict[str, Any]] = []
+    n = 0
+    for r in rows:
+        if r["commit"] in history or (len(kept) < shown and merge_mark(repo, r["commit"], patches) is not None):
+            n += 1
+        else:
+            kept.append(r)
+    return kept, n
+
+
 def validity(repo: Path, commit: str | None, paths: Sequence[str], *, literal: bool = True,
              patches: Patches | None = None) -> str | None:
     """T10: whether what was checked at commit still holds at HEAD for paths: the mark the brief line carries
@@ -546,8 +563,11 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
     labels = lg.pack.brief_labels
     merged: list[str] = []
     label = scope.label()
+    heads = merged_commits(repo) if repo is not None else []
+    patches = Patches(repo) if repo is not None else None
+    folded = {"rerun": 0, "reported": 0}  # undecided completions whose commit HEAD has (fold_merged)
     with lg._conn() as conn:
-        if repo is not None and not scope.everything and (heads := merged_commits(repo)):
+        if repo is not None and not scope.everything and heads:
             # The pieces whose reported commit HEAD contains: on an integration branch their records (a worker's
             # findings, a lead's noted dead end, tagged piece:<piece>) belong to this checkout as much as its own
             # piece's do, and the second boundary pilot's brief left them out.
@@ -568,6 +588,11 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
         verified = conn.execute(VERIFIED, params).fetchall()
         reported, reported_older = _recent(conn.execute(REPORTED, params).fetchall())
         rerun, rerun_older = _recent(conn.execute(RERUN, params).fetchall())
+        totals = {"rerun": _total(rerun), "reported": _total(reported)}
+        if repo is not None and patches is not None:
+            history = set(heads)
+            rerun, folded["rerun"] = fold_merged(repo, rerun, limits["rerun"], history, patches)
+            reported, folded["reported"] = fold_merged(repo, reported, limits["reported"], history, patches)
         attempts: dict[tuple[str, str], list[dict[str, Any]]] = {}
         if shown := rerun[: limits["rerun"]]:
             for r in conn.execute(RERUN_ATTEMPTS, (p.id, [x["piece"] for x in shown], [x["commit"] for x in shown])):
@@ -584,8 +609,7 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
     discarded_total += len(discarded)
 
     marks: dict[Any, str] = {}
-    if repo is not None:  # T10: computed when read, never stored; only the lines shown, 2 s per git call
-        patches = Patches(repo)
+    if repo is not None and patches is not None:  # T10: computed when read, never stored; only the lines shown
         for r in verified[: limits["verified"]]:
             # the files the commit changed (recorded since the second boundary pilot), else the piece's declared
             # paths, else the directories: a directory also holds the other pieces' files, whose merges marked every
@@ -596,9 +620,6 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
             # Task declarations may contain glob patterns; the recorded Git paths and directory prefixes are literal.
             if (m := validity(repo, r["commit"], paths, literal=bool(files) or not declared,
                               patches=patches)) is not None:
-                marks[r["id"]] = m
-        for r in [*rerun[: limits["rerun"]], *reported[: limits["reported"]]]:
-            if (m := merge_mark(repo, r["commit"], patches)) is not None:
                 marks[r["id"]] = m
         seen: dict[tuple[str, tuple[str, ...]], bool] = {}
 
@@ -685,11 +706,14 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
 
     def section(title: str, rows: list[dict[str, Any]], line: Any, key: str, hint: str, older: int = 0,
                 total: int | None = None) -> Section:
+        merged = folded.get(key, 0)
+        if key in folded:
+            total = totals[key] - merged
         s = Section(title, [line(r) for r in rows[: limits[key]]], total=_total(rows) if total is None else total,
                     hint=hint)
-        if older:
-            s.foot = [f"({older} older than {RECENT_DAYS} days: {hint})"]
-        elif not rows:
+        s.foot = [f"({merged} merged without a decision)"] * bool(merged) + [
+            f"({older} older than {RECENT_DAYS} days: {hint})"] * bool(older)
+        if not rows and not s.foot:
             s.tail = ["- none recorded"]
         return s
 
@@ -698,7 +722,7 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
                 "benchbook search --kind claim --status verified"),
         *([section("Re-run, not decided ({shown} of {total})", rerun, rerun_line, "rerun",
                    "benchbook search --kind completion --status proposed,inconclusive --limit 200", rerun_older)]
-          if rerun or rerun_older else []),
+          if rerun or rerun_older or folded["rerun"] else []),
         section("Reported done, not re-run ({shown} of {total})", reported, reported_line, "reported",
                 "benchbook search --kind completion --status proposed --limit 200", reported_older),
         section("Discarded approaches, do not repeat ({shown} of {total})", discarded,

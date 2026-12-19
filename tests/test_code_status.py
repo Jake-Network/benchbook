@@ -65,13 +65,32 @@ def test_status_counts_current_pieces_and_queue(db_url: str, project: str, tmp_p
 
     status = json.loads(cli(repo, "--json", "status"))
     assert status["project"] == project and status["pack"] == "code"
-    assert status["pieces"] == {"verified": 1, "rerun_undecided": 1, "reported_only": 1, "rerun_mismatch": 1}
+    assert status["pieces"] == {"verified": 1, "rerun_undecided": 1, "reported_only": 1, "rerun_mismatch": 1,
+                                "rerun_undecided_merged": 0, "reported_only_merged": 0}
     assert status["open_findings"] == 1
     assert status["spool"] == {"pending": 1, "dead": 1, "stuck": 0}
     assert status["hook_failures_24h"] == 1
     text = cli(repo, "status")
     assert "1 verified, 1 re-run not decided, 1 reported only, 1 rerun mismatch" in text
     assert "1 pending, 1 dead" in text
+
+
+def test_status_counts_undecided_pieces_merged_into_head_apart(db_url: str, project: str, tmp_path: Path) -> None:
+    """Usage check 2026-12-19 §1.1: nobody decides a merged piece, so status says how many undecided ones HEAD has."""
+    repo = code_repo(tmp_path / "repo", project)
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True,
+                          check=True).stdout.strip()
+    lg = agent(db_url, project, "impl-a")
+    rerun = agent(db_url, project, "verifier", "harness")
+    for piece, sha in (("merged", head), ("open", "6" * 40)):
+        c = lg.propose_claim("completion", f"{piece} done", payload={"piece": piece, "commit": sha})
+        rerun.link(attempt(rerun, piece, status="ok", sha=sha).experiment_id, "supports", c.id)
+    lg.propose_claim("completion", "reported only, merged", payload={"piece": "quiet", "commit": head})
+    status = json.loads(cli(repo, "--json", "status"))["pieces"]
+    assert (status["rerun_undecided"], status["rerun_undecided_merged"]) == (2, 1)
+    assert (status["reported_only"], status["reported_only_merged"]) == (1, 1)
+    text = cli(repo, "status")
+    assert "2 re-run not decided (1 merged into HEAD), 1 reported only (1 merged into HEAD)" in text
 
 
 def test_dead_queue_is_first_line_of_even_an_empty_brief(project: str, tmp_path: Path,

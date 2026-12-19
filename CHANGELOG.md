@@ -38,8 +38,12 @@
 
 - With `--here` (and in the boundary hooks) the code brief marks a verified piece whose commit HEAD has only by
   cherry-pick `merged (cherry-pick)`, with `changed since (N commits)` counted from HEAD's copy, instead of `not
-  merged into this branch`; an undecided completion's line ends `merged into HEAD` or `merged (cherry-pick)`. A
-  pick counts only when the patch ids match with whitespace kept, and the comparisons of one brief share 2 seconds.
+  merged into this branch`. A pick counts only when the patch ids match with whitespace kept, and the comparisons of
+  one brief share 2 seconds.
+- With `--here` an undecided completion whose commit HEAD has (merged, or cherry-picked) is no longer listed in
+  "Re-run, not decided" or "Reported done, not re-run": `(N merged without a decision)` counts them. `benchbook
+  status` run in a checkout counts such pieces apart: `2 re-run not decided (1 merged into HEAD)`, and
+  `rerun_undecided_merged`, `reported_only_merged` in `--json`.
 - A scoped code brief's findings title also counts the project's open findings when they differ, as `benchbook
   status` does: `Open out-of-scope findings (2 of 41 in scope, 78 in project)`.
 - The code brief's "Discarded approaches, do not repeat" lists a failure signature shared by 3 or more pieces as one
