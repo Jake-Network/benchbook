@@ -854,6 +854,30 @@ def test_merged_undecided_completions_are_counted_not_listed(db_url: str, code: 
     from benchbook.code.status import merged_undecided
 
     assert merged_undecided(lg, repo) == {"rerun_undecided": 1}
+
+
+def test_a_merged_completion_with_a_refuting_rerun_stays_listed(db_url: str, code: str, repo: Path,
+                                                                monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review of PR #75 (P2): the automatic re-run refuted a completion, then the worker's own check run at the same
+    commit passed, linked to nothing; the newest run read as a pass and the merged completion was folded although its
+    claim had one refutation and no support. And when git gave HEAD's history but not its first-parent line, HEAD
+    itself was folded."""
+    from benchbook.code.status import merged_undecided
+    from benchbook.packs.code import brief as brief_mod
+
+    merged = _merge_no_ff(repo, "merged-piece", "src/app/modules/media/upload.py")
+    refuted = _rerun(db_url, code, "refuted-piece", merged, status="fail")
+    attempt(agent(db_url, code, "impl-a"), "refuted-piece", status="ok", sha=merged)  # the worker's pass, unlinked
+    lg = agent(db_url, code, "reader")
+    out = compile_brief(lg, None, 2000, log=False, repo=repo)
+    assert "merged without a decision" not in out
+    assert _line(out, short("claim", refuted)).endswith(" · merged into HEAD")
+    head = git(repo, "rev-parse", "HEAD")
+    passed = _rerun(db_url, code, "head-piece", head)
+    monkeypatch.setattr(brief_mod, "first_parents", lambda repo: None)  # the first-parent call timed out
+    out = compile_brief(lg, None, 2000, log=False, repo=repo)
+    assert "merged without a decision" not in out and short("claim", passed) in out
+    assert merged_undecided(lg, repo) == {"rerun_undecided": 0}
 def test_a_reported_completion_comes_second_checked_none(db_url: str, code: str, ledger: dict[str, Any]) -> None:
     impl = agent(db_url, code, "impl-a")
     c = impl.propose_claim("completion", "media-upload is complete at 111111111111",

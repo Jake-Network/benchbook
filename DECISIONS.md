@@ -342,7 +342,10 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   spool. The completion stays undecided. One rule (`MergedPasses`) decides this for the brief and for `benchbook
   status`: the first fix narrowed the brief alone and spared only HEAD itself, so status still counted weakened
   passes and an earlier commit of the lead's own branch still folded; two copies of the rule had drifted apart, and
-  "in HEAD's history" was the wrong test for a merge. Recording the integration at the merge gate would add a record
+  "in HEAD's history" was the wrong test for a merge. The pass is the completion's own evidence (support linked to
+  it and no refutation), not the newest run of its commit: a third review folded a refuted completion after the
+  worker's own unlinked run passed, since the rule read the runs of the commit rather than the claim. When git gives
+  HEAD's history but not its first-parent line, which commits are merges is unknown, and nothing is folded. Recording the integration at the merge gate would add a record
   kind that also counts commands that failed. The cost:
   a completion that still needs a person is after 3 days only a number and a search command. "Re-run, not decided" has
   one line per piece, its newest completion among the recent ones: a piece judged recent by one commit and shown by

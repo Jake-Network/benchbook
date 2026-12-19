@@ -103,7 +103,7 @@ LIMIT %(n)s
 """
 # The commit each undecided piece is counted at (rerun_undecided, reported_only): status counts those HEAD has apart.
 UNDECIDED_COMMITS = PIECE_STATES + """
-SELECT p.piece, l.commit, s.status FROM pieces p JOIN latest l USING (piece)
+SELECT p.piece, l.commit, s.status, s.n_support, s.n_refute FROM pieces p JOIN latest l USING (piece)
 JOIN benchbook.v_claim_status s ON s.project_id = %(project)s AND s.id = l.id
 WHERE p.state = 'rerun_undecided'
 """
@@ -198,8 +198,7 @@ def merged_undecided(lg: Ledger, repo: Path) -> dict[str, int]:
             for a in conn.execute(RERUN_ATTEMPTS, (lg.project_id, [r["piece"] for r in rows],
                                                    [r["commit"] for r in rows])):
                 attempts.setdefault((a["piece"], a["commit"]), []).append(a["metrics"] or {})
-    return {"rerun_undecided": sum(rule(r["commit"], r["status"], attempts.get((r["piece"], r["commit"]), []))
-                                   for r in rows)}
+    return {"rerun_undecided": sum(rule(r, attempts.get((r["piece"], r["commit"]), [])) for r in rows)}
 
 def status(lg: Ledger, root: Path) -> dict[str, Any]:
     from ..cli.doctor import hook_health

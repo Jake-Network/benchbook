@@ -217,8 +217,8 @@ FROM open ORDER BY last_at DESC, id LIMIT %(n)s"""
 # in v_claim_status's n_support and n_refute.
 RERUN = f"""
 WITH {PIECES}, open AS (
-  SELECT s.id, s.status, c.payload ->> 'piece' AS piece, c.payload ->> 'commit' AS commit, c.created_at,
-         (SELECT max(l.created_at) FROM benchbook.links l WHERE l.project_id = s.project_id AND l.dst_id = s.id
+  SELECT s.id, s.status, s.n_support, s.n_refute, c.payload ->> 'piece' AS piece, c.payload ->> 'commit' AS commit,
+         c.created_at, (SELECT max(l.created_at) FROM benchbook.links l WHERE l.project_id = s.project_id AND l.dst_id = s.id
             AND l.relation IN ('supports', 'refutes')
             AND NOT (l.src_type = 'experiment' AND EXISTS (
               SELECT 1 FROM benchbook.decisions i WHERE i.project_id = l.project_id AND i.target_id = l.src_id
@@ -453,14 +453,14 @@ def changed_after(repo: Path, since: datetime, paths: Sequence[str]) -> str:
 PASSED_UNDECIDED = "passed, not decided"  # rerun_reason of a pass that decided nothing
 
 
-def first_parents(repo: Path) -> set[str]:
-    """HEAD's first-parent line, as deep as merged_commits reads (one git call); empty when git does not answer."""
+def first_parents(repo: Path) -> set[str] | None:
+    """HEAD's first-parent line, as deep as merged_commits reads (one git call); None when git does not answer."""
     try:
         p = subprocess.run(["git", "-C", str(repo), "rev-list", "--first-parent", f"--max-count={MERGED_DEPTH}",
                             "HEAD"], capture_output=True, text=True, timeout=GIT_TIMEOUT, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired):
-        return set()
-    return set(p.stdout.split()) if p.returncode == 0 else set()
+        return None
+    return set(p.stdout.split()) if p.returncode == 0 and p.stdout.strip() else None
 
 
 class MergedPasses:
@@ -469,18 +469,27 @@ class MergedPasses:
     decided nothing (rerun_reason; a failed or weakened commit still needs a person), and its commit reached HEAD by
     a merge (in HEAD's history, off HEAD's first-parent line) or by a cherry-pick (Patches). HEAD's own line is the
     branch's work, not a merge of it: workers committing on the lead's branch, the piece's worktree. A fast-forward
-    merge puts a piece's commits on that line too, so they stay listed, with their mark."""
+    merge puts a piece's commits on that line too, so they stay listed, with their mark.
+
+    The pass is the completion's own evidence (row's n_support and n_refute, as v_claim_status counts the runs linked
+    to it), not the newest run of its commit: a worker's later pass, linked to nothing, folded a completion whose
+    re-run had refuted it (review of PR #75). When git gives HEAD's history but not its first-parent line, which
+    commits are merges is unknown and nothing is folded."""
 
     def __init__(self, repo: Path, patches: Patches, history: Sequence[str] | None = None) -> None:
         heads = merged_commits(repo) if history is None else history
-        self.known = bool(heads)  # a checkout whose history git gave
-        self.merged = set(heads) - first_parents(repo) if heads else set()
+        line = first_parents(repo) if heads else None
+        self.known = bool(heads) and line is not None  # a checkout whose history git gave
+        self.merged = set(heads) - line if self.known and line is not None else set()
         self.patches = patches
 
-    def __call__(self, commit: Any, status: str, attempts: list[dict[str, Any]], *, picks: bool = True) -> bool:
-        """picks: whether a commit outside HEAD's history may be compared by patch (git calls, the brief's budget)."""
-        if not isinstance(commit, str) or not commit or not rerun_reason(status, attempts).startswith(
-                PASSED_UNDECIDED):
+    def __call__(self, row: dict[str, Any], attempts: list[dict[str, Any]], *, picks: bool = True) -> bool:
+        """row: the completion (commit, status, n_support, n_refute); picks: whether a commit outside HEAD's history
+        may be compared by patch (git calls, the brief's budget)."""
+        commit = row.get("commit")
+        if not self.known or not isinstance(commit, str) or not commit or row.get("status") != "proposed" \
+                or not int(row.get("n_support") or 0) or int(row.get("n_refute") or 0) \
+                or not rerun_reason(row["status"], attempts).startswith(PASSED_UNDECIDED):
             return False
         return commit in self.merged or (picks and bool(self.patches.copy(commit)))
 
@@ -492,7 +501,7 @@ def fold_merged(rows: list[dict[str, Any]], shown: int, rule: MergedPasses,
     kept: list[dict[str, Any]] = []
     n = 0
     for r in rows:
-        if rule(r["commit"], r["status"], attempts.get((r["piece"], r["commit"]), []), picks=len(kept) < shown):
+        if rule(r, attempts.get((r["piece"], r["commit"]), []), picks=len(kept) < shown):
             n += 1
         else:
             kept.append(r)

@@ -50,7 +50,8 @@
   one brief share 2 seconds.
 - With `--here` a completion in "Re-run, not decided" whose re-run passed and decided nothing, at a commit merged
   into HEAD (by a merge commit, off HEAD's first-parent line, or by cherry-pick), is no longer listed: `(N merged
-  without a decision)` counts them. Failed and weakened ones stay listed with their mark, and so do commits on
+  without a decision)` counts them. The pass is the completion's own linked evidence (support and no refutation),
+  and when git does not give HEAD's first-parent line nothing is counted. Failed and weakened ones stay listed with their mark, and so do commits on
   HEAD's own line and every "Reported done, not re-run" line.
   `benchbook status` run in a checkout counts such pieces apart: `2 re-run not decided (1 merged into HEAD)`
   (`rerun_undecided_merged` in `--json`).

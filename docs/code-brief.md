@@ -75,12 +75,13 @@ Sections 2 and 3 list completions reported or re-run in the last 3 days. Older o
 section, `(N older than 3 days: benchbook search --kind completion --status proposed,inconclusive --limit 200)`
 (`--status proposed` in section 3): nothing closes a merged piece's completion unless a person decides it or the
 piece is reported done again. With `--here` a line whose commit HEAD has says so (`· merged into HEAD`, or
-`· merged (cherry-pick)` as below). In section 2 a completion whose re-run passed and decided nothing, at a commit
-merged into HEAD, is not listed: `(N merged without a decision)` at the end of the section counts
+`· merged (cherry-pick)` as below). In section 2 a completion whose re-run passed and decided nothing (runs linked to
+it support it and none refutes it), at a commit merged into HEAD, is not listed: `(N merged without a decision)` at the end of the section counts
 those, and `{total}` leaves them out. Merged means reached HEAD by a merge commit (in HEAD's history, off its
 first-parent line) or by cherry-pick. A failed or weakened commit in HEAD still needs a person, a commit on HEAD's own
 first-parent line is the branch's work (workers committing on the lead's branch, the piece's worktree; a fast-forward
-merge reads the same), and a completion never re-run may be a stuck spool, so those stay listed. Past the lines the section shows only HEAD's history is read, so there a pick is
+merge reads the same), and a completion never re-run may be a stuck spool, so those stay listed, as does every line
+when git does not give HEAD's first-parent line. Past the lines the section shows only HEAD's history is read, so there a pick is
 not counted. A piece merged by squash or with review fixes has another patch in HEAD than the reported one, and its
 line has no mark. A later completion of the piece supersedes the earlier ones still `proposed`
 or `inconclusive` when a re-run with lead authority records it ([What `check verify` decides](code.md#what-check-verify-decides)),
