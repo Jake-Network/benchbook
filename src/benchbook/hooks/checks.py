@@ -24,7 +24,8 @@ gives each invocation its own report path and validates its report. The check mu
 A command that contains the check inside a pipeline or a list (`check | tail`, `a && check`) is observed but not
 recorded: its exit code is not the check's. `benchbook check run NAME` is observed and not recorded either: the wrapper
 records it itself. When a run the wrapper would have recorded is unrecordable, the agent that ran it gets one line
-saying so and naming the wrapper, once per session, agent and check (a marker file under the state directory).
+saying so and naming the wrapper, once per session, agent, repository and check (a marker file under the state
+directory).
 
 Every match is appended to observed.jsonl in the spool directory: the denominator of the record coverage metric.
 """
@@ -407,7 +408,7 @@ def bash_result(harness: str = "claude-code") -> int:
         found = match(call.command, call.cwd)
         if found is None:
             return 0
-        if (why := _record(call, found)) and (line := hint(call, found.check, why)):
+        if (why := _record(call, found)) and (line := hint(call, found, why)):
             texts.append(line)
     except Exception:  # noqa: BLE001 - a hook must not fail the tool call
         import traceback
@@ -418,17 +419,21 @@ def bash_result(harness: str = "claude-code") -> int:
     return 0
 
 
-def hint(call: ShellCall, check: str, why: str) -> str:
+def hint(call: ShellCall, found: Match, why: str) -> str:
     """The line that tells the agent which ran a declared check why the run was not recorded and how to record one,
-    once per session, agent and check: an empty marker file under the state directory says it was told (no database).
+    once per session, agent, repository and check (checks of one name in two repositories are two checks): an empty
+    marker file under the state directory says it was told (no database).
     Returned for the harnesses that read the hook's answer as context; OpenCode's and Pi's bridges read only the
     notes hook's answer, so for them it is queued as a session note, which they deliver after the tool result."""
     import hashlib
 
+    from ..checks.run import find_repo
     from .session_notes import notes_dir, write_note
 
+    check = found.check
     agent = call.data.get("agent_id") if call.harness == "claude-code" else None
-    key = "\0".join((call.harness, call.session_id or "", agent if isinstance(agent, str) else "", check))
+    repo = find_repo(found.cwd) or found.cwd.resolve()
+    key = "\0".join((call.harness, call.session_id or "", agent if isinstance(agent, str) else "", str(repo), check))
     name = hashlib.sha256(key.encode("utf-8")).hexdigest()[:32]
     if call.session_id:
         marker = config.state_dir() / HINTS / name

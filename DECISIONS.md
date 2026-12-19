@@ -887,7 +887,7 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
 - **An unrecorded check run is explained to the agent that ran it.** In one field ledger 154 of 190 observed runs were
   `unrecordable` (`check > out.txt; tail out.txt`, `check | tail`) and only hook.log said so, so agents kept
   running checks that way. When `check run` would have recorded the run, the bash-result hook answers one line naming
-  it, once per session, agent and check (a marker file, no database), so a repeated pipeline costs no context.
+  it, once per session, agent, repository and check (a marker file, no database), so a repeated pipeline costs no context.
   Recording a pipeline's run was not chosen: the hook input carries the exit code of the whole command,
   which is the last command's.
 - **The completion gate fails open** on no project, no checks, no piece, no commit, a project outside the code pack, or

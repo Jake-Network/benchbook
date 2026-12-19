@@ -309,6 +309,17 @@ def test_an_unrecorded_run_is_explained_once_per_session_agent_and_check(gate_re
     assert [o["kind"] for o in observed(tmp_path)] == ["unrecordable"] * 6 + ["direct"]
 
 
+def test_the_hint_is_given_once_per_repository_too(gate_repo: Path, tmp_path: Path, code_project: str) -> None:
+    """Review of PR #74 (P3): two repositories with a check named unit in one session shared the marker, so the
+    second repository's first unrecorded run was not explained."""
+    other = make_checkout(tmp_path / "other", code_project, cfg=GATE_CONFIG.format(project=code_project, py=PY))
+    env = cli_env(tmp_path)
+    piped = f"{PY} check_ok.py | tail -2"
+    said = [_hint(hook("bash-result", fixture("post_tool_use_bash.json", repo, piped), env, repo))
+            for repo in (gate_repo, other, other)]
+    assert ["check unit" in s for s in said] == [True, True, False]
+
+
 def test_a_raw_pass_of_a_junit_check_is_explained(tmp_path: Path, code_project: str, db_url: str) -> None:
     cfg = GATE_CONFIG.replace('cmd = "{py} check_ok.py"', 'cmd = "{py} check_ok.py --junitxml={{junit}}"\njunit = true')
     repo = make_checkout(tmp_path / "repo", code_project, cfg=cfg.format(project=code_project, py=PY))
