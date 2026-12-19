@@ -566,12 +566,10 @@ def check_service_probe(url: str, root: Path) -> Check | None:
     with psycopg.connect(url, connect_timeout=10, row_factory=dict_row) as c:
         rows = c.execute(_RECENT_FAILURES, (cfg.project, SERVICE_DAYS)).fetchall()
     pieces: dict[str, set[str]] = {}
-    exact: dict[str, set[str]] = {}
     for r in rows:
         pieces.setdefault(group_key(r["signature"]), set()).add(r["piece"])
-        exact.setdefault(r["signature"], set()).add(r["piece"])
-    shared = [(k, len(v)) for k, v in pieces.items() if len(v) >= GROUP_PIECES
-              and environment_suspected(k, shared_exact=len(exact.get(k, ())) >= GROUP_PIECES)]
+    shared = [(k, len(v)) for k, v in pieces.items()
+              if len(v) >= GROUP_PIECES and environment_suspected(k, shared_exact=True)]
     if not shared:
         return None
     n = max(x[1] for x in shared)

@@ -197,7 +197,10 @@ def _recorded_before_the_type_marker(rerun: Any, piece: str, sha: str, sig: str)
     # (d) three pieces whose failing test sets differ (the hash): types unknown, as before
     ([f"unit:tests/test_db.py::test_00:OperationalError +{n} more #{h}" for n, h in
       ((63, "0123abcd"), (40, "4567abcd"), (39, "89abcdef"))], False),
-], ids=["shared-by-3", "shared-by-2", "assertion", "hashes-differ"])
+    # (e) review of work order 6: several parts, one of them grouped by its type; status missed what the brief saw
+    (["unit:a::t:OperationalError +40 more, all OperationalError #4567abcd; "
+      "integ:b::u:ConnectionError +3 more #0123abcd"] * 3, True),
+], ids=["shared-by-3", "shared-by-2", "assertion", "hashes-differ", "several-parts"])
 def test_one_old_signature_many_pieces_share_is_environment_suspected(db_url: str, project: str, tmp_path: Path,
                                                                       sigs: list[str], suspected: bool) -> None:
     """Work order 6, W1: 15 pieces failed one media test's set with ClientError while the object storage was down, as

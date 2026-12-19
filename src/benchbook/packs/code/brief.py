@@ -588,11 +588,12 @@ def environment_suspected(key: str, shared_exact: bool = False) -> bool:
     says "environment suspected" and `benchbook status` counts `environment suspected` by this one
     rule (reviews of PR #75).
 
-    SHARED_EXACT: GROUP_PIECES pieces or more share the signature itself, hash included, so the same set of tests
-    failed on each. Then a JUnit part without `, all <type>` (recorded before the signature said so, or of several
-    types) counts by its first test's type: pieces that changed different things do not break the same tests the same
-    way (work order 6, W1: 15 pieces failed one media test's set while the object storage was down, recorded by
-    0.3.0). Signatures that differ in their hash say nothing of the types and stay a mismatch."""
+    SHARED_EXACT: GROUP_PIECES pieces or more share KEY. A part group_key keeps whole is then the same text on
+    each, hash included: the same set of tests failed on each the same way. So a JUnit part without `, all <type>`
+    (recorded before the signature said so, or of several types) counts by its first test's type, since pieces that
+    changed different things do not break the same tests the same way (work order 6, W1: 15 pieces failed one media
+    test's set while the object storage was down, recorded by 0.3.0). Signatures that differ in their hash are other
+    keys and stay a mismatch."""
     for part in key.split("; "):
         if part.endswith((", many", ":timeout")):  # grouped by group_key: one type, not an assertion's
             continue
@@ -824,8 +825,9 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
         bases = [b for x in rows if (b := failing_base(x.get("last_run")))]
         at_base = (f" · fails at its base {bases[0][:12]} too" if len(bases) == len(rows) and len(set(bases)) == 1
                    else f" · {len(bases)} of {len(rows)} claims fail at their base too" if bases else "")
+        # a grouped line has GROUP_PIECES pieces, and a part group_key keeps whole is the same text on each of them
         suspected = ", environment suspected" if len(bases) < len(rows) and environment_suspected(group_key(
-            str((r["payload"] or {}).get("signature") or "")), shared_exact=sigs == 1) else ""
+            str((r["payload"] or {}).get("signature") or "")), shared_exact=True) else ""
         return (f"- {short('claim', r['id'])} same failure on {len(named)} pieces{suspected}: "
                 f"{clip((r['payload'] or {}).get('signature', ''), 160)}{other} · {_names(named)} · "
                 f"{len(rows)} claims, ×{sum(int(x['n_support']) for x in rows)}{when}{at_base}{mark(r)}"
