@@ -318,7 +318,33 @@ def test_the_hint_names_the_subagent_type_and_a_shorter_recorded_run(gate_repo: 
             "agent_id": "agent-impl-9", "session_id": "s-bash-type"}
     said = _hint(hook("bash-result", data, env, gate_repo))
     assert "`benchbook --agent implementer check run unit`" in said and "NAME" not in said
-    assert "`benchbook --agent implementer check run unit 2>&1 | tail -20` is recorded too" in said
+    assert "`set -o pipefail; benchbook --agent implementer check run unit 2>&1 | tail -20` is recorded too" in said
+
+
+def test_the_hints_shorter_run_is_recorded_and_keeps_the_exit_status(tmp_path: Path, code_project: str,
+                                                                     db_url: str) -> None:
+    """Review of PR #75 (P2): `check run ... 2>&1 | tail -20` exited 0 for a failed check, since a pipeline's status is
+    its last command's. The command the hint gives, run as written: the check's status, the run recorded, and the
+    Bash hook leaves it to check run."""
+    cfg = GATE_CONFIG.replace("[guard]", '[checks.broken]\ncmd = "false"\n\n[guard]')
+    repo = make_checkout(tmp_path / "repo", code_project, cfg=cfg.format(project=code_project, py=PY))
+    start_piece(db_url, code_project, repo)
+    env = cli_env(tmp_path)
+    data = {**fixture("post_tool_use_bash.json", repo, "false | tail"), "agent_type": "implementer"}
+    said = _hint(hook("bash-result", data, env, repo))
+    [shown] = [x for x in re.findall(r"`([^`]+)`", said) if "tail -20" in x]
+    exits = {}
+    for check in ("unit", "broken"):
+        command = shown.replace("benchbook ", f"{SCRIPT} ", 1).replace("check run broken", f"check run {check}")
+        exits[check] = subprocess.run(["bash", "-c", command], cwd=repo, env=env, capture_output=True,
+                                      timeout=120).returncode
+        out = hook("bash-result", {**data, "tool_input": {"command": command}, "session_id": f"s-{check}"}, env, repo)
+        assert _hint(out) == ""
+    assert exits == {"unit": 0, "broken": 1}
+    lg = Ledger.open(project=code_project, agent="lead", database_url=db_url)
+    rows = wait_attempts(lg, 2)
+    assert sorted(r["config"]["checks"][0] for r in rows) == ["broken", "unit"]
+    assert {r["author"] for r in rows} == {"implementer"}
 
 
 def test_the_hint_is_given_once_per_repository_too(gate_repo: Path, tmp_path: Path, code_project: str) -> None:

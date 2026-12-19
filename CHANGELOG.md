@@ -7,7 +7,8 @@
 - A declared check run the Bash hook cannot record (`check > out.txt; tail out.txt`, `check | tail`, a raw pass of a
   JUnit check, a run outside the repository root) now gives the agent that ran it one line, once per session, agent,
   repository and check: why, and `benchbook --agent NAME check run <check>` to record one (NAME is a Claude Code
-  subagent's `agent_type`), also with `2>&1 | tail -20`, which is recorded too. A run whose redirections
+  subagent's `agent_type`), also as `set -o pipefail; ... 2>&1 | tail -20`, which is recorded too and keeps the check's
+  exit status. A run whose redirections
   differ from its declaration's in more than added stdout or stderr to a file it neither reads, writes nor names
   (other or reordered input, another descriptor, an output that empties an input) is no longer recorded as the check;
   with several checks of the same words, the one whose redirections fit is the match.
