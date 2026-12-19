@@ -314,7 +314,11 @@ def process(data: dict[str, Any], project: str, receipt: UUID, spool: Path) -> s
     # verify rebuilds it from the attempt it stored (its receipt) and it is decided again from the claim as it is now,
     # so a claim retracted since the first line was made is not cleared by that line (second review of PR #67).
     kind = checks.start_kind(Path(data["repo"]), commit, started)
-    shared_key = hashlib.sha256(json.dumps([project, piece, commit, reporter, kind]).encode()).hexdigest()
+    # The approach the report names is the run's (config.approach, its discarded claim): a report of the same commit
+    # naming another approach, or one where the first named none, is its own run (review of PR #75).
+    approach = _approach(data.get("approach"))
+    shared_key = hashlib.sha256(json.dumps([project, piece, commit, reporter, kind, *([approach] if approach else [])])
+                                .encode()).hexdigest()
     shared = results / f"{shared_key}.json"
     verdict = report_key(key, data)
     transient = results / f"report-{verdict}{'' if kind is None else '-' + kind}.json"
@@ -326,7 +330,7 @@ def process(data: dict[str, Any], project: str, receipt: UUID, spool: Path) -> s
     run, record = checks.verify(lg, piece, commit, repo=Path(data["repo"]), reported_by=reporter,
                                 trace_ref={"source": "agent-result", "report_sha256": data["report_sha256"]},
                                 receipt_id=ran, retry=True, started_at=started, decide=started is not None,
-                                approach=_approach(data.get("approach")))
+                                approach=approach)
     notes.mkdir(parents=True, exist_ok=True, mode=0o700)
     name = f"verify-{verdict}.txt"
     # A start that came during the run (it ran without the notes lock) is seen here, before the run decides. The

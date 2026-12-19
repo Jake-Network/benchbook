@@ -35,7 +35,8 @@
   deciding the same completion.
 - A report's `approach: <name>` footer line, read as its `piece:` line is, names the approach of the automatic
   re-run's attempt (`config.approach`), so a failure of a delegated piece is a discarded approach with a name; like
-  `piece:` and `DONE`, the line ends an out-of-scope section written right above it.
+  `piece:` and `DONE`, the line ends an out-of-scope section written right above it. A later report of the same commit
+  that names another approach is re-run, not answered from the earlier run.
 
 - A weakened test file now carries what the change did (`guard_weakened_reasons`: `2 asserts removed`, `1 test
   removed`, `skip marker added`, `1 assert line rewritten`, ...), shown beside the file in the brief's
