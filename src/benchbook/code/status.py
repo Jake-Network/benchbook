@@ -122,12 +122,15 @@ def status_params(conn: Any, project: str) -> dict[str, Any]:
     from ..packs.code.brief import GROUP_PIECES, environment_suspected, group_key
 
     pieces: dict[str, set[str]] = {}
+    exact: dict[str, set[str]] = {}  # the pieces of each signature itself, hash included
     signatures: dict[str, set[str]] = {}
     for r in conn.execute(DISCARDED_SIGNATURES, (project,)):
         key = group_key(r["signature"])
         pieces.setdefault(key, set()).add(str(r["piece"]))
+        exact.setdefault(r["signature"], set()).add(str(r["piece"]))
         signatures.setdefault(key, set()).add(r["signature"])
-    keys = {k for k, names in pieces.items() if len(names) >= GROUP_PIECES and environment_suspected(k)}
+    keys = {k for k, names in pieces.items() if len(names) >= GROUP_PIECES and environment_suspected(
+        k, shared_exact=len(exact.get(k, ())) >= GROUP_PIECES)}
     suspected = {s for k in keys for s in signatures[k]}
     suspected.update(r["signature"] for r in conn.execute(REFUTING_SIGNATURES, (project,))
                      if group_key(r["signature"]) in keys)

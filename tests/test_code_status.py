@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -173,6 +174,48 @@ def test_a_retry_that_failed_with_another_count_is_still_environment_suspected(d
             human.decide(run.discarded_id, "retracted", "human", "no claim for this signature")
     status = json.loads(cli(repo, "--json", "status"))["pieces"]
     assert (status["rerun_mismatch"], status["rerun_environment"]) == (0, 4)
+
+
+def _recorded_before_the_type_marker(rerun: Any, piece: str, sha: str, sig: str) -> Any:
+    """A failed re-run as 0.3.0 recorded it: a JUnit signature without `, all <type>`, and its discarded claim."""
+    from benchbook.checks import failures
+
+    run = rerun.record_experiment({"piece": piece, "checks": ["unit"]}, {
+        "checks": {"unit": "fail"}, "checks_total": 1, "checks_passed": 0, "failure_signature": sig}, code_ref=sha)
+    failures.record_discarded(rerun, run.id, piece, sig, None, sha)
+    return run
+
+
+@pytest.mark.parametrize(("sigs", "suspected"), [
+    # (a) one signature, hash included, on three pieces, of a type that is not an assertion's
+    (["unit:tests/test_media.py::test_put:ClientError +6 more #0123abcd"] * 3, True),
+    # (b) the same on two pieces: too few to say
+    (["unit:tests/test_media.py::test_put:ClientError +6 more #0123abcd"] * 2, False),
+    # (c) three pieces, but the first failing test is the test's own verdict
+    (["unit:tests/test_media.py::test_put:AssertionError +6 more #0123abcd"] * 3, False),
+    # (d) three pieces whose failing test sets differ (the hash): types unknown, as before
+    ([f"unit:tests/test_db.py::test_00:OperationalError +{n} more #{h}" for n, h in
+      ((63, "0123abcd"), (40, "4567abcd"), (39, "89abcdef"))], False),
+], ids=["shared-by-3", "shared-by-2", "assertion", "hashes-differ"])
+def test_one_old_signature_many_pieces_share_is_environment_suspected(db_url: str, project: str, tmp_path: Path,
+                                                                      sigs: list[str], suspected: bool) -> None:
+    """Work order 6, W1: 15 pieces failed one media test's set with ClientError while the object storage was down, as
+    0.3.0 recorded it (no `, all <type>`), and stayed 15 red mismatches. Different pieces failing the same set of
+    tests the same way is the environment's mark; signatures that differ in their hash are not."""
+    from benchbook.packs.code.brief import compile_brief
+
+    repo = code_repo(tmp_path / "repo", project)
+    lg = agent(db_url, project, "impl-a")
+    rerun = agent(db_url, project, "verifier", "harness")
+    for i, sig in enumerate(sigs):
+        sha = str(i + 1) * 40
+        c = lg.propose_claim("completion", f"p{i} done", payload={"piece": f"p{i}", "commit": sha})
+        rerun.link(_recorded_before_the_type_marker(rerun, f"p{i}", sha, sig).id, "refutes", c.id)
+    status = json.loads(cli(repo, "--json", "status"))["pieces"]
+    n = len(sigs)
+    assert (status["rerun_mismatch"], status["rerun_environment"]) == ((0, n) if suspected else (n, 0))
+    grouped = [x for x in compile_brief(lg, None, 4000, log=False).splitlines() if "same failure on" in x]
+    assert any("environment suspected" in x for x in grouped) == suspected
 
 
 def test_runs_that_disagree_stay_a_mismatch_whatever_the_failure(db_url: str, project: str, tmp_path: Path) -> None:

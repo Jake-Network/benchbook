@@ -576,18 +576,24 @@ def group_key(sig: str) -> str:
     return "; ".join(parts)
 
 
-def environment_suspected(key: str) -> bool:
+def environment_suspected(key: str, shared_exact: bool = False) -> bool:
     """Whether a failure GROUP_PIECES pieces share (a group_key) reads as the environment's: every failing check of it
     timed out or failed JUnit tests with exception types that are known and not an assertion's. A part whose types are
     not all in the signature (an exit code and a hash of the last line, tsc errors, several JUnit tests of more than
     one type) is not evidence of the environment, and an assertion is the test's own verdict. The brief's grouped line
     says "environment suspected" and `benchbook status` counts `rerun failed (environment suspected)` by this one
-    rule (reviews of PR #75)."""
+    rule (reviews of PR #75).
+
+    SHARED_EXACT: GROUP_PIECES pieces or more share the signature itself, hash included, so the same set of tests
+    failed on each. Then a JUnit part without `, all <type>` (recorded before the signature said so, or of several
+    types) counts by its first test's type: pieces that changed different things do not break the same tests the same
+    way (work order 6, W1: 15 pieces failed one media test's set while the object storage was down, recorded by
+    0.3.0). Signatures that differ in their hash say nothing of the types and stay a mismatch."""
     for part in key.split("; "):
         if part.endswith((", many", ":timeout")):  # grouped by group_key: one type, not an assertion's
             continue
         if m := _MANY.fullmatch(part):
-            known = m["all"]
+            known = m["all"] or (m["type"] if shared_exact else None)
         elif one := _ONE.fullmatch(part):
             known = one["type"]
         else:
@@ -793,7 +799,7 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
         sigs = len({(x["payload"] or {}).get("signature") for x in rows})
         other = f" (+{sigs - 1} signature{'s' if sigs > 2 else ''} of the same error)" if sigs > 1 else ""
         suspected = ", environment suspected" if environment_suspected(group_key(
-            str((r["payload"] or {}).get("signature") or ""))) else ""
+            str((r["payload"] or {}).get("signature") or "")), shared_exact=sigs == 1) else ""
         return (f"- {short('claim', r['id'])} same failure on {len(named)} pieces{suspected}: "
                 f"{clip((r['payload'] or {}).get('signature', ''), 160)}{other} · {_names(named)} · "
                 f"{len(rows)} claims, ×{sum(int(x['n_support']) for x in rows)}{when}{mark(r)}")

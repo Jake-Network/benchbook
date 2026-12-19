@@ -12,6 +12,13 @@
   that evaluate benchbook for their user: when it fits, the `DONE <sha>` contract, the commands to read results and
   why the hooks are safe to leave installed. README.ko.md follows it.
 
+### Brief and status
+
+- A failure signature recorded before 0.4.0 (no `, all <type>`) that three or more pieces share exactly, hash
+  included, reads as environment suspected when its first failing test's type is not an assertion's: the brief's
+  grouped line says so and `benchbook status` counts those pieces as `environment suspected` instead of red
+  mismatches. Signatures that differ in their hash stay mismatches.
+
 ## 0.4.0 - 2026-12-19
 
 ### Hooks and plugins
