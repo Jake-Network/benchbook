@@ -2,6 +2,7 @@
 docs/code-verify.md "Discarded approaches"; docs/code-brief.md "The brief", "Reads that changed a plan")."""
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -315,7 +316,7 @@ Scope: mod:media
 {s['e_hash']} · ×2, last just now
 
 ## Open out-of-scope findings (1 of 1 in scope, 3 in project)
-- {s['f_media']} [no piece] "The retry loop ignores the timeout. mod:media" (src/app/modules/media/upload.py)
+- {s['f_media']} [no piece] "The retry loop ignores the timeout. mod:media" (src/app/modules/media/upload.py) · just now
 
 ## Occupied paths (1 of 1 live pieces)
 - {s['piece_media']} media-upload by impl-a, Nm left [mod:media]: src/app/modules/media/upload.py
@@ -1077,6 +1078,21 @@ def test_rerun_reason_reads_older_guard_metrics(guard: bool) -> None:
         metrics["guard_weakened"] = False
         assert rerun_reason("proposed", [metrics]).startswith("passed, not decided")
 
+
+
+def test_a_finding_says_its_age_and_whether_its_file_changed_since(db_url: str, code: str, repo: Path) -> None:
+    """Usage check 2026-12-19 §1.6: 79 findings were open, and the brief did not tell a fixed one from a stale one."""
+    lg = agent(db_url, code, "impl-a")
+    changed = _finding(lg, "upload ignores the timeout", ["file:src/app/modules/media/upload.py"])
+    quiet = _finding(lg, "login logs the token", ["file:src/app/modules/auth/login.py"])
+    # commit dates set apart from the finding's: this machine's clock steps by about a minute (CLAUDE.local.md)
+    later = {**os.environ, "GIT_AUTHOR_DATE": "2099-01-01T00:00:00Z", "GIT_COMMITTER_DATE": "2099-01-01T00:00:00Z"}
+    (repo / "src/app/modules/media/upload.py").write_text("fixed\n")
+    subprocess.run(["git", "-C", str(repo), "commit", "-qam", "fix upload"], check=True, env=later)
+    out = compile_brief(lg, None, 4000, log=False, repo=repo)
+    assert _line(out, short("claim", changed)).endswith(" · just now · file changed since (1 commit)")
+    assert _line(out, short("claim", quiet)).endswith(" · just now")
+    assert "file changed since" not in compile_brief(lg, None, 4000, log=False)  # without a checkout: age only
 
 
 def test_rerun_reason_names_why_each_file_is_weakened() -> None:

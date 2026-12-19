@@ -79,6 +79,9 @@ GROUP_MIN_MORE = 10
 _MANY = re.compile(r"(?P<check>[^:]+):.+:(?P<type>[^:\s]+) \+(?P<more>\d+) more #[0-9a-f]+")
 FILE_TAG = "file:"
 PIECE_TAG = "piece:"
+# A finding's file counts as changed since by commits dated this long after the finding: the commit the reporting
+# piece made just before it, or a clock that steps (a minute on WSL), is no change since.
+FINDING_MARGIN = timedelta(minutes=5)
 
 
 @dataclass(frozen=True)
@@ -132,7 +135,7 @@ WHERE s.project_id = %(p)s AND s.kind = 'observation' AND 'discarded' = ANY(s.ta
 ORDER BY last_at DESC NULLS LAST, s.created_at DESC, s.id
 LIMIT %(n)s"""
 FINDINGS = """
-SELECT s.id, s.statement, s.tags, s.n_support, count(*) OVER () AS total,
+SELECT s.id, s.statement, s.tags, s.n_support, s.created_at, count(*) OVER () AS total,
        coalesce((c.payload -> 'source') ? 'noted_by', false) AS noted
 FROM benchbook.v_claim_status s JOIN benchbook.claims c ON c.project_id = s.project_id AND c.id = s.id
 WHERE s.project_id = %(p)s AND s.kind = 'observation' AND 'out-of-scope' = ANY(s.tags)
@@ -432,6 +435,18 @@ def merge_mark(repo: Path, commit: str | None, patches: Patches) -> str | None:
     return PICKED if ancestor == 1 and patches.copy(commit) else None
 
 
+def changed_after(repo: Path, since: datetime, paths: Sequence[str]) -> str:
+    """The number of HEAD's commits after since (their committer date) that changed paths, "" when git did not
+    answer in time or the paths are not in this checkout's history."""
+    try:
+        n = subprocess.run(["git", "-C", str(repo), "rev-list", "--count", f"--since={since.isoformat()}", "HEAD", "--",
+                            *[f":(literal){p}" for p in paths]], capture_output=True, text=True, timeout=GIT_TIMEOUT,
+                           stdin=subprocess.DEVNULL).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        n = ""
+    return n if n.isdigit() else ""
+
+
 def fold_merged(repo: Path, rows: list[dict[str, Any]], shown: int, history: set[str],
                 patches: Patches) -> tuple[list[dict[str, Any]], int]:
     """The undecided completions without those whose commit HEAD has, and how many were left out. A commit in HEAD's
@@ -662,6 +677,11 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
                 stale.append(r)
             elif changed:  # current for the others, so it keeps its place
                 marks[r["id"]] = f"test changed since for {changed} of {len(r['rows'])} claims"
+        for r in findings[: limits["findings"]]:
+            # usage check §1.6: 79 open findings, fixed and stale ones alike; a file changed since says to look again
+            files = [t[len(FILE_TAG):] for t in r["tags"] if t.startswith(FILE_TAG)][:3]
+            if files and (n := changed_after(repo, r["created_at"] + FINDING_MARGIN, files)) not in ("", "0"):
+                marks[r["id"]] = _changed(n).replace("changed since", "file changed since", 1)
         if stale:  # an approach whose failing test changed since goes to the end of its section, a group too
             discarded = [r for r in discarded if r not in stale] + stale
 
@@ -700,7 +720,8 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
         # who it came from, as first recorded: the piece that reported it, the lead's finding add, or neither
         piece = next((t[len(PIECE_TAG):] for t in r["tags"] if t.startswith(PIECE_TAG)), None)
         origin = clip(piece, 60) if piece else "lead" if r["noted"] else "no piece"
-        return f'- {short("claim", r["id"])} [{origin}] "{clip(r["statement"], 160)}"{where}{reports}'
+        return (f'- {short("claim", r["id"])} [{origin}] "{clip(r["statement"], 160)}"{where}{reports}'
+                f" · {age(now, r['created_at'])}{mark(r)}")
 
     def occupied_line(r: dict[str, Any]) -> str:
         spec = r["spec"] or {}

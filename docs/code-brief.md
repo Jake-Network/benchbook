@@ -66,6 +66,8 @@ It shows, in this order:
    `- c:1a2b3c4d [w5-review-fix] "<text>" (<files>)` names the piece that reported it, `[lead]` a `benchbook finding
    add` without a piece, `[no piece]` a report the hook recorded without one. Claims are append-only, so the tags and
    payload are those of the first report: a later report of the same finding by another piece does not change it.
+   The line ends with the finding's age and, with `--here`, `· file changed since (N commits)` when N commits of HEAD
+   dated 5 minutes or more after the finding changed its first three `file:` paths: it may be fixed, or stale.
 6. **Occupied paths**: live pieces ([path occupancy](code-pieces.md#path-occupancy)) with their holder, time left, tags and paths.
 
 Sections 2 and 3 list completions reported or re-run in the last 3 days. Older ones are one line at the end of the

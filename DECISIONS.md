@@ -349,7 +349,10 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   of failures titled as approaches told the lead nothing about what had been tried.
 - **A scoped brief's findings title also counts the project's open findings** when the two differ: `(2 of 41 in
   scope, 78 in project)`. In the field `status` said 78 open and the brief 2 of 41, and neither said what it left out.
-  The project's count is the one `status` gives; the lines stay those in scope.
+  The project's count is the one `status` gives; the lines stay those in scope. Each finding line gives its age and, with
+  a checkout, `file changed since (N commits)`: 79 findings were open and none was ever accepted, and a fixed one
+  read as an open one. Commits dated within 5 minutes of the finding do not count (the piece's own commit, a clock
+  step). Closing a finding as fixed or won't-fix is left to the owner's decision (report §1.6).
 - **One failure on 3 or more pieces is one brief line,** "same failure on N pieces, environment suspected", naming
   the first few. In the field 14 pieces that never touched the media module failed one media test while the object
   storage was down, and their 14 claims filled "Discarded approaches". Only the brief groups them: each claim is still
