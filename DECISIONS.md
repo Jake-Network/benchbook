@@ -361,7 +361,9 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   The project's count is the one `status` gives; the lines stay those in scope. Each finding line gives its age and, with
   a checkout, `file changed since (N commits)`: 79 findings were open and none was ever accepted, and a fixed one
   read as an open one. Commits dated within 5 minutes of the finding do not count (the piece's own commit, a clock
-  step). Closing a finding as fixed or won't-fix is left to the owner's decision (report §1.6).
+  step). git walks back to a day before the finding and the dates are compared after: `--since` alone stopped at a
+  commit dated before its parent and hid a change behind it, and walking the whole history took a large repository
+  past the brief's git timeout once per finding. Closing a finding as fixed or won't-fix is left to the owner's decision (report §1.6).
 - **One failure on 3 or more pieces is one brief line,** "same failure on N pieces, environment suspected", naming
   the first few. In the field 14 pieces that never touched the media module failed one media test while the object
   storage was down, and their 14 claims filled "Discarded approaches". Only the brief groups them: each claim is still

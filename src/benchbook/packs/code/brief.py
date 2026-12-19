@@ -87,6 +87,9 @@ PIECE_TAG = "piece:"
 # A finding's file counts as changed since by commits dated this long after the finding: the commit the reporting
 # piece made just before it, or a clock that steps (a minute on WSL), is no change since.
 FINDING_MARGIN = timedelta(minutes=5)
+# How far before a finding git still walks for its file's changes (changed_after): a commit dated up to this much before
+# its parent does not hide the commits behind it.
+DATE_SLACK = timedelta(days=1)
 
 
 @dataclass(frozen=True)
@@ -443,11 +446,13 @@ def merge_mark(repo: Path, commit: str | None, patches: Patches) -> str | None:
 
 def changed_after(repo: Path, since: datetime, paths: Sequence[str]) -> str:
     """The number of HEAD's commits after since (their committer date) that changed paths, "" when git did not
-    answer in time. Every commit that changed paths is read and filtered here: `--since` stops the walk at the first
-    older commit, so a rebased or cherry-picked commit dated before its parent hid the changes behind it (review of
-    PR #75), and `--since-as-filter` needs git 2.37."""
+    answer in time. git walks back to DATE_SLACK before since and the dates are compared here: `--since` alone stops
+    at the first older commit, so a commit dated before its parent (a clock step, a rebase) hid the changes behind it
+    (review of PR #75); reading the whole history instead (or `--since-as-filter`, git 2.37) took a large repository
+    past GIT_TIMEOUT for each finding."""
     try:
-        p = subprocess.run(["git", "-C", str(repo), "log", "--format=%ct", "HEAD", "--",
+        p = subprocess.run(["git", "-C", str(repo), "log", "--format=%ct",
+                            f"--since={(since - DATE_SLACK).isoformat()}", "HEAD", "--",
                             *[f":(literal){x}" for x in paths]], capture_output=True, text=True, timeout=GIT_TIMEOUT,
                            stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired):
