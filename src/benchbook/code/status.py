@@ -116,8 +116,9 @@ STATE_LABELS = {"verified": "verified", "rerun_undecided": "re-run not decided",
 
 def status_params(conn: Any, project: str) -> dict[str, Any]:
     """The parameters of PIECE_STATES: the project, and the failure signatures the code brief lists as one failure on
-    GROUP_PIECES pieces or more, environment suspected (group_key, environment_suspected). A re-run that failed with one of them is counted
-    apart from a mismatch (usage check 2026-12-19 §1.8: 26 mismatches, many of them an outage's, showed as red)."""
+    GROUP_PIECES pieces or more, environment suspected (group_key, environment_suspected). A re-run that failed with
+    one of them is counted apart from a mismatch (usage check 2026-12-19 §1.8: 26 mismatches, many of them an
+    outage's, showed as red)."""
     from ..packs.code.brief import GROUP_PIECES, environment_suspected, group_key
 
     pieces: dict[str, set[str]] = {}

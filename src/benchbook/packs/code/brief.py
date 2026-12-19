@@ -220,7 +220,8 @@ FROM open ORDER BY last_at DESC, id LIMIT %(n)s"""
 RERUN = f"""
 WITH {PIECES}, open AS (
   SELECT s.id, s.status, s.n_support, s.n_refute, c.payload ->> 'piece' AS piece, c.payload ->> 'commit' AS commit,
-         c.created_at, (SELECT max(l.created_at) FROM benchbook.links l WHERE l.project_id = s.project_id AND l.dst_id = s.id
+         c.created_at,
+         (SELECT max(l.created_at) FROM benchbook.links l WHERE l.project_id = s.project_id AND l.dst_id = s.id
             AND l.relation IN ('supports', 'refutes')
             AND NOT (l.src_type = 'experiment' AND EXISTS (
               SELECT 1 FROM benchbook.decisions i WHERE i.project_id = l.project_id AND i.target_id = l.src_id
@@ -841,7 +842,8 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
         """With no line it shows naming an approach the section lists failures, not approaches (usage check §1.7: all
         26). A grouped line names none, and the lines the budget leaves out do not count (review of PR #75)."""
         named = not discarded or any((r["payload"] or {}).get("approach") for r in discarded[:shown] if "rows" not in r)
-        return ("Discarded approaches, do not repeat" if named else "Failed re-runs by signature") + " ({shown} of {total})"
+        title = "Discarded approaches, do not repeat" if named else "Failed re-runs by signature"
+        return title + " ({shown} of {total})"
 
     failed_runs = section(discarded_title(limits["discarded"]), discarded,
                           lambda r: common_line(r) if "rows" in r else discarded_line(r), "discarded",
