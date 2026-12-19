@@ -1,5 +1,52 @@
 # Changelog
 
+## Unreleased
+
+### Hooks and plugins
+
+- A declared check run the Bash hook cannot record (`check > out.txt; tail out.txt`, `check | tail`, a raw pass of a
+  JUnit check, a run outside the repository root) now gives the agent that ran it one line, once per session, agent,
+  repository and check: why, and `benchbook --agent NAME check run <check>` to record one. A run whose redirections
+  differ from its declaration's in more than added stdout or stderr to a file it neither reads, writes nor names
+  (other or reordered input, another descriptor, an output that empties an input) is no longer recorded as the check;
+  with several checks of the same words, the one whose redirections fit is the match.
+
+### Code pack: verified completion
+
+- A `piece: <slug>` or `DONE <sha>` line no deeper than the list's items ends a report's out-of-scope section, so an
+  item written right above them (`- 없음` with no blank line after it) no longer becomes the finding "없음 piece: ...
+  DONE <sha>"; indented into an item's description, such a line stays part of that item, and the automatic re-run
+  no longer reads it (nor one in a fenced code block) as the reported piece, which with the real footer's made two
+  names and no re-run.
+- Every declared check benchbook runs gets `BENCHBOOK_RUN_ID`, a short id new for each run (`check run`, and each
+  worktree of `check verify` and the automatic re-run: the commit's, its retry's, the merge-base's) and shared by
+  that run's `[verify] prepare`, so a repository can name a temporary database, port or bucket after it.
+- The lead's line from the automatic re-run says why an environment failure is one (`environment failure ([verify]
+  prepare (...) exit 7)`), so a service probe at the end of `[verify] prepare` reads as the outage it found. The
+  attempt keeps the reason in `metrics.environment_reason` (the step, its command as declared and its exit), so a
+  request that runs again and reads its attempt back says the same.
+- `check verify` with lead authority (the hook's automatic re-run included) supersedes a piece's earlier completions
+  at other commits that are still `proposed` or `inconclusive` when it decides a newer one that is not `refuted` or
+  `retracted` (decision `superseded`, oracle `none`, and a `supersedes` link), so a piece reported done again after
+  fixes leaves one open completion in the brief instead of one per report. `--json` lists them under `superseded`.
+  A re-run of a superseded completion is recorded and decides nothing, and the PR summary shows it `claimed only`
+  (an open completion of the same commit, if there is one, is read instead); a supersede waits for a re-run that is
+  deciding the same completion.
+
+### Brief and status
+
+- With `--here` (and in the boundary hooks) the code brief marks a verified piece whose commit HEAD has only by
+  cherry-pick `merged (cherry-pick)`, with `changed since (N commits)` counted from HEAD's copy, instead of `not
+  merged into this branch`; an undecided completion's line ends `merged into HEAD` or `merged (cherry-pick)`. A
+  pick counts only when the patch ids match with whitespace kept, and the comparisons of one brief share 2 seconds.
+- A scoped code brief's findings title also counts the project's open findings when they differ, as `benchbook
+  status` does: `Open out-of-scope findings (2 of 41 in scope, 78 in project)`.
+- The code brief's "Discarded approaches, do not repeat" lists a failure signature shared by 3 or more pieces as one
+  line, `same failure on N pieces, environment suspected`, with the first piece names; its counts are lines. Its
+  `test changed since` mark is judged claim by claim (`test changed since for 1 of 3 claims` when only some changed).
+- `brief --here` (and the boundary hooks) leave out of the scope an untracked file at the repository root whose
+  suffix no tracked file has, such as a dropped `.docx` or `.zip`; untracked files in directories still count.
+
 ## 0.3.0 - 2026-12-12
 
 ### Upgrading from 0.2.0

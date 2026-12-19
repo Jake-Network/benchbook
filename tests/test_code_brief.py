@@ -114,6 +114,58 @@ def test_one_discarded_claim_per_piece_signature_and_approach(db_url: str, code:
     assert unnamed["statement"].startswith("An attempt without a named approach on piece media-upload failed: ")
 
 
+def test_one_failure_on_many_pieces_is_one_line(db_url: str, code: str) -> None:
+    """Field report 2026-12-19 §1.1: 14 pieces' re-runs failed with one signature (the object storage was down) and
+    each left a line in "Discarded approaches, do not repeat"."""
+    from benchbook.checks import failures
+
+    impl = agent(db_url, code, "impl-a")
+    for name in ("n1", "n2", "n3"):  # a person's reason is never grouped
+        failures.record_noted(impl, name, "regex-split", "drops the acronym")
+    for name, approach in (("r1", "a1"), ("r1", "a2"), ("r2", None)):  # three claims, two pieces
+        attempt(impl, name, approach=approach, failed=[["tests/test_r.py::test_r", "KeyError"]])
+    for name in ("q1", "q2"):  # two pieces: shown as before
+        attempt(impl, name, failed=[["tests/test_q.py::test_q", "AssertionError"]])
+    storage = [["tests/test_media_manager.py::test_add_is_idempotent", "ClientError"]]
+    for name in ("p1", "p2", "p3", "p4"):
+        attempt(impl, name, failed=storage)
+    out = compile_brief(impl, None, 4000, log=False)
+    section = out.split("## Discarded approaches, do not repeat ", 1)[1].split("\n## ", 1)[0].splitlines()
+    assert section[0] == "(8 of 9)"  # 1 line for p1-p4, 2 for q, 3 for r, 3 noted
+    assert re.fullmatch(r"- c:[0-9a-f]{8} same failure on 4 pieces, environment suspected: unit:tests/"
+                        r"test_media_manager\.py::test_add_is_idempotent:ClientError · p\d, p\d, p\d \(\+1\) · "
+                        r"4 claims, ×4, last just now", section[1]), section[1]
+    assert sum("same failure" in x for x in section) == 1
+    assert sum(" on q" in x for x in section) == 2 and sum(" on r" in x for x in section) == 3
+    assert sum("noted: drops the acronym" in x for x in section) == 2
+    assert section[-1] == "(+1 more: benchbook search --tags discarded)"
+
+
+@pytest.mark.parametrize("stale", ["one", "all"])
+def test_a_grouped_failure_is_marked_by_each_of_its_claims(db_url: str, code: str, repo: Path, stale: str) -> None:
+    """External review of PR #74: two pieces failed on the current test file and one on an earlier version; the last
+    recorded, the earlier one, gave the whole group "test changed since" and moved it to the end."""
+    base = git(repo, "rev-parse", "HEAD")
+    _commit(repo, "tests/test_media.py", "v2\n")
+    head = git(repo, "rev-parse", "HEAD")
+    impl = agent(db_url, code, "impl-a")
+    attempt(impl, "q1", sha=head, failed=[["tests/test_q.py::test_q", "AssertionError"]])
+    failed = [["tests/test_media.py::test_reupload", "AssertionError"]]
+    for name, sha in (("p1", head if stale == "one" else base), ("p2", head if stale == "one" else base),
+                      ("p3", base)):
+        attempt(impl, name, sha=sha, failed=failed)
+    out = compile_brief(impl, None, 4000, log=False, repo=repo)
+    section = out.split("## Discarded approaches, do not repeat ", 1)[1].split("\n## ", 1)[0].splitlines()
+    assert section[0] == "(2 of 2)"
+    if stale == "one":  # still current for two of them: in its place, and the mark says for how many it changed
+        assert "same failure on 3 pieces" in section[1] and section[1].endswith(
+            " · test changed since for 1 of 3 claims")
+        assert " on q1: " in section[2] and "changed since" not in section[2]
+    else:  # changed for all: marked as one claim is, and after the current line
+        assert " on q1: " in section[1]
+        assert "same failure on 3 pieces" in section[2] and section[2].endswith(" · test changed since")
+
+
 def test_passing_dirty_and_interrupted_runs_leave_no_claim(db_url: str, code: str) -> None:
     impl = agent(db_url, code, "impl-a")
     assert attempt(impl, "media-upload", status="ok").discarded_id is None
@@ -227,7 +279,7 @@ Scope: mod:media
 - {s['d_hash']} hash-before-put on media-upload: unit:tests.test_media::test_reupload:AssertionError · first \
 {s['e_hash']} · ×2, last just now
 
-## Open out-of-scope findings (1 of 1)
+## Open out-of-scope findings (1 of 1 in scope, 3 in project)
 - {s['f_media']} [no piece] "The retry loop ignores the timeout. mod:media" (src/app/modules/media/upload.py)
 
 ## Occupied paths (1 of 1 live pieces)
@@ -241,10 +293,33 @@ check run <check> --approach NAME, or BENCHBOOK_APPROACH): a failure seen before
     # a file: prefix adds what lies under it: the finding that names only a file, and the piece holding paths there
     wider = compile_brief(lg, None, 2000, now=now, log=False, tags=["mod:media", "file:src/app/modules/media/"])
     assert "Scope: mod:media, file:src/app/modules/media/" in wider and s["f_file"] in wider
-    assert "## Open out-of-scope findings (2 of 2)" in wider
+    assert "## Open out-of-scope findings (2 of 2 in scope, 3 in project)" in wider
     auth = compile_brief(lg, None, 2000, now=now, log=False, tags=["mod:auth"])
     assert s["d_auth"] in auth and s["f_auth"] in auth and "auth-refresh at ffffffffffff" in auth
     assert s["d_hash"] not in auth and "media-upload" not in auth
+
+
+def test_a_scoped_brief_counts_the_projects_open_findings(db_url: str, code: str, ledger: dict[str, Any]) -> None:
+    """Field report 2026-12-19 §1.6: `benchbook status` said "findings 78 open out-of-scope" and the brief "Open
+    out-of-scope findings (2 of 41)", and neither said what it left out."""
+    from benchbook.code.status import counts
+
+    lg = agent(db_url, code, "reader")
+    assert counts(lg)["open_findings"] == 3
+    scoped = compile_brief(lg, None, 2000, log=False, tags=["mod:auth"])
+    assert "## Open out-of-scope findings (1 of 1 in scope, 3 in project)" in scoped
+    # the budget cuts the lines, not the counts
+    _finding(lg, "Another auth finding. mod:auth", ["mod:auth"])
+    full = compile_brief(lg, None, 2000, log=False, tags=["mod:auth"])
+    assert "## Open out-of-scope findings (2 of 2 in scope, 4 in project)" in full
+    small = next(s for n in range(len(full), 0, -10)
+                 if "## Open out-of-scope findings (1 of" in (s := compile_brief(lg, None, 2000, log=False,
+                                                                                 tags=["mod:auth"], max_chars=n)))
+    assert "## Open out-of-scope findings (1 of 2 in scope, 4 in project)" in small
+    # the same counts, or no scope: the title says nothing more
+    assert "## Open out-of-scope findings (4 of 4)" in compile_brief(lg, None, 2000, log=False)
+    assert "## Open out-of-scope findings (4 of 4)" in compile_brief(
+        lg, None, 2000, log=False, tags=["mod:auth", "mod:media", "file:src/app/modules/media/"])
 
 
 def test_a_finding_line_names_where_it_came_from(db_url: str, code: str) -> None:
@@ -443,6 +518,30 @@ def test_here_scope_finds_a_discarded_approach_without_piece_start(tmp_path: Pat
     assert changed_scope(r)[:2] == ["file:media/", "file:other/"]
 
 
+def test_here_scope_leaves_out_untracked_root_files_of_kinds_nothing_tracks(tmp_path: Path) -> None:
+    """Field report 2026-12-19 §2.4: the Scope line held TWEE_..._20261216.docx and assetization-install.zip, files a
+    person had dropped in the repository's root."""
+    from benchbook.packs.code.brief import changed_scope
+    from tests.conftest import make_repo
+
+    repo = make_repo(tmp_path / "repo")
+    git(repo, "switch", "-qc", "feature")
+    (repo / "media").mkdir()
+    (repo / "media" / "upload.py").write_text("x\n")
+    git(repo, "add", "media/upload.py")
+    git(repo, "commit", "-qm", "media")
+    for name in ("TWEE_마스터DB_용량산정_확인요청_20261216.docx", "assetization-install.zip", "notes"):
+        (repo / name).write_text("x\n")
+    assert changed_scope(repo) == ["file:media/", "piece:feature"]
+    # new work not added yet still counts: in a directory, or at the root when the repository tracks its kind
+    (repo / "other").mkdir()
+    (repo / "other" / "report.docx").write_text("x\n")
+    (repo / "tool.py").write_text("x\n")
+    tracked = git(repo, "ls-files")
+    assert ".py" in tracked and ".docx" not in tracked
+    assert changed_scope(repo) == ["file:media/", "file:other/", "file:tool.py", "piece:feature"]
+
+
 # ------------------------------------------------------------------------------------ the brief's five properties (T10)
 
 def test_brief_excludes_a_verification_whose_evidence_was_invalidated(db_url: str, code: str) -> None:
@@ -551,6 +650,98 @@ def test_a_piece_not_merged_into_head_is_not_changed_since(db_url: str, code: st
     _commit(repo, "src/app/modules/media/upload.py", "v3\n")
     out = compile_brief(lg, None, 2000, now=now, log=False, repo=repo)
     assert _line(out, f"media-upload at {tip[:12]}").endswith(" · changed since (1 commit)")
+
+
+def _cherry_picked(db_url: str, code: str, repo: Path) -> tuple[Ledger, str, str, str]:
+    """media-upload verified on its branch and cherry-picked onto main, then changed there once; auth-refresh verified
+    and never merged; undecided completions at the picked commit (picked), the unmerged one (unmerged) and main's
+    first commit (ancestor). The reader's ledger, the picked, unmerged and first commit."""
+    base = git(repo, "rev-parse", "HEAD")
+    a = agent(db_url, code, "impl-a")
+    pieces.start(a, "media-upload", ["src/app/modules/media/upload.py"], repo, tags=["mod:media"])
+    pieces.start(a, "auth-refresh", ["src/app/modules/auth/login.py"], repo, tags=["mod:auth"])
+    git(repo, "checkout", "-qb", "media-upload")
+    _commit(repo, "src/app/modules/media/upload.py", "v2\n")
+    _commit(repo, "tests/test_media.py", "v2\n")
+    tip = git(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-qb", "auth-refresh", "main")
+    _commit(repo, "src/app/modules/auth/login.py", "v2\n")
+    other = git(repo, "rev-parse", "HEAD")  # never merged
+    git(repo, "checkout", "-q", "main")
+    _commit(repo, "src/app/modules/media/store.py", "v2\n")  # main moved, so the picks are new commits
+    git(repo, "cherry-pick", f"{base}..{tip}")
+    _commit(repo, "src/app/modules/media/upload.py", "v3\n")
+    _verify(db_url, code, "media-upload", tip)
+    _verify(db_url, code, "auth-refresh", other)
+    for piece, sha in (("picked", tip), ("unmerged", other), ("ancestor", base)):
+        a.propose_claim("completion", f"{piece} is complete", payload={"piece": piece, "commit": sha},
+                        tags=[f"piece:{piece}"])
+    return agent(db_url, code, "reader"), tip, other, base
+
+
+def test_a_cherry_picked_piece_reads_merged(db_url: str, code: str, repo: Path,
+                                            monkeypatch: pytest.MonkeyPatch) -> None:
+    """Field report 2026-12-19 §1.5: five of seven verified pieces, cherry-picked onto the integration branch, read
+    `not merged into this branch` (`git cherry HEAD <sha>` answered "-" for them), and so did nothing on the lines of
+    undecided completions merged that way."""
+    from benchbook.packs.code import brief as code_brief
+
+    lg, tip, other, base = _cherry_picked(db_url, code, repo)
+    now = _now(lg)
+    out = compile_brief(lg, None, 2000, now=now, log=False, repo=repo)
+    assert _line(out, f"media-upload at {tip[:12]}").endswith(" · merged (cherry-pick), changed since (1 commit)")
+    assert _line(out, f"auth-refresh at {other[:12]}").endswith(" · not merged into this branch")
+    assert _line(out, f"picked at {tip[:12]}").endswith("checked: none) · merged (cherry-pick)")
+    assert _line(out, f"unmerged at {other[:12]}").endswith("checked: none)")
+    assert _line(out, f"ancestor at {base[:12]}").endswith("checked: none) · merged into HEAD")
+    # the patch comparisons share one time limit: past it a verified line keeps what HEAD's history says
+    monkeypatch.setattr(code_brief, "PATCH_TIMEOUT", 0.0)
+    out = compile_brief(lg, None, 2000, now=now, log=False, repo=repo)
+    assert _line(out, f"media-upload at {tip[:12]}").endswith(" · not merged into this branch")
+    assert _line(out, f"auth-refresh at {other[:12]}").endswith(" · not merged into this branch")
+    assert _line(out, f"picked at {tip[:12]}").endswith("checked: none)")
+
+
+def test_a_patch_that_differs_only_in_whitespace_is_not_a_cherry_pick(db_url: str, code: str, repo: Path) -> None:
+    """External review of PR #74: from one base a piece changed `value = "a b"` and main `value = "ab"`; git's patch
+    ids ignore whitespace, so both the verified and the undecided completion read `merged (cherry-pick)`."""
+    a = agent(db_url, code, "impl-a")
+    pieces.start(a, "media-upload", ["src/app/modules/media/upload.py"], repo, tags=["mod:media"])
+    git(repo, "checkout", "-qb", "media-upload")
+    _commit(repo, "src/app/modules/media/upload.py", 'value = "a b"\n')
+    tip = git(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "main")
+    _commit(repo, "src/app/modules/media/upload.py", 'value = "ab"\n')
+    assert git(repo, "cherry", "HEAD", tip).startswith("- ")  # git itself calls it the same patch
+    _verify(db_url, code, "media-upload", tip)
+    a.propose_claim("completion", "spaced is complete", payload={"piece": "spaced", "commit": tip},
+                    tags=["piece:spaced"])
+    out = compile_brief(agent(db_url, code, "reader"), None, 2000, log=False, repo=repo)
+    assert _line(out, f"media-upload at {tip[:12]}").endswith(" · not merged into this branch")
+    assert _line(out, f"spaced at {tip[:12]}").endswith("checked: none)")
+
+
+def test_slow_git_calls_before_a_patch_comparison_leave_it_its_time(db_url: str, code: str, repo: Path,
+                                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review of the cherry-pick marks: the patch comparisons' 2 s ran from the start of the brief's git calls, so on a
+    slow checkout (/mnt/c) the validity calls before them used it up and a cherry-picked piece got no mark."""
+    from types import SimpleNamespace
+
+    from benchbook.packs.code import brief as code_brief
+
+    lg, tip, _, _ = _cherry_picked(db_url, code, repo)
+    clock = [0.0]
+    monkeypatch.setattr(code_brief, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    git_ok = code_brief._git_ok
+
+    def slow(*args: str) -> int | None:  # each of the other git calls takes a second
+        clock[0] += 1.0
+        return git_ok(*args)
+
+    monkeypatch.setattr(code_brief, "_git_ok", slow)
+    out = compile_brief(lg, None, 2000, log=False, repo=repo)
+    assert _line(out, f"media-upload at {tip[:12]}").endswith(" · merged (cherry-pick), changed since (1 commit)")
+    assert _line(out, f"picked at {tip[:12]}").endswith("checked: none) · merged (cherry-pick)")
 
 
 def test_a_reported_completion_comes_second_checked_none(db_url: str, code: str, ledger: dict[str, Any]) -> None:

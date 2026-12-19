@@ -85,6 +85,17 @@ def env(name: str, default: str | None = None, environ: Mapping[str, str] | None
     return (os.environ if environ is None else environ)[used]
 
 
+RUN_ID = ENV_PREFIX + "RUN_ID"
+
+
+def with_run_id(environ: Mapping[str, str] | None = None) -> dict[str, str]:
+    """A declared check's environment: environ (None: this process's) with BENCHBOOK_RUN_ID set to a new short id,
+    one per run of the checks (check run, and each worktree check verify runs them in: the commit's, its retry, the
+    merge-base's), so a repository can name a temporary database, port or bucket after it. Any value already set is
+    replaced: a check verify run from inside a check is a run of its own."""
+    return {**(os.environ if environ is None else environ), RUN_ID: os.urandom(6).hex()}
+
+
 def legacy_variables(environ: Mapping[str, str] | None = None) -> list[str]:
     """The ASSAY_* variables that are set while their BENCHBOOK_* name is not, so the old name is what is read."""
     source = os.environ if environ is None else environ

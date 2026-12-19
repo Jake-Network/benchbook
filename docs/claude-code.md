@@ -260,9 +260,17 @@ imported), and compares the command with each declared check:
 
 - Both are split into words the way the shell would, so quoting does not matter (`pytest -k 'a b'` is
   `pytest -k "a b"`).
-- Leading `VAR=value` assignments (also after `env`) and redirections (`2>&1`, `> out.txt`) are dropped: they
-  change the environment or where the output goes, not which check ran. A number written right before `>` is read
-  as a file descriptor.
+- Leading `VAR=value` assignments (also after `env`) are dropped: they change the environment, not which check
+  ran.
+- Redirections are compared as the shell applies them: each one's file descriptor (`<` is `0<`, `>` is `1>`; a
+  number written right before the operator is its descriptor), operator and target, in order. Every redirection of
+  the declaration must be there in the same order. A redirection the run adds may only send stdout or stderr to a
+  file, or one of them to the other (`> out.txt`, `>> out.txt`, `2>&1`, `&> out.txt`): that changes where the
+  output goes, not the exit code, so `uv run pytest -q > out.txt 2>&1` is the check. The run is `unrecordable`
+  when it adds input (`<`, `3<`, `<<<`), redirects or closes another descriptor (`1>&3`, `>&-`), redirects an
+  output the declaration already redirects, or writes into a file the declaration reads, writes or names
+  (`cat < data.txt > data.txt` empties the input before `cat` reads it). When several checks have the same words,
+  the one whose redirections fit is the match.
 - One leading `cd DIR &&` is allowed; the check is then looked up, and its commit read, in DIR.
 - The check must have run from the repository root, where a declared check runs; the same words run in a
   subdirectory are observed as `unrecordable`.
@@ -281,6 +289,13 @@ wrapper records it itself. A check inside a pipeline or list (`check | tail`, `m
 repository root or in the background, interrupted, or without an exit code, piece or commit is `unrecordable`:
 observed, not recorded. Every match is appended to `observed.jsonl` in the
 spool directory (docs/code-brief.md, "Record coverage").
+
+When `benchbook check run NAME` would have recorded what the hook could not (a pipeline or list such as
+`check > out.txt; tail out.txt`, one of the redirections above, a raw pass of a JUnit check, a run outside the
+repository root), the agent that ran it gets one line as the call's `additionalContext`: why the run was not
+recorded and `benchbook --agent NAME check run <check>` to record one. It comes once per session, agent (`agent_id`),
+repository and check; an empty marker file under `~/.local/state/benchbook/check-hints/` says it was given, so the hint costs no
+database access, and a Bash call that is not a declared check never reaches it.
 
 A failed attempt gets a failure signature from the tool result's error text (docs/code-verify.md, "Failure signatures"); the
 output itself is never stored. A command that is not a declared check leaves nothing behind (no spool entry, no log

@@ -11,6 +11,8 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid5
 
 from .. import config
+from ..code.findings import DONE_LINE as _DONE
+from ..code.findings import footer_pieces
 from ..code.pr import TRAILER
 from ..errors import BenchbookError
 from ..hooks import boundary as boundary_hooks
@@ -22,12 +24,10 @@ if TYPE_CHECKING:
     from ..core.ledger import Ledger
     from .verify import Recorded, Verification
 
-_DONE = re.compile(r"(?m)^\s*DONE[ \t]+([0-9a-fA-F]{7,40})[ \t]*$")
 # One parenthesised tail may follow the sha (`커밋: 1a2b3c4 (feat/x, /path/to/worktree)`); any other text after it
 # makes the line a sentence that mentions a sha, not a report of one.
 _COMMIT = re.compile(r"(?im)^[ \t]*(?:commit|커밋):[ \t]*([0-9a-f]{7,40})(?:[ \t]+\([^)\n]*\))?[ \t]*$")
 _SHA = re.compile(r"\b[0-9a-fA-F]{40}\b")
-_PIECE = re.compile(r"(?im)^[ \t]*piece:[ \t]*(\S+)[ \t]*$")
 
 
 def reported_ref(report: str) -> str | None:
@@ -44,9 +44,10 @@ def reported_ref(report: str) -> str | None:
 def reported_piece(repo: Path, commit: str, report: str) -> str | None:
     git = boundary_hooks._git
     trailers = git(repo, "show", "-s", f"--format=%(trailers:key={TRAILER},valueonly)", commit)
+    pieces = footer_pieces(report)
     branches = git(repo, "for-each-ref", "--points-at", commit, "--format=%(refname:lstrip=2)", "refs/heads") \
-        if not trailers and not _PIECE.search(report) else ""
-    for values in (trailers.splitlines(), _PIECE.findall(report), branches.splitlines()):
+        if not trailers and not pieces else ""
+    for values in (trailers.splitlines(), pieces, branches.splitlines()):
         names = set(values)
         if names:
             name = next(iter(names))
@@ -199,14 +200,15 @@ def _result_line(run: Verification, record: Recorded, oracle: str | None = None,
                  status: str | None = None) -> str:
     """role: the re-running agent's; when nothing decided the claim, the line says why the rest of it does not.
     status: the claim's now; a retracted or refuted claim is final whoever decided it (a person, or `decide --oracle
-    rerun`), and a passing re-run does not clear it."""
+    rerun`), and a passing re-run does not clear it. A superseded one is final too, but replaced, not judged: the line
+    says so and stays as the re-run left it."""
     from ..core.ids import short
     from ..core.ledger import DECIDERS
     from ..core.lookup import checked
-    from .verify import RETRY_FAILED, RETRY_FAILED_OTHER, RETRY_PASSED
+    from .verify import RETRY_FAILED, RETRY_FAILED_OTHER, RETRY_PASSED, shorten
 
-    if run.environment:
-        result = "environment failure"
+    if run.environment:  # what failed (a [verify] step and its exit, or the check failing at the merge-base)
+        result = f"environment failure ({shorten(run.environment, 160)})"
     elif run.retry == RETRY_PASSED:  # not "re-run passed", which clears a merge
         result = f"re-run failed ({(run.first_signature or 'a check')[:120]}), then passed on a retry"
     elif run.retry in (RETRY_FAILED, RETRY_FAILED_OTHER):
@@ -235,7 +237,9 @@ def _result_line(run: Verification, record: Recorded, oracle: str | None = None,
         guard += "; attempts disagree"
     elif record.outcome and record.outcome.person and "needs review" not in guard:
         guard += "; needs review"
-    if oracle is None and record.claim_id is not None and result == "re-run passed" and "needs review" not in guard:
+    if status == "superseded":  # a later report of the piece replaced it: nothing decides this claim any more
+        verdict += " (the claim was superseded by a later completion of the piece)"
+    elif oracle is None and record.claim_id is not None and result == "re-run passed" and "needs review" not in guard:
         if role is not None and role not in DECIDERS:
             verdict += f" (recorded by a {role} agent; a lead decides)"
         elif not run.complete:
@@ -315,7 +319,7 @@ def process(data: dict[str, Any], project: str, receipt: UUID, spool: Path) -> s
     if started is None and _start_known(notes, verdict):
         return "skipped:the report came again with its start"
     if started is None:
-        record.outcome = checks._decide(lg, run, record)
+        record.outcome = checks._decide(lg, run, record, Path(data["repo"]))
     oracle = status = None
     if record.claim_id is not None:
         rows = lg.sql_internal(

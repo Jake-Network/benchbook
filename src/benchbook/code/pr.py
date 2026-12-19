@@ -105,14 +105,14 @@ def pieces(repo: Path, base: str, head: str, *, whole_as: str | None = None) -> 
 
 # The completion claim of a piece at a commit: tagged with both, and its payload naming the same piece and commit (a
 # claim whose payload names another commit is not about this one: the rule reads attempts by the payload). Several
-# agents can have reported it; a verified claim is shown first, then the oldest.
+# agents can have reported it; a verified claim is shown first, then one not superseded, then the oldest.
 _CLAIM = ("SELECT c.id, c.author, c.payload, a.role AS author_role, s.status, s.last_oracle"
           " FROM benchbook.claims c"
           " JOIN benchbook.v_claim_status s ON s.project_id = c.project_id AND s.id = c.id"
           " LEFT JOIN benchbook.agents a ON a.project_id = c.project_id AND a.id = c.author"
           " WHERE c.project_id = %s AND c.kind = 'completion' AND c.tags @> %s"
           " AND c.payload ->> 'piece' = %s AND c.payload ->> 'commit' = %s"
-          " ORDER BY s.status = 'verified' DESC, c.created_at, c.id LIMIT 1")
+          " ORDER BY s.status = 'verified' DESC, s.status = 'superseded', c.created_at, c.id LIMIT 1")
 # the attempts the all_pass rule reads (Ledger._attempts): valid, finished, of this piece at this commit, not dirty
 _ATTEMPTS = ("SELECT id, author, metrics FROM benchbook.experiments_valid WHERE project_id = %s AND run_status = 'ok'"
              " AND config ->> 'piece' = %s AND code_ref = %s"
@@ -187,6 +187,10 @@ def _describe(lg: Ledger, p: Piece) -> PieceState:
         s.state, s.why = VERIFIED, f"decided verified (oracle {claim['last_oracle']})"
     elif s.claim_status in ("refuted", "inconclusive"):
         s.state, s.why = DISAGREES, f"the claim was decided {s.claim_status}"
+    elif s.claim_status == "superseded":  # final: no run of this commit decides it, so its runs are not read
+        s.state = CLAIMED
+        s.why = ("the claim was superseded by a later completion of the piece; a re-run of this commit decides "
+                 "nothing")
     elif failed := [a for a in attempts if not a["passed"]]:
         who = ", ".join(sorted({a["author"] for a in failed}))
         s.state, s.why = DISAGREES, f"{len(failed)} run(s) of this commit failed (by {who})"
@@ -274,7 +278,8 @@ def render(states: Sequence[PieceState], *, project: str, agent: str, token: boo
               "(the code pack's rule; a lead may not have decided the claim yet), or a lead or a person decided it "
               "verified. It does not mean the code is correct or that the checks test the piece.",
               "- **claimed only**: a completion was reported and nothing has confirmed it: no independent re-run "
-              "yet, or the commit weakened tests or changed `[checks]`, which a person decides.",
+              "yet, or the commit weakened tests or changed `[checks]`, which a person decides, or a later "
+              "completion of the piece superseded it.",
               "- **re-run disagrees**: a run of that commit failed, or the claim was decided refuted or inconclusive.",
               "- **not reported**: the commit carries the trailer, but the ledger has no completion claim for it.",
               "", "</details>", ""]

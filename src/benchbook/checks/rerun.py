@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ..config import CheckSpec, VerifyPrep
+from ..config import CheckSpec, VerifyPrep, with_run_id
 from ..core.runner import Interrupted, _trap_signals, run_command
 from . import signature
 from .gitrepo import _git, main_checkout
@@ -63,8 +63,10 @@ def run_checks(repo: Path, commit: str, specs: Sequence[CheckSpec], env: dict[st
                prepared: Prepared | None = None) -> tuple[list[CheckResult], BaseException | None]:
     """Step 3. Returns the results and, when the run was interrupted (Ctrl-C, SIGTERM, SIGHUP), the interruption
     for the caller to re-raise after recording. The worktree and its git metadata are gone when this returns. env:
-    the checks' environment (None: this process's)."""
+    the checks' environment (None: this process's), to which each call adds its own BENCHBOOK_RUN_ID, the same for
+    prepare and every check of the call."""
     results = [CheckResult(s.name, "not_run") for s in specs]
+    env = with_run_id(env)
     tmp = Path(tempfile.mkdtemp(prefix="benchbook-verify-"))
     wt, out = tmp / "worktree", tmp / "out"  # out/ holds logs and JUnit files, outside the worktree
     out.mkdir()

@@ -312,7 +312,7 @@ def test_a_rerun_that_decided_nothing_is_in_every_brief_with_why(db_url: str, co
     p = subprocess.run([SCRIPT, "--agent", "reader", "brief", "--here"], capture_output=True, text=True, cwd=repo,
                        timeout=120, env=cli_env)
     assert p.returncode == 0, p.stderr
-    assert weak in aged(p.stdout.splitlines()) and "## Re-run, not decided (" in p.stdout
+    assert weak + " · merged into HEAD" in aged(p.stdout.splitlines()) and "## Re-run, not decided (" in p.stdout
 
 
 # ------------------------------------------------------------------------------------------- pre-compact

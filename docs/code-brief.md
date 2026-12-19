@@ -46,9 +46,16 @@ It shows, in this order:
    until one later run finishes every check it declares, whatever their definitions. A pass of another check (`--checks
    lint`), the implementer's own runs and other experiments of the piece leave it.
 4. **Discarded approaches, do not repeat**: the claims above for the pieces in scope, each with its approach, piece,
-   signature, first attempt and number of failed attempts; most recently failed first.
+   signature, first attempt and number of failed attempts; most recently failed first. A failure signature that
+   discarded approaches of 3 or more different pieces share is one line instead, at the place of its newest claim, whose
+   id it carries: `- c:1a2b3c4d same failure on 14 pieces, environment suspected: <signature> · pc-docs,
+   agent-decision-api, console-ask-markdown (+11) · 14 claims, ×15, last 2h ago`. Such a failure is more likely the
+   environment's (a service that was down) than each approach's. A dead end recorded with `benchbook discard` is never
+   grouped. The section's counts are lines: a grouped signature counts once (of the 200 newest claims read; older ones
+   count a line each).
 5. **Open out-of-scope findings**: [findings](code-findings.md#out-of-scope-findings) still `proposed` or `inconclusive`, matched by
-   tag or by `file:` prefix; most reported first. Each line starts with where the finding came from:
+   tag or by `file:` prefix; most reported first. A scoped brief whose count differs from the project's also gives
+   the project's, the number `benchbook status` shows: `(2 of 41 in scope, 78 in project)`. Each line starts with where the finding came from:
    `- c:1a2b3c4d [w5-review-fix] "<text>" (<files>)` names the piece that reported it, `[lead]` a `benchbook finding
    add` without a piece, `[no piece]` a report the hook recorded without one. Claims are append-only, so the tags and
    payload are those of the first report: a later report of the same finding by another piece does not change it.
@@ -56,8 +63,12 @@ It shows, in this order:
 
 Sections 2 and 3 list completions reported or re-run in the last 3 days. Older ones are one line at the end of the
 section, `(N older than 3 days: benchbook search --kind completion --status proposed,inconclusive --limit 200)`
-(`--status proposed` in section 3): a piece merged by cherry-pick, squash or with review fixes has another commit in
-HEAD than the reported one, so nothing closes its completion unless a person decides it.
+(`--status proposed` in section 3): nothing closes a merged piece's completion unless a person decides it or the
+piece is reported done again. With `--here` a line whose commit HEAD has says so (`· merged into HEAD`, or
+`· merged (cherry-pick)` as below); a piece merged by squash or with review fixes has another patch in HEAD than the
+reported one, and its line has no mark. A later completion of the piece supersedes the earlier ones still `proposed`
+or `inconclusive` when a re-run with lead authority records it ([What `check verify` decides](code.md#what-check-verify-decides)),
+so sections 2 and 3 hold a piece's newest report, not every report it went through.
 
 The footer names `benchbook get <id>` for one record's details (at most 400 tokens).
 
@@ -69,16 +80,19 @@ checkout's HEAD and ends it with a mark:
 | `· applies at HEAD` | the piece's paths are unchanged between its commit and HEAD |
 | `· changed since (N commits)` | N commits since the piece's commit changed its paths |
 | `· commit not in this checkout` | this checkout lacks the commit |
-| `· not merged into this branch` | the commit exists but is not in HEAD's history (a piece's branch read from the base, or the lead's branch before the merge) |
-| `· test changed since` | a discarded approach whose failing test file (the signature before `::`) changed since the commit it failed at; the line moves to the end of its section |
+| `· merged (cherry-pick)` | the commit is not in HEAD's history, but HEAD has each of its own commits (merge-base to the commit, merges left out) under another commit with the same patch id, as `git cherry HEAD <commit>` compares them, and with the same patch once whitespace is kept (`git patch-id --verbatim`: `value = "a b"` and `value = "ab"` differ); `, changed since (N commits)` follows when N commits after HEAD's copy changed its paths |
+| `· not merged into this branch` | the commit exists but is not in HEAD's history, and HEAD lacks at least one of its patches (a piece's branch read from the base, or the lead's branch before the merge) |
+| `· test changed since` | a discarded approach whose failing test file (the signature before `::`) changed since the commit it failed at; the line moves to the end of its section. A grouped failure is judged claim by claim: when the test changed for all of them it is marked so and moves; when only for some, it keeps its place and reads `· test changed since for 1 of 3 claims` |
 
 The paths compared (`git diff --quiet <commit> HEAD -- <paths>`) are the files the piece's own commits changed since
 the merge-base (`payload.files`, recorded by `check verify` when there are at most 200: a merge commit counts with
 the files it changed itself, and a commit merged in from another piece is left out when it is that piece's reported
 commit, carries its trailer or has its check runs, and nothing ties it to this piece), else those the piece's newest
 task occupies, else the directories its completion recorded. A squash-merged piece reads `applies at HEAD` while
-its paths match. Only the lines shown are compared, each git call has 2 seconds, and nothing is stored: the same
-ledger at the same HEAD gives the same text. Without a checkout (`--tags`, MCP) the brief shows no marks.
+its paths match. Only the lines shown are compared, each git call has 2 seconds, the patch comparisons of one brief
+share 2 seconds of their own git time (after that a verified line not in HEAD's history reads `not merged into this
+branch` and an undecided one has no mark), and nothing is stored: the same ledger at the same
+HEAD gives the same text. Without a checkout (`--tags`, MCP) the brief shows no marks.
 
 **Scope.**
 
@@ -93,7 +107,9 @@ ledger at the same HEAD gives the same text. Without a checkout (`--tags`, MCP) 
 - `--here` computes the scope from the checkout: the directories the current branch changed since its merge-base
   with the base ref (as `check verify` picks it: the base recorded for the piece named like the branch, else `[guard]
   base`, else `origin/main`) plus the working tree's changes and untracked files, the
-  deepest lifted to their parent until at most 20 remain, as `file:` tags, plus `piece:<branch>`. It then adds
+  deepest lifted to their parent until at most 20 remain, as `file:` tags. An untracked file at the root of the
+  repository counts only when a tracked file has its suffix (`tool.py` next to tracked `.py` files does, a dropped
+  `notes.docx` or `bundle.zip` does not); one in a directory always counts. The scope adds `piece:<branch>`. It then adds
   `piece:<piece>` for every piece with a completion at a commit in HEAD's last 5,000 commits, and the Scope line ends
   `+ N pieces merged into HEAD`, so on an integration branch the records of the pieces merged into it belong to it.
   On the base branch itself the scope is empty and the brief covers the whole project. The boundary hooks use the

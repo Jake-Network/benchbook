@@ -3,7 +3,8 @@
 `benchbook brief --tags mod:media` (MCP benchbook_brief(tags=[...])) shows, for the given tags:
 
 1. Discarded approaches: observation claims tagged `discarded` (checks/failures.py) of the pieces in scope, with their
-   signature, approach and first attempt, most recently failed first.
+   signature, approach and first attempt, most recently failed first; a signature that failed on GROUP_PIECES pieces
+   or more is one line naming them (group_discarded).
 2. Open out-of-scope findings: observations tagged `out-of-scope` still `proposed` or `inconclusive` (code/findings.py),
    matched by tag or, for a `file:<prefix>` tag, by path prefix; most reported first.
 3. Occupied paths: live piece intents (v_inflight) with their tags and spec.paths (code/pieces.py).
@@ -27,6 +28,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -51,14 +53,23 @@ GIT_TIMEOUT = 2.0  # seconds per git call of the validity check (T10)
 NOT_IN_CHECKOUT = "commit not in this checkout"
 NOT_MERGED = "not merged into this branch"
 NOT_IN_HEAD = (NOT_IN_CHECKOUT, NOT_MERGED)  # marks that say nothing about what changed since the commit
+# HEAD has the commit's own patches under other commits (Patches): five of seven pieces a field lead had cherry-picked
+# onto the integration branch read NOT_MERGED.
+PICKED = "merged (cherry-pick)"
+MERGED = "merged into HEAD"  # an undecided completion whose commit is in HEAD's history
+PATCH_TIMEOUT = GIT_TIMEOUT  # seconds that all patch comparisons of one brief share (Patches)
 # A verified piece whose files are the same at HEAD. Without it the third boundary pilot's lead read an unmarked line
 # as "HEAD moved, so the verification no longer applies".
 UNCHANGED = "applies at HEAD"
 _TEST_FILE = re.compile(r"([\w./-]+?)::")
-# Undecided completions older than this are counted on one line. Nothing closes one whose piece was merged: a
-# cherry-pick, a squash or a review fix changes the commit, so HEAD does not contain the reported one.
+# Undecided completions older than this are counted on one line. Nothing closes one whose piece was merged: its line
+# says MERGED, or PICKED when HEAD has the commit's patches under other commits (a clean cherry-pick), but a squash or a
+# review fix changes the patch as well, so a merge is not recognised in general and only a person's decision closes it.
 RECENT_DAYS = 3
 FETCH = 200  # rows read per section; the section's total counts all of them
+# Pieces whose discarded approaches share one failure signature that the brief lists as one line: 14 field pieces that
+# never touched the media module failed one media test while the object storage was down, and filled the section.
+GROUP_PIECES = 3
 FILE_TAG = "file:"
 PIECE_TAG = "piece:"
 
@@ -129,6 +140,12 @@ WHERE s.project_id = %(p)s AND s.kind = 'observation' AND 'out-of-scope' = ANY(s
              AND starts_with(src.uri, 'subagent-report:sha256:') AND x.tag LIKE ANY(%(flikes)s::text[]))))
 ORDER BY s.n_support DESC, s.created_at DESC, s.id
 LIMIT %(n)s"""
+# All open findings of the project, as `benchbook status` counts them (code/status.py COUNTS): a scoped brief's title
+# says how many it left out, since the field saw "78 open" in status and "2 of 41" in the brief and could tell neither.
+FINDINGS_IN_PROJECT = """
+SELECT count(*) AS n FROM benchbook.v_claim_status
+WHERE project_id = %(p)s AND kind = 'observation' AND 'out-of-scope' = ANY(tags)
+  AND status IN ('proposed', 'inconclusive')"""
 OCCUPIED = f"""
 SELECT f.id, f.agent, f.tags, f.spec, f.lease_left_s, count(*) OVER () AS total
 FROM benchbook.v_inflight f
@@ -271,11 +288,23 @@ def changed_scope(repo: Path, base: str | None = None, lg: Ledger | None = None)
     mb = out("merge-base", head, tip).strip()
     if not mb:
         return []
+    untracked = [p for p in out("ls-files", "--others", "--exclude-standard", "-z").split("\0") if p]
+    if any("/" not in p for p in untracked):
+        # A file at the root that nothing tracked is like (a document, an archive a person dropped there) is not
+        # the branch's work: in the field such files put a .docx and a .zip into every session's scope. A new file
+        # in a directory, or of a kind the repository tracks, still is: work not yet added belongs to the scope.
+        kinds = {_kind(p) for p in out("ls-files", "-z").split("\0") if p}
+        untracked = [p for p in untracked if "/" in p or _kind(p) in kinds]
     paths = [*out("diff", "--name-only", "--no-renames", "-z", mb, head).split("\0"),
-             *out("diff", "--name-only", "--no-renames", "-z", "HEAD").split("\0"),
-             *out("ls-files", "--others", "--exclude-standard", "-z").split("\0")]
+             *out("diff", "--name-only", "--no-renames", "-z", "HEAD").split("\0"), *untracked]
     tags = [FILE_TAG + p for p in path_prefixes(paths)]
     return tags + ([f"piece:{branch}"] if branch else [])
+
+
+def _kind(path: str) -> str:
+    """A file's suffix, lower case ("" for none): what changed_scope compares an untracked root file by."""
+    name = path.rsplit("/", 1)[-1]
+    return name.rsplit(".", 1)[-1].lower() if "." in name.lstrip(".") else ""
 
 
 def clip(s: str, n: int) -> str:
@@ -317,10 +346,91 @@ def merged_commits(repo: Path) -> list[str]:
     return p.stdout.split() if p.returncode == 0 else []
 
 
-def validity(repo: Path, commit: str | None, paths: Sequence[str], *, literal: bool = True) -> str | None:
+class Patches:
+    """Whether HEAD has a commit's own patches under other commits (a cherry-pick): git's patch ids, as `git cherry
+    HEAD <commit>` compares them, over merge-base..HEAD and merge-base..<commit> only, each match confirmed with the
+    whitespace kept (`git patch-id --verbatim`). The comparisons of one brief
+    share PATCH_TIMEOUT of their own git time (the brief's other git calls do not count: on a slow checkout they used
+    it up first); once it has run out none is tried and the answer is unknown, so a long branch costs at most that."""
+
+    def __init__(self, repo: Path) -> None:
+        self.repo = repo
+        self.left = PATCH_TIMEOUT
+        self.known: dict[str, str] = {}
+
+    def _run(self, *args: str, stdin: str | None = None) -> str | None:
+        if self.left <= 0:
+            return None
+        start = time.monotonic()
+        try:
+            p = subprocess.run(["git", "-C", str(self.repo), *args], capture_output=True, text=True,
+                               timeout=self.left, input=stdin or "")  # no stdin: an empty one, never the hook's
+        except (OSError, subprocess.TimeoutExpired):
+            self.left = 0.0
+            return None
+        self.left -= time.monotonic() - start
+        return p.stdout if p.returncode == 0 else None
+
+    def copy(self, commit: str) -> str | None:
+        """The newest commit of HEAD carrying one of commit's own (non-merge) patches when HEAD carries all of them,
+        "" when it lacks one, None when git did not answer in time."""
+        if commit in self.known:
+            return self.known[commit]
+        marks = self._run("rev-list", "--cherry-mark", "--left-right", "--no-merges", f"HEAD...{commit}")
+        own = None if marks is None else self._run("rev-list", "--no-merges", commit, "--not", "HEAD")
+        if marks is None or own is None:
+            return None
+        mine = own.split()
+        if not mine or any(m.startswith(">") for m in marks.split()):
+            self.known[commit] = ""
+            return ""
+        copies = [m[1:] for m in marks.split() if m.startswith("=") and m[1:] not in mine]  # newest first
+        # git's patch ids leave whitespace out, so `value = "a b"` and `value = "ab"` pair up: each pair is
+        # confirmed with the patch as it is (patch-id --verbatim), in the same time budget
+        diffs = self._run("log", "--no-walk=unsorted", "--stdin", "-p", "--no-color", "--no-ext-diff",
+                          "--format=commit %H", stdin="".join(f"{c}\n" for c in [*mine, *copies]))
+        ids = None if diffs is None else self._run("patch-id", "--verbatim", stdin=diffs)
+        if ids is None:
+            return None
+        verbatim = {c: p for p, c in (line.split() for line in ids.splitlines() if len(line.split()) == 2)}
+        wanted = {verbatim[c] for c in mine if c in verbatim}  # an empty commit has no patch, as for git cherry
+        held = {verbatim[c] for c in copies if c in verbatim}
+        found = "" if not wanted <= held else next((c for c in copies if verbatim.get(c) in wanted), "")
+        self.known[commit] = found
+        return found
+
+
+def _since(repo: Path, start: str, pathspecs: Sequence[str]) -> str:
+    """The number of commits since start that changed pathspecs, "" when git did not answer in time."""
+    try:
+        n = subprocess.run(["git", "-C", str(repo), "rev-list", "--count", f"{start}..HEAD", "--", *pathspecs],
+                           capture_output=True, text=True, timeout=GIT_TIMEOUT).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        n = ""
+    return n if n.isdigit() else ""
+
+
+def _changed(n: str) -> str:
+    return f"changed since ({n} commit{'' if n == '1' else 's'})" if n else "changed since"
+
+
+def merge_mark(repo: Path, commit: str | None, patches: Patches) -> str | None:
+    """An undecided completion's mark: MERGED when its commit is in HEAD's history, PICKED when HEAD has the commit's
+    patches under other commits; None otherwise, or when git did not answer in time."""
+    if not commit or _git_ok(repo, "cat-file", "-e", f"{commit}^{{commit}}") != 0:
+        return None
+    ancestor = _git_ok(repo, "merge-base", "--is-ancestor", commit, "HEAD")
+    if ancestor == 0:
+        return MERGED
+    return PICKED if ancestor == 1 and patches.copy(commit) else None
+
+
+def validity(repo: Path, commit: str | None, paths: Sequence[str], *, literal: bool = True,
+             patches: Patches | None = None) -> str | None:
     """T10: whether what was checked at commit still holds at HEAD for paths: the mark the brief line carries
     (UNCHANGED when the paths are the same at HEAD), or None when there is nothing to compare or git did not answer
-    in time."""
+    in time. With patches, a commit HEAD has only by cherry-pick is PICKED, changed since HEAD's copy of it; when
+    their time has run out it is NOT_MERGED, as without them."""
     if not commit or not paths:
         return None
     if _git_ok(repo, "cat-file", "-e", f"{commit}^{{commit}}") != 0:
@@ -333,14 +443,16 @@ def validity(repo: Path, commit: str | None, paths: Sequence[str], *, literal: b
         return None
     if _git_ok(repo, "merge-base", "--is-ancestor", commit, "HEAD") == 1:
         # The paths differ because HEAD never had this commit (a piece's branch read from the base or the lead's
-        # branch before the merge), not because a later commit changed them: rev-list would count 0.
-        return NOT_MERGED
-    try:
-        n = subprocess.run(["git", "-C", str(repo), "rev-list", "--count", f"{commit}..HEAD", "--", *pathspecs],
-                           capture_output=True, text=True, timeout=GIT_TIMEOUT).stdout.strip()
-    except (OSError, subprocess.TimeoutExpired):
-        n = ""
-    return f"changed since ({n} commit{'' if n == '1' else 's'})" if n.isdigit() else "changed since"
+        # branch before the merge), not because a later commit changed them: rev-list would count 0. Unless HEAD has
+        # its patches under other commits: then the commits since that copy are the ones that changed the paths.
+        if patches is None:
+            return NOT_MERGED
+        copy = patches.copy(commit)
+        if not copy:  # HEAD lacks a patch, or there was no time left to compare: what HEAD's history says
+            return NOT_MERGED
+        n = _since(repo, copy, pathspecs)
+        return f"{PICKED}, {_changed(n)}" if n != "0" and n else PICKED
+    return _changed(_since(repo, commit, pathspecs))
 
 
 def test_files(sig: str | None) -> list[str]:
@@ -353,6 +465,32 @@ def test_files(sig: str | None) -> list[str]:
             token = token.replace(".", "/") + ".py"
         if token and token not in out:
             out.append(token)
+    return out
+
+
+def group_discarded(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Discarded approaches as the brief lists them, in the order given: the claims of a failure signature seen on
+    GROUP_PIECES pieces or more become one item at the place of the first (its id, payload and last_at), with all of
+    them under "rows"; the others stay one item each. A noted dead end (payload.noted_by) is never grouped: its
+    signature is a person's reason, not a failure."""
+    pieces: dict[str, set[str]] = {}
+    for r in rows:
+        pl = r["payload"] or {}
+        if isinstance(sig := pl.get("signature"), str) and sig and not pl.get("noted_by"):
+            pieces.setdefault(sig, set()).add(str(pl.get("piece")))
+    common = {sig for sig, names in pieces.items() if len(names) >= GROUP_PIECES}
+    out: list[dict[str, Any]] = []
+    groups: dict[str, dict[str, Any]] = {}
+    for r in rows:
+        pl = r["payload"] or {}
+        sig = pl.get("signature")
+        if sig not in common or pl.get("noted_by"):
+            out.append(r)
+        elif sig in groups:
+            groups[sig]["rows"].append(r)
+        else:
+            groups[sig] = {**r, "rows": [r]}
+            out.append(groups[sig])
     return out
 
 
@@ -425,6 +563,7 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
             task = conn.execute("SELECT id, title, tags FROM benchbook.tasks WHERE id=%s", (task_id,)).fetchone()
         discarded = conn.execute(DISCARDED, params).fetchall()
         findings = conn.execute(FINDINGS, params).fetchall()
+        in_project = None if scope.everything else int(conn.execute(FINDINGS_IN_PROJECT, params).fetchone()["n"])
         occupied = conn.execute(OCCUPIED, params).fetchall()
         verified = conn.execute(VERIFIED, params).fetchall()
         reported, reported_older = _recent(conn.execute(REPORTED, params).fetchall())
@@ -438,8 +577,15 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
             for r in conn.execute(PIECE_PATHS, (p.id, [v["piece"] for v in verified[: limits["verified"]]])):
                 piece_paths[r["piece"]] = [str(x) for x in r["paths"] or [] if isinstance(x, str)]
 
+    # the lines of the section: one per signature that failed on GROUP_PIECES pieces or more, else one per claim; the
+    # claims past FETCH count one line each
+    discarded_total = max(0, _total(discarded) - len(discarded))
+    discarded = group_discarded(discarded)
+    discarded_total += len(discarded)
+
     marks: dict[Any, str] = {}
-    if repo is not None:  # T10: computed when read, never stored; at most one section's lines, 2 s per git call
+    if repo is not None:  # T10: computed when read, never stored; only the lines shown, 2 s per git call
+        patches = Patches(repo)
         for r in verified[: limits["verified"]]:
             # the files the commit changed (recorded since the second boundary pilot), else the piece's declared
             # paths, else the directories: a directory also holds the other pieces' files, whose merges marked every
@@ -448,15 +594,31 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
             declared = piece_paths.get(r["piece"])
             paths = files or declared or [str(x) for x in r["paths"] or [] if isinstance(x, str)]
             # Task declarations may contain glob patterns; the recorded Git paths and directory prefixes are literal.
-            if (m := validity(repo, r["commit"], paths, literal=bool(files) or not declared)) is not None:
+            if (m := validity(repo, r["commit"], paths, literal=bool(files) or not declared,
+                              patches=patches)) is not None:
                 marks[r["id"]] = m
+        for r in [*rerun[: limits["rerun"]], *reported[: limits["reported"]]]:
+            if (m := merge_mark(repo, r["commit"], patches)) is not None:
+                marks[r["id"]] = m
+        seen: dict[tuple[str, tuple[str, ...]], bool] = {}
+
+        def test_changed(r: dict[str, Any]) -> bool:
+            pl = r["payload"] or {}
+            key = (str(pl.get("commit")), tuple(test_files(pl.get("signature"))))
+            if key not in seen:
+                seen[key] = bool(key[1]) and validity(repo, pl.get("commit"), key[1]) not in (
+                    None, UNCHANGED, *NOT_IN_HEAD)
+            return seen[key]
+
         stale = []
         for r in discarded[: limits["discarded"]]:
-            pl = r["payload"] or {}
-            files = test_files(pl.get("signature"))
-            if files and validity(repo, pl.get("commit"), files) not in (None, UNCHANGED, *NOT_IN_HEAD):
+            # each claim of a grouped failure by its own commit: the newest one alone marked the whole group
+            changed = sum(map(test_changed, r.get("rows") or [r]))
+            if changed == len(r.get("rows") or [r]):
                 marks[r["id"]] = "test changed since"
                 stale.append(r)
+            elif changed:  # current for the others, so it keeps its place
+                marks[r["id"]] = f"test changed since for {changed} of {len(r['rows'])} claims"
         if stale:  # an approach whose failing test changed since goes to the end of its section
             discarded = [r for r in discarded if r not in stale] + stale
 
@@ -477,6 +639,14 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
         when = f", last {age(now, r['last_at'])}" if r["last_at"] else ""
         return (f"- {short('claim', r['id'])} {clip(approach, 60)} on {clip(pl.get('piece', '?'), 60)}: "
                 f"{clip(pl.get('signature', ''), 160)}{first} · ×{r['n_support']}{when}{mark(r)}")
+
+    def common_line(r: dict[str, Any]) -> str:
+        rows = r["rows"]
+        named = list(dict.fromkeys(str((x["payload"] or {}).get("piece") or "?") for x in rows))
+        when = f", last {age(now, r['last_at'])}" if r["last_at"] else ""
+        return (f"- {short('claim', r['id'])} same failure on {len(named)} pieces, environment suspected: "
+                f"{clip((r['payload'] or {}).get('signature', ''), 160)} · {_names(named)} · {len(rows)} claims, "
+                f"×{sum(int(x['n_support']) for x in rows)}{when}{mark(r)}")
 
     def finding_line(r: dict[str, Any]) -> str:
         files = [t[len(FILE_TAG):] for t in r["tags"] if t.startswith(FILE_TAG)]
@@ -503,7 +673,7 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
     def rerun_line(r: dict[str, Any]) -> str:
         when = f"re-run {age(now, r['last_at'])}" if r["last_at"] else "re-run"
         return (f"- {clip(r['piece'] or '?', 60)} at {str(r['commit'] or '?')[:12]} ({short('claim', r['id'])}, "
-                f"{when}: {rerun_reason(r['status'], attempts.get((r['piece'], r['commit']), []))})")
+                f"{when}: {rerun_reason(r['status'], attempts.get((r['piece'], r['commit']), []))}){mark(r)}")
 
     def reported_line(r: dict[str, Any]) -> str:
         state = f"checked: {checked(None, labels)}"
@@ -511,10 +681,12 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
             why = _ENVIRONMENT_NOTE.search(r["error_notes"] or "")
             state = f"re-run error {age(now, r['error_at'])}" + (f": {clip_middle(why[1], 120)}" if why else "")
         return (f"- {clip(r['piece'] or '?', 60)} at {str(r['commit'] or '?')[:12]} ({short('claim', r['id'])}, "
-                f"reported {age(now, r['created_at'])}, {state})")
+                f"reported {age(now, r['created_at'])}, {state}){mark(r)}")
 
-    def section(title: str, rows: list[dict[str, Any]], line: Any, key: str, hint: str, older: int = 0) -> Section:
-        s = Section(title, [line(r) for r in rows[: limits[key]]], total=_total(rows), hint=hint)
+    def section(title: str, rows: list[dict[str, Any]], line: Any, key: str, hint: str, older: int = 0,
+                total: int | None = None) -> Section:
+        s = Section(title, [line(r) for r in rows[: limits[key]]], total=_total(rows) if total is None else total,
+                    hint=hint)
         if older:
             s.foot = [f"({older} older than {RECENT_DAYS} days: {hint})"]
         elif not rows:
@@ -529,9 +701,12 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
           if rerun or rerun_older else []),
         section("Reported done, not re-run ({shown} of {total})", reported, reported_line, "reported",
                 "benchbook search --kind completion --status proposed --limit 200", reported_older),
-        section("Discarded approaches, do not repeat ({shown} of {total})", discarded, discarded_line, "discarded",
-                "benchbook search --tags discarded"),
-        section("Open out-of-scope findings ({shown} of {total})", findings, finding_line, "findings",
+        section("Discarded approaches, do not repeat ({shown} of {total})", discarded,
+                lambda r: common_line(r) if "rows" in r else discarded_line(r), "discarded",
+                "benchbook search --tags discarded", total=discarded_total),
+        section("Open out-of-scope findings ({shown} of {total}"
+                + (f" in scope, {in_project} in project)" if in_project not in (None, _total(findings)) else ")"),
+                findings, finding_line, "findings",
                 "benchbook search --tags out-of-scope"),
         section("Occupied paths ({shown} of {total} live pieces)", occupied, occupied_line, "occupied",
                 "benchbook piece list"),

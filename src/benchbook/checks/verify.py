@@ -12,7 +12,7 @@ worktree, and record the report and the re-run as a pair (spec §8, measurement 
 5. Decide, only with lead authority (the verifier has the orchestrator or human role): verified (oracle rerun) when
    the pack's [verify] rule accepts the re-run, inconclusive when earlier attempts of the piece at the commit (the
    implementer's own above all) disagree with it, nothing when the commit weakened a test or changed [checks]: a
-   person decides.
+   person decides. The piece's earlier completions at other commits that nobody decided are superseded by it.
 6. Report one row per check; the CLI exits 0 only when every check passed.
 
 The diff and the check output are never stored: the commit, the guarded paths it changed and the failure signature
@@ -55,6 +55,7 @@ from .declarations import (
 from .gitrepo import (
     changed_paths,
     commit_time,
+    descends_from,
     empty_commit,
     merged_from,
     path_prefixes,
@@ -70,6 +71,9 @@ if TYPE_CHECKING:
     from ..core.ledger import Ledger
 
 MAX_REPORT_BYTES = 10_000_000
+# metrics.environment_reason: why a run was an environment failure (a [verify] step and its exit, with the command as
+# the config declares it; or the checks that failed the same way at the merge-base), never the output
+MAX_REASON = 1000
 # A commit committed more than this before the reporting agent's run started is not its work (not_new). The two times
 # come from one machine's clock, but a clock that steps (WSL2 stepped about a minute every 5 s) or git's whole
 # seconds must not mark a subagent's own commit; the hooks allow the same skew between clocks (citations.CLOCK_SKEW).
@@ -208,7 +212,8 @@ class Verification:
                if self.integrity.tests_before is not None and self.integrity.tests_after is not None else {}),
             **({"fewer_tests_checks": list(self.integrity.fewer_tests_in)} if self.integrity.fewer_tests_in else {}),
             **({"prepared": prep} if self.prepared is not None and (prep := self.prepared.metrics()) else {}),
-            **({"environment": True} if self.environment is not None else {}),
+            **({"environment": True, "environment_reason": shorten(self.environment, MAX_REASON)}
+               if self.environment is not None else {}),
             **({"baseline_signature": self.baseline_signature} if self.baseline_signature else {}),
             **({"retry": self.retry} if self.retry else {}),
             **({"retry_of": str(self.retry_of)} if self.retry_of else {}),
@@ -252,6 +257,7 @@ class Outcome:
     person: bool = False  # a person has to decide: guarded files or [checks] changed, or the rule refused
     guard_files: list[str] = field(default_factory=list)
     checks_changed: bool = False
+    superseded: list[UUID] = field(default_factory=list)  # earlier completions of the piece this claim replaced
 
 
 @dataclass
@@ -491,7 +497,8 @@ def verify(lg: Ledger, piece: str, commit: str, *, repo: Path, base: str | None 
         rec = _record(lg, v, reported_by, report, trace_ref, found, receipt_id=record_id,
                       discard=record_id != receipt_id or v.retry in (None, RETRY_FAILED))
         rec.seen_before = seen
-        rec.outcome = _decide(lg, v, rec) if decide else Outcome(None, "recorded without a decision (--no-decide)")
+        rec.outcome = (_decide(lg, v, rec, repo) if decide
+                       else Outcome(None, "recorded without a decision (--no-decide)"))
         return v, rec
     integ = integrity(repo, b, sha, moved)
     t0 = time.monotonic()
@@ -536,7 +543,7 @@ def verify(lg: Ledger, piece: str, commit: str, *, repo: Path, base: str | None 
         raise interrupted
     rec = _record(lg, v, reported_by, report, trace_ref, found, receipt_id=receipt_id)
     rec.seen_before = seen
-    rec.outcome = _decide(lg, v, rec) if decide else Outcome(None, "recorded without a decision (--no-decide)")
+    rec.outcome = _decide(lg, v, rec, repo) if decide else Outcome(None, "recorded without a decision (--no-decide)")
     return v, rec
 
 
@@ -579,13 +586,13 @@ def _retry(lg: Ledger, v: Verification, repo: Path, env: dict[str, str], reporte
         _record(lg, v2, reported_by, report, trace_ref, found, receipt_id=receipt_id, discard=False)
         _discard(lg, v, first)
         first.seen_before = seen or []
-        first.outcome = _decide(lg, v, first) if decide else no_decision
+        first.outcome = _decide(lg, v, first, repo) if decide else no_decision
         return v, first
     v2.retry = (RETRY_PASSED if v2.all_passed else RETRY_FAILED if v2.signature() == sig else RETRY_FAILED_OTHER)
     rec = _record(lg, v2, reported_by, report, trace_ref, found, receipt_id=receipt_id,
                   discard=v2.retry == RETRY_FAILED)
     rec.seen_before = seen or []
-    rec.outcome = _decide(lg, v2, rec) if decide else no_decision
+    rec.outcome = _decide(lg, v2, rec, repo) if decide else no_decision
     return v2, rec
 
 
@@ -644,7 +651,8 @@ def _from_stored(row: dict[str, Any], piece: str, commit: str, b: Base, scope: l
         integ.fewer_tests_in = ["(recorded)"]  # an attempt that recorded only the flag still needs review
     environment = None
     if m.get("environment") is True or row["run_status"] != "ok":
-        environment = "recorded as an environment failure"
+        reason = m.get("environment_reason")
+        environment = reason if isinstance(reason, str) and reason else "recorded as an environment failure"
     approach = (row["config"] or {}).get("approach")
     return Verification(piece, commit, b, integ, results, int(row["duration_ms"] or 0), None,
                         approach=str(approach) if approach else None,
@@ -660,6 +668,15 @@ def _from_stored(row: dict[str, Any], piece: str, commit: str, b: Base, scope: l
                         else None,
                         new_for=m.get("commit_new_for") if isinstance(m.get("commit_new_for"), str) else None,
                         started_at=_time(m.get("report_started_at")))
+
+
+def shorten(text: str, limit: int) -> str:
+    """text, or its start and its end around " ... " in limit characters: the end of an environment reason holds the
+    exit code."""
+    if len(text) <= limit:
+        return text
+    head = limit * 5 // 8
+    return f"{text[:head]} ... {text[-(limit - head - 5):]}"
 
 
 def _uuid(value: Any) -> UUID | None:
@@ -841,16 +858,95 @@ def _next_step(lg: Ledger, v: Verification, rec: Recorded, info: dict[str, Any],
             f"{v.commit} --claim {rec.claim_id} --base {v.base.merge_base} --project {shlex.quote(lg.project_id)}")
 
 
-def _decide(lg: Ledger, v: Verification, rec: Recorded) -> Outcome:
-    """Step 5. The ledger's rule (decide, rule all_pass) is what makes a completion verified; this only picks the
-    decision the evidence calls for and asks the rule before writing anything."""
+# The earlier completions of a piece that a claim replaces: tagged and named like every completion (_OTHER_PIECES), at
+# another commit, nobody's judgement yet (ledger.SUPERSEDABLE), and recorded before the claim.
+_EARLIER_OPEN = ("SELECT c.id, c.payload ->> 'commit' AS commit FROM benchbook.claims c"
+                 " JOIN benchbook.v_claim_status s ON s.project_id = c.project_id AND s.id = c.id"
+                 " WHERE c.project_id = %(p)s AND c.kind = 'completion' AND c.payload ->> 'piece' = %(piece)s"
+                 " AND c.tags @> ARRAY['piece:' || (c.payload ->> 'piece'), 'commit:' || (c.payload ->> 'commit')]"
+                 " AND c.payload ->> 'commit' <> %(commit)s AND s.status = ANY(%(open)s)"
+                 " AND c.created_at < (SELECT created_at FROM benchbook.claims WHERE project_id = %(p)s AND id = %(c)s)"
+                 " ORDER BY c.created_at, c.id")
+
+
+def _supersede(lg: Ledger, v: Verification, claim: UUID, repo: Path | None) -> list[UUID]:
+    """Supersede the piece's earlier open completions at other commits: the implementer reported the piece done again
+    (after fixes, after review), so the earlier report is replaced, not judged. Not one whose commit descends from
+    this claim's: then this report is of older work (a reviewer reporting an earlier commit late). A commit repo does
+    not know cannot show that, and is superseded. The piece's name is the key, across branches, as everywhere a piece
+    is read (DECISIONS.md, "Recording and deciding")."""
     from ..core.ids import short
-    from ..core.ledger import DECIDERS, TRANSITIONS
+    from ..core.ledger import SUPERSEDABLE
+
+    rows = lg.sql_internal(_EARLIER_OPEN, {"p": lg.project_id, "piece": v.piece, "commit": v.commit,
+                                           "open": list(SUPERSEDABLE), "c": claim})
+    targets = [r["id"] for r in rows if not (repo is not None and isinstance(r["commit"], str)
+                                             and descends_from(repo, r["commit"], v.commit))]
+    if not targets:
+        return []
+    return lg.supersede_open(claim, targets, f"{v.piece} was reported done again at {v.commit[:12]} "
+                                             f"({short('claim', claim)}), which replaces this report; not a judgement "
+                                             "of it")
+
+
+def _superseded_by(lg: Ledger, claim: UUID) -> str:
+    from ..core.ids import short
+
+    rows = lg.sql_internal("SELECT oracle_detail ->> 'superseded_by' AS by FROM benchbook.decisions"
+                           " WHERE project_id = %s AND target_id = %s AND new_status = 'superseded'"
+                           " ORDER BY created_at DESC, id DESC LIMIT 1", (lg.project_id, claim))
+    by = _uuid(rows[0]["by"]) if rows else None
+    return f" by {short('claim', by)}, a later completion of the piece" if by else ""
+
+
+def _superseded_outcome(lg: Ledger, rec: Recorded) -> Outcome:
+    from ..core.ids import short
+
+    assert rec.claim_id is not None
+    return Outcome(None, f"no decision: {short('claim', rec.claim_id)} was superseded"
+                         f"{_superseded_by(lg, rec.claim_id)}; this re-run is recorded as its evidence",
+                   [rec.experiment_id])
+
+
+def _decide(lg: Ledger, v: Verification, rec: Recorded, repo: Path | None = None) -> Outcome:
+    """Step 5, and with lead authority the piece's earlier open completions superseded by this one (_supersede).
+    A claim already superseded decides nothing: superseded is final, and the run stays recorded as its evidence.
+    repo: where the commits are, to tell a report of older work (None: every earlier open completion is replaced)."""
+    from ..core.ids import short
+    from ..core.ledger import DECIDERS, SUPERSEDERS
 
     if rec.claim_id is None:
         return Outcome(None, "no completion claim to decide (no --reported-by)")
     info = lg.completion_attempts(rec.claim_id)
     assert info is not None
+    if info["status"] == "superseded":
+        return _superseded_outcome(lg, rec)
+    replaced = []
+    if lg.role in DECIDERS and info["status"] in SUPERSEDERS:  # Ledger.supersede_open checks it again, locked
+        replaced = _supersede(lg, v, rec.claim_id, repo)
+    # The status _judge reads and the decision it writes stay together: a supersede of this claim waits for both
+    # (Ledger.judging); one that came after the read above is seen by _judge's own read.
+    with lg.judging(rec.claim_id):
+        out = _judge(lg, v, rec)
+    if replaced:
+        out.superseded = replaced
+        out.reason += (f"; superseded {len(replaced)} earlier completion(s) of {v.piece} nobody had decided: "
+                       + ", ".join(short("claim", c) for c in replaced))
+    return out
+
+
+def _judge(lg: Ledger, v: Verification, rec: Recorded) -> Outcome:
+    """The decision itself, under the claim's judgement lock (_decide). The ledger's rule (decide, rule all_pass) is
+    what makes a completion verified; this only picks the decision the evidence calls for and asks the rule before
+    writing anything."""
+    from ..core.ids import short
+    from ..core.ledger import DECIDERS, TRANSITIONS
+
+    assert rec.claim_id is not None
+    info = lg.completion_attempts(rec.claim_id)
+    assert info is not None
+    if info["status"] == "superseded":  # since _decide's read; under the judgement lock nothing supersedes it now
+        return _superseded_outcome(lg, rec)
     status, claim, attempts = info["status"], rec.claim_id, info["attempts"]
     human = f"benchbook decide {short('claim', claim)} verified|refuted --oracle human --as human --rationale ..."
     if lg.role not in DECIDERS:

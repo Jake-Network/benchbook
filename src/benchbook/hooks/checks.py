@@ -13,14 +13,19 @@ hook.log) whenever it cannot tell: benchbook broken or the database unreachable,
 no piece, or no commit.
 
 Matching rule (docs/claude-code.md): the command and the declaration are split into words the way the shell would
-(quotes removed), leading VAR=value assignments (and `env` with them) and redirections are dropped, and the words
-must then be equal. One leading `cd DIR &&` is allowed (the check runs in DIR). A word with {junit} in the declaration
-matches a word of that shape or nothing. A successful raw Bash call of a JUnit check is observed only: a shared
-report path cannot identify its producing invocation. Run it with `benchbook check run NAME`, which gives each
-invocation its own report path and validates its report. The check must have run from the repository root.
+(quotes removed), leading VAR=value assignments (and `env` with them) are dropped, and the words must then be
+equal. Redirections are kept apart as (descriptor, operator, target) in order: the declaration's must all be there,
+in order, and an added one may only send stdout or stderr to a file the declaration neither reads, writes nor names
+(`> f`, `>> f`, `2>&1`, `&> f`), which leaves the exit code the check's (_redirect_problem). Any other difference
+makes the run `unrecordable`. One leading `cd DIR &&` is allowed (the check runs in DIR). A word with {junit} in
+the declaration matches a word of that shape or nothing. A successful raw Bash call of a JUnit check is observed
+only: a shared report path cannot identify its producing invocation. Run it with `benchbook check run NAME`, which
+gives each invocation its own report path and validates its report. The check must have run from the repository root.
 A command that contains the check inside a pipeline or a list (`check | tail`, `a && check`) is observed but not
 recorded: its exit code is not the check's. `benchbook check run NAME` is observed and not recorded either: the wrapper
-records it itself.
+records it itself. When a run the wrapper would have recorded is unrecordable, the agent that ran it gets one line
+saying so and naming the wrapper, once per session, agent, repository and check (a marker file under the state
+directory).
 
 Every match is appended to observed.jsonl in the spool directory: the denominator of the record coverage metric.
 """
@@ -45,6 +50,7 @@ EVENT = "bash-result"
 VIA = "bash-hook"
 MAX_INPUT = 2_000_000
 OBSERVED = "observed.jsonl"
+HINTS = "check-hints"  # under the state directory: one empty file per session, agent and check already told
 CONTROL = frozenset({"|", "||", "&&", ";", "&", "|&", ";;", "(", ")"})
 _ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 _EXIT = re.compile(r"Exit code (-?\d+)\s*$")
@@ -83,26 +89,88 @@ def _is_op(w: str) -> bool:
     return bool(w) and all(c in "();<>|&" for c in w)
 
 
-def segments(ws: list[str]) -> tuple[list[list[str]], list[str]]:
-    """Simple commands and the control operators between them. Redirections and leading assignments are dropped
-    from each: they change where the output goes or the environment, not which check ran."""
+@dataclass(frozen=True)
+class Redirection:
+    """One redirection as the shell applies it: the descriptor (`<` is 0, `>` is 1, `&>` is "&", stdout and
+    stderr), the operator and its target, kept in the order written."""
+    fd: str
+    op: str
+    target: str
+
+    @property
+    def dup(self) -> bool:
+        """`2>&1`, `>&2`, `>&-`: a descriptor copied or closed, not a file."""
+        return self.op in (">&", "<&") and (self.target.isdigit() or self.target == "-")
+
+    @property
+    def sets(self) -> frozenset[str]:
+        """The descriptors it changes: `&> f`, and `>& f` to a file, set both stdout and stderr."""
+        if self.fd == "&" or (self.op == ">&" and not self.dup and self.fd == "1"):
+            return frozenset({"1", "2"})
+        return frozenset({self.fd})
+
+
+OUTPUT_OPS = frozenset({">", ">>", ">|", "&>", "&>>", ">&"})
+
+
+def segments(ws: list[str]) -> tuple[list[list[str]], list[str], list[list[Redirection]]]:
+    """Simple commands, the control operators between them, and each command's redirections in order. Redirections
+    and leading assignments are not words of the command: they change where output goes or the environment, and
+    _redirect_problem decides whether a run's redirections still run the declared check."""
     segs: list[list[str]] = [[]]
     ops: list[str] = []
+    reds: list[list[Redirection]] = [[]]
     i = 0
     while i < len(ws):
         w = ws[i]
         if w in CONTROL or (_is_op(w) and not any(c in w for c in "<>")):
             ops.append(w)
             segs.append([])
-        elif _is_op(w):  # a redirection: drop it, its target and a file descriptor number written before it
+            reds.append([])
+        elif _is_op(w):  # a redirection, its target and a file descriptor number written before it
             cur = segs[-1]
             if cur and cur[-1].isdigit():
-                cur.pop()
+                fd = cur.pop()
+            else:
+                fd = "&" if w.startswith("&") else "0" if w.startswith("<") else "1"
+            reds[-1].append(Redirection(fd, w, ws[i + 1] if i + 1 < len(ws) else ""))
             i += 1
         else:
             segs[-1].append(w)
         i += 1
-    return [_strip_env(s) for s in segs], ops
+    return [_strip_env(s) for s in segs], ops, reds
+
+
+def _redirect_problem(got: list[list[Redirection]], want: list[list[Redirection]], ran: list[list[str]]) -> str:
+    """Why a command whose words equal a declared check's still is not that check, or "". Each declared redirection
+    must be there, in its order and on its descriptor. Added ones may only send stdout or stderr (not a descriptor
+    the declaration already redirects) to a file the declaration neither reads, writes nor names, or to each other:
+    those leave the exit code the check's. Anything else (other input, a closed or another descriptor, output that
+    empties an input before the check reads it) runs something else."""
+    named = {os.path.normpath(p) for seg in ran for w in seg for p in (w, w.partition("=")[2]) if p}
+    for have, declared in zip(got, want, strict=True):
+        added: list[Redirection] = []
+        n = 0
+        for r in have:
+            if n < len(declared) and r == declared[n]:
+                n += 1
+            else:
+                added.append(r)
+        if n < len(declared):
+            return "it lacks, changes or reorders a redirection of the declaration"
+        taken = frozenset().union(*(r.sets for r in declared))
+        files = {os.path.normpath(r.target) for r in declared if not r.dup and r.target}
+        for r in added:
+            if r.op not in OUTPUT_OPS:
+                return "an input redirection the declaration does not have"
+            if not r.sets <= {"1", "2"} or (r.dup and r.target not in ("1", "2")):
+                return f"it redirects a descriptor other than stdout and stderr ({r.fd if r.fd != '&' else ''}{r.op}" \
+                       f"{r.target})"
+            if r.sets & taken:
+                return "it redirects an output the declaration already redirects"
+            if not r.dup and os.path.normpath(r.target) in files | named:
+                return f"its output is redirected into {r.target}, a path the check reads or names"
+    return ""
 
 
 def _strip_env(seg: list[str]) -> list[str]:
@@ -143,6 +211,7 @@ class Declared:
     name: str
     segs: list[re.Pattern[str]]
     ops: list[str]
+    reds: list[list[Redirection]]  # each command's own redirections, in order (_redirect_problem)
 
 
 def declare(checks: dict[str, Any]) -> list[Declared]:
@@ -151,9 +220,9 @@ def declare(checks: dict[str, Any]) -> list[Declared]:
         ws = words(spec.cmd)
         if not ws:
             continue
-        segs, ops = segments(ws)
+        segs, ops, reds = segments(ws)
         if all(segs):
-            out.append(Declared(name, [_word_pattern(s) for s in segs], ops))
+            out.append(Declared(name, [_word_pattern(s) for s in segs], ops, reds))
     return out
 
 
@@ -195,13 +264,13 @@ def match(command: str, cwd: Path, load: Any = config.load) -> Match | None:
     ws = words(command)
     if not ws:
         return None
-    segs, ops = segments(ws)
+    segs, ops, reds = segments(ws)
     where = cwd
     if len(segs) > 1 and len(segs[0]) == 2 and segs[0][0] == "cd" and ops[0] == "&&":
         where = (cwd / os.path.expanduser(segs[0][1])).resolve()
-        rest, rest_ops = segs[1:], ops[1:]
+        rest, rest_ops, rest_reds = segs[1:], ops[1:], reds[1:]
     else:
-        rest, rest_ops = segs, ops
+        rest, rest_ops, rest_reds = segs, ops, reds
     cfg = load(where)
     if not cfg.checks:
         return None
@@ -209,10 +278,15 @@ def match(command: str, cwd: Path, load: Any = config.load) -> Match | None:
         if (name := wrapped_check(seg)) is not None and name in cfg.checks:
             return Match(name, "wrapped", where, cfg.project, "benchbook check run records it")
     declared = declare(cfg.checks)
+    unrecordable = None  # the first declaration of these words whose redirections differ, if none is exact
     for d in declared:
         if _equal(d, rest, rest_ops):
-            return Match(d.name, "direct", where, cfg.project, junit=cfg.checks[d.name].junit,
-                         definition=cfg.checks[d.name].definition)
+            if not (why := _redirect_problem(rest_reds, d.reds, rest)):
+                return Match(d.name, "direct", where, cfg.project, junit=cfg.checks[d.name].junit,
+                             definition=cfg.checks[d.name].definition)
+            unrecordable = unrecordable or Match(d.name, "unrecordable", where, cfg.project, why)
+    if unrecordable is not None:
+        return unrecordable
     for d in declared:
         if _contains(d, segs, ops):
             return Match(d.name, "unrecordable", where, cfg.project,
@@ -316,35 +390,72 @@ def bash_start(harness: str = "claude-code") -> int:
 def bash_result(harness: str = "claude-code") -> int:
     """harness: which harness runs the hook (`--harness` in its manifest); harnesses.py reads its input."""
     config.hold_notices()  # the harness runs this: nothing may reach stderr
-    from .harnesses import answer, shell_call
+    from .harnesses import answer, context_answer, shell_call
 
-    output = ""
+    texts: list[str] = []
+    event: str | None = None
     try:
         data = _read_input()
         from .session_notes import deliver, for_lead
 
-        if harness == "claude-code" and data.get("session_id") and for_lead(data):
+        if harness == "claude-code":
             event = "PostToolUseFailure" if data.get("hook_event_name") == "PostToolUseFailure" else "PostToolUse"
-            if notes := deliver(data["session_id"]):
-                output = json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": notes}},
-                                    ensure_ascii=False) + "\n"
+            if data.get("session_id") and for_lead(data) and (notes := deliver(data["session_id"])):
+                texts.append(notes)
         call = shell_call(harness, data)
         if call is None:
             return 0
         found = match(call.command, call.cwd)
         if found is None:
             return 0
-        _record(call, found)
+        if (why := _record(call, found)) and (line := hint(call, found, why)):
+            texts.append(line)
     except Exception:  # noqa: BLE001 - a hook must not fail the tool call
         import traceback
 
         _log(f"{EVENT} failed ({harness}): " + traceback.format_exc())
     finally:
-        sys.stdout.write(output or answer(harness))
+        sys.stdout.write(context_answer(harness, "notes", "\n\n".join(texts), event) if texts else answer(harness))
     return 0
 
 
-def _record(call: ShellCall, found: Match) -> None:
+def hint(call: ShellCall, found: Match, why: str) -> str:
+    """The line that tells the agent which ran a declared check why the run was not recorded and how to record one,
+    once per session, agent, repository and check (checks of one name in two repositories are two checks): an empty
+    marker file under the state directory says it was told (no database).
+    Returned for the harnesses that read the hook's answer as context; OpenCode's and Pi's bridges read only the
+    notes hook's answer, so for them it is queued as a session note, which they deliver after the tool result."""
+    import hashlib
+
+    from ..checks.run import find_repo
+    from .session_notes import notes_dir, write_note
+
+    check = found.check
+    agent = call.data.get("agent_id") if call.harness == "claude-code" else None
+    repo = find_repo(found.cwd) or found.cwd.resolve()
+    key = "\0".join((call.harness, call.session_id or "", agent if isinstance(agent, str) else "", str(repo), check))
+    name = hashlib.sha256(key.encode("utf-8")).hexdigest()[:32]
+    if call.session_id:
+        marker = config.state_dir() / HINTS / name
+        marker.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        try:
+            os.close(os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+        except FileExistsError:
+            return ""
+    line = (f"benchbook: this run of the declared check {check} was not recorded ({why}). To record a run, use "
+            f"`benchbook --agent NAME check run {shlex.quote(check)}` (NAME: your agent name) "
+            "from the repository root.")
+    if call.harness in ("opencode", "pi"):
+        if (notes := notes_dir(call.session_id)) is not None:
+            notes.mkdir(parents=True, exist_ok=True, mode=0o700)
+            write_note(notes / f"check-hint-{name}.md", line)
+        return ""
+    return line
+
+
+def _record(call: ShellCall, found: Match) -> str:
+    """Spool a direct run, append the observation. Returns why the run was not recorded when `benchbook check run`
+    would record it (a pipeline or list, a redirection, a raw JUnit pass, a subdirectory), else ""."""
     from ..checks.run import find_repo, git_state, head_branch, resolve_piece, spool_attempt
     from .spooler import _spool_dir
 
@@ -353,6 +464,7 @@ def _record(call: ShellCall, found: Match) -> None:
     repo = find_repo(found.cwd)
     piece, piece_from = resolve_piece(None, head_branch(repo) if repo else None)
     kind, reason = found.kind, found.reason
+    fixable = reason if kind == "unrecordable" else ""
     spool = _spool_dir()
     spool.mkdir(parents=True, exist_ok=True, mode=0o700)
     state = None
@@ -362,12 +474,15 @@ def _record(call: ShellCall, found: Match) -> None:
         elif found.junit and res.status == "ok":
             command = f"benchbook check run {shlex.quote(found.check)}"
             kind, reason = "unrecordable", f"JUnit evidence requires an invocation-specific report; run {command}"
+            fixable = "a raw Bash pass of a JUnit check never counts: a shared report path cannot show which run " \
+                "wrote it"
         elif not project:
             kind, reason = "unrecordable", "no project"
         elif piece is None:
             kind, reason = "unrecordable", "no piece (HEAD is detached and BENCHBOOK_PIECE is unset)"
         elif repo is not None and found.cwd.resolve() != repo:
             kind, reason = "unrecordable", "not run from the repository root, where a declared check runs"
+            fixable = "it ran outside the repository root"
         elif repo is None or (state := git_state(repo)) is None or state.sha is None:
             kind, reason = "unrecordable", "no commit at HEAD"
     line: dict[str, Any] = {
@@ -381,7 +496,7 @@ def _record(call: ShellCall, found: Match) -> None:
     _observe(spool, line)
     if kind != "direct" or project is None or piece is None or state is None or state.sha is None:
         _log(f"{EVENT}: observed {found.check} ({kind}{': ' + reason if reason else ''})")
-        return
+        return fixable
     entry: dict[str, Any] = {
         "piece": piece, "piece_from": piece_from, "check": found.check, "status": res.status,
         "exit_code": res.exit_code, "duration_ms": call.duration_ms,
@@ -393,6 +508,7 @@ def _record(call: ShellCall, found: Match) -> None:
         entry["harness"] = call.harness
     spool_attempt(EVENT, project, entry)
     _log(f"{EVENT}: queued {found.check} {res.status} (exit {res.exit_code}) for piece {piece} at {state.sha[:12]}")
+    return ""
 
 
 def _base_branches(cfg: config.LocalConfig) -> set[str]:

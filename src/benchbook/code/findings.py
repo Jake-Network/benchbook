@@ -15,7 +15,10 @@ whose text is what follows the colon (T05: the report formats seen in the field)
 
 Items: each top-level list item (-, *, + or 1. / 1)) is one finding: its first paragraph is the finding's text;
 nested items and indented paragraphs under it are its details. Lines inside fenced code blocks never start or end
-anything. Empty items and items that only say there is nothing ("none", "없음", "CSS 요청: 없습니다", ...) are not
+anything. The completion lines that close an implementer's report (`piece: <slug>`, `DONE <sha>`, read by
+checks/verify_requests.py with DONE_LINE and PIECE_LINE) end a section too when they are no deeper than the section's
+items, so they never join the last item; indented under an item, such a line is that item's text or detail. Empty
+items and items that only say there is nothing ("none", "없음", "CSS 요청: 없습니다", ...) are not
 findings (_is_nothing).
 """
 from __future__ import annotations
@@ -69,6 +72,44 @@ _PATH = re.compile(r"(?:/|\.{1,2}/)?\.?[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9
 _LINE_SUFFIX = re.compile(r"(?::\d+(?:[:-]\d+)?|#L\d+(?:-L?\d+)?)$")
 _EXT = re.compile(r"\.([A-Za-z][A-Za-z0-9]{0,7})$")
 _ONE_LINE = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?(.+?)[:：][ \t]*(.*)$")
+# The completion lines of an implementer's report. checks/verify_requests.py reads the reported commit and piece with
+# them; _items ends a section at either, so a report's last finding never takes them in. Defined here, in a module
+# the hook path imports without the database layer, so both readers share one pattern.
+DONE_LINE = re.compile(r"(?m)^\s*DONE[ \t]+([0-9a-fA-F]{7,40})[ \t]*$")
+PIECE_LINE = re.compile(r"(?im)^[ \t]*piece:[ \t]*(\S+)[ \t]*$")
+
+
+def _footer(line: str, top: int | None) -> bool:
+    """A completion line that closes the report, not one indented into a list item's description: no deeper than the
+    list items before it (top, their least indentation), at any indentation when there is no list."""
+    return bool(DONE_LINE.fullmatch(line) or PIECE_LINE.fullmatch(line)) and (top is None or _indent(line) <= top)
+
+
+def footer_pieces(report: str) -> list[str]:
+    """The piece names a report's completion footer gives: the `piece:` lines _footer accepts, outside fenced code,
+    with the list items before each tracked as _items tracks them (a heading starts afresh). The re-run hook
+    (checks/verify_requests.py) reads the piece with it, so a `piece:` written into a finding's description is
+    neither the reported piece nor the end of the out-of-scope section."""
+    out: list[str] = []
+    top: int | None = None
+    fence: str | None = None
+    for line in report.splitlines():
+        opening = _FENCE.match(line) if fence is None else None
+        if fence is not None or opening is not None:
+            if opening is not None:
+                fence = opening.group(1)[0] * 3
+            elif fence is not None and line.strip().startswith(fence):
+                fence = None
+            continue
+        if _ATX.match(line):
+            top = None
+        elif _ITEM.match(line):
+            top = _indent(line) if top is None else min(top, _indent(line))
+        elif (m := PIECE_LINE.fullmatch(line)) and _footer(line, top):
+            out.append(m.group(1))
+    return out
+
+
 _MOD = re.compile(r"(?<![A-Za-z0-9_:/-])mod:([A-Za-z0-9](?:[A-Za-z0-9_.-]{0,62}[A-Za-z0-9_])?)")
 
 
@@ -197,7 +238,7 @@ def _items(lines: list[str], want: str) -> list[tuple[str, list[str]]]:
         atx = _ATX.match(line)
         bold = None if atx else _BOLD.match(line)
         if section is not None and (
-                _BREAK.match(line)
+                _BREAK.match(line) or _footer(line, top)
                 or (atx is not None and (section[0] == "bold" or len(atx.group(1)) <= section[1]))
                 or (bold is not None and section[0] == "bold")):
             close()

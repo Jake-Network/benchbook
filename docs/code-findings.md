@@ -94,7 +94,11 @@ the other work's own folder avoids all of this.
   `**Out of scope:**`), whose text equals the configured heading after NFKC normalisation, case folding,
   whitespace collapsing and dropping a trailing colon. A heading section ends at the next heading of the same or a
   higher level (deeper headings inside it are group labels); a bold-line section ends at the next heading of any
-  level or the next bold line. A thematic break (`---`) ends either. Every such section in the report is read.
+  level or the next bold line. A thematic break (`---`) ends either, and so do the lines that close a completion
+  report, `piece: <slug>` and `DONE <sha>`, when they are not indented deeper than the section's items (the hook
+  reads the commit and the piece to re-run by the same rule), so a report that writes them right under its last
+  item does not add them to that item; indented under an item, such a line is part of that item. Every such section
+  in the report is read.
 - **One line**: outside a section, a line `<heading>: <text>` (also as a list item, with the heading in bold, or
   with a full-width colon) is one finding whose text is what follows the colon. `Out of scope: none` is nothing.
 - **The items**: each top-level list item (`-`, `*`, `+`, `1.`, `1)`; a `[ ]` checkbox is dropped) is one finding.

@@ -115,7 +115,8 @@ call by default) can report its commit with a final `DONE <sha>`
 line, a `commit: <sha>` or `커밋: <sha>` line (one parenthesised tail may follow the sha, as in `커밋: 1a2b3c4 (feat/x,
 /path/to/worktree)`), or a single unambiguous full SHA. Benchbook takes the piece
 from the commit's `Benchbook-Piece:` trailer, the report's `piece:` line, or a unique local branch pointing to
-that commit, in that order. The processor runs the same declared checks in a clean worktree and sends the
+that commit, in that order. A `piece:` line counts when it is not indented deeper than the list items before it
+and not inside a fenced code block, so one written into a finding's description is not the reported piece. The processor runs the same declared checks in a clean worktree and sends the
 result back to the parent session: to the lead, after its next tool result, never to a subagent whose tool call
 happens to come first. A completion that needs human review includes that information in the note.
 
@@ -346,6 +347,22 @@ the rule refused (its message is printed). Without lead authority (the default `
 role) verify records the claim, the attempt and the link, decides nothing, and says so; a lead can decide later
 from those records.
 
+With lead authority verify also supersedes the piece's earlier completions that nobody has decided: when the
+implementer reports the piece done again (after fixes, after a review), each completion of the same piece name at
+another commit, recorded before this one and still `proposed` or `inconclusive`, gets the decision `superseded`
+(oracle `none`, `oracle_detail.superseded_by` naming the new claim, decided by the verifier) and a `supersedes` link
+from the new claim, in one transaction. It is a replacement, not a judgement of the old report: a `supported`,
+`verified`, `refuted` or `retracted` completion is never superseded, nor is another report of the same commit or
+one at a commit that descends from the new one (the new report is then of older work). A new completion that is
+`refuted` or `retracted` when the transaction runs replaces nothing, whatever its re-run says; one still `proposed`
+or `inconclusive` does, since the implementer reported the piece again either way. `--no-decide` or a verifier
+without lead authority supersedes nothing. The decision line names the claims it superseded, and `--json`
+lists them under `superseded`. A re-run of a completion already superseded (queued before the new report, say) is
+recorded and linked as usual and decides nothing: superseded is final, and the line says which claim replaced it.
+A supersede of a claim waits while a re-run of it is deciding (from the status read its decision is based on through
+the decision it writes), so the two never interleave: a supersede that came first ends the re-run as above, one that
+comes during it applies after the decision.
+
 The automatic re-run of a subagent's report (`benchbook hook agent-result`) decides as `rerun@<host>` (orchestrator
 role), or as the token's agent with the token's role. When it passed and still decided nothing, its line says why
 after `checked: none`, for example `checked: none (recorded by a worker agent; a lead decides)`.
@@ -384,8 +401,8 @@ benchbook --agent lead decide e:<failed run> invalidated --oracle human --ration
 benchbook --agent lead check verify <piece> <sha> --reported-by <worker>
 ```
 
-`--json` adds `decision` (`verified`, `inconclusive` or null), `decision_reason`, `needs_person`, `evidence`
-and `decisions`. The exit code still says only whether every check passed.
+`--json` adds `decision` (`verified`, `inconclusive` or null), `decision_reason`, `needs_person`, `evidence`,
+`decisions` and `superseded`. The exit code still says only whether every check passed.
 
 ### Local mode and tokens
 

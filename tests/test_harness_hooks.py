@@ -351,6 +351,26 @@ def test_same_boundary_brief_and_one_shot_notes(harness: str, gate_repo: Path, t
     assert (empty.returncode, empty.stderr, empty.stdout) == (0, "", harnesses.answer(harness))
     assert (notes / "delivered" / "note.md").is_file()
 
+@pytest.mark.parametrize("harness", sorted(RUNS))
+def test_an_unrecorded_check_run_is_explained_in_each_harness(harness: str, gate_repo: Path, tmp_path: Path) -> None:
+    """The hint goes where each harness takes context after a shell call; OpenCode's and Pi's bridges read the
+    notes hook's answer only, so for them it waits as a session note."""
+    env = cli_env(tmp_path)
+    data = load(RUNS[harness][0], gate_repo, f"{PY} check_ok.py > out.txt 2>&1; tail -20 out.txt")
+    p = run_hook("bash-result", harness, data, env, gate_repo)
+    assert p.returncode == 0 and p.stderr == "", p.stderr
+    if harness in ("opencode", "pi"):
+        assert p.stdout == harnesses.answer(harness)
+        tool = load("opencode/session_start.json", gate_repo) if harness == "opencode" else data
+        p = run_hook("notes", harness, tool, env, gate_repo)
+    said = _context(p.stdout, harness, "PostToolUse")
+    assert "check unit was not recorded" in said and "`benchbook --agent NAME check run unit`" in said
+    again = run_hook("bash-result", harness, data, env, gate_repo)
+    assert (again.returncode, again.stdout, again.stderr) == (0, harnesses.answer(harness), "")
+    if harness in ("opencode", "pi"):
+        assert run_hook("notes", harness, tool, env, gate_repo).stdout == harnesses.answer(harness)
+
+
 def _commands(entries: list[dict[str, Any]]) -> list[str]:
     return [h["command"] for e in entries for h in e.get("hooks", [e])]
 

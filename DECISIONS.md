@@ -296,7 +296,15 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
 - **A verified line says whether it still applies (T10).** `applies at HEAD` when the piece's files are the same at HEAD
   (an unmarked line reads as "HEAD moved, so it no longer applies"); `changed since (N commits)` counting only commits
   that touched them, which says how much of the piece moved, not how busy the branch was; `not merged into this branch`
-  when HEAD never had the commit (a diff alone would read that as changed); `commit not in this checkout`. The compared
+  when HEAD never had the commit (a diff alone would read that as changed); `merged (cherry-pick)` when HEAD has every
+  own commit of it under another commit with the same patch id, counting changes from HEAD's copy (a field lead
+  integrating by cherry-pick saw five of seven verified pieces as not merged). Each pair is confirmed with
+  `patch-id --verbatim`: git's patch id leaves whitespace out, so `value = "a b"` and `value = "ab"` passed as one
+  patch, and whitespace can change what code does; `commit not in this checkout`. The
+  patch comparison covers merge-base..HEAD and merge-base..commit, and all of one brief's share 2 s of their own
+  git time, since a long integration branch makes each one slower; past that the line keeps `not merged into this
+  branch`, which HEAD's history still shows. The brief's other git calls are not charged to it: on a slow checkout
+  they used it up before the first comparison. The compared
   set is the recorded files (`payload.files`), else the declared paths, else the directories: the files are what the
   re-run checked. Nothing to compare, or a git call past 2 s, leaves the line unmarked rather than guess. A discarded
   approach keeps its place unmarked: its signature still says what failed.
@@ -324,13 +332,32 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   longer timeout, another command or name), and then no run has the old one again.
 - **Undecided completions leave the brief after 3 days** (`RECENT_DAYS`) and are only counted. In a field repository
   eleven completions, all merged and none decided, took most of every session's brief within four days. Recognising the
-  merge instead does not work: cherry-picks, squashes and review fixes change both the commit and its patch id.
-  Recording the integration at the merge gate would add a record kind that also counts commands that failed. The cost:
+  merge instead does not work in general: a clean cherry-pick keeps the patch id, so such a line says `merged
+  (cherry-pick)` (`merged into HEAD` for the commit itself), but squashes and review fixes change it, and a mark is
+  not a decision. Recording the integration at the merge gate would add a record kind that also counts commands that
+  failed. The cost:
   a completion that still needs a person is after 3 days only a number and a search command. "Re-run, not decided" has
   one line per piece, its newest completion among the recent ones: a piece judged recent by one commit and shown by
   another put an 8-day-old re-run on the line and hid yesterday's. `status` has no such cut and reads each piece at its
   latest reported commit.
 - **The footer asks for the approach name:** naming it is what makes a failure a discarded approach.
+- **A scoped brief's findings title also counts the project's open findings** when the two differ: `(2 of 41 in
+  scope, 78 in project)`. In the field `status` said 78 open and the brief 2 of 41, and neither said what it left out.
+  The project's count is the one `status` gives; the lines stay those in scope.
+- **One failure on 3 or more pieces is one brief line,** "same failure on N pieces, environment suspected", naming
+  the first few. In the field 14 pieces that never touched the media module failed one media test while the object
+  storage was down, and their 14 claims filled "Discarded approaches". Only the brief groups them: each claim is still
+  recorded and still the piece's (whether such a failure counts against the piece is the verification policy's call,
+  "Environment failures"), and `get`, `search` and the PR summary show them one by one. A noted dead end is not
+  grouped, since its signature is a person's reason. The section counts lines, so its "N of M" stays what can be shown.
+  The `test changed since` mark is judged per claim, each at its own commit: taken from the newest claim alone, one
+  failure on an older test version marked and moved a group two pieces still failed on. A group moves to the end only
+  when the test changed for all its claims, else it says for how many.
+- **`--here` leaves out untracked root files of a kind nothing tracked has.** Untracked files are in the scope so that
+  work not yet added counts; in the field the root held a person's `.docx` and `.zip`, which became scope in every
+  session (and enough of them would lift the scope to the whole repository). An untracked file in a directory, or at
+  the root with a suffix some tracked file has, still counts: a suffix rule alone would drop a new kind of code in a
+  directory, and a root rule alone a new root `tool.py`.
 - **A checkout's brief covers the pieces merged into it:** `--here` adds every piece with a completion at a commit among
   HEAD's newest 5,000, by commit rather than branch name, since workers' branches are often deleted after the merge.
 - **A lead records its own dead ends and findings on purpose** (`discard`, `finding add`), and a code project's session
@@ -615,6 +642,33 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   minute. Not a refutation: the commit may be right, and the report may say why nothing changed.
 - **Disagreement is inconclusive in either direction; a lone failing re-run decides nothing,** because `refuted` is
   final and flakes exist.
+- **A later completion of a piece supersedes its earlier undecided ones.** In a field ledger 43 of 51 completions
+  stayed `proposed`: an implementer reporting DONE at A, then at B after fixes, left A open beside B, and nobody
+  closes a report the implementer itself replaced. So `check verify` with lead authority, when it decides a claim,
+  decides `superseded` (oracle `none`) for the piece's completions at other commits recorded before it that are
+  still `proposed` or `inconclusive`, with a `supersedes` link, in one transaction under the decision lock. It is a
+  replacement, not a judgement, so it needs no oracle and never overwrites one: `supported`, `verified`, `refuted`
+  and `retracted` stay. The key is the piece name, across branches, as for every other piece record; another report
+  of the same commit is not a replacement, and neither is a report whose commit an earlier claim's commit descends
+  from (a late report of older work). It is decided by the verifier that decides the new claim (`rerun@<host>`,
+  `--agent lead`, a lead's token), at its decision step rather than when the claim is inserted: the hook's run
+  without the report's start records first and decides later, and `--no-decide` and nameless verifiers only record.
+  Only a new claim that is `proposed`, `inconclusive`, `supported` or `verified` under the lock replaces anything:
+  a refuted or retracted report was judged wrong or withdrawn, and superseding the earlier one would leave the piece
+  nothing open but a final no (a queued re-run of a report a person had refuted did that in review). A pending or
+  inconclusive one does, since the implementer reported again whatever the re-run says and disagreeing runs judge
+  neither report. A re-run of an already superseded claim keeps its attempt and link and decides nothing, saying
+  which claim replaced it; superseded is final, so a late re-run cannot bring the old report back.
+- **A claim's judgement and its supersede never interleave.** `check verify` holds the claim's judgement lock
+  (`Ledger.judging`, an advisory lock on a connection of its own) from the status read its decision is based on
+  through the decision it writes, and `supersede_open` takes the same lock for each target before it reads the target's
+  status, so a supersede waits for a judgement in progress and then applies to what the claim is after it. A supersede
+  that landed before the lock is seen by the judgement's own read, which ends as a late re-run of a superseded claim
+  does. Catching the refused transition and re-reading the status was the first fix, and it was not enough: it
+  covered only a supersede that landed between the read and the write that failed, while the judgement still chose its
+  branch from a status that was stale by then, so a claim superseded just before the read asked a person to decide a
+  closed claim with a command that could not run. Every caller takes the judgement locks before the project lock and
+  in one order, so a lock wait never forms a cycle.
 - **A retried verification finishes from the attempt it recorded.** The spool's receipt is the attempt id; when it is
   already in the ledger, verify rebuilds the run from the stored metrics instead of running again, since a second run
   could disagree with what is stored and link the opposite way.
@@ -819,9 +873,23 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
 - **Adoption is idempotent.** A copy's name derives from the original's, and it is written only when neither it nor its
   record in `adopted.done` exists. An entry keeps its receipt through rotations; for a check attempt that is its
   experiment id, so a retry after the database committed reuses the row.
-- **Hook matching is word equality** after dropping quotes, leading assignments and redirections, with one leading
-  `cd DIR &&` and optional `{junit}`, from the repo root. Pipelines and lists are observed, not recorded (their exit
+- **Hook matching is word equality** after dropping quotes and leading assignments, with one leading `cd DIR &&` and
+  optional `{junit}`, from the repo root, **and redirection containment**: each redirection is kept as (descriptor,
+  operator, target) in order, the declaration's must all be there in order, and the run may add only stdout or
+  stderr sent to a file the declaration neither reads, writes nor names, or to each other. Those leave the exit code
+  the check's, which is why `check > out.txt 2>&1` is recorded; anything else runs something else and is observed,
+  not recorded. The first fix dropped every redirection and compared only the sorted input ones: review found a
+  swapped pair of inputs (last one wins) recorded as the declared grep's pass, `<` taken for `3<`, an output that
+  empties the input first, and a same-words declaration listed earlier hiding the exact one. Each was one more case
+  of comparing a projection of the redirections, so the matcher now compares the redirections themselves and tries
+  every declaration before calling a run unrecordable. Pipelines and lists are observed, not recorded (their exit
   code is not the check's); `check run` is recorded once, by the wrapper.
+- **An unrecorded check run is explained to the agent that ran it.** In one field ledger 154 of 190 observed runs were
+  `unrecordable` (`check > out.txt; tail out.txt`, `check | tail`) and only hook.log said so, so agents kept
+  running checks that way. When `check run` would have recorded the run, the bash-result hook answers one line naming
+  it, once per session, agent, repository and check (a marker file, no database), so a repeated pipeline costs no context.
+  Recording a pipeline's run was not chosen: the hook input carries the exit code of the whole command,
+  which is the last command's.
 - **The completion gate fails open** on no project, no checks, no piece, no commit, a project outside the code pack, or
   any error.
 - **The completion gate holds a task only on a live piece's branch** (a live `piece start` intent names it, or
@@ -875,6 +943,14 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   database or a shared directory would fail from the overlap in a way that reads as the commit's, so the default is
   sequential. The early run is used only when both runs counted the same JUnit checks, and an interruption stops it and
   removes its worktree.
+- **Each run of the checks gets its own `BENCHBOOK_RUN_ID`, not a lock.** In a field run (2026-12-19) every re-run
+  of a swarm failed on one fixed temporary database name that the repository's tests create and drop, while the same
+  commit passed alone. benchbook's own re-runs of one spool already run one at a time (the verify lane's lock); what
+  overlapped them were runs benchbook does not start, the implementers' and the lead's own test runs, and inside one
+  verify the merge-base run of `parallel_baseline`. A lock or a `[verify] max_parallel` would order only benchbook's
+  runs, slowing the queue without covering those, so each run gets a name instead: a short id, new per run of the
+  checks and shared by its `prepare` and checks, after which a repository names what lives outside the worktree.
+  Runs benchbook does not start need the repository's own fallback (`${BENCHBOOK_RUN_ID:-$$}`).
 - **Measured** (`scripts/measure_rerun_queue.py`, eight pieces at once, a check suite of about 11 s): the first
   verdict came after 23 s and the last after 183 s, or 11 s and 92 s with `[verify] parallel_baseline`; for a suite
   that waits more than it computes one verify went from 22.8 s to 11.5 s. The merge-base run is 47% to 50% of a verify
@@ -1134,9 +1210,8 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   shared-resource question to every repository; this waits for a swarm run that shows the queue as the bottleneck.
 - **A Stop hook that holds a lead's turn while a verdict waits,** added only if a lead is seen ending its turn with one
   waiting; so far each verdict came as a next tool result of the same turn.
-- **A scoped brief line counting open findings outside its scope.** It changes the brief's format.
-- **A squash-merged piece** reads as unmerged once its paths change; telling it apart needs the PR's merge commit in the
-  ledger.
+- **A squash-merged piece** reads as unmerged once its paths change (a cherry-picked one is recognised by patch id, a
+  squash changes the patch); telling it apart needs the PR's merge commit in the ledger.
 - **The GitHub Action on a real runner** has not been confirmed.
 
 ## Former sections

@@ -106,6 +106,16 @@ CHECKS = parse_checks({"unit": {"cmd": "uv run pytest tests -q --junitxml={junit
     ("env CI=1 uv run ruff check src", ("lint", "direct")),
     ("uv run ruff check src 2>&1", ("lint", "direct")),
     ("uv run ruff check src > /tmp/out.txt 2>/dev/null", ("lint", "direct")),
+    # output redirections leave the exit code the check's (field report 2026-12-19, §1.4)
+    ("uv run ruff check src > /tmp/out.txt 2>&1", ("lint", "direct")),
+    ("uv run ruff check src &>> /tmp/out.txt", ("lint", "direct")),
+    ("uv run ruff check src >&2", ("lint", "direct")),
+    ("uv run ruff check src > /tmp/out.txt 2>&1; tail -20 /tmp/out.txt", ("lint", "unrecordable")),
+    # other input, or output written into a path the check names, is not the declared check
+    ("uv run ruff check src < /dev/null", ("lint", "unrecordable")),
+    ("uv run ruff check src <<< y", ("lint", "unrecordable")),
+    ("uv run ruff check src > ./src/ 2>&1", ("lint", "unrecordable")),
+    ("uv run pytest tests -q --junitxml=r.xml > r.xml", ("unit", "unrecordable")),
     ("cd /elsewhere && uv run ruff check src", ("lint", "direct")),
     ("uv run ruff check src 2>&1 | tail -5", ("lint", "unrecordable")),
     ("make build && uv run ruff check src", ("lint", "unrecordable")),
@@ -124,6 +134,61 @@ def test_matching_rule(command: str, expected: tuple[str, str] | None, tmp_path:
     cfg = LocalConfig(project="p", checks=CHECKS)
     found = check_hooks.match(command, tmp_path, load=lambda _: cfg)
     assert ((found.check, found.kind) if found else None) == expected
+
+
+def test_an_input_redirection_of_the_declaration_is_part_of_the_check(tmp_path: Path) -> None:
+    cfg = LocalConfig(project="p", checks=parse_checks({"seed": {"cmd": "python seed.py < data.txt"}}))
+    kind = {c: (f.kind if (f := check_hooks.match(c, tmp_path, load=lambda _: cfg)) else None)
+            for c in ("python seed.py < data.txt > log.txt", "python seed.py", "python seed.py < other.txt")}
+    assert kind == {"python seed.py < data.txt > log.txt": "direct", "python seed.py": "unrecordable",
+                    "python seed.py < other.txt": "unrecordable"}
+
+
+def _kinds(checks: dict[str, Any], commands: list[str], cwd: Path) -> dict[str, tuple[str, str] | None]:
+    cfg = LocalConfig(project="p", checks=parse_checks(checks))
+    return {c: ((f.check, f.kind) if (f := check_hooks.match(c, cwd, load=lambda _: cfg)) else None)
+            for c in commands}
+
+
+def test_redirections_keep_their_order_and_file_descriptor(tmp_path: Path) -> None:
+    """Review of PR #74 (P1): input redirections were sorted and their descriptors dropped, so the declared grep with
+    its two inputs swapped (exit 0 where the declared one exits 1) was spooled as the declared check's pass."""
+    (tmp_path / "hay.txt").write_text("needle\n")
+    (tmp_path / "empty.txt").write_text("")
+    declared, swapped = "grep -q needle < hay.txt < empty.txt", "grep -q needle < empty.txt < hay.txt"
+    codes = [subprocess.run(["bash", "-c", c], cwd=tmp_path).returncode for c in (declared, swapped)]
+    assert codes == [1, 0]  # the last input redirection is the one grep reads
+    assert _kinds({"grep": {"cmd": declared}}, [declared, swapped], tmp_path) == {
+        declared: ("grep", "direct"), swapped: ("grep", "unrecordable")}
+    cat = {"cat": {"cmd": "cat < data.txt"}}
+    assert _kinds(cat, ["cat < data.txt", "cat 0< data.txt", "cat 3< data.txt", "cat < data.txt > data.txt",
+                        "cat < data.txt >> ./data.txt", "cat < data.txt > out.txt 2>&1", "cat < data.txt >&-",
+                        "cat < data.txt 1>&3", "cat < data.txt 2> err.txt"], tmp_path) == {
+        "cat < data.txt": ("cat", "direct"),
+        "cat 0< data.txt": ("cat", "direct"),  # < is 0<
+        "cat 3< data.txt": ("cat", "unrecordable"),  # another descriptor: cat reads its stdin
+        "cat < data.txt > data.txt": ("cat", "unrecordable"),  # the output empties the input before cat reads it
+        "cat < data.txt >> ./data.txt": ("cat", "unrecordable"),
+        "cat < data.txt > out.txt 2>&1": ("cat", "direct"),
+        "cat < data.txt >&-": ("cat", "unrecordable"),  # a closed stdout can fail the check
+        "cat < data.txt 1>&3": ("cat", "unrecordable"),
+        "cat < data.txt 2> err.txt": ("cat", "direct")}
+
+
+def test_every_declaration_is_tried_before_a_redirection_makes_a_run_unrecordable(tmp_path: Path) -> None:
+    """Review of PR #74 (P2): with two checks of the same words and different inputs, the first declared hid the
+    second: running the second exactly was reported as the first's unrecordable run."""
+    both = {"data": {"cmd": "cat < data.txt"}, "expected": {"cmd": "cat < expected.txt"}}
+    assert _kinds(both, ["cat < expected.txt", "cat < data.txt", "cat < other.txt"], tmp_path) == {
+        "cat < expected.txt": ("expected", "direct"), "cat < data.txt": ("data", "direct"),
+        "cat < other.txt": ("data", "unrecordable")}
+    # a declaration's own output redirection is part of the check; only redirections added to it are free
+    own = {"lint": {"cmd": "ruff check src > lint.txt"}}
+    assert _kinds(own, ["ruff check src > lint.txt", "ruff check src > lint.txt 2>&1", "ruff check src > other.txt",
+                        "ruff check src", "ruff check src 2> lint.txt"], tmp_path) == {
+        "ruff check src > lint.txt": ("lint", "direct"), "ruff check src > lint.txt 2>&1": ("lint", "direct"),
+        "ruff check src > other.txt": ("lint", "unrecordable"), "ruff check src": ("lint", "unrecordable"),
+        "ruff check src 2> lint.txt": ("lint", "unrecordable")}
 
 
 def test_a_leading_cd_moves_the_check(tmp_path: Path) -> None:
@@ -208,6 +273,60 @@ def test_a_check_run_from_a_subdirectory_is_not_recorded(gate_repo: Path, tmp_pa
     [line] = observed(tmp_path)
     assert (line["check"], line["kind"]) == ("quick", "unrecordable") and "repository root" in line["reason"]
     assert not list((tmp_path / "state").glob("benchbook/spool/*/*.json"))
+
+
+def _hint(p: subprocess.CompletedProcess[str]) -> str:
+    assert p.returncode == 0 and p.stderr == "", p.stderr
+    if not p.stdout:
+        return ""
+    out = json.loads(p.stdout)["hookSpecificOutput"]
+    assert out["hookEventName"] == "PostToolUse"
+    return str(out["additionalContext"])
+
+
+def test_an_unrecorded_run_is_explained_once_per_session_agent_and_check(gate_repo: Path, tmp_path: Path,
+                                                                          lg: Ledger) -> None:
+    """Field report 2026-12-19 (§1.4): 154 of 190 observed check runs were unrecordable and only hook.log said why."""
+    env = cli_env(tmp_path)
+    piped = f"{PY} check_ok.py > out.txt 2>&1; tail -20 out.txt"
+    data = fixture("post_tool_use_bash.json", gate_repo, piped)
+    first = _hint(hook("bash-result", data, env, gate_repo))
+    assert "check unit was not recorded (inside a pipeline or list" in first
+    assert "`benchbook --agent NAME check run unit`" in first
+    assert _hint(hook("bash-result", data, env, gate_repo)) == ""  # told once
+    assert "check unit" in _hint(hook("bash-result", {**data, "agent_id": "agent-impl-2"}, env, gate_repo))
+    assert "check unit" in _hint(hook("bash-result", {**data, "session_id": "s-bash-2"}, env, gate_repo))
+    assert "check quick" in _hint(hook("bash-result", fixture("post_tool_use_bash.json", gate_repo, "true | cat"),
+                                       env, gate_repo))
+    sub = gate_repo / "tests"
+    in_sub = {**fixture("post_tool_use_bash.json", sub, "true"), "session_id": "s-bash-4"}  # quick: told in s-bash-1
+    assert "outside the repository root" in _hint(hook("bash-result", in_sub, env, sub))
+    # a run written to a file and nothing else is the check: recorded, nothing to say
+    direct = fixture("post_tool_use_bash.json", gate_repo, f"{PY} check_ok.py > out.txt 2>&1")
+    assert _hint(hook("bash-result", {**direct, "session_id": "s-bash-3"}, env, gate_repo)) == ""
+    [row] = wait_attempts(lg, 1)
+    assert row["config"]["checks"] == ["unit"] and row["metrics"]["checks"] == {"unit": "ok"}
+    assert [o["kind"] for o in observed(tmp_path)] == ["unrecordable"] * 6 + ["direct"]
+
+
+def test_the_hint_is_given_once_per_repository_too(gate_repo: Path, tmp_path: Path, code_project: str) -> None:
+    """Review of PR #74 (P3): two repositories with a check named unit in one session shared the marker, so the
+    second repository's first unrecorded run was not explained."""
+    other = make_checkout(tmp_path / "other", code_project, cfg=GATE_CONFIG.format(project=code_project, py=PY))
+    env = cli_env(tmp_path)
+    piped = f"{PY} check_ok.py | tail -2"
+    said = [_hint(hook("bash-result", fixture("post_tool_use_bash.json", repo, piped), env, repo))
+            for repo in (gate_repo, other, other)]
+    assert ["check unit" in s for s in said] == [True, True, False]
+
+
+def test_a_raw_pass_of_a_junit_check_is_explained(tmp_path: Path, code_project: str, db_url: str) -> None:
+    cfg = GATE_CONFIG.replace('cmd = "{py} check_ok.py"', 'cmd = "{py} check_ok.py --junitxml={{junit}}"\njunit = true')
+    repo = make_checkout(tmp_path / "repo", code_project, cfg=cfg.format(project=code_project, py=PY))
+    start_piece(db_url, code_project, repo)
+    data = fixture("post_tool_use_bash.json", repo, f"{PY} check_ok.py --junitxml=r.xml")
+    said = _hint(hook("bash-result", data, cli_env(tmp_path), repo))
+    assert "a raw Bash pass of a JUnit check never counts" in said and "check run unit" in said
 
 
 def test_the_bash_hook_never_loads_the_database_layer(gate_repo: Path, tmp_path: Path) -> None:

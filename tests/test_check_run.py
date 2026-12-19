@@ -341,6 +341,19 @@ def test_a_failure_seen_before_names_the_first_attempt(repo: Path, tmp_path: Pat
     assert elsewhere.returncode == 3 and b"seen before" not in elsewhere.stderr
 
 
+def test_each_check_run_has_its_own_run_id(tmp_path: Path, code_project: str) -> None:
+    """BENCHBOOK_RUN_ID (check verify's, tests/test_checks.py) is set for check run too, new on every run."""
+    seen = tmp_path / "ids"
+    write = f'echo \\"$BENCHBOOK_RUN_ID\\" >> {seen}'
+    repo = make_checkout(tmp_path / "repo", code_project,
+                         cfg=config_text(code_project) + f'\n[checks.ids]\ncmd = "{write}"\n')
+    for i in range(2):
+        p = run(repo, cli_env(tmp_path / f"s{i}", BENCHBOOK_RUN_ID="outer"), "check", "run", "ids")
+        assert p.returncode == 0, p.stderr
+    ids = seen.read_text().split()
+    assert len(ids) == 2 and ids[0] != ids[1] and "outer" not in ids
+
+
 def test_only_a_failure_asks_the_ledger(repo: Path, tmp_path: Path, lg: Ledger, monkeypatch: pytest.MonkeyPatch,
                                         capfd: pytest.CaptureFixture[str]) -> None:
     """A passing run never looks anything up (its time is the 300 ms budget above); a failing one asks once, with

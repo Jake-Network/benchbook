@@ -119,7 +119,8 @@ worktree: it is found from a linked worktree inside it, or when `core.worktree` 
 tree, a symlink (the file, or a folder of its path in the commit), a file missing from both or a tracked path fails the
 preparation. The attempt records the names of the copied files and whether `prepare` ran (`metrics.prepared`), never
 their content. When the preparation fails, no check runs: the attempt is an environment failure
-(`run_status = "error"`, `metrics.environment = true`), with no link to the completion and no discarded approach. `[verify]` comes from where the checks come from: the merge-base's config.toml, or the pin.
+(`run_status = "error"`, `metrics.environment = true`, and `metrics.environment_reason` naming the step and how it
+exited), with no link to the completion and no discarded approach. `[verify]` comes from where the checks come from: the merge-base's config.toml, or the pin.
 
 `parallel_baseline = true` starts the merge-base run that counts JUnit testcases ([Added tests and weakened
 tests](#added-tests-and-weakened-tests)) in its own worktree at the same time as the commit's checks, instead of
@@ -128,6 +129,14 @@ changed guarded files takes about one run of the checks instead of two when the 
 Leave it off when two copies of the checks would share something: a fixed port, a database, a lock file, a
 directory outside the worktree. The early run's result is used only when the commit's run counted exactly the same
 checks; an interrupted verify stops it with its own.
+
+Every run of the checks has its own `BENCHBOOK_RUN_ID` in its environment: 12 hex characters, new for each worktree
+`check verify` runs the checks in (the commit's, its retry's, the merge-base's) and for each `check run`, and the same
+for `prepare` and every check of one run. A check that makes something outside the worktree can name it after the
+id, so that two runs at once do not share it: a test database `app_test_${BENCHBOOK_RUN_ID:-$$}`, a port, a bucket,
+a directory. Re-runs of one spool run one at a time, but they can overlap runs benchbook does not start (an
+implementer's own `pytest`, the lead's, CI), which have no id, hence the fallback, and the merge-base run of
+`parallel_baseline`, which has its own. With the shared things named this way, `parallel_baseline` can stay on.
 
 ### Environment failures
 
@@ -168,7 +177,7 @@ of an environment difference: a failing check is an environment failure only whe
    way (the same signature element, or every failing JUnit test fails there too).
 
 When every failing check is an environment failure, the attempt is `run_status = "error"` with
-`metrics.environment = true` and `baseline_signature`, and no refutes link or discarded approach is written; the
+`metrics.environment = true`, `metrics.environment_reason` and `baseline_signature`, and no refutes link or discarded approach is written; the
 command says "environment: unit fails the same way at the merge-base a1b2c3d4e5f6; not counted against the piece".
 For missing declarations it adds what to fix: have `[verify] copy` or `prepare` provide the `.d.ts`. Otherwise the
 failure refutes the claim. Any other failure needs the implementer's pass, whichever file it is in: a piece usually makes an
@@ -176,6 +185,22 @@ existing test pass, or an existing module build, without touching the file that 
 declare those types, and that did not, is read wrongly: it stays undecided, not verified.
 The merge-base run happens only when condition 1 holds, and a commit that
 is its own merge-base is not compared. Declaring `[verify] copy` (above) avoids the question for known files.
+
+A service the checks need (a database, object storage, a queue) avoids it the same way: probe it at the end of
+`prepare`, so that an outage fails the preparation, which runs no check and refutes nothing, instead of failing tests
+the piece may not have touched:
+
+```toml
+[verify]
+prepare = "uv sync --frozen && curl -sf http://127.0.0.1:8333/ >/dev/null && pg_isready -q -h 127.0.0.1"
+```
+
+The attempt (`metrics.environment_reason`, the command as declared and its exit, never its output) and the lead's
+line from the automatic re-run name the step and how it exited, also when a request runs again and reads its attempt
+back:
+`environment failure ([verify] prepare (uv sync --frozen && curl ...) exit 7)`, a reason longer than 160 characters
+cut in the middle so the exit stays. The output is not shown there, so a probe that leaves no doubt exits with a code of
+its own (`curl -sf ... || exit 75`). Each re-run probes again: none of this is cached.
 
 ### Added tests and weakened tests
 
