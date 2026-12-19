@@ -297,7 +297,8 @@ recorded and `benchbook --agent NAME check run <check>` to record one, with the 
 call came from a subagent (the name its completion is reported under, so the run counts as that implementer's), and the
 same command as `set -o pipefail; benchbook ... check run <check> 2>&1 | tail -20`, which is recorded too, exits with the
 check's status (without `pipefail` a pipeline's status is `tail`'s, so a failed check would read as a pass) and leaves
-only the end of the output in the agent's context.
+only the end of the output in the agent's context. The other harnesses get the plain command alone: their shell may be
+a POSIX `sh`, where `set -o pipefail` is an error that ends the shell before the check runs.
 It comes once per session, agent (`agent_id`), repository and check;
 an empty marker file under `~/.local/state/benchbook/check-hints/` says it was given, so the hint costs no
 database access, and a Bash call that is not a declared check never reaches it.

@@ -347,6 +347,20 @@ def test_the_hints_shorter_run_is_recorded_and_keeps_the_exit_status(tmp_path: P
     assert {r["author"] for r in rows} == {"implementer"}
 
 
+@pytest.mark.parametrize("harness", ["codex", "gemini", "cursor", "opencode", "pi"])
+def test_only_claude_code_gets_the_pipefail_run(tmp_path: Path, harness: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review of PR #75: `set -o pipefail` is an error in a POSIX sh such as dash, which ends the shell before the check
+    runs. Only Claude Code's Bash tool is known to run bash or zsh."""
+    from benchbook.hooks.harnesses import ShellCall
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setattr("benchbook.hooks.session_notes.notes_dir", lambda session: tmp_path / "notes")
+    call = ShellCall(harness, "true | cat", tmp_path, {}, session_id=f"s-{harness}")
+    said = check_hooks.hint(call, check_hooks.Match("quick", "unrecordable", tmp_path), "inside a pipeline")
+    text = said or "".join(p.read_text() for p in (tmp_path / "notes").glob("check-hint-*.md"))
+    assert "check run quick" in text and "pipefail" not in text and "tail -20" not in text
+
+
 def test_the_hint_is_given_once_per_repository_too(gate_repo: Path, tmp_path: Path, code_project: str) -> None:
     """Review of PR #74 (P3): two repositories with a check named unit in one session shared the marker, so the
     second repository's first unrecorded run was not explained."""

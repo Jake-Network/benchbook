@@ -447,11 +447,13 @@ def hint(call: ShellCall, found: Match, why: str) -> str:
     # harnesses' agent_type can be the primary agent (OpenCode's build), which names no implementer.
     named = call.agent_type if call.harness == "claude-code" else None
     run = f"benchbook --agent {shlex.quote(named) if named else 'NAME'} check run {shlex.quote(check)}"
-    # pipefail: without it the pipeline's status is tail's, and a failed check reads as a pass (review of PR #75)
+    # pipefail: without it the pipeline's status is tail's, and a failed check reads as a pass (review of PR #75). Only
+    # Claude Code's Bash tool is known to run bash or zsh; in a POSIX sh such as dash `set -o pipefail` is an error
+    # that ends the shell before the check runs, so the other harnesses get the plain command alone.
+    shorter = (f"; `set -o pipefail; {run} 2>&1 | tail -20` is recorded too, keeps the check's exit status and leaves "
+               f"only the end of the output in your context" if call.harness == "claude-code" else "")
     line = (f"benchbook: this run of the declared check {check} was not recorded ({why}). To record a run, use "
-            f"`{run}`{'' if named else ' (NAME: your agent name)'} from the repository root; "
-            f"`set -o pipefail; {run} 2>&1 | tail -20` is recorded too, keeps the check's exit status and leaves "
-            f"only the end of the output in your context.")
+            f"`{run}`{'' if named else ' (NAME: your agent name)'} from the repository root{shorter}.")
     if call.harness in ("opencode", "pi"):
         if (notes := notes_dir(call.session_id)) is not None:
             notes.mkdir(parents=True, exist_ok=True, mode=0o700)
