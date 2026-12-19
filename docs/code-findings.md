@@ -96,7 +96,7 @@ the other work's own folder avoids all of this.
   higher level (deeper headings inside it are group labels); a bold-line section ends at the next heading of any
   level or the next bold line. A thematic break (`---`) ends either, and so do the lines that close a completion
   report, `piece: <slug>` and `DONE <sha>`, when they are not indented deeper than the section's items (the hook
-  reads them with the same patterns to find the commit to re-run), so a report that writes them right under its last
+  reads the commit and the piece to re-run by the same rule), so a report that writes them right under its last
   item does not add them to that item; indented under an item, such a line is part of that item. Every such section
   in the report is read.
 - **One line**: outside a section, a line `<heading>: <text>` (also as a list item, with the heading in bold, or

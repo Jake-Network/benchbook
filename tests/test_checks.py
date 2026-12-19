@@ -1421,6 +1421,22 @@ def test_guard_compares_junit_counts_in_the_current_environment(
     assert rec.outcome is not None and rec.outcome.person
 
 
+def test_a_piece_line_in_a_findings_description_is_not_the_reported_piece(tmp_path: Path) -> None:
+    """Review of PR #74: the re-run hook read every piece: line of the report, so one indented into a finding's
+    description beside the real footer made two names and no automatic re-run. It reads the footer by the rule
+    findings.parse ends an out-of-scope section with (findings.footer_pieces)."""
+    from benchbook.checks.verify_requests import reported_target
+
+    repo = make_repo(tmp_path / "repo")
+    sha = piece(repo, "real-piece", {"impl.txt": "fixed\n"})
+    report = (f"Done.\n\n## 범위 밖\n- `src/a.py`의 timeout 무시\n  piece: stale-piece 에서 옮겨 온 코드\n"
+              f"  piece: stale-piece\n- `src/b.py` 캐시 누락\npiece: real-piece\nDONE {sha}\n")
+    assert reported_target(repo, report) == (sha, "real-piece")
+    fenced = f"```\npiece: example\n```\npiece: real-piece\nDONE {sha}\n"  # an example in a code block is not one
+    assert reported_target(repo, fenced) == (sha, "real-piece")
+    assert reported_target(repo, f"  piece: real-piece\nDONE {sha}\n") == (sha, "real-piece")  # no list: as before
+
+
 def test_verify_requests_retry_and_reuse_only_the_same_environment_failure(
         tmp_path: Path, vtmp: Path, lead_lg: Ledger, monkeypatch: pytest.MonkeyPatch) -> None:
     from benchbook.checks import verify_requests

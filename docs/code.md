@@ -115,7 +115,8 @@ call by default) can report its commit with a final `DONE <sha>`
 line, a `commit: <sha>` or `커밋: <sha>` line (one parenthesised tail may follow the sha, as in `커밋: 1a2b3c4 (feat/x,
 /path/to/worktree)`), or a single unambiguous full SHA. Benchbook takes the piece
 from the commit's `Benchbook-Piece:` trailer, the report's `piece:` line, or a unique local branch pointing to
-that commit, in that order. The processor runs the same declared checks in a clean worktree and sends the
+that commit, in that order. A `piece:` line counts when it is not indented deeper than the list items before it
+and not inside a fenced code block, so one written into a finding's description is not the reported piece. The processor runs the same declared checks in a clean worktree and sends the
 result back to the parent session: to the lead, after its next tool result, never to a subagent whose tool call
 happens to come first. A completion that needs human review includes that information in the note.
 

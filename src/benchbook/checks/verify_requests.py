@@ -12,7 +12,7 @@ from uuid import UUID, uuid5
 
 from .. import config
 from ..code.findings import DONE_LINE as _DONE
-from ..code.findings import PIECE_LINE as _PIECE
+from ..code.findings import footer_pieces
 from ..code.pr import TRAILER
 from ..errors import BenchbookError
 from ..hooks import boundary as boundary_hooks
@@ -44,9 +44,10 @@ def reported_ref(report: str) -> str | None:
 def reported_piece(repo: Path, commit: str, report: str) -> str | None:
     git = boundary_hooks._git
     trailers = git(repo, "show", "-s", f"--format=%(trailers:key={TRAILER},valueonly)", commit)
+    pieces = footer_pieces(report)
     branches = git(repo, "for-each-ref", "--points-at", commit, "--format=%(refname:lstrip=2)", "refs/heads") \
-        if not trailers and not _PIECE.search(report) else ""
-    for values in (trailers.splitlines(), _PIECE.findall(report), branches.splitlines()):
+        if not trailers and not pieces else ""
+    for values in (trailers.splitlines(), pieces, branches.splitlines()):
         names = set(values)
         if names:
             name = next(iter(names))

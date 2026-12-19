@@ -77,9 +77,37 @@ _ONE_LINE = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?(.+?)[:：][ \t]*(.*)$")
 # the hook path imports without the database layer, so both readers share one pattern.
 DONE_LINE = re.compile(r"(?m)^\s*DONE[ \t]+([0-9a-fA-F]{7,40})[ \t]*$")
 PIECE_LINE = re.compile(r"(?im)^[ \t]*piece:[ \t]*(\S+)[ \t]*$")
+
+
 def _footer(line: str, top: int | None) -> bool:
-    """A completion line that closes the report, not one indented into a list item's description."""
-    return bool(DONE_LINE.fullmatch(line) or PIECE_LINE.fullmatch(line)) and _indent(line) <= (top or 0)
+    """A completion line that closes the report, not one indented into a list item's description: no deeper than the
+    list items before it (top, their least indentation), at any indentation when there is no list."""
+    return bool(DONE_LINE.fullmatch(line) or PIECE_LINE.fullmatch(line)) and (top is None or _indent(line) <= top)
+
+
+def footer_pieces(report: str) -> list[str]:
+    """The piece names a report's completion footer gives: the `piece:` lines _footer accepts, outside fenced code,
+    with the list items before each tracked as _items tracks them (a heading starts afresh). The re-run hook
+    (checks/verify_requests.py) reads the piece with it, so a `piece:` written into a finding's description is
+    neither the reported piece nor the end of the out-of-scope section."""
+    out: list[str] = []
+    top: int | None = None
+    fence: str | None = None
+    for line in report.splitlines():
+        opening = _FENCE.match(line) if fence is None else None
+        if fence is not None or opening is not None:
+            if opening is not None:
+                fence = opening.group(1)[0] * 3
+            elif fence is not None and line.strip().startswith(fence):
+                fence = None
+            continue
+        if _ATX.match(line):
+            top = None
+        elif _ITEM.match(line):
+            top = _indent(line) if top is None else min(top, _indent(line))
+        elif (m := PIECE_LINE.fullmatch(line)) and _footer(line, top):
+            out.append(m.group(1))
+    return out
 
 
 _MOD = re.compile(r"(?<![A-Za-z0-9_:/-])mod:([A-Za-z0-9](?:[A-Za-z0-9_.-]{0,62}[A-Za-z0-9_])?)")
