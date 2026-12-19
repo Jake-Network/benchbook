@@ -90,7 +90,8 @@ the files it changed itself, and a commit merged in from another piece is left o
 commit, carries its trailer or has its check runs, and nothing ties it to this piece), else those the piece's newest
 task occupies, else the directories its completion recorded. A squash-merged piece reads `applies at HEAD` while
 its paths match. Only the lines shown are compared, each git call has 2 seconds, the patch comparisons of one brief
-share 2 seconds (after that a line they would decide has no mark), and nothing is stored: the same ledger at the same
+share 2 seconds of their own git time (after that a verified line not in HEAD's history reads `not merged into this
+branch` and an undecided one has no mark), and nothing is stored: the same ledger at the same
 HEAD gives the same text. Without a checkout (`--tags`, MCP) the brief shows no marks.
 
 **Scope.**

@@ -349,24 +349,25 @@ def merged_commits(repo: Path) -> list[str]:
 class Patches:
     """Whether HEAD has a commit's own patches under other commits (a cherry-pick): git's patch ids, as `git cherry
     HEAD <commit>` compares them, over merge-base..HEAD and merge-base..<commit> only. The comparisons of one brief
-    share PATCH_TIMEOUT; once it has run out none is tried and the answer is unknown, so a long branch costs at most
-    that."""
+    share PATCH_TIMEOUT of their own git time (the brief's other git calls do not count: on a slow checkout they used
+    it up first); once it has run out none is tried and the answer is unknown, so a long branch costs at most that."""
 
     def __init__(self, repo: Path) -> None:
         self.repo = repo
-        self.deadline = time.monotonic() + PATCH_TIMEOUT
+        self.left = PATCH_TIMEOUT
         self.known: dict[str, str] = {}
 
     def _run(self, *args: str) -> str | None:
-        left = self.deadline - time.monotonic()
-        if left <= 0:
+        if self.left <= 0:
             return None
+        start = time.monotonic()
         try:
-            p = subprocess.run(["git", "-C", str(self.repo), *args], capture_output=True, text=True, timeout=left,
-                               stdin=subprocess.DEVNULL)
+            p = subprocess.run(["git", "-C", str(self.repo), *args], capture_output=True, text=True,
+                               timeout=self.left, stdin=subprocess.DEVNULL)
         except (OSError, subprocess.TimeoutExpired):
-            self.deadline = 0.0
+            self.left = 0.0
             return None
+        self.left -= time.monotonic() - start
         return p.stdout if p.returncode == 0 else None
 
     def copy(self, commit: str) -> str | None:
@@ -414,7 +415,8 @@ def validity(repo: Path, commit: str | None, paths: Sequence[str], *, literal: b
              patches: Patches | None = None) -> str | None:
     """T10: whether what was checked at commit still holds at HEAD for paths: the mark the brief line carries
     (UNCHANGED when the paths are the same at HEAD), or None when there is nothing to compare or git did not answer
-    in time. With patches, a commit HEAD has only by cherry-pick is PICKED, changed since HEAD's copy of it."""
+    in time. With patches, a commit HEAD has only by cherry-pick is PICKED, changed since HEAD's copy of it; when
+    their time has run out it is NOT_MERGED, as without them."""
     if not commit or not paths:
         return None
     if _git_ok(repo, "cat-file", "-e", f"{commit}^{{commit}}") != 0:
@@ -432,9 +434,7 @@ def validity(repo: Path, commit: str | None, paths: Sequence[str], *, literal: b
         if patches is None:
             return NOT_MERGED
         copy = patches.copy(commit)
-        if copy is None:
-            return None
-        if not copy:
+        if not copy:  # HEAD lacks a patch, or there was no time left to compare: what HEAD's history says
             return NOT_MERGED
         n = _since(repo, copy, pathspecs)
         return f"{PICKED}, {_changed(n)}" if n != "0" and n else PICKED

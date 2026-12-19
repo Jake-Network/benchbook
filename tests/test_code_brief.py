@@ -627,13 +627,10 @@ def test_a_piece_not_merged_into_head_is_not_changed_since(db_url: str, code: st
     assert _line(out, f"media-upload at {tip[:12]}").endswith(" · changed since (1 commit)")
 
 
-def test_a_cherry_picked_piece_reads_merged(db_url: str, code: str, repo: Path,
-                                            monkeypatch: pytest.MonkeyPatch) -> None:
-    """Field report 2026-12-19 §1.5: five of seven verified pieces, cherry-picked onto the integration branch, read
-    `not merged into this branch` (`git cherry HEAD <sha>` answered "-" for them), and so did nothing on the lines of
-    undecided completions merged that way."""
-    from benchbook.packs.code import brief as code_brief
-
+def _cherry_picked(db_url: str, code: str, repo: Path) -> tuple[Ledger, str, str, str]:
+    """media-upload verified on its branch and cherry-picked onto main, then changed there once; auth-refresh verified
+    and never merged; undecided completions at the picked commit (picked), the unmerged one (unmerged) and main's
+    first commit (ancestor). The reader's ledger, the picked, unmerged and first commit."""
     base = git(repo, "rev-parse", "HEAD")
     a = agent(db_url, code, "impl-a")
     pieces.start(a, "media-upload", ["src/app/modules/media/upload.py"], repo, tags=["mod:media"])
@@ -654,7 +651,17 @@ def test_a_cherry_picked_piece_reads_merged(db_url: str, code: str, repo: Path,
     for piece, sha in (("picked", tip), ("unmerged", other), ("ancestor", base)):
         a.propose_claim("completion", f"{piece} is complete", payload={"piece": piece, "commit": sha},
                         tags=[f"piece:{piece}"])
-    lg = agent(db_url, code, "reader")
+    return agent(db_url, code, "reader"), tip, other, base
+
+
+def test_a_cherry_picked_piece_reads_merged(db_url: str, code: str, repo: Path,
+                                            monkeypatch: pytest.MonkeyPatch) -> None:
+    """Field report 2026-12-19 §1.5: five of seven verified pieces, cherry-picked onto the integration branch, read
+    `not merged into this branch` (`git cherry HEAD <sha>` answered "-" for them), and so did nothing on the lines of
+    undecided completions merged that way."""
+    from benchbook.packs.code import brief as code_brief
+
+    lg, tip, other, base = _cherry_picked(db_url, code, repo)
     now = _now(lg)
     out = compile_brief(lg, None, 2000, now=now, log=False, repo=repo)
     assert _line(out, f"media-upload at {tip[:12]}").endswith(" · merged (cherry-pick), changed since (1 commit)")
@@ -662,12 +669,35 @@ def test_a_cherry_picked_piece_reads_merged(db_url: str, code: str, repo: Path,
     assert _line(out, f"picked at {tip[:12]}").endswith("checked: none) · merged (cherry-pick)")
     assert _line(out, f"unmerged at {other[:12]}").endswith("checked: none)")
     assert _line(out, f"ancestor at {base[:12]}").endswith("checked: none) · merged into HEAD")
-    # the patch comparisons share one time limit: past it a line says nothing rather than guess
+    # the patch comparisons share one time limit: past it a verified line keeps what HEAD's history says
     monkeypatch.setattr(code_brief, "PATCH_TIMEOUT", 0.0)
     out = compile_brief(lg, None, 2000, now=now, log=False, repo=repo)
-    assert _line(out, f"media-upload at {tip[:12]}").endswith("checked: person)")
-    assert _line(out, f"auth-refresh at {other[:12]}").endswith("checked: person)")
+    assert _line(out, f"media-upload at {tip[:12]}").endswith(" · not merged into this branch")
+    assert _line(out, f"auth-refresh at {other[:12]}").endswith(" · not merged into this branch")
     assert _line(out, f"picked at {tip[:12]}").endswith("checked: none)")
+
+
+def test_slow_git_calls_before_a_patch_comparison_leave_it_its_time(db_url: str, code: str, repo: Path,
+                                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review of the cherry-pick marks: the patch comparisons' 2 s ran from the start of the brief's git calls, so on a
+    slow checkout (/mnt/c) the validity calls before them used it up and a cherry-picked piece got no mark."""
+    from types import SimpleNamespace
+
+    from benchbook.packs.code import brief as code_brief
+
+    lg, tip, _, _ = _cherry_picked(db_url, code, repo)
+    clock = [0.0]
+    monkeypatch.setattr(code_brief, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    git_ok = code_brief._git_ok
+
+    def slow(*args: str) -> int | None:  # each of the other git calls takes a second
+        clock[0] += 1.0
+        return git_ok(*args)
+
+    monkeypatch.setattr(code_brief, "_git_ok", slow)
+    out = compile_brief(lg, None, 2000, log=False, repo=repo)
+    assert _line(out, f"media-upload at {tip[:12]}").endswith(" · merged (cherry-pick), changed since (1 commit)")
+    assert _line(out, f"picked at {tip[:12]}").endswith("checked: none) · merged (cherry-pick)")
 
 
 def test_a_reported_completion_comes_second_checked_none(db_url: str, code: str, ledger: dict[str, Any]) -> None:
