@@ -100,6 +100,57 @@ def verify(
         raise typer.Exit(1)
 
 
+@check_app.command("reverify")
+def reverify(
+    state: Annotated[str | None, typer.Option(
+        "--state", help="The status states to re-run, comma separated: rerun_environment (the default), "
+                        "rerun_mismatch, rerun_base")] = None,
+    piece: Annotated[list[str] | None, typer.Option(
+        "--piece", help="Re-run this piece, whatever its state (repeatable); instead of --state")] = None,
+    invalidate_environment: Annotated[bool, typer.Option(
+        "--invalidate-environment", help="Lead only: for a piece that passes now and whose failure was shared "
+                                         "(environment suspected, or 3 or more pieces failed that way), invalidate its "
+                                         "failed runs with oracle environment and decide from the passing run")]
+    = False,
+) -> None:
+    """Re-run the pieces whose re-run failed, once the environment is back (docs/code-verify.md).
+
+    Each piece's latest reported commit is re-run as check verify does, recorded without a decision. Without
+    --invalidate-environment nothing is decided: a piece that passes now and whose failure was shared gets the decide
+    commands that would invalidate its failed runs. A [verify] prepare that fails stops the command at that piece."""
+    from ..checks import reverify as rv
+    from ..checks.verify import default_verifier
+    from ..config import env
+    from ..core.ledger import Ledger
+    from ..core.runner import Interrupted
+    from .main import STATE, csv, die, emit
+
+    if piece and state:
+        die("--piece and --state: give one")
+    name = STATE["agent"] or env("AGENT")
+    token = env("TOKEN")
+    lg = Ledger.open(project=STATE["project"], agent=name or (None if token else default_verifier()),
+                     role=None if name or token else "harness")
+    if lg.pack.name != "code":
+        die(f"check reverify re-runs pieces: {lg.project_id} uses the {lg.pack.name} pack")
+    chosen, shared = rv.targets(lg, csv(state) or rv.STATES[:1], piece or [])
+    results: list[rv.Result] = []
+    try:
+        for r in rv.reverify(lg, Path.cwd(), chosen, shared, invalidate=invalidate_environment):
+            results.append(r)
+            if not STATE["json"]:
+                print("\n".join(rv.line(r)), flush=True)
+    except (Interrupted, KeyboardInterrupt) as e:
+        signum = e.signum if isinstance(e, Interrupted) else int(signal.SIGINT)
+        print(f"interrupted ({signal.Signals(signum).name}) at the {len(results) + 1}th piece", file=sys.stderr)
+        raise typer.Exit(128 + signum) from None
+    text = rv.summary_line(results, invalidate_environment) if chosen else "reverify: no piece in " + (
+        ", ".join(csv(state) or rv.STATES[:1]))
+    emit({"pieces": [rv.as_json(r) for r in results], "summary": text}, text)
+    if any(r.stopped or not r.passed for r in results):
+        raise typer.Exit(1)
+
+
 @check_app.command("pin")
 def pin(
     piece: Annotated[str | None, typer.Argument(help="The piece whose checks to pin (default: the project's)")] = None,

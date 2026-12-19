@@ -801,6 +801,16 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   brief line whose pieces all fail at one base says so instead. The base result stays in the run that made it (the rule
   above).
 
+- **`check reverify --invalidate-environment` invalidates a shared failure that is gone.** A lead asks for it
+  explicitly, so a passing retry is still never a pass by itself (the retry rule below): the failed runs are invalidated
+  by a lead's command, as `decide <run> invalidated --oracle environment` would, and only then does the passing run
+  decide. The evidence is two facts no model judges: the same failure on 3 or more pieces (environment suspected, or
+  the same signature with a large JUnit failure reduced to its check and first type, which also takes the 0.3.0
+  database outages whose counts and hashes differ) and the same commit passing now. A failure only one piece had is
+  left to a person: one flaky test looks the same. Without the flag reverify decides nothing and prints the commands;
+  in the field the alternative was an invalidate and a verify per piece, 36 commands for 18 pieces. The owner chose
+  the flag on 2026-12-19 (work order 6, W3).
+
 ### The automatic re-run
 
 - **It decides as `rerun@<host>`, an orchestrator.** A project keeps a name's first role, so sharing `verifier@<host>`

@@ -22,6 +22,10 @@
   (`metrics.base_attribution`). The brief's re-run and failure lines say `fails at its base <sha> too` when every
   failing check fails there the same way, and `benchbook status` and the viewer count such a piece as `fail at their
   base too` when a lead recorded that base (`piece base`). The run still refutes the report.
+- `benchbook check reverify` re-runs the pieces whose re-run failed (by default those environment suspected;
+  `--state`, `--piece`) once the environment is back, one line per piece and a summary. With
+  `--invalidate-environment` a lead's run invalidates the failed runs of a piece that passes now when its failure was
+  shared by 3 or more pieces, and decides from the passing run; without it, it prints the decide commands.
 
 ## 0.4.0 - 2026-12-19
 

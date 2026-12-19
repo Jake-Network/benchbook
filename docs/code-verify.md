@@ -215,6 +215,30 @@ The brief adds `· fails at its base <sha> too` to the piece's lines when every 
 and `benchbook status` counts the piece as `fail at their base too` when, in addition, a lead recorded that base: a
 piece stacked on a broken one, whose base is to be fixed first. The result is not reused by any other run.
 
+### After the environment is back
+
+When a service was down while pieces were re-run, `benchbook status` shows them as `environment suspected`, and a
+probe in `[verify] prepare` keeps it from happening again. Once the service is back, one command re-runs them:
+
+```bash
+benchbook --agent lead check reverify                                   # the environment suspected pieces
+benchbook --agent lead check reverify --state rerun_environment,rerun_mismatch,rerun_base
+benchbook --agent lead check reverify --piece media-upload --piece auth-refresh
+```
+
+Each piece's latest reported commit is re-run as `check verify` runs it, recorded against that report and decided by
+nothing; one line per piece, then `reverify: 18 pieces: 17 pass now, 1 still fails (1 with a test that passes at its
+base)`. A piece that still fails says whether it fails at its base too ([above](#a-failure-its-base-has-too)). A
+`[verify] prepare` that fails stops the command at that piece: the service is still down.
+
+A piece that passes now has failed runs and a passing one, which disagree, so it stays a mismatch until someone
+decides. When its failure was shared (environment suspected, or 3 or more pieces' re-runs failed the same way: the
+signature, with a JUnit failure of 10 or more other tests reduced to its check and first type), reverify prints the
+`benchbook decide <run> invalidated --oracle environment` command for each failed run. With
+`--invalidate-environment` a lead (orchestrator or human) has reverify run them, with the rationale `reverify: passes
+now; the failure was shared by N pieces`, and decide from the passing run, as `check verify` then would. A failure that
+was not shared is left to a person even when the piece passes now: one piece failing once can be its own flaky test.
+
 ### Added tests and weakened tests
 
 A piece usually adds tests. `check verify` splits the guarded files a commit changed (`[guard] paths`, by default
