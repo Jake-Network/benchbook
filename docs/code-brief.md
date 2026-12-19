@@ -46,7 +46,13 @@ It shows, in this order:
    until one later run finishes every check it declares, whatever their definitions. A pass of another check (`--checks
    lint`), the implementer's own runs and other experiments of the piece leave it.
 4. **Discarded approaches, do not repeat**: the claims above for the pieces in scope, each with its approach, piece,
-   signature, first attempt and number of failed attempts; most recently failed first.
+   signature, first attempt and number of failed attempts; most recently failed first. A failure signature that
+   discarded approaches of 3 or more different pieces share is one line instead, at the place of its newest claim, whose
+   id it carries: `- c:1a2b3c4d same failure on 14 pieces, environment suspected: <signature> · pc-docs,
+   agent-decision-api, console-ask-markdown (+11) · 14 claims, ×15, last 2h ago`. Such a failure is more likely the
+   environment's (a service that was down) than each approach's. A dead end recorded with `benchbook discard` is never
+   grouped. The section's counts are lines: a grouped signature counts once (of the 200 newest claims read; older ones
+   count a line each).
 5. **Open out-of-scope findings**: [findings](code-findings.md#out-of-scope-findings) still `proposed` or `inconclusive`, matched by
    tag or by `file:` prefix; most reported first. A scoped brief whose count differs from the project's also gives
    the project's, the number `benchbook status` shows: `(2 of 41 in scope, 78 in project)`. Each line starts with where the finding came from:

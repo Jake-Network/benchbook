@@ -3,7 +3,8 @@
 `benchbook brief --tags mod:media` (MCP benchbook_brief(tags=[...])) shows, for the given tags:
 
 1. Discarded approaches: observation claims tagged `discarded` (checks/failures.py) of the pieces in scope, with their
-   signature, approach and first attempt, most recently failed first.
+   signature, approach and first attempt, most recently failed first; a signature that failed on GROUP_PIECES pieces
+   or more is one line naming them (group_discarded).
 2. Open out-of-scope findings: observations tagged `out-of-scope` still `proposed` or `inconclusive` (code/findings.py),
    matched by tag or, for a `file:<prefix>` tag, by path prefix; most reported first.
 3. Occupied paths: live piece intents (v_inflight) with their tags and spec.paths (code/pieces.py).
@@ -66,6 +67,9 @@ _TEST_FILE = re.compile(r"([\w./-]+?)::")
 # review fix changes the patch as well, so a merge is not recognised in general and only a person's decision closes it.
 RECENT_DAYS = 3
 FETCH = 200  # rows read per section; the section's total counts all of them
+# Pieces whose discarded approaches share one failure signature that the brief lists as one line: 14 field pieces that
+# never touched the media module failed one media test while the object storage was down, and filled the section.
+GROUP_PIECES = 3
 FILE_TAG = "file:"
 PIECE_TAG = "piece:"
 
@@ -450,6 +454,32 @@ def test_files(sig: str | None) -> list[str]:
     return out
 
 
+def group_discarded(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Discarded approaches as the brief lists them, in the order given: the claims of a failure signature seen on
+    GROUP_PIECES pieces or more become one item at the place of the first (its id, payload and last_at), with all of
+    them under "rows"; the others stay one item each. A noted dead end (payload.noted_by) is never grouped: its
+    signature is a person's reason, not a failure."""
+    pieces: dict[str, set[str]] = {}
+    for r in rows:
+        pl = r["payload"] or {}
+        if isinstance(sig := pl.get("signature"), str) and sig and not pl.get("noted_by"):
+            pieces.setdefault(sig, set()).add(str(pl.get("piece")))
+    common = {sig for sig, names in pieces.items() if len(names) >= GROUP_PIECES}
+    out: list[dict[str, Any]] = []
+    groups: dict[str, dict[str, Any]] = {}
+    for r in rows:
+        pl = r["payload"] or {}
+        sig = pl.get("signature")
+        if sig not in common or pl.get("noted_by"):
+            out.append(r)
+        elif sig in groups:
+            groups[sig]["rows"].append(r)
+        else:
+            groups[sig] = {**r, "rows": [r]}
+            out.append(groups[sig])
+    return out
+
+
 def _names(xs: Any, n: int = 3) -> str:
     names = [clip(x, 80) for x in xs if isinstance(x, str)] if isinstance(xs, list) else []
     return ", ".join(names[:n]) + (f" (+{len(names) - n})" if len(names) > n else "")
@@ -533,6 +563,12 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
             for r in conn.execute(PIECE_PATHS, (p.id, [v["piece"] for v in verified[: limits["verified"]]])):
                 piece_paths[r["piece"]] = [str(x) for x in r["paths"] or [] if isinstance(x, str)]
 
+    # the lines of the section: one per signature that failed on GROUP_PIECES pieces or more, else one per claim; the
+    # claims past FETCH count one line each
+    discarded_total = max(0, _total(discarded) - len(discarded))
+    discarded = group_discarded(discarded)
+    discarded_total += len(discarded)
+
     marks: dict[Any, str] = {}
     if repo is not None:  # T10: computed when read, never stored; only the lines shown, 2 s per git call
         patches = Patches(repo)
@@ -578,6 +614,14 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
         return (f"- {short('claim', r['id'])} {clip(approach, 60)} on {clip(pl.get('piece', '?'), 60)}: "
                 f"{clip(pl.get('signature', ''), 160)}{first} · ×{r['n_support']}{when}{mark(r)}")
 
+    def common_line(r: dict[str, Any]) -> str:
+        rows = r["rows"]
+        named = list(dict.fromkeys(str((x["payload"] or {}).get("piece") or "?") for x in rows))
+        when = f", last {age(now, r['last_at'])}" if r["last_at"] else ""
+        return (f"- {short('claim', r['id'])} same failure on {len(named)} pieces, environment suspected: "
+                f"{clip((r['payload'] or {}).get('signature', ''), 160)} · {_names(named)} · {len(rows)} claims, "
+                f"×{sum(int(x['n_support']) for x in rows)}{when}{mark(r)}")
+
     def finding_line(r: dict[str, Any]) -> str:
         files = [t[len(FILE_TAG):] for t in r["tags"] if t.startswith(FILE_TAG)]
         where = f" ({clip(', '.join(files[:3]), 120)}{' …' if len(files) > 3 else ''})" if files else ""
@@ -613,8 +657,10 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
         return (f"- {clip(r['piece'] or '?', 60)} at {str(r['commit'] or '?')[:12]} ({short('claim', r['id'])}, "
                 f"reported {age(now, r['created_at'])}, {state}){mark(r)}")
 
-    def section(title: str, rows: list[dict[str, Any]], line: Any, key: str, hint: str, older: int = 0) -> Section:
-        s = Section(title, [line(r) for r in rows[: limits[key]]], total=_total(rows), hint=hint)
+    def section(title: str, rows: list[dict[str, Any]], line: Any, key: str, hint: str, older: int = 0,
+                total: int | None = None) -> Section:
+        s = Section(title, [line(r) for r in rows[: limits[key]]], total=_total(rows) if total is None else total,
+                    hint=hint)
         if older:
             s.foot = [f"({older} older than {RECENT_DAYS} days: {hint})"]
         elif not rows:
@@ -629,8 +675,9 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
           if rerun or rerun_older else []),
         section("Reported done, not re-run ({shown} of {total})", reported, reported_line, "reported",
                 "benchbook search --kind completion --status proposed --limit 200", reported_older),
-        section("Discarded approaches, do not repeat ({shown} of {total})", discarded, discarded_line, "discarded",
-                "benchbook search --tags discarded"),
+        section("Discarded approaches, do not repeat ({shown} of {total})", discarded,
+                lambda r: common_line(r) if "rows" in r else discarded_line(r), "discarded",
+                "benchbook search --tags discarded", total=discarded_total),
         section("Open out-of-scope findings ({shown} of {total}"
                 + (f" in scope, {in_project} in project)" if in_project not in (None, _total(findings)) else ")"),
                 findings, finding_line, "findings",

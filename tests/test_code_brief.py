@@ -114,6 +114,33 @@ def test_one_discarded_claim_per_piece_signature_and_approach(db_url: str, code:
     assert unnamed["statement"].startswith("An attempt without a named approach on piece media-upload failed: ")
 
 
+def test_one_failure_on_many_pieces_is_one_line(db_url: str, code: str) -> None:
+    """Field report 2026-12-19 §1.1: 14 pieces' re-runs failed with one signature (the object storage was down) and
+    each left a line in "Discarded approaches, do not repeat"."""
+    from benchbook.checks import failures
+
+    impl = agent(db_url, code, "impl-a")
+    for name in ("n1", "n2", "n3"):  # a person's reason is never grouped
+        failures.record_noted(impl, name, "regex-split", "drops the acronym")
+    for name, approach in (("r1", "a1"), ("r1", "a2"), ("r2", None)):  # three claims, two pieces
+        attempt(impl, name, approach=approach, failed=[["tests/test_r.py::test_r", "KeyError"]])
+    for name in ("q1", "q2"):  # two pieces: shown as before
+        attempt(impl, name, failed=[["tests/test_q.py::test_q", "AssertionError"]])
+    storage = [["tests/test_media_manager.py::test_add_is_idempotent", "ClientError"]]
+    for name in ("p1", "p2", "p3", "p4"):
+        attempt(impl, name, failed=storage)
+    out = compile_brief(impl, None, 4000, log=False)
+    section = out.split("## Discarded approaches, do not repeat ", 1)[1].split("\n## ", 1)[0].splitlines()
+    assert section[0] == "(8 of 9)"  # 1 line for p1-p4, 2 for q, 3 for r, 3 noted
+    assert re.fullmatch(r"- c:[0-9a-f]{8} same failure on 4 pieces, environment suspected: unit:tests/"
+                        r"test_media_manager\.py::test_add_is_idempotent:ClientError · p\d, p\d, p\d \(\+1\) · "
+                        r"4 claims, ×4, last just now", section[1]), section[1]
+    assert sum("same failure" in x for x in section) == 1
+    assert sum(" on q" in x for x in section) == 2 and sum(" on r" in x for x in section) == 3
+    assert sum("noted: drops the acronym" in x for x in section) == 2
+    assert section[-1] == "(+1 more: benchbook search --tags discarded)"
+
+
 def test_passing_dirty_and_interrupted_runs_leave_no_claim(db_url: str, code: str) -> None:
     impl = agent(db_url, code, "impl-a")
     assert attempt(impl, "media-upload", status="ok").discarded_id is None

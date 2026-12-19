@@ -340,6 +340,12 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
 - **A scoped brief's findings title also counts the project's open findings** when the two differ: `(2 of 41 in
   scope, 78 in project)`. In the field `status` said 78 open and the brief 2 of 41, and neither said what it left out.
   The project's count is the one `status` gives; the lines stay those in scope.
+- **One failure on 3 or more pieces is one brief line,** "same failure on N pieces, environment suspected", naming
+  the first few. In the field 14 pieces that never touched the media module failed one media test while the object
+  storage was down, and their 14 claims filled "Discarded approaches". Only the brief groups them: each claim is still
+  recorded and still the piece's (whether such a failure counts against the piece is the verification policy's call,
+  "Environment failures"), and `get`, `search` and the PR summary show them one by one. A noted dead end is not
+  grouped, since its signature is a person's reason. The section counts lines, so its "N of M" stays what can be shown.
 - **`--here` leaves out untracked root files of a kind nothing tracked has.** Untracked files are in the scope so that
   work not yet added counts; in the field the root held a person's `.docx` and `.zip`, which became scope in every
   session (and enough of them would lift the scope to the whole repository). An untracked file in a directory, or at
