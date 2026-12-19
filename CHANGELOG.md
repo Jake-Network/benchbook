@@ -49,7 +49,8 @@
 - The code brief's "Discarded approaches, do not repeat" lists a failure signature shared by 3 or more pieces as one
   line, `same failure on N pieces, environment suspected`, with the first piece names; its counts are lines. A JUnit
   failure of 10 or more other tests counts as one failure by its check and first exception type, whatever the count
-  (`OperationalError +63 more` and `+39 more`), and the line says how many signatures it holds. Its
+  (`OperationalError +63 more` and `+39 more`), and the line says how many signatures it holds. Such lines come
+  first in the section, before newer single failures. Its
   `test changed since` mark is judged claim by claim (`test changed since for 1 of 3 claims` when only some changed).
 - `brief --here` (and the boundary hooks) leave out of the scope an untracked file at the repository root whose
   suffix no tracked file has, such as a dropped `.docx` or `.zip`; untracked files in directories still count.

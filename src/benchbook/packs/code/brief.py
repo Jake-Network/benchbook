@@ -623,6 +623,9 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
     discarded_total = max(0, _total(discarded) - len(discarded))
     discarded = group_discarded(discarded)
     discarded_total += len(discarded)
+    # a failure on many pieces first, whatever its age: it asks to fix the environment before any one piece's approach
+    # is read, and a field group of 15 pieces whose last failure was older sat in the "+4 more" (usage check §1.4)
+    discarded = [r for r in discarded if "rows" in r] + [r for r in discarded if "rows" not in r]
 
     marks: dict[Any, str] = {}
     if repo is not None and patches is not None:  # T10: computed when read, never stored; only the lines shown
@@ -656,7 +659,7 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
                 stale.append(r)
             elif changed:  # current for the others, so it keeps its place
                 marks[r["id"]] = f"test changed since for {changed} of {len(r['rows'])} claims"
-        if stale:  # an approach whose failing test changed since goes to the end of its section
+        if stale:  # an approach whose failing test changed since goes to the end of its section, a group too
             discarded = [r for r in discarded if r not in stale] + stale
 
     head = [f"# benchbook brief · {p.id} · {now.astimezone(UTC):%Y-%m-%d %H:%MZ}", f"Goal: {clip(p.goal, 300)}",

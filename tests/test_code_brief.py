@@ -141,6 +141,20 @@ def test_one_failure_on_many_pieces_is_one_line(db_url: str, code: str) -> None:
     assert section[-1] == "(+1 more: benchbook search --tags discarded)"
 
 
+def test_a_failure_on_many_pieces_comes_first_however_old(db_url: str, code: str) -> None:
+    """Usage check 2026-12-19 §1.4: a group of 15 pieces (the object storage's 403) failed last before eight newer
+    single failures and was left in "+4 more"."""
+    impl = agent(db_url, code, "impl-a")
+    for name in ("p1", "p2", "p3"):
+        attempt(impl, name, failed=[["tests/test_media.py::test_put", "ClientError"]])
+    for i in range(9):
+        attempt(impl, f"s{i}", failed=[[f"tests/test_s.py::test_{i}", "AssertionError"]])
+    out = compile_brief(impl, None, 4000, log=False)
+    section = out.split("## Discarded approaches, do not repeat ", 1)[1].split("\n## ", 1)[0].splitlines()
+    assert section[0] == "(8 of 10)" and "same failure on 3 pieces" in section[1]
+    assert " on s8: " in section[2]  # then the others, newest first
+
+
 def test_many_failures_of_one_error_group_across_counts(db_url: str, code: str) -> None:
     """Usage check 2026-12-19 §1.3: a shared temporary database dropped under each run failed a different number of
     tests with OperationalError (`+63 more`, `+39 more`, `+40 more`), so every run had its own signature and line."""

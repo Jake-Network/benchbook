@@ -49,8 +49,8 @@ It shows, in this order:
    lint`), the implementer's own runs and other experiments of the piece leave it.
 4. **Discarded approaches, do not repeat**: the claims above for the pieces in scope, each with its approach, piece,
    signature, first attempt and number of failed attempts; most recently failed first. A failure signature that
-   discarded approaches of 3 or more different pieces share is one line instead, at the place of its newest claim, whose
-   id it carries: `- c:1a2b3c4d same failure on 14 pieces, environment suspected: <signature> · pc-docs,
+   discarded approaches of 3 or more different pieces share is one line instead, before the others whatever its age
+   (a test changed since for all its claims still sends it to the end), with its newest claim's id: `- c:1a2b3c4d same failure on 14 pieces, environment suspected: <signature> · pc-docs,
    agent-decision-api, console-ask-markdown (+11) · 14 claims, ×15, last 2h ago`. Such a failure is more likely the
    environment's (a service that was down) than each approach's. A dead end recorded with `benchbook discard` is never
    grouped. A JUnit failure with 10 or more other failing tests (`... +N more #hash`) is grouped by its check and the

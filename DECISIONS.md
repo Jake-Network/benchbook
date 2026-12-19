@@ -356,7 +356,9 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   type, not its exact text (`GROUP_MIN_MORE`): a temporary database dropped under each run failed 40 to 64 tests with
   `OperationalError`, a different count each time, so exact signatures never matched. Fewer failures keep the exact
   signature, so a real regression with a common exception type on a few tests is not taken for the environment; the
-  line says how many other signatures it holds.
+  line says how many other signatures it holds. Such lines come first in the section, whatever their age: by recency a
+  group of 15 pieces whose last failure was older sat in "+4 more", and a sign to fix the environment should be read
+  before any one piece's approach.
   The `test changed since` mark is judged per claim, each at its own commit: taken from the newest claim alone, one
   failure on an older test version marked and moved a group two pieces still failed on. A group moves to the end only
   when the test changed for all its claims, else it says for how many.
