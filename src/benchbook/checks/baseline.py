@@ -95,7 +95,8 @@ class EarlyBaseline:
 
 
 def count_tests(repo: Path, b: Base, results: list[CheckResult], integ: Integrity,
-                env: dict[str, str] | None, early: EarlyBaseline | None = None) -> BaseException | None:
+                env: dict[str, str] | None, early: EarlyBaseline | None = None,
+                out: dict[str, BaseRun] | None = None) -> BaseException | None:
     """T04: the JUnit testcases that ran here and at the merge-base. Each JUnit check that reported a count is
     compared with its own merge-base run (integ.fewer_tests_in names those that ran fewer); tests_before and
     tests_after are the sums, for the record. Run only when guarded files changed; the merge-base runs come from
@@ -109,6 +110,8 @@ def count_tests(repo: Path, b: Base, results: list[CheckResult], integ: Integrit
         runs, interrupted = baseline(repo, b, [b.checks[r.name] for r in counted], env)
     if interrupted is not None:
         return interrupted
+    if out is not None:  # this verification's base_attribution reads them rather than run them again
+        out.update(runs)
     before = after = 0
     seen = False
     fewer = []
@@ -140,20 +143,26 @@ PASSES_AT_BASE = "passes_at_base"
 FAILS_OTHERWISE_AT_BASE = "fails_otherwise_at_base"
 
 
-def base_attribution(repo: Path, b: Base, results: list[CheckResult], env: dict[str, str] | None
-                     ) -> tuple[dict[str, Any] | None, BaseException | None]:
+def base_attribution(repo: Path, b: Base, results: list[CheckResult], env: dict[str, str] | None,
+                     known: dict[str, BaseRun] | None = None) -> tuple[dict[str, Any] | None, BaseException | None]:
     """W2: run each failing JUnit check of a failed re-run once at the merge-base and say whether it fails there the
     same way (same_failure). Shown, never a verdict: a piece's goal tests fail at its base by design, so failing
     there too does not clear the piece (T03); it tells the lead that a stacked piece may only inherit its base's
     failure. Run for this re-run alone and kept in its metrics: a base result kept for later runs could hide a real
     regression once a service is back. Returns ({"merge_base", "source", "checks"} or None when there is nothing to
-    say, the baseline run's interruption)."""
+    say, the baseline run's interruption). known: base runs this verification already made (count_tests), used
+    instead of running those checks again."""
     failing = [r for r in results if r.status in ("fail", "timeout") and r.name in b.checks and b.checks[r.name].junit]
     if not failing:
         return None, None
-    runs, interrupted = baseline(repo, b, [b.checks[r.name] for r in failing], env)
-    if interrupted is not None or not runs:  # not prepared at the base: that says nothing of the piece
-        return None, interrupted
+    runs = {r.name: known[r.name] for r in failing if known and r.name in known}
+    if missing := [b.checks[r.name] for r in failing if r.name not in runs]:
+        ran, interrupted = baseline(repo, b, missing, env)
+        if interrupted is not None:
+            return None, interrupted
+        runs.update(ran)
+    if not runs:  # not prepared at the base: that says nothing of the piece
+        return None, None
     out = {r.name: (FAILS_AT_BASE if same_failure(r, runs[r.name]) else
                     PASSES_AT_BASE if runs[r.name].status == "ok" else FAILS_OTHERWISE_AT_BASE)
            for r in failing if r.name in runs}

@@ -88,6 +88,29 @@ def test_a_piece_on_a_broken_base_fails_at_its_base_too(stacked: tuple[Path, dic
     assert "fails at its base" not in mine
 
 
+def test_the_base_runs_of_the_test_count_are_reused(stacked: tuple[Path, dict[str, str]], lead: Ledger,
+                                                   monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review of work order 6: a failed re-run that changed guarded files ran its failing checks at the merge-base for
+    the test count and then again for the base attribution: a whole suite more per red re-run."""
+    from benchbook.checks import baseline as base_module
+
+    repo, shas = stacked
+    sha = piece(repo, "upper-tests", {"tests/test_new.py": "def test_new():\n    assert True\n"}, start="lower")
+    record_piece_base(lead, "upper-tests", "lower", shas["lower"])
+    calls: list[list[str]] = []
+    real = base_module.baseline
+
+    def counting(repo_: Path, b: object, specs: list[object], env: object = None) -> object:
+        calls.append([s.name for s in specs])  # type: ignore[attr-defined]
+        return real(repo_, b, specs, env)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(base_module, "baseline", counting)
+    v, _ = checks.verify(lead, "upper-tests", sha, repo=repo, reported_by="impl")
+    assert v.integrity.guard_files and v.integrity.tests_before is not None  # the count ran at the base
+    assert v.base_attribution is not None and v.base_attribution["checks"] == {"unit": "fails_at_base"}
+    assert sum("unit" in c for c in calls) == 1, calls
+
+
 def test_a_passing_run_runs_nothing_at_the_base(stacked: tuple[Path, dict[str, str]], lead: Ledger,
                                                 monkeypatch: pytest.MonkeyPatch) -> None:
     repo, shas = stacked
