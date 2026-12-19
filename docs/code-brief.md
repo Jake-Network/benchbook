@@ -10,7 +10,9 @@ are merged passes, by the rule the brief folds them by below (`2 re-run not deci
 `rerun_undecided_merged` in `--json`). A piece whose newest refuting re-run failed
 with a signature the brief groups as environment suspected (section 4) is `rerun failed (environment suspected)`
 (`rerun_environment`), not `rerun mismatch`, unless a run supports it too (runs that disagree, such as a retry that
-passed, stay a mismatch); the viewer shows it on its own card, not in red. If recording needs attention, the brief leads with the reason and
+passed, stay a mismatch); the viewer shows it on its own card, not in red. A piece whose newest refuting re-run fails
+the same way at the base a lead recorded for it (`piece base`; [code-verify.md](code-verify.md#a-failure-its-base-has-too))
+is `fail at their base too` (`rerun_base`), also on its own card and not in red: fix the piece below it first. If recording needs attention, the brief leads with the reason and
 the `benchbook hook replay` command. The spool and the cached `benchbook statusline` refer to the selected
 database and writer.
 
@@ -61,10 +63,13 @@ It shows, in this order:
    OperationalError #hash`), is grouped by its check and that type, whatever the count and tests, unless that type is an
    assertion's (`AssertionError`, `failed`, `...Failure`), and the line adds `(+N signatures of the same
    error)`. A failure whose tests failed with several types, or recorded before the signature named one, keeps its
-   exact text. A shared failure reads `environment suspected` only when every failing check of it timed out or failed
+   exact text; when 3 or more pieces share that exact text, hash included, its first test's type stands for the part
+   (the same set of tests failing the same way on pieces that changed different things). A shared failure reads `environment suspected` only when every failing check of it timed out or failed
    JUnit tests whose types are all known and none an assertion's; any other (an assertion, an exit code and a hash of the
    last line, tsc errors, tests of several types) is still one line, without it, and `benchbook status` counts it as a
-   mismatch. The section's counts are lines: a grouped failure counts once (of the 200 newest claims read; older ones
+   mismatch. A line, or a single failure's line, whose runs all fail the same way at one base ends `· fails at its base
+   <sha> too` instead of reading `environment suspected` (`· N of M claims fail at their base too` when only some do);
+   the "Re-run, not decided" line of such a piece ends the same way. The section's counts are lines: a grouped failure counts once (of the 200 newest claims read; older ones
    count a line each).
 5. **Open out-of-scope findings**: [findings](code-findings.md#out-of-scope-findings) still `proposed` or `inconclusive`, matched by
    tag or by `file:` prefix; most reported first. A scoped brief whose count differs from the project's also gives

@@ -134,6 +134,32 @@ def same_failure(r: CheckResult, base: BaseRun) -> bool:
     return bool(mine) and len(r.failed_tests) < MAX_FAILED_SHOWN and mine <= set(base.failed)
 
 
+# metrics.base_attribution.checks (work order 6, W2): how each failing JUnit check of a failed re-run ran at the base
+FAILS_AT_BASE = "fails_at_base"  # the same way (same_failure)
+PASSES_AT_BASE = "passes_at_base"
+FAILS_OTHERWISE_AT_BASE = "fails_otherwise_at_base"
+
+
+def base_attribution(repo: Path, b: Base, results: list[CheckResult], env: dict[str, str] | None
+                     ) -> tuple[dict[str, Any] | None, BaseException | None]:
+    """W2: run each failing JUnit check of a failed re-run once at the merge-base and say whether it fails there the
+    same way (same_failure). Shown, never a verdict: a piece's goal tests fail at its base by design, so failing
+    there too does not clear the piece (T03); it tells the lead that a stacked piece may only inherit its base's
+    failure. Run for this re-run alone and kept in its metrics: a base result kept for later runs could hide a real
+    regression once a service is back. Returns ({"merge_base", "source", "checks"} or None when there is nothing to
+    say, the baseline run's interruption)."""
+    failing = [r for r in results if r.status in ("fail", "timeout") and r.name in b.checks and b.checks[r.name].junit]
+    if not failing:
+        return None, None
+    runs, interrupted = baseline(repo, b, [b.checks[r.name] for r in failing], env)
+    if interrupted is not None or not runs:  # not prepared at the base: that says nothing of the piece
+        return None, interrupted
+    out = {r.name: (FAILS_AT_BASE if same_failure(r, runs[r.name]) else
+                    PASSES_AT_BASE if runs[r.name].status == "ok" else FAILS_OTHERWISE_AT_BASE)
+           for r in failing if r.name in runs}
+    return ({"merge_base": b.merge_base, "source": b.base_source, "checks": out} if out else None), None
+
+
 # The checks an implementer's own clean run of PIECE at COMMIT passed (check run, the Bash hook: metrics.via): run
 # by one of the piece's implementers (the attempt's author, or metrics.run_by, the agent type the Bash hook saw) and
 # of the definition verify runs (metrics.check_definitions, CheckSpec.definition). A run without either says nothing

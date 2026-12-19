@@ -389,14 +389,19 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   (`environment_suspected`) for the brief's line and for `status`, and it needs evidence: every failing check timed
   out or failed JUnit tests whose types are all known and none an assertion's. Anything else (an assertion, an exit
   code and a hash of the last line, tsc errors, tests of several types) is grouped without the suspicion and stays a
-  mismatch. Two rounds excluded one case each (assertion types, then a first test's type standing for the others) and
+  mismatch. One exception reads a JUnit part without `, all <type>` by its first test's type: 3 or more pieces sharing
+  the signature itself, hash included (`environment_suspected(shared_exact=True)`). Pieces that changed different
+  things do not fail the same set of tests the same way, and the field's 15 outage pieces were recorded by 0.3.0,
+  before the signature named a part's single type, so the rule written for them never fired on them. Signatures that
+  differ in their hash (an `OperationalError +63 more` beside a `+40 more`) still say nothing of their types; those are
+  left to `check reverify` once the service is back. Two rounds excluded one case each (assertion types, then a first test's type standing for the others) and
   a third found the next one, a check without JUnit whose signature names no type at all: as long as an unknown type
   counted as the environment's, each kind of signature without a type was another such case. The
   line says how many other signatures it holds. Such lines come first in the section, whatever their age: by recency a
   group of 15 pieces whose last failure was older sat in "+4 more", and a sign to fix the environment should be read
   before any one piece's approach. `benchbook status` and the viewer count a piece refuted by such a failure as `rerun
   failed (environment suspected)`, apart from `rerun mismatch`: 26 red mismatches in the field were mostly one
-  outage's. The decision is unchanged (the claim stays refuted); only the count says where to look first. A piece one
+  outage's (and a piece whose failure is its recorded base's as `fail at their base too`, "Environment failures"). The decision is unchanged (the claim stays refuted); only the count says where to look first. A piece one
   run also supports (a retry that passed) stays a mismatch: runs that disagree are a person's to read, and the viewer
   showed "environment suspected" beside a passing latest run.
   The `test changed since` mark is judged per claim, each at its own commit: taken from the newest claim alone, one
@@ -782,6 +787,19 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   failure cached while a service was down would excuse a real regression later, and an environment-dependent skip would
   make a cached count report a weakening that is not there or miss one. Swarm fan-in has what speeds the merge-base run
   up instead.
+- **"Fails at its base too" is a cause shown, not a verdict.** A failed re-run (the automatic one when its retry
+  fails the same way, `check verify` and `check reverify` on their one run) runs each failing JUnit check once more at
+  the base and stores how it ran there (`metrics.base_attribution`: `fails_at_base`, `passes_at_base`,
+  `fails_otherwise_at_base`). The run still refutes the report and leaves its discarded approach, because failing at
+  the base proves nothing about the piece: its goal tests fail there by design (the rule above). What it tells the lead
+  is where to look first: a piece stacked on a broken one fails with it, and in the field three such pieces read as
+  three failures of their own. The brief says `fails at its base <sha> too`, and `status` counts a piece as `fail at
+  their base too` (yellow, apart from the red count) only when every failing check fails there the same way and the
+  base is one a lead recorded for the piece (`piece base`). A default or `--base` merge-base is where a piece's own
+  goal tests fail too, so those pieces stay red with the note in the brief. A shared failure that is the base's is not
+  read as the environment's: a piece counted as failing at its base is not counted as environment suspected, and a
+  brief line whose pieces all fail at one base says so instead. The base result stays in the run that made it (the rule
+  above).
 
 ### The automatic re-run
 

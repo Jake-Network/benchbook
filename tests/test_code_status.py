@@ -67,7 +67,7 @@ def test_status_counts_current_pieces_and_queue(db_url: str, project: str, tmp_p
     status = json.loads(cli(repo, "--json", "status"))
     assert status["project"] == project and status["pack"] == "code"
     assert status["pieces"] == {"verified": 1, "rerun_undecided": 1, "reported_only": 1, "rerun_mismatch": 1,
-                                "rerun_environment": 0, "rerun_undecided_merged": 0}
+                                "rerun_environment": 0, "rerun_base": 0, "rerun_undecided_merged": 0}
     assert status["open_findings"] == 1
     assert status["spool"] == {"pending": 1, "dead": 1, "stuck": 0}
     assert status["hook_failures_24h"] == 1

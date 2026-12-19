@@ -18,6 +18,10 @@
   included, reads as environment suspected when its first failing test's type is not an assertion's: the brief's
   grouped line says so and `benchbook status` counts those pieces as `environment suspected` instead of red
   mismatches. Signatures that differ in their hash stay mismatches.
+- A failed re-run runs each failing JUnit check once more at the piece's base and keeps the result
+  (`metrics.base_attribution`). The brief's re-run and failure lines say `fails at its base <sha> too` when every
+  failing check fails there the same way, and `benchbook status` and the viewer count such a piece as `fail at their
+  base too` when a lead recorded that base (`piece base`). The run still refutes the report.
 
 ## 0.4.0 - 2026-12-19
 

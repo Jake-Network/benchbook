@@ -1,0 +1,98 @@
+"""Work order 6, W2: a failed re-run says whether each failing JUnit check fails the same way at the base, so a piece
+stacked on a broken one reads as "fails at its base too" and not as its own failure. Shown only: the verdict stays."""
+from __future__ import annotations
+
+import tempfile
+from pathlib import Path
+
+import pytest
+
+from benchbook import Ledger
+from benchbook.checks import verify as checks
+from benchbook.checks.declarations import record_piece_base
+from benchbook.code import status as code_status
+from benchbook.packs.code.brief import compile_brief
+from tests.conftest import git, make_project, make_repo, piece
+
+TEST_A = 'def test_a():\n    assert open("a.txt").read().strip() == "ok"\n'
+TEST_C = 'def test_c():\n    assert open("c.txt").read().strip() == "ok"\n'
+
+
+@pytest.fixture
+def stacked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, dict[str, str]]:
+    """main passes every check; lower breaks test_a; upper (on lower) changes another file; own (on main) breaks
+    test_c."""
+    (tmp_path / "vtmp").mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "vtmp"))
+    repo = make_repo(tmp_path / "repo")
+    for path, text in (("impl.txt", "fixed\n"), ("a.txt", "ok\n"), ("c.txt", "ok\n"), ("tests/test_a.py", TEST_A),
+                       ("tests/test_c.py", TEST_C)):
+        (repo / path).write_text(text)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "clean main")
+    shas = {"lower": piece(repo, "lower", {"a.txt": "broken\n"})}
+    for name in ("upper", "upper-cli", "upper-retry"):
+        shas[name] = piece(repo, name, {f"{name}.txt": "x\n"}, start="lower")
+    shas["own"] = piece(repo, "own", {"c.txt": "broken\n"})
+    return repo, shas
+
+
+@pytest.fixture
+def lead(db_url: str) -> Ledger:
+    name = make_project(db_url, metric="checks_passed", direction="max", pack="code",
+                        settings={"partition_key": "piece"})
+    return Ledger.open(project=name, agent="lead", role="orchestrator", database_url=db_url)
+
+
+def test_a_piece_on_a_broken_base_fails_at_its_base_too(stacked: tuple[Path, dict[str, str]], lead: Ledger) -> None:
+    repo, shas = stacked
+    for name in ("upper", "upper-retry"):
+        record_piece_base(lead, name, "lower", shas["lower"])
+    record_piece_base(lead, "own", "main", git(repo, "rev-parse", "main"))
+    runs = {}
+    for name in ("upper", "own"):
+        runs[name] = checks.verify(lead, name, shas[name], repo=repo, reported_by="impl")
+    # --base names the same commit, but only a base a lead recorded for the piece moves it out of the red count
+    runs["upper-cli"] = checks.verify(lead, "upper-cli", shas["upper-cli"], repo=repo, reported_by="impl",
+                                      base="lower")
+    runs["upper-retry"] = checks.verify(lead, "upper-retry", shas["upper-retry"], repo=repo, reported_by="impl",
+                                        retry=True)
+
+    for name, (_v, rec) in runs.items():  # the run refutes the piece's report, whatever its base does
+        assert rec.relation == "refutes" and lead.claim_status(rec.claim_id) == "proposed", name
+        assert rec.outcome is not None and rec.outcome.decision is None
+    upper = runs["upper"][0]
+    assert upper.base_attribution == {"merge_base": shas["lower"], "source": "piece",
+                                      "checks": {"unit": "fails_at_base"}}
+    assert runs["upper-cli"][0].base_attribution == {**upper.base_attribution, "source": "cli"}
+    retried = runs["upper-retry"][0]
+    assert retried.retry == checks.RETRY_FAILED and retried.base_attribution == upper.base_attribution
+    own = runs["own"][0]
+    assert own.base_attribution is not None and own.base_attribution["checks"] == {"unit": "passes_at_base"}
+    stored = lead.sql_internal("SELECT metrics FROM benchbook.experiments WHERE id = %s",
+                               (runs["upper"][1].experiment_id,))[0]["metrics"]
+    assert stored["base_attribution"] == upper.base_attribution
+
+    counts = code_status.counts(lead)
+    assert (counts["rerun_base"], counts["rerun_mismatch"]) == (2, 2)  # upper, upper-retry; own, upper-cli
+    states = {r["piece"]: r["state"] for r in code_status.pieces(lead)}
+    assert states == {"upper": "rerun_base", "upper-retry": "rerun_base", "upper-cli": "rerun_mismatch",
+                      "own": "rerun_mismatch"}
+    lines = compile_brief(lead, None, 4000, log=False).splitlines()
+    # the three share one failure, which is their base's: one line, not "environment suspected"
+    [grouped] = [x for x in lines if "same failure on 3 pieces" in x]
+    assert grouped.endswith(f" · fails at its base {shas['lower'][:12]} too") and "environment" not in grouped
+    rerun = [x for x in lines if x.startswith("- upper ") or x.startswith("- own ")]
+    assert sum(f"fails at its base {shas['lower'][:12]} too" in x for x in rerun) == 1, rerun  # upper; own passes there
+    [mine] = [x for x in lines if " on own: " in x]
+    assert "fails at its base" not in mine
+
+
+def test_a_passing_run_runs_nothing_at_the_base(stacked: tuple[Path, dict[str, str]], lead: Ledger,
+                                                monkeypatch: pytest.MonkeyPatch) -> None:
+    repo, shas = stacked
+    ran = []
+    monkeypatch.setattr(checks, "base_attribution", lambda *a: ran.append(a) or (None, None))
+    v, rec = checks.verify(lead, "main-only", git(repo, "rev-parse", "main"), repo=repo, reported_by="impl",
+                           base="main")
+    assert v.base_attribution is None and v.all_passed

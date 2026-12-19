@@ -37,7 +37,7 @@ from uuid import UUID, uuid4, uuid5
 from ..core.runner import Interrupted, _trap_signals
 from ..errors import BenchbookError, InvalidTransition
 from . import failures, rerun
-from .baseline import EarlyBaseline, classify_environment, count_tests, passed_elsewhere
+from .baseline import EarlyBaseline, base_attribution, classify_environment, count_tests, passed_elsewhere
 from .declarations import DEFAULT_BASE as DEFAULT_BASE  # callers import it from here
 from .declarations import (
     DEFAULT_GUARD_PATHS,
@@ -107,6 +107,8 @@ class Verification:
     environment: str | None = None
     prepared: Prepared | None = None
     baseline_signature: str | None = None  # how the failing checks failed at the merge-base (T03)
+    # How each failing JUnit check of a failed re-run ran at the base (baseline.base_attribution, W2): shown only
+    base_attribution: dict[str, Any] | None = None
     paths: list[str] = field(default_factory=list)  # directory prefixes the commit changed since the merge-base (T06)
     # the files themselves, at most MAX_FILES (none when more): what the brief's "changed since" compares (T10)
     files: list[str] = field(default_factory=list)
@@ -217,6 +219,7 @@ class Verification:
             **({"environment": True, "environment_reason": shorten(self.environment, MAX_REASON)}
                if self.environment is not None else {}),
             **({"baseline_signature": self.baseline_signature} if self.baseline_signature else {}),
+            **({"base_attribution": self.base_attribution} if self.base_attribution else {}),
             **({"retry": self.retry} if self.retry else {}),
             **({"retry_of": str(self.retry_of)} if self.retry_of else {}),
             **({"first_signature": self.first_signature} if self.first_signature else {}),
@@ -508,6 +511,7 @@ def verify(lg: Ledger, piece: str, commit: str, *, repo: Path, base: str | None 
     prepared = Prepared()
     env = check_env()
     early = None
+    attribution = None
     trapped: dict[int, Any] = {}
     if b.prep.parallel_baseline and integ.guard_files and sha != b.merge_base:
         if junit := [b.checks[n] for n in names if b.checks[n].junit]:
@@ -523,6 +527,11 @@ def verify(lg: Ledger, piece: str, commit: str, *, repo: Path, base: str | None 
                                                                       passed_elsewhere(lg, piece, sha, b, impl), own)
         if interrupted is None and environment is None and integ.guard_files and sha != b.merge_base:
             interrupted = count_tests(repo, b, results, integ, env, early)
+        # W2: a complete failed run that is not retried says how its failing checks run at the base (a retried one
+        # says it on a retry that fails the same way, _retry)
+        if (interrupted is None and environment is None and sha != b.merge_base and set(b.checks) <= set(names)
+                and not (retry and not integ.guard_weakened and not integ.checks_changed)):
+            attribution, interrupted = base_attribution(repo, b, results, env)
     finally:
         if early is not None:
             with _signals_held():
@@ -531,6 +540,7 @@ def verify(lg: Ledger, piece: str, commit: str, *, repo: Path, base: str | None 
             signal.signal(signum, handler)
     v = Verification(piece, sha, b, integ, results, int((time.monotonic() - t0) * 1000), _signal_name(interrupted),
                      declared=list(b.checks), environment=environment, prepared=prepared, baseline_signature=base_sig,
+                     base_attribution=attribution,
                      paths=scope, files=files, pin_stale=stale, not_new=decided[0], not_new_for=decided[1],
                      new_for=decided[2], started_at=started_at if decided[1] or decided[2] else None,
                      approach=approach)
@@ -593,6 +603,10 @@ def _retry(lg: Ledger, v: Verification, repo: Path, env: dict[str, str], reporte
         first.outcome = _decide(lg, v, first, repo) if decide else no_decision
         return v, first
     v2.retry = (RETRY_PASSED if v2.all_passed else RETRY_FAILED if v2.signature() == sig else RETRY_FAILED_OTHER)
+    if v2.retry == RETRY_FAILED and v.commit != v.base.merge_base:
+        v2.base_attribution, interrupted = base_attribution(repo, v.base, again, env)
+        if interrupted is not None:
+            raise interrupted
     rec = _record(lg, v2, reported_by, report, trace_ref, found, receipt_id=receipt_id,
                   discard=v2.retry == RETRY_FAILED)
     rec.seen_before = seen or []
@@ -664,6 +678,8 @@ def _from_stored(row: dict[str, Any], piece: str, commit: str, b: Base, scope: l
                         approach=str(approach) if approach else None,
                         declared=list(m.get("checks_declared") or []), environment=environment,
                         baseline_signature=m.get("baseline_signature"), paths=scope,
+                        base_attribution=m.get("base_attribution") if isinstance(m.get("base_attribution"), dict)
+                        else None,
                         recorded_signature=m.get("failure_signature"),
                         retry=m.get("retry") if isinstance(m.get("retry"), str) else None,
                         retry_of=_uuid(m.get("retry_of")),

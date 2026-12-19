@@ -75,7 +75,7 @@ def test_code_project_overview_shows_pieces_as_status_does(db_url: str) -> None:
     [row] = lead.sql_internal("SELECT outcome FROM benchbook.experiments WHERE id = %s", (run.id,))
     assert row["outcome"] == "improved"  # what the page must not repeat
     assert code_status.counts(lead) == {"verified": 1, "rerun_undecided": 0, "reported_only": 1, "rerun_mismatch": 1,
-                                        "rerun_environment": 0, "open_findings": 0}
+                                        "rerun_environment": 0, "rerun_base": 0, "open_findings": 0}
 
     with TestClient(create_app(name, with_mcp=False), base_url="http://127.0.0.1:7466") as client:
         page = client.get("/").text

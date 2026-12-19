@@ -202,6 +202,19 @@ back:
 cut in the middle so the exit stays. The output is not shown there, so a probe that leaves no doubt exits with a code of
 its own (`curl -sf ... || exit 75`). Each re-run probes again: none of this is cached.
 
+### A failure its base has too
+
+A failed re-run that is not an environment failure runs each failing JUnit check once more at the base (the merge-base
+of the commit and the piece's base), in a clean worktree with the same `[verify]` preparation, and keeps how it ran
+there in `metrics.base_attribution`: `{"merge_base": <sha>, "source": "piece", "checks": {"unit": "fails_at_base"}}`,
+where a check is `fails_at_base` (the same way, as above), `passes_at_base` or `fails_otherwise_at_base`, and
+`source` is where the base came from (`piece` for a lead's `piece base`, `cli`, `config`, `default`). The
+automatic re-run does it on a retry that failed the same way, `check verify` on its one run. It decides nothing: the
+run still refutes the report and leaves its discarded approach, since a piece's goal tests fail at its base by design.
+The brief adds `· fails at its base <sha> too` to the piece's lines when every failing check fails there the same way,
+and `benchbook status` counts the piece as `fail at their base too` when, in addition, a lead recorded that base: a
+piece stacked on a broken one, whose base is to be fixed first. The result is not reused by any other run.
+
 ### Added tests and weakened tests
 
 A piece usually adds tests. `check verify` splits the guarded files a commit changed (`[guard] paths`, by default

@@ -134,7 +134,11 @@ DISCARDED = f"""
 WITH {PIECES}
 SELECT s.id, s.tags, s.n_support, c.payload, count(*) OVER () AS total,
        (SELECT max(l.created_at) FROM benchbook.links l
-        WHERE l.project_id = s.project_id AND l.dst_id = s.id AND l.relation = 'supports') AS last_at
+        WHERE l.project_id = s.project_id AND l.dst_id = s.id AND l.relation = 'supports') AS last_at,
+       (SELECT jsonb_build_object('checks', e.metrics -> 'checks', 'base_attribution', e.metrics -> 'base_attribution')
+        FROM benchbook.links l JOIN benchbook.experiments_valid e ON e.project_id = l.project_id AND e.id = l.src_id
+        WHERE l.project_id = s.project_id AND l.dst_id = s.id AND l.relation = 'supports' AND l.src_type = 'experiment'
+        ORDER BY e.created_at DESC, e.id DESC LIMIT 1) AS last_run
 FROM benchbook.v_claim_status s JOIN benchbook.claims c ON c.project_id = s.project_id AND c.id = s.id
 WHERE s.project_id = %(p)s AND s.kind = 'observation' AND 'discarded' = ANY(s.tags) AND s.n_support > 0
   AND s.status NOT IN ('refuted', 'retracted', 'superseded')
@@ -603,6 +607,23 @@ def environment_suspected(key: str, shared_exact: bool = False) -> bool:
     return True
 
 
+def failing_base(metrics: Any) -> str | None:
+    """The base a failed run's every failing check also fails at, the same way (metrics.base_attribution, W2), else
+    None. Shown on the run's lines so a lead fixes the piece below a stacked one first; it decides nothing."""
+    m = metrics if isinstance(metrics, dict) else {}
+    a, ran = m.get("base_attribution"), m.get("checks")
+    if not isinstance(a, dict) or not isinstance(ran, dict) or not isinstance(a.get("merge_base"), str):
+        return None
+    at = a.get("checks")
+    at = at if isinstance(at, dict) else {}
+    failing = [k for k, v in ran.items() if v in ("fail", "timeout")]
+    return a["merge_base"] if failing and all(at.get(k) == "fails_at_base" for k in failing) else None
+
+
+def _at_base(metrics: Any) -> str:
+    return f" · fails at its base {sha[:12]} too" if (sha := failing_base(metrics)) else ""
+
+
 def group_discarded(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Discarded approaches as the brief lists them, in the order given: the claims whose failures share a group_key
     on GROUP_PIECES pieces or more become one item at the place of the first (its id, payload and last_at), with all
@@ -790,7 +811,8 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
         first = f" · first {short('experiment', pl['first_attempt'])}" if pl.get("first_attempt") else ""
         when = f", last {age(now, r['last_at'])}" if r["last_at"] else ""
         return (f"- {short('claim', r['id'])} {clip(approach, 60)} on {clip(pl.get('piece', '?'), 60)}: "
-                f"{clip(pl.get('signature', ''), 160)}{first} · ×{r['n_support']}{when}{mark(r)}")
+                f"{clip(pl.get('signature', ''), 160)}{first} · ×{r['n_support']}{when}{_at_base(r.get('last_run'))}"
+                f"{mark(r)}")
 
     def common_line(r: dict[str, Any]) -> str:
         rows = r["rows"]
@@ -798,11 +820,15 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
         when = f", last {age(now, r['last_at'])}" if r["last_at"] else ""
         sigs = len({(x["payload"] or {}).get("signature") for x in rows})
         other = f" (+{sigs - 1} signature{'s' if sigs > 2 else ''} of the same error)" if sigs > 1 else ""
-        suspected = ", environment suspected" if environment_suspected(group_key(
+        # pieces stacked on one broken base share its failure exactly: that is the base's, not the environment's (W2)
+        bases = [b for x in rows if (b := failing_base(x.get("last_run")))]
+        at_base = (f" · fails at its base {bases[0][:12]} too" if len(bases) == len(rows) and len(set(bases)) == 1
+                   else f" · {len(bases)} of {len(rows)} claims fail at their base too" if bases else "")
+        suspected = ", environment suspected" if len(bases) < len(rows) and environment_suspected(group_key(
             str((r["payload"] or {}).get("signature") or "")), shared_exact=sigs == 1) else ""
         return (f"- {short('claim', r['id'])} same failure on {len(named)} pieces{suspected}: "
                 f"{clip((r['payload'] or {}).get('signature', ''), 160)}{other} · {_names(named)} · "
-                f"{len(rows)} claims, ×{sum(int(x['n_support']) for x in rows)}{when}{mark(r)}")
+                f"{len(rows)} claims, ×{sum(int(x['n_support']) for x in rows)}{when}{at_base}{mark(r)}")
 
     def finding_line(r: dict[str, Any]) -> str:
         files = [t[len(FILE_TAG):] for t in r["tags"] if t.startswith(FILE_TAG)]
@@ -830,7 +856,8 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
     def rerun_line(r: dict[str, Any]) -> str:
         when = f"re-run {age(now, r['last_at'])}" if r["last_at"] else "re-run"
         return (f"- {clip(r['piece'] or '?', 60)} at {str(r['commit'] or '?')[:12]} ({short('claim', r['id'])}, "
-                f"{when}: {rerun_reason(r['status'], attempts.get((r['piece'], r['commit']), []))}){mark(r)}")
+                f"{when}: {rerun_reason(r['status'], ran := attempts.get((r['piece'], r['commit']), []))})"
+                f"{_at_base(ran[-1] if ran else None)}{mark(r)}")
 
     def reported_line(r: dict[str, Any]) -> str:
         state = f"checked: {checked(None, labels)}"
