@@ -103,8 +103,9 @@ LIMIT %(n)s
 """
 # The commit each undecided piece is counted at (rerun_undecided, reported_only): status counts those HEAD has apart.
 UNDECIDED_COMMITS = PIECE_STATES + """
-SELECT p.state, l.commit FROM pieces p JOIN latest l USING (piece)
-WHERE p.state IN ('rerun_undecided', 'reported_only')
+SELECT p.piece, l.commit, s.status FROM pieces p JOIN latest l USING (piece)
+JOIN benchbook.v_claim_status s ON s.project_id = %(project)s AND s.id = l.id
+WHERE p.state = 'rerun_undecided'
 """
 STATE_LABELS = {"verified": "verified", "rerun_undecided": "re-run not decided", "reported_only": "reported only",
                 "rerun_mismatch": "rerun mismatch", "rerun_environment": "rerun failed (environment suspected)"}
@@ -182,23 +183,23 @@ def pieces(lg: Ledger, limit: int = 200) -> list[dict[str, Any]]:
 
 
 def merged_undecided(lg: Ledger, repo: Path) -> dict[str, int]:
-    """Of the undecided pieces, how many are counted at a commit HEAD has, by state: in HEAD's history as the code
-    brief reads it (one git call), or by cherry-pick within the brief's patch time (Patches). Nobody decides a merged
-    piece (usage check 2026-12-19 §1.1). Zeros outside a git checkout."""
-    from ..packs.code.brief import Patches, merged_commits
+    """Of the pieces whose re-run decided nothing, how many are merged passes nobody decides, by the code brief's own
+    rule (MergedPasses: a pass that decided nothing, merged off HEAD's first-parent line or cherry-picked). A piece
+    never re-run is not counted: that may be a stuck spool, not a merge. Zero outside a checkout."""
+    from ..packs.code.brief import RERUN_ATTEMPTS, MergedPasses, Patches
 
-    out = {"rerun_undecided": 0, "reported_only": 0}
-    history = set(merged_commits(repo))
-    if not history:
-        return out
+    rule = MergedPasses(repo, Patches(repo))
+    if not rule.known:
+        return {"rerun_undecided": 0}
     with lg._conn() as conn:
         rows = conn.execute(UNDECIDED_COMMITS, status_params(conn, lg.project_id)).fetchall()
-    patches = Patches(repo)
-    for r in rows:
-        if r["commit"] in history or patches.copy(r["commit"]):
-            out[r["state"]] += 1
-    return out
-
+        attempts: dict[tuple[str, str], list[dict[str, Any]]] = {}
+        if rows:
+            for a in conn.execute(RERUN_ATTEMPTS, (lg.project_id, [r["piece"] for r in rows],
+                                                   [r["commit"] for r in rows])):
+                attempts.setdefault((a["piece"], a["commit"]), []).append(a["metrics"] or {})
+    return {"rerun_undecided": sum(rule(r["commit"], r["status"], attempts.get((r["piece"], r["commit"]), []))
+                                   for r in rows)}
 
 def status(lg: Ledger, root: Path) -> dict[str, Any]:
     from ..cli.doctor import hook_health
@@ -220,7 +221,7 @@ def render(s: dict[str, Any]) -> str:
     return "\n".join([
         f"{s['project']}: {s['goal']}",
         f"pieces    {p['verified']} verified, {p['rerun_undecided']} re-run not decided"
-        f"{_merged(p, 'rerun_undecided')}, {p['reported_only']} reported only{_merged(p, 'reported_only')}, "
+        f"{_merged(p, 'rerun_undecided')}, {p['reported_only']} reported only, "
         f"{p['rerun_mismatch']} rerun mismatch"
         + (f", {n} rerun failed (environment suspected)" if (n := p["rerun_environment"]) else ""),
         f"findings  {s['open_findings']} open out-of-scope",

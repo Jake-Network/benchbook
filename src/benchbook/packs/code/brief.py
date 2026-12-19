@@ -63,10 +63,9 @@ PATCH_TIMEOUT = GIT_TIMEOUT  # seconds that all patch comparisons of one brief s
 UNCHANGED = "applies at HEAD"
 _TEST_FILE = re.compile(r"([\w./-]+?)::")
 # Undecided completions older than this are counted on one line. Nothing closes one whose piece was merged. With a
-# checkout, one whose commit HEAD has (MERGED, or PICKED when HEAD has the commit's patches under other commits: a clean
-# cherry-pick) is counted on one line instead of listed (fold_merged): a field brief's eight undecided lines were all
-# merged, and nobody decides a merged piece. A squash or a review fix changes the patch as well, so such a merge is
-# not recognised and its line stays.
+# checkout, a merged pass (MergedPasses) is counted on one line instead of listed (fold_merged): a field brief's eight
+# undecided lines were all merged, and nobody decides a merged piece. A squash or a review fix changes the patch as
+# well, so such a merge is not recognised and its line stays.
 RECENT_DAYS = 3
 FETCH = 200  # rows read per section; the section's total counts all of them
 # Pieces whose discarded approaches share one failure signature that the brief lists as one line: 14 field pieces that
@@ -447,20 +446,53 @@ def changed_after(repo: Path, since: datetime, paths: Sequence[str]) -> str:
     return n if n.isdigit() else ""
 
 
-def fold_merged(repo: Path, rows: list[dict[str, Any]], shown: int, history: set[str],
-                patches: Patches) -> tuple[list[dict[str, Any]], int]:
-    """The undecided completions without those whose commit HEAD has, and how many were left out. A commit in HEAD's
-    history read once (history, merged_commits) costs no git call; the others are checked with merge_mark only until
-    shown lines are kept, so past the lines the section shows a deeper ancestor or a cherry-pick is not counted."""
+PASSED_UNDECIDED = "passed, not decided"  # rerun_reason of a pass that decided nothing
+
+
+def first_parents(repo: Path) -> set[str]:
+    """HEAD's first-parent line, as deep as merged_commits reads (one git call); empty when git does not answer."""
+    try:
+        p = subprocess.run(["git", "-C", str(repo), "rev-list", "--first-parent", f"--max-count={MERGED_DEPTH}",
+                            "HEAD"], capture_output=True, text=True, timeout=GIT_TIMEOUT, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return set()
+    return set(p.stdout.split()) if p.returncode == 0 else set()
+
+
+class MergedPasses:
+    """The one rule for an undecided completion that is a merged pass nobody decides (usage check 2026-12-19 §1.1),
+    shared by the code brief's fold and `benchbook status` so that the two cannot disagree: its re-run passed and
+    decided nothing (rerun_reason; a failed or weakened commit still needs a person), and its commit reached HEAD by
+    a merge (in HEAD's history, off HEAD's first-parent line) or by a cherry-pick (Patches). HEAD's own line is the
+    branch's work, not a merge of it: workers committing on the lead's branch, the piece's worktree. A fast-forward
+    merge puts a piece's commits on that line too, so they stay listed, with their mark."""
+
+    def __init__(self, repo: Path, patches: Patches, history: Sequence[str] | None = None) -> None:
+        heads = merged_commits(repo) if history is None else history
+        self.known = bool(heads)  # a checkout whose history git gave
+        self.merged = set(heads) - first_parents(repo) if heads else set()
+        self.patches = patches
+
+    def __call__(self, commit: Any, status: str, attempts: list[dict[str, Any]], *, picks: bool = True) -> bool:
+        """picks: whether a commit outside HEAD's history may be compared by patch (git calls, the brief's budget)."""
+        if not isinstance(commit, str) or not commit or not rerun_reason(status, attempts).startswith(
+                PASSED_UNDECIDED):
+            return False
+        return commit in self.merged or (picks and bool(self.patches.copy(commit)))
+
+
+def fold_merged(rows: list[dict[str, Any]], shown: int, rule: MergedPasses,
+                attempts: dict[tuple[str, str], list[dict[str, Any]]]) -> tuple[list[dict[str, Any]], int]:
+    """The rows without the merged passes (rule), and how many were left out. Patches are compared only until shown
+    lines are kept, so past the lines the section shows a cherry-pick is not counted."""
     kept: list[dict[str, Any]] = []
     n = 0
     for r in rows:
-        if r["commit"] in history or (len(kept) < shown and merge_mark(repo, r["commit"], patches) is not None):
+        if rule(r["commit"], r["status"], attempts.get((r["piece"], r["commit"]), []), picks=len(kept) < shown):
             n += 1
         else:
             kept.append(r)
     return kept, n
-
 
 def validity(repo: Path, commit: str | None, paths: Sequence[str], *, literal: bool = True,
              patches: Patches | None = None) -> str | None:
@@ -623,14 +655,12 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
         reported, reported_older = _recent(conn.execute(REPORTED, params).fetchall())
         rerun, rerun_older = _recent(conn.execute(RERUN, params).fetchall())
         totals = {"rerun": _total(rerun), "reported": _total(reported)}
-        if repo is not None and patches is not None:
-            history = set(heads)
-            rerun, folded["rerun"] = fold_merged(repo, rerun, limits["rerun"], history, patches)
-            reported, folded["reported"] = fold_merged(repo, reported, limits["reported"], history, patches)
         attempts: dict[tuple[str, str], list[dict[str, Any]]] = {}
-        if shown := rerun[: limits["rerun"]]:
-            for r in conn.execute(RERUN_ATTEMPTS, (p.id, [x["piece"] for x in shown], [x["commit"] for x in shown])):
+        if rerun:  # every row read, not only the shown ones: which may be folded depends on them
+            for r in conn.execute(RERUN_ATTEMPTS, (p.id, [x["piece"] for x in rerun], [x["commit"] for x in rerun])):
                 attempts.setdefault((r["piece"], r["commit"]), []).append(r["metrics"] or {})
+        if repo is not None and patches is not None and heads:
+            rerun, folded["rerun"] = fold_merged(rerun, limits["rerun"], MergedPasses(repo, patches, heads), attempts)
         piece_paths: dict[str, list[str]] = {}
         if repo is not None and verified:
             for r in conn.execute(PIECE_PATHS, (p.id, [v["piece"] for v in verified[: limits["verified"]]])):
@@ -677,6 +707,9 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
                 stale.append(r)
             elif changed:  # current for the others, so it keeps its place
                 marks[r["id"]] = f"test changed since for {changed} of {len(r['rows'])} claims"
+        for r in [*rerun[: limits["rerun"]], *reported[: limits["reported"]]]:
+            if (m := merge_mark(repo, r["commit"], patches)) is not None:
+                marks[r["id"]] = m
         for r in findings[: limits["findings"]]:
             # usage check §1.6: 79 open findings, fixed and stale ones alike; a file changed since says to look again
             files = [t[len(FILE_TAG):] for t in r["tags"] if t.startswith(FILE_TAG)][:3]

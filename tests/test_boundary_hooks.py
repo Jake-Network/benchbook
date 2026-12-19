@@ -312,8 +312,8 @@ def test_a_rerun_that_decided_nothing_is_in_every_brief_with_why(db_url: str, co
     p = subprocess.run([SCRIPT, "--agent", "reader", "brief", "--here"], capture_output=True, text=True, cwd=repo,
                        timeout=120, env=cli_env)
     assert p.returncode == 0, p.stderr
-    assert ids["weak"] not in p.stdout and "## Re-run, not decided (1 of 1)" in p.stdout  # HEAD has it: counted
-    assert "\n(1 merged without a decision)\n" in p.stdout
+    # HEAD's own commit, and one that needs review: listed, never counted as merged without a decision
+    assert weak + " · merged into HEAD" in aged(p.stdout.splitlines()) and "## Re-run, not decided (" in p.stdout
 
 
 # ------------------------------------------------------------------------------------------- pre-compact

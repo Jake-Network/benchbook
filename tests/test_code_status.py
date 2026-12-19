@@ -66,7 +66,7 @@ def test_status_counts_current_pieces_and_queue(db_url: str, project: str, tmp_p
     status = json.loads(cli(repo, "--json", "status"))
     assert status["project"] == project and status["pack"] == "code"
     assert status["pieces"] == {"verified": 1, "rerun_undecided": 1, "reported_only": 1, "rerun_mismatch": 1,
-                                "rerun_environment": 0, "rerun_undecided_merged": 0, "reported_only_merged": 0}
+                                "rerun_environment": 0, "rerun_undecided_merged": 0}
     assert status["open_findings"] == 1
     assert status["spool"] == {"pending": 1, "dead": 1, "stuck": 0}
     assert status["hook_failures_24h"] == 1
@@ -76,23 +76,29 @@ def test_status_counts_current_pieces_and_queue(db_url: str, project: str, tmp_p
 
 
 def test_status_counts_undecided_pieces_merged_into_head_apart(db_url: str, project: str, tmp_path: Path) -> None:
-    """Usage check 2026-12-19 §1.1: nobody decides a merged piece, so status says how many undecided ones HEAD has."""
+    """Usage check 2026-12-19 §1.1: nobody decides a merged piece, so status says how many undecided ones were merged
+    into HEAD (by the brief's rule: a pass that decided nothing, merged off HEAD's first-parent line)."""
     repo = code_repo(tmp_path / "repo", project)
-    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True,
-                          check=True).stdout.strip()
+
+    def git_(*args: str) -> str:
+        return subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, check=True).stdout.strip()
+
+    git_("checkout", "-qb", "feature")
+    git_("commit", "-q", "--allow-empty", "-m", "feature work")
+    feature = git_("rev-parse", "HEAD")
+    git_("checkout", "-q", "-")
+    git_("merge", "-q", "--no-ff", "-m", "merge feature", "feature")
+    head = git_("rev-parse", "HEAD")
     lg = agent(db_url, project, "impl-a")
     rerun = agent(db_url, project, "verifier", "harness")
-    for piece, sha in (("merged", head), ("open", "6" * 40)):
+    for piece, sha in (("merged", feature), ("own", head), ("open", "6" * 40)):
         c = lg.propose_claim("completion", f"{piece} done", payload={"piece": piece, "commit": sha})
         rerun.link(attempt(rerun, piece, status="ok", sha=sha).experiment_id, "supports", c.id)
-    lg.propose_claim("completion", "reported only, merged", payload={"piece": "quiet", "commit": head})
+    lg.propose_claim("completion", "reported only, merged", payload={"piece": "quiet", "commit": feature})
     status = json.loads(cli(repo, "--json", "status"))["pieces"]
-    assert (status["rerun_undecided"], status["rerun_undecided_merged"]) == (2, 1)
-    assert (status["reported_only"], status["reported_only_merged"]) == (1, 1)
-    text = cli(repo, "status")
-    assert "2 re-run not decided (1 merged into HEAD), 1 reported only (1 merged into HEAD)" in text
-
-
+    assert (status["rerun_undecided"], status["rerun_undecided_merged"]) == (3, 1)  # HEAD itself is the work
+    assert status["reported_only"] == 1 and "reported_only_merged" not in status  # never re-run: maybe a stuck spool
+    assert "3 re-run not decided (1 merged into HEAD), 1 reported only, " in cli(repo, "status")
 def test_a_mismatch_with_a_failure_many_pieces_share_is_counted_apart(db_url: str, project: str,
                                                                       tmp_path: Path) -> None:
     """Usage check 2026-12-19 §1.8: 26 rerun mismatches, many of them failed by an object storage outage that the brief

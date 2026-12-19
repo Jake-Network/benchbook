@@ -5,9 +5,9 @@ Part of [the code pack](code.md).
 ## The brief
 
 `benchbook status` counts each piece at its latest active reported commit, open out-of-scope findings, pending
-and dead reports, and recent hook failures. Run in a checkout, it says how many undecided pieces are counted at a
-commit HEAD has (`2 re-run not decided (1 merged into HEAD)`; `rerun_undecided_merged` and `reported_only_merged`
-in `--json`): in HEAD's history, or picked within the brief's patch time. A piece whose newest refuting re-run failed
+and dead reports, and recent hook failures. Run in a checkout, it says how many pieces whose re-run decided nothing
+are merged passes, by the rule the brief folds them by below (`2 re-run not decided (1 merged into HEAD)`;
+`rerun_undecided_merged` in `--json`). A piece whose newest refuting re-run failed
 with a signature the brief groups as environment suspected (section 4) is `rerun failed (environment suspected)`
 (`rerun_environment`), not `rerun mismatch`; the viewer shows it on its own card, not in red. If recording needs attention, the brief leads with the reason and
 the `benchbook hook replay` command. The spool and the cached `benchbook statusline` refer to the selected
@@ -73,11 +73,15 @@ It shows, in this order:
 Sections 2 and 3 list completions reported or re-run in the last 3 days. Older ones are one line at the end of the
 section, `(N older than 3 days: benchbook search --kind completion --status proposed,inconclusive --limit 200)`
 (`--status proposed` in section 3): nothing closes a merged piece's completion unless a person decides it or the
-piece is reported done again. With `--here` a completion whose commit HEAD has (in its history, or each of its
-patches picked as `· merged (cherry-pick)` below) is not listed: `(N merged without a decision)` at the end of the
-section counts those, and `{total}` leaves them out. Past the lines a section shows only HEAD's history is read, so
-there a pick is not counted. A piece merged by squash or with review fixes has another patch in HEAD than the
-reported one, and its line stays. A later completion of the piece supersedes the earlier ones still `proposed`
+piece is reported done again. With `--here` a line whose commit HEAD has says so (`· merged into HEAD`, or
+`· merged (cherry-pick)` as below). In section 2 a completion whose re-run passed and decided nothing, at a commit
+merged into HEAD, is not listed: `(N merged without a decision)` at the end of the section counts
+those, and `{total}` leaves them out. Merged means reached HEAD by a merge commit (in HEAD's history, off its
+first-parent line) or by cherry-pick. A failed or weakened commit in HEAD still needs a person, a commit on HEAD's own
+first-parent line is the branch's work (workers committing on the lead's branch, the piece's worktree; a fast-forward
+merge reads the same), and a completion never re-run may be a stuck spool, so those stay listed. Past the lines the section shows only HEAD's history is read, so there a pick is
+not counted. A piece merged by squash or with review fixes has another patch in HEAD than the reported one, and its
+line has no mark. A later completion of the piece supersedes the earlier ones still `proposed`
 or `inconclusive` when a re-run with lead authority records it ([What `check verify` decides](code.md#what-check-verify-decides)),
 so sections 2 and 3 hold a piece's newest report, not every report it went through.
 

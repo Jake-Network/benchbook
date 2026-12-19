@@ -48,10 +48,12 @@
   cherry-pick `merged (cherry-pick)`, with `changed since (N commits)` counted from HEAD's copy, instead of `not
   merged into this branch`. A pick counts only when the patch ids match with whitespace kept, and the comparisons of
   one brief share 2 seconds.
-- With `--here` an undecided completion whose commit HEAD has (merged, or cherry-picked) is no longer listed in
-  "Re-run, not decided" or "Reported done, not re-run": `(N merged without a decision)` counts them. `benchbook
-  status` run in a checkout counts such pieces apart: `2 re-run not decided (1 merged into HEAD)`, and
-  `rerun_undecided_merged`, `reported_only_merged` in `--json`.
+- With `--here` a completion in "Re-run, not decided" whose re-run passed and decided nothing, at a commit merged
+  into HEAD (by a merge commit, off HEAD's first-parent line, or by cherry-pick), is no longer listed: `(N merged
+  without a decision)` counts them. Failed and weakened ones stay listed with their mark, and so do commits on
+  HEAD's own line and every "Reported done, not re-run" line.
+  `benchbook status` run in a checkout counts such pieces apart: `2 re-run not decided (1 merged into HEAD)`
+  (`rerun_undecided_merged` in `--json`).
 - A scoped code brief's findings title also counts the project's open findings when they differ, as `benchbook
   status` does: `Open out-of-scope findings (2 of 41 in scope, 78 in project)`.
 - The code brief's "Discarded approaches, do not repeat" lists a failure signature shared by 3 or more pieces as one

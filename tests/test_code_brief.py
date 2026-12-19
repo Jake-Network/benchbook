@@ -727,19 +727,17 @@ def test_a_cherry_picked_piece_reads_merged(db_url: str, code: str, repo: Path,
     out = compile_brief(lg, None, 2000, now=now, log=False, repo=repo)
     assert _line(out, f"media-upload at {tip[:12]}").endswith(" · merged (cherry-pick), changed since (1 commit)")
     assert _line(out, f"auth-refresh at {other[:12]}").endswith(" · not merged into this branch")
-    # usage check 2026-12-19 §1.1: an undecided completion HEAD has is counted, not listed (nobody decides it)
-    reported = out.split("\n## Reported done, not re-run ")[1].split("\n## ")[0]
-    assert reported.startswith("(1 of 1)\n") and reported.endswith("\n(2 merged without a decision)\n")
+    # a completion never re-run stays listed, merged or not (review of usage-check-2: a stuck spool reads so)
+    assert _line(out, f"picked at {tip[:12]}").endswith("checked: none) · merged (cherry-pick)")
     assert _line(out, f"unmerged at {other[:12]}").endswith("checked: none)")
-    assert f"picked at {tip[:12]}" not in out and f"ancestor at {base[:12]}" not in out
-    # the patch comparisons share one time limit: past it a verified line keeps what HEAD's history says, and a
-    # cherry-picked completion is listed again (its commit is not in HEAD's history)
+    assert _line(out, f"ancestor at {base[:12]}").endswith("checked: none) · merged into HEAD")
+    assert "merged without a decision" not in out
+    # the patch comparisons share one time limit: past it a verified line keeps what HEAD's history says
     monkeypatch.setattr(code_brief, "PATCH_TIMEOUT", 0.0)
     out = compile_brief(lg, None, 2000, now=now, log=False, repo=repo)
     assert _line(out, f"media-upload at {tip[:12]}").endswith(" · not merged into this branch")
     assert _line(out, f"auth-refresh at {other[:12]}").endswith(" · not merged into this branch")
     assert _line(out, f"picked at {tip[:12]}").endswith("checked: none)")
-    assert "(1 merged without a decision)" in out and f"ancestor at {base[:12]}" not in out
 
 
 def test_a_patch_that_differs_only_in_whitespace_is_not_a_cherry_pick(db_url: str, code: str, repo: Path) -> None:
@@ -781,34 +779,69 @@ def test_slow_git_calls_before_a_patch_comparison_leave_it_its_time(db_url: str,
     monkeypatch.setattr(code_brief, "_git_ok", slow)
     out = compile_brief(lg, None, 2000, log=False, repo=repo)
     assert _line(out, f"media-upload at {tip[:12]}").endswith(" · merged (cherry-pick), changed since (1 commit)")
-    assert f"picked at {tip[:12]}" not in out and "(2 merged without a decision)" in out
+    assert _line(out, f"picked at {tip[:12]}").endswith("checked: none) · merged (cherry-pick)")
+
+
+def _merge_no_ff(repo: Path, branch: str, path: str) -> str:
+    """A commit on a new branch from main, merged into main with a merge commit; the branch's commit."""
+    git(repo, "checkout", "-qb", branch, "main")
+    _commit(repo, path, f"{branch}\n")
+    sha = git(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "main")
+    git(repo, "merge", "-q", "--no-ff", "-m", f"merge {branch}", branch)
+    return sha
+
+
+def _rerun(db_url: str, code: str, piece: str, sha: str, *, status: str = "ok", weakened: bool = False) -> UUID:
+    """A completion of piece at sha with one re-run linked to it (a refuting one when it failed)."""
+    claim = agent(db_url, code, "impl-a").propose_claim(
+        "completion", f"{piece} is complete", payload={"piece": piece, "commit": sha}, tags=[f"piece:{piece}"]).id
+    verifier = agent(db_url, code, "verifier", "harness")
+    if weakened:  # a pass whose commit weakened a test: a person decides it
+        run = verifier.record_experiment({"piece": piece, "checks": ["unit"]}, {
+            "checks": {"unit": "ok"}, "checks_total": 1, "checks_passed": 1, "guard_weakened": True,
+            "guard_weakened_files": ["tests/test_media.py"]}, code_ref=sha).id
+    else:
+        run = attempt(verifier, piece, status=status, sha=sha).experiment_id
+    verifier.link(run, "supports" if status == "ok" else "refutes", claim)
+    return claim
 
 
 def test_merged_undecided_completions_are_counted_not_listed(db_url: str, code: str, repo: Path) -> None:
     """Usage check 2026-12-19 §1.1: all eight lines of a field brief's "Re-run, not decided" were merged pieces
-    nobody would decide. One merged and one unmerged undecided completion, each re-run once: only the unmerged one is
-    listed, and the merged one is a count; without a checkout both are listed."""
-    base = git(repo, "rev-parse", "HEAD")
-    git(repo, "checkout", "-qb", "side")
+    nobody would decide. Only a pass that decided nothing, merged into HEAD, is a count; reviews of usage-check-2: a
+    failed or weakened commit merged without a decision still needs a person, and a commit on HEAD's own line is the
+    branch's work (workers committing on the lead's branch, the piece's worktree), not a merge."""
+    merged = _merge_no_ff(repo, "merged-piece", "src/app/modules/media/upload.py")
+    weak = _merge_no_ff(repo, "weak-piece", "src/app/modules/media/store.py")
+    git(repo, "checkout", "-qb", "side", "main")
     _commit(repo, "src/app/modules/auth/login.py", "v2\n")
-    other = git(repo, "rev-parse", "HEAD")
+    unmerged = git(repo, "rev-parse", "HEAD")
     git(repo, "checkout", "-q", "main")
-    a = agent(db_url, code, "impl-a")
-    ids = {}
-    for piece, sha in (("merged-piece", base), ("open-piece", other)):
-        ids[piece] = a.propose_claim("completion", f"{piece} is complete", payload={"piece": piece, "commit": sha},
-                                     tags=[f"piece:{piece}"]).id
-        verifier = agent(db_url, code, "verifier", "harness")
-        verifier.link(attempt(verifier, piece, status="ok", sha=sha).experiment_id, "supports", ids[piece])
+    _commit(repo, "src/app/modules/auth/login.py", "on main\n")
+    own = git(repo, "rev-parse", "HEAD")
+    _commit(repo, "src/app/modules/auth/login.py", "later on main\n")  # own is HEAD's own line, not HEAD itself
+    ids = {"merged": _rerun(db_url, code, "merged-piece", merged),
+           "failed": _rerun(db_url, code, "failed-piece", merged, status="fail"),
+           "weak": _rerun(db_url, code, "weak-piece", weak, weakened=True),
+           "open": _rerun(db_url, code, "open-piece", unmerged),
+           "own": _rerun(db_url, code, "own-piece", own)}
     lg = agent(db_url, code, "reader")
     out = compile_brief(lg, None, 2000, log=False, repo=repo)
     rerun = out.split("\n## Re-run, not decided ")[1].split("\n## ")[0]
-    assert rerun.startswith("(1 of 1)\n- open-piece at ") and rerun.endswith("\n(1 merged without a decision)\n")
-    assert short("claim", ids["merged-piece"]) not in out
+    assert rerun.startswith("(4 of 4)\n") and rerun.endswith("\n(1 merged without a decision)\n")
+    assert short("claim", ids["merged"]) not in out
+    assert _line(out, short("claim", ids["failed"])).endswith(": failed (unit)) · merged into HEAD")
+    assert _line(out, short("claim", ids["weak"])).endswith(
+        ": passed, needs review (tests weakened: tests/test_media.py)) · merged into HEAD")
+    assert _line(out, short("claim", ids["own"])).endswith(" · merged into HEAD")
+    assert _line(out, short("claim", ids["open"])).endswith(")")
     out = compile_brief(lg, None, 2000, log=False)
-    assert "## Re-run, not decided (2 of 2)" in out and "merged without a decision" not in out
+    assert "## Re-run, not decided (5 of 5)" in out and "merged without a decision" not in out
+    # benchbook status counts by the same rule (MergedPasses), so the two cannot disagree
+    from benchbook.code.status import merged_undecided
 
-
+    assert merged_undecided(lg, repo) == {"rerun_undecided": 1}
 def test_a_reported_completion_comes_second_checked_none(db_url: str, code: str, ledger: dict[str, Any]) -> None:
     impl = agent(db_url, code, "impl-a")
     c = impl.propose_claim("completion", "media-upload is complete at 111111111111",
