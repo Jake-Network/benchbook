@@ -141,6 +141,24 @@ def test_one_failure_on_many_pieces_is_one_line(db_url: str, code: str) -> None:
     assert section[-1] == "(+1 more: benchbook search --tags discarded)"
 
 
+def test_many_failures_of_one_error_group_across_counts(db_url: str, code: str) -> None:
+    """Usage check 2026-12-19 §1.3: a shared temporary database dropped under each run failed a different number of
+    tests with OperationalError (`+63 more`, `+39 more`, `+40 more`), so every run had its own signature and line."""
+    impl = agent(db_url, code, "impl-a")
+    for name, n in (("p1", 64), ("p2", 40), ("p3", 41)):
+        attempt(impl, name, failed=[[f"tests/test_db.py::test_{i:02d}", "OperationalError"] for i in range(n)])
+    for name, n in (("f1", 5), ("f2", 6), ("f3", 7)):  # few failures: their exact signatures still decide
+        attempt(impl, name, failed=[[f"tests/test_x.py::test_{i}", "OperationalError"] for i in range(n)])
+    attempt(impl, "k1", failed=[[f"tests/test_db.py::test_{i:02d}", "KeyError"] for i in range(30)])  # another type
+    out = compile_brief(impl, None, 4000, log=False)
+    section = out.split("## Discarded approaches, do not repeat ", 1)[1].split("\n## ", 1)[0].splitlines()
+    assert section[0] == "(5 of 5)"
+    [line] = [x for x in section if "same failure" in x]
+    assert "same failure on 3 pieces, environment suspected: unit:tests/test_db.py::test_00:OperationalError +" in line
+    assert " (+2 signatures of the same error) · " in line and "3 claims" in line
+    assert sum(" on f" in x for x in section) == 3 and sum(" on k1: " in x for x in section) == 1
+
+
 @pytest.mark.parametrize("stale", ["one", "all"])
 def test_a_grouped_failure_is_marked_by_each_of_its_claims(db_url: str, code: str, repo: Path, stale: str) -> None:
     """External review of PR #74: two pieces failed on the current test file and one on an earlier version; the last

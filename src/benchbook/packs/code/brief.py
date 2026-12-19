@@ -72,6 +72,11 @@ FETCH = 200  # rows read per section; the section's total counts all of them
 # Pieces whose discarded approaches share one failure signature that the brief lists as one line: 14 field pieces that
 # never touched the media module failed one media test while the object storage was down, and filled the section.
 GROUP_PIECES = 3
+# A JUnit part with this many other failing tests is grouped by its check and the first failure's exception type, not
+# its exact text (group_key): a shared temporary database dropped under each run failed 40 to 64 tests with
+# OperationalError, a different count each time, so every run had its own signature and kept its own line.
+GROUP_MIN_MORE = 10
+_MANY = re.compile(r"(?P<check>[^:]+):.+:(?P<type>[^:\s]+) \+(?P<more>\d+) more #[0-9a-f]+")
 FILE_TAG = "file:"
 PIECE_TAG = "piece:"
 
@@ -485,29 +490,40 @@ def test_files(sig: str | None) -> list[str]:
     return out
 
 
+def group_key(sig: str) -> str:
+    """What failures are grouped by: the signature, with each JUnit part that has GROUP_MIN_MORE or more other failing
+    tests reduced to its check and the first failure's exception type (`unit:* OperationalError, many`)."""
+    parts = []
+    for part in sig.split("; "):
+        m = _MANY.fullmatch(part)
+        parts.append(f"{m['check']}:* {m['type']}, many" if m and int(m["more"]) >= GROUP_MIN_MORE else part)
+    return "; ".join(parts)
+
+
 def group_discarded(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Discarded approaches as the brief lists them, in the order given: the claims of a failure signature seen on
-    GROUP_PIECES pieces or more become one item at the place of the first (its id, payload and last_at), with all of
-    them under "rows"; the others stay one item each. A noted dead end (payload.noted_by) is never grouped: its
+    """Discarded approaches as the brief lists them, in the order given: the claims whose failures share a group_key
+    on GROUP_PIECES pieces or more become one item at the place of the first (its id, payload and last_at), with all
+    of them under "rows"; the others stay one item each. A noted dead end (payload.noted_by) is never grouped: its
     signature is a person's reason, not a failure."""
     pieces: dict[str, set[str]] = {}
-    for r in rows:
+    keys: dict[int, str] = {}
+    for i, r in enumerate(rows):
         pl = r["payload"] or {}
         if isinstance(sig := pl.get("signature"), str) and sig and not pl.get("noted_by"):
-            pieces.setdefault(sig, set()).add(str(pl.get("piece")))
-    common = {sig for sig, names in pieces.items() if len(names) >= GROUP_PIECES}
+            keys[i] = group_key(sig)
+            pieces.setdefault(keys[i], set()).add(str(pl.get("piece")))
+    common = {k for k, names in pieces.items() if len(names) >= GROUP_PIECES}
     out: list[dict[str, Any]] = []
     groups: dict[str, dict[str, Any]] = {}
-    for r in rows:
-        pl = r["payload"] or {}
-        sig = pl.get("signature")
-        if sig not in common or pl.get("noted_by"):
+    for i, r in enumerate(rows):
+        key = keys.get(i)
+        if key not in common:
             out.append(r)
-        elif sig in groups:
-            groups[sig]["rows"].append(r)
+        elif key in groups:
+            groups[key]["rows"].append(r)
         else:
-            groups[sig] = {**r, "rows": [r]}
-            out.append(groups[sig])
+            groups[key] = {**r, "rows": [r]}
+            out.append(groups[key])
     return out
 
 
@@ -665,9 +681,11 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
         rows = r["rows"]
         named = list(dict.fromkeys(str((x["payload"] or {}).get("piece") or "?") for x in rows))
         when = f", last {age(now, r['last_at'])}" if r["last_at"] else ""
+        sigs = len({(x["payload"] or {}).get("signature") for x in rows})
+        other = f" (+{sigs - 1} signature{'s' if sigs > 2 else ''} of the same error)" if sigs > 1 else ""
         return (f"- {short('claim', r['id'])} same failure on {len(named)} pieces, environment suspected: "
-                f"{clip((r['payload'] or {}).get('signature', ''), 160)} · {_names(named)} · {len(rows)} claims, "
-                f"×{sum(int(x['n_support']) for x in rows)}{when}{mark(r)}")
+                f"{clip((r['payload'] or {}).get('signature', ''), 160)}{other} · {_names(named)} · "
+                f"{len(rows)} claims, ×{sum(int(x['n_support']) for x in rows)}{when}{mark(r)}")
 
     def finding_line(r: dict[str, Any]) -> str:
         files = [t[len(FILE_TAG):] for t in r["tags"] if t.startswith(FILE_TAG)]

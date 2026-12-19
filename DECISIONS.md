@@ -352,6 +352,11 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   recorded and still the piece's (whether such a failure counts against the piece is the verification policy's call,
   "Environment failures"), and `get`, `search` and the PR summary show them one by one. A noted dead end is not
   grouped, since its signature is a person's reason. The section counts lines, so its "N of M" stays what can be shown.
+  A JUnit failure of 10 or more other tests (`+10 more`) is grouped by its check and the first failure's exception
+  type, not its exact text (`GROUP_MIN_MORE`): a temporary database dropped under each run failed 40 to 64 tests with
+  `OperationalError`, a different count each time, so exact signatures never matched. Fewer failures keep the exact
+  signature, so a real regression with a common exception type on a few tests is not taken for the environment; the
+  line says how many other signatures it holds.
   The `test changed since` mark is judged per claim, each at its own commit: taken from the newest claim alone, one
   failure on an older test version marked and moved a group two pieces still failed on. A group moves to the end only
   when the test changed for all its claims, else it says for how many.
