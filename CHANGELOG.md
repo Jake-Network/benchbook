@@ -24,6 +24,13 @@
   the brief instead of one per report. `--json` lists them under `superseded`. A re-run of a superseded completion
   is recorded and decides nothing.
 
+### Brief and status
+
+- With `--here` (and in the boundary hooks) the code brief marks a verified piece whose commit HEAD has only by
+  cherry-pick `merged (cherry-pick)`, with `changed since (N commits)` counted from HEAD's copy, instead of `not
+  merged into this branch`; an undecided completion's line ends `merged into HEAD` or `merged (cherry-pick)`. The
+  patch-id comparisons of one brief share 2 seconds.
+
 ## 0.3.0 - 2026-12-12
 
 ### Upgrading from 0.2.0

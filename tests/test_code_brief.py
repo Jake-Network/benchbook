@@ -553,6 +553,49 @@ def test_a_piece_not_merged_into_head_is_not_changed_since(db_url: str, code: st
     assert _line(out, f"media-upload at {tip[:12]}").endswith(" · changed since (1 commit)")
 
 
+def test_a_cherry_picked_piece_reads_merged(db_url: str, code: str, repo: Path,
+                                            monkeypatch: pytest.MonkeyPatch) -> None:
+    """Field report 2026-12-19 §1.5: five of seven verified pieces, cherry-picked onto the integration branch, read
+    `not merged into this branch` (`git cherry HEAD <sha>` answered "-" for them), and so did nothing on the lines of
+    undecided completions merged that way."""
+    from benchbook.packs.code import brief as code_brief
+
+    base = git(repo, "rev-parse", "HEAD")
+    a = agent(db_url, code, "impl-a")
+    pieces.start(a, "media-upload", ["src/app/modules/media/upload.py"], repo, tags=["mod:media"])
+    pieces.start(a, "auth-refresh", ["src/app/modules/auth/login.py"], repo, tags=["mod:auth"])
+    git(repo, "checkout", "-qb", "media-upload")
+    _commit(repo, "src/app/modules/media/upload.py", "v2\n")
+    _commit(repo, "tests/test_media.py", "v2\n")
+    tip = git(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-qb", "auth-refresh", "main")
+    _commit(repo, "src/app/modules/auth/login.py", "v2\n")
+    other = git(repo, "rev-parse", "HEAD")  # never merged
+    git(repo, "checkout", "-q", "main")
+    _commit(repo, "src/app/modules/media/store.py", "v2\n")  # main moved, so the picks are new commits
+    git(repo, "cherry-pick", f"{base}..{tip}")
+    _commit(repo, "src/app/modules/media/upload.py", "v3\n")
+    _verify(db_url, code, "media-upload", tip)
+    _verify(db_url, code, "auth-refresh", other)
+    for piece, sha in (("picked", tip), ("unmerged", other), ("ancestor", base)):
+        a.propose_claim("completion", f"{piece} is complete", payload={"piece": piece, "commit": sha},
+                        tags=[f"piece:{piece}"])
+    lg = agent(db_url, code, "reader")
+    now = _now(lg)
+    out = compile_brief(lg, None, 2000, now=now, log=False, repo=repo)
+    assert _line(out, f"media-upload at {tip[:12]}").endswith(" · merged (cherry-pick), changed since (1 commit)")
+    assert _line(out, f"auth-refresh at {other[:12]}").endswith(" · not merged into this branch")
+    assert _line(out, f"picked at {tip[:12]}").endswith("checked: none) · merged (cherry-pick)")
+    assert _line(out, f"unmerged at {other[:12]}").endswith("checked: none)")
+    assert _line(out, f"ancestor at {base[:12]}").endswith("checked: none) · merged into HEAD")
+    # the patch comparisons share one time limit: past it a line says nothing rather than guess
+    monkeypatch.setattr(code_brief, "PATCH_TIMEOUT", 0.0)
+    out = compile_brief(lg, None, 2000, now=now, log=False, repo=repo)
+    assert _line(out, f"media-upload at {tip[:12]}").endswith("checked: person)")
+    assert _line(out, f"auth-refresh at {other[:12]}").endswith("checked: person)")
+    assert _line(out, f"picked at {tip[:12]}").endswith("checked: none)")
+
+
 def test_a_reported_completion_comes_second_checked_none(db_url: str, code: str, ledger: dict[str, Any]) -> None:
     impl = agent(db_url, code, "impl-a")
     c = impl.propose_claim("completion", "media-upload is complete at 111111111111",

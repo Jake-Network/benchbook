@@ -56,11 +56,12 @@ It shows, in this order:
 
 Sections 2 and 3 list completions reported or re-run in the last 3 days. Older ones are one line at the end of the
 section, `(N older than 3 days: benchbook search --kind completion --status proposed,inconclusive --limit 200)`
-(`--status proposed` in section 3): a piece merged by cherry-pick, squash or with review fixes has another commit in
-HEAD than the reported one, so nothing closes its completion unless a person decides it or the piece is reported
-done again. A later completion of the piece supersedes the earlier ones still `proposed` or `inconclusive` when a
-re-run with lead authority records it ([What `check verify` decides](code.md#what-check-verify-decides)), so sections
-2 and 3 hold a piece's newest report, not every report it went through.
+(`--status proposed` in section 3): nothing closes a merged piece's completion unless a person decides it or the
+piece is reported done again. With `--here` a line whose commit HEAD has says so (`· merged into HEAD`, or
+`· merged (cherry-pick)` as below); a piece merged by squash or with review fixes has another patch in HEAD than the
+reported one, and its line has no mark. A later completion of the piece supersedes the earlier ones still `proposed`
+or `inconclusive` when a re-run with lead authority records it ([What `check verify` decides](code.md#what-check-verify-decides)),
+so sections 2 and 3 hold a piece's newest report, not every report it went through.
 
 The footer names `benchbook get <id>` for one record's details (at most 400 tokens).
 
@@ -72,7 +73,8 @@ checkout's HEAD and ends it with a mark:
 | `· applies at HEAD` | the piece's paths are unchanged between its commit and HEAD |
 | `· changed since (N commits)` | N commits since the piece's commit changed its paths |
 | `· commit not in this checkout` | this checkout lacks the commit |
-| `· not merged into this branch` | the commit exists but is not in HEAD's history (a piece's branch read from the base, or the lead's branch before the merge) |
+| `· merged (cherry-pick)` | the commit is not in HEAD's history, but HEAD has each of its own commits (merge-base to the commit, merges left out) under another commit with the same patch id, as `git cherry HEAD <commit>` compares them; `, changed since (N commits)` follows when N commits after HEAD's copy changed its paths |
+| `· not merged into this branch` | the commit exists but is not in HEAD's history, and HEAD lacks at least one of its patches (a piece's branch read from the base, or the lead's branch before the merge) |
 | `· test changed since` | a discarded approach whose failing test file (the signature before `::`) changed since the commit it failed at; the line moves to the end of its section |
 
 The paths compared (`git diff --quiet <commit> HEAD -- <paths>`) are the files the piece's own commits changed since
@@ -80,8 +82,9 @@ the merge-base (`payload.files`, recorded by `check verify` when there are at mo
 the files it changed itself, and a commit merged in from another piece is left out when it is that piece's reported
 commit, carries its trailer or has its check runs, and nothing ties it to this piece), else those the piece's newest
 task occupies, else the directories its completion recorded. A squash-merged piece reads `applies at HEAD` while
-its paths match. Only the lines shown are compared, each git call has 2 seconds, and nothing is stored: the same
-ledger at the same HEAD gives the same text. Without a checkout (`--tags`, MCP) the brief shows no marks.
+its paths match. Only the lines shown are compared, each git call has 2 seconds, the patch comparisons of one brief
+share 2 seconds (after that a line they would decide has no mark), and nothing is stored: the same ledger at the same
+HEAD gives the same text. Without a checkout (`--tags`, MCP) the brief shows no marks.
 
 **Scope.**
 

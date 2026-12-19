@@ -296,7 +296,11 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
 - **A verified line says whether it still applies (T10).** `applies at HEAD` when the piece's files are the same at HEAD
   (an unmarked line reads as "HEAD moved, so it no longer applies"); `changed since (N commits)` counting only commits
   that touched them, which says how much of the piece moved, not how busy the branch was; `not merged into this branch`
-  when HEAD never had the commit (a diff alone would read that as changed); `commit not in this checkout`. The compared
+  when HEAD never had the commit (a diff alone would read that as changed); `merged (cherry-pick)` when HEAD has every
+  own commit of it under another commit with the same patch id, counting changes from HEAD's copy (a field lead
+  integrating by cherry-pick saw five of seven verified pieces as not merged); `commit not in this checkout`. The
+  patch comparison covers merge-base..HEAD and merge-base..commit, and all of one brief's share 2 s, since a long
+  integration branch makes each one slower; past that the line is unmarked. The compared
   set is the recorded files (`payload.files`), else the declared paths, else the directories: the files are what the
   re-run checked. Nothing to compare, or a git call past 2 s, leaves the line unmarked rather than guess. A discarded
   approach keeps its place unmarked: its signature still says what failed.
@@ -324,8 +328,10 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   longer timeout, another command or name), and then no run has the old one again.
 - **Undecided completions leave the brief after 3 days** (`RECENT_DAYS`) and are only counted. In a field repository
   eleven completions, all merged and none decided, took most of every session's brief within four days. Recognising the
-  merge instead does not work: cherry-picks, squashes and review fixes change both the commit and its patch id.
-  Recording the integration at the merge gate would add a record kind that also counts commands that failed. The cost:
+  merge instead does not work in general: a clean cherry-pick keeps the patch id, so such a line says `merged
+  (cherry-pick)` (`merged into HEAD` for the commit itself), but squashes and review fixes change it, and a mark is
+  not a decision. Recording the integration at the merge gate would add a record kind that also counts commands that
+  failed. The cost:
   a completion that still needs a person is after 3 days only a number and a search command. "Re-run, not decided" has
   one line per piece, its newest completion among the recent ones: a piece judged recent by one commit and shown by
   another put an 8-day-old re-run on the line and hid yesterday's. `status` has no such cut and reads each piece at its
@@ -1164,8 +1170,8 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
 - **A Stop hook that holds a lead's turn while a verdict waits,** added only if a lead is seen ending its turn with one
   waiting; so far each verdict came as a next tool result of the same turn.
 - **A scoped brief line counting open findings outside its scope.** It changes the brief's format.
-- **A squash-merged piece** reads as unmerged once its paths change; telling it apart needs the PR's merge commit in the
-  ledger.
+- **A squash-merged piece** reads as unmerged once its paths change (a cherry-picked one is recognised by patch id, a
+  squash changes the patch); telling it apart needs the PR's merge commit in the ledger.
 - **The GitHub Action on a real runner** has not been confirmed.
 
 ## Former sections

@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -51,12 +52,18 @@ GIT_TIMEOUT = 2.0  # seconds per git call of the validity check (T10)
 NOT_IN_CHECKOUT = "commit not in this checkout"
 NOT_MERGED = "not merged into this branch"
 NOT_IN_HEAD = (NOT_IN_CHECKOUT, NOT_MERGED)  # marks that say nothing about what changed since the commit
+# HEAD has the commit's own patches under other commits (Patches): five of seven pieces a field lead had cherry-picked
+# onto the integration branch read NOT_MERGED.
+PICKED = "merged (cherry-pick)"
+MERGED = "merged into HEAD"  # an undecided completion whose commit is in HEAD's history
+PATCH_TIMEOUT = GIT_TIMEOUT  # seconds that all patch comparisons of one brief share (Patches)
 # A verified piece whose files are the same at HEAD. Without it the third boundary pilot's lead read an unmarked line
 # as "HEAD moved, so the verification no longer applies".
 UNCHANGED = "applies at HEAD"
 _TEST_FILE = re.compile(r"([\w./-]+?)::")
-# Undecided completions older than this are counted on one line. Nothing closes one whose piece was merged: a
-# cherry-pick, a squash or a review fix changes the commit, so HEAD does not contain the reported one.
+# Undecided completions older than this are counted on one line. Nothing closes one whose piece was merged: its line
+# says MERGED, or PICKED when HEAD has the commit's patches under other commits (a clean cherry-pick), but a squash or a
+# review fix changes the patch as well, so a merge is not recognised in general and only a person's decision closes it.
 RECENT_DAYS = 3
 FETCH = 200  # rows read per section; the section's total counts all of them
 FILE_TAG = "file:"
@@ -317,10 +324,75 @@ def merged_commits(repo: Path) -> list[str]:
     return p.stdout.split() if p.returncode == 0 else []
 
 
-def validity(repo: Path, commit: str | None, paths: Sequence[str], *, literal: bool = True) -> str | None:
+class Patches:
+    """Whether HEAD has a commit's own patches under other commits (a cherry-pick): git's patch ids, as `git cherry
+    HEAD <commit>` compares them, over merge-base..HEAD and merge-base..<commit> only. The comparisons of one brief
+    share PATCH_TIMEOUT; once it has run out none is tried and the answer is unknown, so a long branch costs at most
+    that."""
+
+    def __init__(self, repo: Path) -> None:
+        self.repo = repo
+        self.deadline = time.monotonic() + PATCH_TIMEOUT
+        self.known: dict[str, str] = {}
+
+    def _run(self, *args: str) -> str | None:
+        left = self.deadline - time.monotonic()
+        if left <= 0:
+            return None
+        try:
+            p = subprocess.run(["git", "-C", str(self.repo), *args], capture_output=True, text=True, timeout=left,
+                               stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.TimeoutExpired):
+            self.deadline = 0.0
+            return None
+        return p.stdout if p.returncode == 0 else None
+
+    def copy(self, commit: str) -> str | None:
+        """The newest commit of HEAD carrying one of commit's own (non-merge) patches when HEAD carries all of them,
+        "" when it lacks one, None when git did not answer in time."""
+        if commit in self.known:
+            return self.known[commit]
+        marks = self._run("rev-list", "--cherry-mark", "--left-right", "--no-merges", f"HEAD...{commit}")
+        own = None if marks is None else self._run("rev-list", "--no-merges", commit, "--not", "HEAD")
+        if marks is None or own is None:
+            return None
+        mine = set(own.split())
+        found = "" if not mine or any(m.startswith(">") for m in marks.split()) else next(
+            (m[1:] for m in marks.split() if m.startswith("=") and m[1:] not in mine), "")
+        self.known[commit] = found
+        return found
+
+
+def _since(repo: Path, start: str, pathspecs: Sequence[str]) -> str:
+    """The number of commits since start that changed pathspecs, "" when git did not answer in time."""
+    try:
+        n = subprocess.run(["git", "-C", str(repo), "rev-list", "--count", f"{start}..HEAD", "--", *pathspecs],
+                           capture_output=True, text=True, timeout=GIT_TIMEOUT).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        n = ""
+    return n if n.isdigit() else ""
+
+
+def _changed(n: str) -> str:
+    return f"changed since ({n} commit{'' if n == '1' else 's'})" if n else "changed since"
+
+
+def merge_mark(repo: Path, commit: str | None, patches: Patches) -> str | None:
+    """An undecided completion's mark: MERGED when its commit is in HEAD's history, PICKED when HEAD has the commit's
+    patches under other commits; None otherwise, or when git did not answer in time."""
+    if not commit or _git_ok(repo, "cat-file", "-e", f"{commit}^{{commit}}") != 0:
+        return None
+    ancestor = _git_ok(repo, "merge-base", "--is-ancestor", commit, "HEAD")
+    if ancestor == 0:
+        return MERGED
+    return PICKED if ancestor == 1 and patches.copy(commit) else None
+
+
+def validity(repo: Path, commit: str | None, paths: Sequence[str], *, literal: bool = True,
+             patches: Patches | None = None) -> str | None:
     """T10: whether what was checked at commit still holds at HEAD for paths: the mark the brief line carries
     (UNCHANGED when the paths are the same at HEAD), or None when there is nothing to compare or git did not answer
-    in time."""
+    in time. With patches, a commit HEAD has only by cherry-pick is PICKED, changed since HEAD's copy of it."""
     if not commit or not paths:
         return None
     if _git_ok(repo, "cat-file", "-e", f"{commit}^{{commit}}") != 0:
@@ -333,14 +405,18 @@ def validity(repo: Path, commit: str | None, paths: Sequence[str], *, literal: b
         return None
     if _git_ok(repo, "merge-base", "--is-ancestor", commit, "HEAD") == 1:
         # The paths differ because HEAD never had this commit (a piece's branch read from the base or the lead's
-        # branch before the merge), not because a later commit changed them: rev-list would count 0.
-        return NOT_MERGED
-    try:
-        n = subprocess.run(["git", "-C", str(repo), "rev-list", "--count", f"{commit}..HEAD", "--", *pathspecs],
-                           capture_output=True, text=True, timeout=GIT_TIMEOUT).stdout.strip()
-    except (OSError, subprocess.TimeoutExpired):
-        n = ""
-    return f"changed since ({n} commit{'' if n == '1' else 's'})" if n.isdigit() else "changed since"
+        # branch before the merge), not because a later commit changed them: rev-list would count 0. Unless HEAD has
+        # its patches under other commits: then the commits since that copy are the ones that changed the paths.
+        if patches is None:
+            return NOT_MERGED
+        copy = patches.copy(commit)
+        if copy is None:
+            return None
+        if not copy:
+            return NOT_MERGED
+        n = _since(repo, copy, pathspecs)
+        return f"{PICKED}, {_changed(n)}" if n != "0" and n else PICKED
+    return _changed(_since(repo, commit, pathspecs))
 
 
 def test_files(sig: str | None) -> list[str]:
@@ -439,7 +515,8 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
                 piece_paths[r["piece"]] = [str(x) for x in r["paths"] or [] if isinstance(x, str)]
 
     marks: dict[Any, str] = {}
-    if repo is not None:  # T10: computed when read, never stored; at most one section's lines, 2 s per git call
+    if repo is not None:  # T10: computed when read, never stored; only the lines shown, 2 s per git call
+        patches = Patches(repo)
         for r in verified[: limits["verified"]]:
             # the files the commit changed (recorded since the second boundary pilot), else the piece's declared
             # paths, else the directories: a directory also holds the other pieces' files, whose merges marked every
@@ -448,7 +525,11 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
             declared = piece_paths.get(r["piece"])
             paths = files or declared or [str(x) for x in r["paths"] or [] if isinstance(x, str)]
             # Task declarations may contain glob patterns; the recorded Git paths and directory prefixes are literal.
-            if (m := validity(repo, r["commit"], paths, literal=bool(files) or not declared)) is not None:
+            if (m := validity(repo, r["commit"], paths, literal=bool(files) or not declared,
+                              patches=patches)) is not None:
+                marks[r["id"]] = m
+        for r in [*rerun[: limits["rerun"]], *reported[: limits["reported"]]]:
+            if (m := merge_mark(repo, r["commit"], patches)) is not None:
                 marks[r["id"]] = m
         stale = []
         for r in discarded[: limits["discarded"]]:
@@ -503,7 +584,7 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
     def rerun_line(r: dict[str, Any]) -> str:
         when = f"re-run {age(now, r['last_at'])}" if r["last_at"] else "re-run"
         return (f"- {clip(r['piece'] or '?', 60)} at {str(r['commit'] or '?')[:12]} ({short('claim', r['id'])}, "
-                f"{when}: {rerun_reason(r['status'], attempts.get((r['piece'], r['commit']), []))})")
+                f"{when}: {rerun_reason(r['status'], attempts.get((r['piece'], r['commit']), []))}){mark(r)}")
 
     def reported_line(r: dict[str, Any]) -> str:
         state = f"checked: {checked(None, labels)}"
@@ -511,7 +592,7 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
             why = _ENVIRONMENT_NOTE.search(r["error_notes"] or "")
             state = f"re-run error {age(now, r['error_at'])}" + (f": {clip_middle(why[1], 120)}" if why else "")
         return (f"- {clip(r['piece'] or '?', 60)} at {str(r['commit'] or '?')[:12]} ({short('claim', r['id'])}, "
-                f"reported {age(now, r['created_at'])}, {state})")
+                f"reported {age(now, r['created_at'])}, {state}){mark(r)}")
 
     def section(title: str, rows: list[dict[str, Any]], line: Any, key: str, hint: str, older: int = 0) -> Section:
         s = Section(title, [line(r) for r in rows[: limits[key]]], total=_total(rows), hint=hint)
