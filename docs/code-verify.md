@@ -242,10 +242,14 @@ base)`. A piece that still fails says whether it fails at its base too ([above](
 A piece that passes now has failed runs and a passing one, which disagree, so it stays a mismatch until someone
 decides. When its failure was shared (environment suspected, or 3 or more pieces' re-runs failed the same way: the
 signature, with a JUnit failure of 10 or more other tests reduced to its check and first type), reverify prints the
-`benchbook decide <run> invalidated --oracle environment` command for each failed run. With
+`benchbook decide <run> invalidated --oracle environment` command for each run that failed that way; a run of the piece
+that failed another way is left to a person. With
 `--invalidate-environment` a lead (orchestrator or human) has reverify run them, with the rationale `reverify: passes
 now; the failure was shared by N pieces`, and decide from the passing run, as `check verify` then would. A failure that
 was not shared is left to a person even when the piece passes now: one piece failing once can be its own flaky test.
+A piece that cannot be re-run (its commit is gone, or the agent running reverify reported it) gets an `error:` line,
+and the others go on. After a reverify without the flag the pieces that passed count as mismatches (the runs
+disagree), and the same command with `--invalidate-environment` still finds them.
 
 ### Added tests and weakened tests
 

@@ -23,7 +23,7 @@ STATES = ("rerun_environment", "rerun_mismatch", "rerun_base")
 # The failed runs that refute a report of PIECE at COMMIT and are not invalidated: what --invalidate-environment
 # invalidates once the piece passes.
 _REFUTING = """
-SELECT DISTINCT e.id, e.created_at FROM benchbook.links k
+SELECT DISTINCT e.id, e.created_at, e.metrics ->> 'failure_signature' AS signature FROM benchbook.links k
 JOIN benchbook.experiments_valid e ON e.project_id = k.project_id AND e.id = k.src_id
 JOIN benchbook.claims c ON c.project_id = k.project_id AND c.id = k.dst_id
 WHERE k.project_id = %s AND k.relation = 'refutes' AND k.src_type = 'experiment' AND c.kind = 'completion'
@@ -48,28 +48,31 @@ class Target:
     commit: str
     completion: UUID
     state: str
-    signature: str | None
+    signature: str | None  # how its newest valid refuting run failed
+    suspected: bool = False  # that failure is environment suspected (code brief), whatever the piece's state now
 
 
 @dataclass
 class Result:
     target: Target
-    v: Verification
-    rec: Recorded
+    v: Verification | None
+    rec: Recorded | None
     shared: int  # the pieces whose failed re-run failed this way (failure_kind), this one included
-    eligible: bool  # passes now, and its failure was shared: its failed runs may be invalidated as the environment's
-    refuting: list[UUID] = field(default_factory=list)
+    eligible: bool = False  # passes now, and its failure was shared: those failed runs may be invalidated
+    refuting: list[UUID] = field(default_factory=list)  # the valid refuting runs that failed the shared way
+    other: list[UUID] = field(default_factory=list)  # valid refuting runs that failed another way: a person's
     invalidated: list[UUID] = field(default_factory=list)
     outcome: Outcome | None = None
+    error: str | None = None  # the piece could not be re-run or finished (verify or decide refused); the others go on
 
     @property
     def stopped(self) -> bool:
         """[verify] prepare failed: the service is still down, so the next pieces would fail the same way."""
-        return self.v.prepared is not None and self.v.prepared.error is not None
+        return self.v is not None and self.v.prepared is not None and self.v.prepared.error is not None
 
     @property
     def passed(self) -> bool:
-        return self.v.all_passed and self.v.complete
+        return self.v is not None and self.error is None and self.v.all_passed and self.v.complete
 
 
 def failure_kind(sig: str | None) -> str | None:
@@ -96,10 +99,13 @@ def targets(lg: Ledger, states: Sequence[str] = STATES[:1], pieces: Sequence[str
     """The pieces to re-run (PIECES named, in any state, else those in STATES) and, for every piece whose re-run
     failed, how many share each failure_kind."""
     from ..code.status import pieces as status_pieces
+    from ..code.status import status_params
 
     if bad := [s for s in states if s not in STATES]:
         raise BenchbookError(f"--state: {', '.join(bad)} is not one of {', '.join(STATES)}")
     rows = status_pieces(lg, _ALL)
+    with lg._conn() as conn:
+        suspected = set(status_params(conn, lg.project_id)["suspected"])
     refuted = {(r["piece"], r["commit"]): r["signature"] for r in lg.sql_internal(_REFUTED_BY, (lg.project_id,))}
     shared: dict[str, set[str]] = {}
     for r in rows:
@@ -107,9 +113,15 @@ def targets(lg: Ledger, states: Sequence[str] = STATES[:1], pieces: Sequence[str
             shared.setdefault(k, set()).add(r["piece"])
     if missing := [p for p in pieces if p not in {r["piece"] for r in rows}]:
         raise BenchbookError(f"--piece: no reported piece {', '.join(missing)}")
-    chosen = [r for r in rows if (r["piece"] in pieces if pieces else r["state"] in states)]
-    out = [Target(r["piece"], r["commit"], r["completion"], r["state"], refuted.get((r["piece"], r["commit"])))
-           for r in chosen]
+    out = []
+    for r in rows:
+        sig = refuted.get((r["piece"], r["commit"]))
+        t = Target(r["piece"], r["commit"], r["completion"], r["state"], sig, sig is not None and sig in suspected)
+        # A piece status counts as a mismatch only because a run now supports it (a reverify without the flag) is
+        # still the environment suspected piece it was: the default picks it again, so the run with the flag finds it.
+        state = "rerun_environment" if t.state == "rerun_mismatch" and t.suspected else t.state
+        if r["piece"] in pieces if pieces else state in states:
+            out.append(t)
     return out, {k: len(v) for k, v in shared.items()}
 
 
@@ -128,21 +140,31 @@ def reverify(lg: Ledger, repo: Path, chosen: Sequence[Target], shared: dict[str,
         raise PermissionDenied(f"--invalidate-environment invalidates runs and decides: agent '{lg.agent}' has role "
                                f"{lg.role}; only orchestrator or human may (benchbook --agent lead check reverify)")
     for t in chosen:
-        v, rec = verify(lg, t.piece, t.commit, repo=repo, claim=str(t.completion), decide=False)
         kind = failure_kind(t.signature)
         n = shared.get(kind, 0) if kind else 0
-        res = Result(t, v, rec, n, False)
+        try:
+            v, rec = verify(lg, t.piece, t.commit, repo=repo, claim=str(t.completion), decide=False)
+        except BenchbookError as refused:  # this piece only: its commit is gone, the runner reported it, ...
+            yield Result(t, None, None, n, error=str(refused))
+            continue
+        res = Result(t, v, rec, n)
         if res.stopped:
             yield res
             return
         if res.passed:
-            res.refuting = [r["id"] for r in lg.sql_internal(_REFUTING, (lg.project_id, t.piece, t.commit))]
-            res.eligible = bool(res.refuting) and (t.state == "rerun_environment" or n >= GROUP_PIECES)
+            # only the runs that failed the shared way: another failure of this piece is no evidence of the
+            # environment, and stays for a person (review of work order 6)
+            for r in lg.sql_internal(_REFUTING, (lg.project_id, t.piece, t.commit)):
+                (res.refuting if kind and failure_kind(r["signature"]) == kind else res.other).append(r["id"])
+            res.eligible = bool(res.refuting) and (t.suspected or n >= GROUP_PIECES)
             if res.eligible and invalidate:
-                for e in res.refuting:
-                    lg.decide(e, "invalidated", "environment", rationale(n))
-                    res.invalidated.append(e)
-                res.outcome = _decide(lg, v, rec, repo)
+                try:
+                    for e in res.refuting:
+                        lg.decide(e, "invalidated", "environment", rationale(n))
+                        res.invalidated.append(e)
+                    res.outcome = _decide(lg, v, rec, repo)
+                except BenchbookError as refused:
+                    res.error = str(refused)
         yield res
 
 
@@ -151,6 +173,8 @@ def base_cause(r: Result) -> str | None:
     failing check passes there (the piece's own test), None when the base says neither."""
     from ..packs.code.brief import failing_base
 
+    if r.v is None:
+        return None
     if failing_base(r.v.metrics()):
         return "base"
     return "passes" if "passes_at_base" in ((r.v.base_attribution or {}).get("checks") or {}).values() else None
@@ -162,6 +186,8 @@ def line(r: Result) -> list[str]:
     from ..packs.code.brief import clip
 
     head = f"{r.target.piece} {r.target.commit[:12]}"
+    if r.v is None or (r.error is not None and not r.invalidated):
+        return [f"{head}: error: {r.error}"]
     if r.stopped:
         return [f"{head}: stopped, environment failure ({r.v.environment}): bring the service back and run again"]
     if r.v.environment is not None:
@@ -177,28 +203,34 @@ def line(r: Result) -> list[str]:
     if not r.eligible:
         return [f"{head}: passes now; its failure was not shared, so a person decides whether the failed run was the "
                 "environment's (benchbook decide <run> invalidated --oracle environment)"]
+    left = (f"; {', '.join(short('experiment', e) for e in r.other)} failed another way: a person decides"
+            if r.other else "")
     if r.invalidated:
-        decided = r.outcome.decision if r.outcome is not None and r.outcome.decision else "not decided"
+        decided = (f"error: {r.error}" if r.error else r.outcome.decision if r.outcome is not None
+                   and r.outcome.decision else "not decided")
         return [f"{head}: passes now; invalidated {', '.join(short('experiment', e) for e in r.invalidated)} "
-                f"(the failure was shared by {r.shared} pieces); {decided}"]
-    return [f"{head}: passes now; the failure was shared by {r.shared} pieces:",
+                f"(the failure was shared by {r.shared} pieces); {decided}{left}"]
+    return [f"{head}: passes now; the failure was shared by {r.shared} pieces{left}:",
             *(f"  benchbook decide {short('experiment', e)} invalidated --oracle environment "
               f"--rationale '{rationale(r.shared)}'" for e in r.refuting)]
 
 
 def summary_line(results: Sequence[Result], invalidate: bool) -> str:
-    done = [r for r in results if not r.stopped]
+    done = [r for r in results if not r.stopped and r.v is not None]
     passed = sum(r.passed for r in done)
     failed = [r for r in done if not r.passed]
+    errors = sum(r.v is None or r.error is not None for r in results)
     at_base = sum(base_cause(r) == "base" for r in failed)
     passes_base = sum(base_cause(r) == "passes" for r in failed)
     why = [f"{at_base} at {'its' if at_base == 1 else 'their'} base too"] * bool(at_base) + [
         f"{passes_base} with a test that passes at {'its' if passes_base == 1 else 'their'} base"] * bool(passes_base)
     out = (f"reverify: {len(done)} piece{'' if len(done) == 1 else 's'}: {passed} pass now, {len(failed)} still "
            f"fail{'s' if len(failed) == 1 else ''}" + (f" ({', '.join(why)})" if why else ""))
+    if errors:
+        out += f"; {errors} error{'' if errors == 1 else 's'} (above)"
     if waiting := sum(r.eligible and not r.invalidated for r in done):
-        out += (f"; {waiting} may be decided: run the commands above, or again with --invalidate-environment"
-                if not invalidate else f"; {waiting} not invalidated")
+        out += (f"; {waiting} may be decided: run the commands above, or this reverify again with "
+                "--invalidate-environment" if not invalidate else f"; {waiting} not invalidated")
     if results and results[-1].stopped:
         out += f"; stopped at {results[-1].target.piece}: [verify] prepare failed"
     return out
@@ -208,9 +240,11 @@ def as_json(r: Result) -> dict[str, Any]:
     from ..core.ids import short
 
     return {"piece": r.target.piece, "commit": r.target.commit, "state": r.target.state,
-            "experiment": short("experiment", r.rec.experiment_id),
-            "result": "stopped" if r.stopped else "environment" if r.v.environment is not None
-            else "pass" if r.passed else "fail",
-            "base_attribution": r.v.base_attribution, "shared": r.shared, "eligible": r.eligible,
+            "experiment": short("experiment", r.rec.experiment_id) if r.rec is not None else None,
+            "result": "error" if r.v is None else "stopped" if r.stopped else "environment"
+            if r.v.environment is not None else "pass" if r.passed else "fail",
+            "error": r.error, "base_attribution": r.v.base_attribution if r.v is not None else None,
+            "shared": r.shared, "eligible": r.eligible,
             "invalidated": [short("experiment", e) for e in r.invalidated],
+            "left": [short("experiment", e) for e in r.other],
             "decision": r.outcome.decision if r.outcome is not None else None}
