@@ -136,6 +136,12 @@ WHERE s.project_id = %(p)s AND s.kind = 'observation' AND 'out-of-scope' = ANY(s
              AND starts_with(src.uri, 'subagent-report:sha256:') AND x.tag LIKE ANY(%(flikes)s::text[]))))
 ORDER BY s.n_support DESC, s.created_at DESC, s.id
 LIMIT %(n)s"""
+# All open findings of the project, as `benchbook status` counts them (code/status.py COUNTS): a scoped brief's title
+# says how many it left out, since the field saw "78 open" in status and "2 of 41" in the brief and could tell neither.
+FINDINGS_IN_PROJECT = """
+SELECT count(*) AS n FROM benchbook.v_claim_status
+WHERE project_id = %(p)s AND kind = 'observation' AND 'out-of-scope' = ANY(tags)
+  AND status IN ('proposed', 'inconclusive')"""
 OCCUPIED = f"""
 SELECT f.id, f.agent, f.tags, f.spec, f.lease_left_s, count(*) OVER () AS total
 FROM benchbook.v_inflight f
@@ -278,11 +284,23 @@ def changed_scope(repo: Path, base: str | None = None, lg: Ledger | None = None)
     mb = out("merge-base", head, tip).strip()
     if not mb:
         return []
+    untracked = [p for p in out("ls-files", "--others", "--exclude-standard", "-z").split("\0") if p]
+    if any("/" not in p for p in untracked):
+        # A file at the root that nothing tracked is like (a document, an archive a person dropped there) is not
+        # the branch's work: in the field such files put a .docx and a .zip into every session's scope. A new file
+        # in a directory, or of a kind the repository tracks, still is: work not yet added belongs to the scope.
+        kinds = {_kind(p) for p in out("ls-files", "-z").split("\0") if p}
+        untracked = [p for p in untracked if "/" in p or _kind(p) in kinds]
     paths = [*out("diff", "--name-only", "--no-renames", "-z", mb, head).split("\0"),
-             *out("diff", "--name-only", "--no-renames", "-z", "HEAD").split("\0"),
-             *out("ls-files", "--others", "--exclude-standard", "-z").split("\0")]
+             *out("diff", "--name-only", "--no-renames", "-z", "HEAD").split("\0"), *untracked]
     tags = [FILE_TAG + p for p in path_prefixes(paths)]
     return tags + ([f"piece:{branch}"] if branch else [])
+
+
+def _kind(path: str) -> str:
+    """A file's suffix, lower case ("" for none): what changed_scope compares an untracked root file by."""
+    name = path.rsplit("/", 1)[-1]
+    return name.rsplit(".", 1)[-1].lower() if "." in name.lstrip(".") else ""
 
 
 def clip(s: str, n: int) -> str:
@@ -501,6 +519,7 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
             task = conn.execute("SELECT id, title, tags FROM benchbook.tasks WHERE id=%s", (task_id,)).fetchone()
         discarded = conn.execute(DISCARDED, params).fetchall()
         findings = conn.execute(FINDINGS, params).fetchall()
+        in_project = None if scope.everything else int(conn.execute(FINDINGS_IN_PROJECT, params).fetchone()["n"])
         occupied = conn.execute(OCCUPIED, params).fetchall()
         verified = conn.execute(VERIFIED, params).fetchall()
         reported, reported_older = _recent(conn.execute(REPORTED, params).fetchall())
@@ -612,7 +631,9 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
                 "benchbook search --kind completion --status proposed --limit 200", reported_older),
         section("Discarded approaches, do not repeat ({shown} of {total})", discarded, discarded_line, "discarded",
                 "benchbook search --tags discarded"),
-        section("Open out-of-scope findings ({shown} of {total})", findings, finding_line, "findings",
+        section("Open out-of-scope findings ({shown} of {total}"
+                + (f" in scope, {in_project} in project)" if in_project not in (None, _total(findings)) else ")"),
+                findings, finding_line, "findings",
                 "benchbook search --tags out-of-scope"),
         section("Occupied paths ({shown} of {total} live pieces)", occupied, occupied_line, "occupied",
                 "benchbook piece list"),

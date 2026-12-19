@@ -30,6 +30,10 @@
   cherry-pick `merged (cherry-pick)`, with `changed since (N commits)` counted from HEAD's copy, instead of `not
   merged into this branch`; an undecided completion's line ends `merged into HEAD` or `merged (cherry-pick)`. The
   patch-id comparisons of one brief share 2 seconds.
+- A scoped code brief's findings title also counts the project's open findings when they differ, as `benchbook
+  status` does: `Open out-of-scope findings (2 of 41 in scope, 78 in project)`.
+- `brief --here` (and the boundary hooks) leave out of the scope an untracked file at the repository root whose
+  suffix no tracked file has, such as a dropped `.docx` or `.zip`; untracked files in directories still count.
 
 ## 0.3.0 - 2026-12-12
 

@@ -337,6 +337,14 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   another put an 8-day-old re-run on the line and hid yesterday's. `status` has no such cut and reads each piece at its
   latest reported commit.
 - **The footer asks for the approach name:** naming it is what makes a failure a discarded approach.
+- **A scoped brief's findings title also counts the project's open findings** when the two differ: `(2 of 41 in
+  scope, 78 in project)`. In the field `status` said 78 open and the brief 2 of 41, and neither said what it left out.
+  The project's count is the one `status` gives; the lines stay those in scope.
+- **`--here` leaves out untracked root files of a kind nothing tracked has.** Untracked files are in the scope so that
+  work not yet added counts; in the field the root held a person's `.docx` and `.zip`, which became scope in every
+  session (and enough of them would lift the scope to the whole repository). An untracked file in a directory, or at
+  the root with a suffix some tracked file has, still counts: a suffix rule alone would drop a new kind of code in a
+  directory, and a root rule alone a new root `tool.py`.
 - **A checkout's brief covers the pieces merged into it:** `--here` adds every piece with a completion at a commit among
   HEAD's newest 5,000, by commit rather than branch name, since workers' branches are often deleted after the merge.
 - **A lead records its own dead ends and findings on purpose** (`discard`, `finding add`), and a code project's session
@@ -1169,7 +1177,6 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   shared-resource question to every repository; this waits for a swarm run that shows the queue as the bottleneck.
 - **A Stop hook that holds a lead's turn while a verdict waits,** added only if a lead is seen ending its turn with one
   waiting; so far each verdict came as a next tool result of the same turn.
-- **A scoped brief line counting open findings outside its scope.** It changes the brief's format.
 - **A squash-merged piece** reads as unmerged once its paths change (a cherry-picked one is recognised by patch id, a
   squash changes the patch); telling it apart needs the PR's merge commit in the ledger.
 - **The GitHub Action on a real runner** has not been confirmed.

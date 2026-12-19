@@ -48,7 +48,8 @@ It shows, in this order:
 4. **Discarded approaches, do not repeat**: the claims above for the pieces in scope, each with its approach, piece,
    signature, first attempt and number of failed attempts; most recently failed first.
 5. **Open out-of-scope findings**: [findings](code-findings.md#out-of-scope-findings) still `proposed` or `inconclusive`, matched by
-   tag or by `file:` prefix; most reported first. Each line starts with where the finding came from:
+   tag or by `file:` prefix; most reported first. A scoped brief whose count differs from the project's also gives
+   the project's, the number `benchbook status` shows: `(2 of 41 in scope, 78 in project)`. Each line starts with where the finding came from:
    `- c:1a2b3c4d [w5-review-fix] "<text>" (<files>)` names the piece that reported it, `[lead]` a `benchbook finding
    add` without a piece, `[no piece]` a report the hook recorded without one. Claims are append-only, so the tags and
    payload are those of the first report: a later report of the same finding by another piece does not change it.
@@ -99,7 +100,9 @@ HEAD gives the same text. Without a checkout (`--tags`, MCP) the brief shows no 
 - `--here` computes the scope from the checkout: the directories the current branch changed since its merge-base
   with the base ref (as `check verify` picks it: the base recorded for the piece named like the branch, else `[guard]
   base`, else `origin/main`) plus the working tree's changes and untracked files, the
-  deepest lifted to their parent until at most 20 remain, as `file:` tags, plus `piece:<branch>`. It then adds
+  deepest lifted to their parent until at most 20 remain, as `file:` tags. An untracked file at the root of the
+  repository counts only when a tracked file has its suffix (`tool.py` next to tracked `.py` files does, a dropped
+  `notes.docx` or `bundle.zip` does not); one in a directory always counts. The scope adds `piece:<branch>`. It then adds
   `piece:<piece>` for every piece with a completion at a commit in HEAD's last 5,000 commits, and the Scope line ends
   `+ N pieces merged into HEAD`, so on an integration branch the records of the pieces merged into it belong to it.
   On the base branch itself the scope is empty and the brief covers the whole project. The boundary hooks use the

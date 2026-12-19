@@ -227,7 +227,7 @@ Scope: mod:media
 - {s['d_hash']} hash-before-put on media-upload: unit:tests.test_media::test_reupload:AssertionError · first \
 {s['e_hash']} · ×2, last just now
 
-## Open out-of-scope findings (1 of 1)
+## Open out-of-scope findings (1 of 1 in scope, 3 in project)
 - {s['f_media']} [no piece] "The retry loop ignores the timeout. mod:media" (src/app/modules/media/upload.py)
 
 ## Occupied paths (1 of 1 live pieces)
@@ -241,10 +241,33 @@ check run <check> --approach NAME, or BENCHBOOK_APPROACH): a failure seen before
     # a file: prefix adds what lies under it: the finding that names only a file, and the piece holding paths there
     wider = compile_brief(lg, None, 2000, now=now, log=False, tags=["mod:media", "file:src/app/modules/media/"])
     assert "Scope: mod:media, file:src/app/modules/media/" in wider and s["f_file"] in wider
-    assert "## Open out-of-scope findings (2 of 2)" in wider
+    assert "## Open out-of-scope findings (2 of 2 in scope, 3 in project)" in wider
     auth = compile_brief(lg, None, 2000, now=now, log=False, tags=["mod:auth"])
     assert s["d_auth"] in auth and s["f_auth"] in auth and "auth-refresh at ffffffffffff" in auth
     assert s["d_hash"] not in auth and "media-upload" not in auth
+
+
+def test_a_scoped_brief_counts_the_projects_open_findings(db_url: str, code: str, ledger: dict[str, Any]) -> None:
+    """Field report 2026-12-19 §1.6: `benchbook status` said "findings 78 open out-of-scope" and the brief "Open
+    out-of-scope findings (2 of 41)", and neither said what it left out."""
+    from benchbook.code.status import counts
+
+    lg = agent(db_url, code, "reader")
+    assert counts(lg)["open_findings"] == 3
+    scoped = compile_brief(lg, None, 2000, log=False, tags=["mod:auth"])
+    assert "## Open out-of-scope findings (1 of 1 in scope, 3 in project)" in scoped
+    # the budget cuts the lines, not the counts
+    _finding(lg, "Another auth finding. mod:auth", ["mod:auth"])
+    full = compile_brief(lg, None, 2000, log=False, tags=["mod:auth"])
+    assert "## Open out-of-scope findings (2 of 2 in scope, 4 in project)" in full
+    small = next(s for n in range(len(full), 0, -10)
+                 if "## Open out-of-scope findings (1 of" in (s := compile_brief(lg, None, 2000, log=False,
+                                                                                 tags=["mod:auth"], max_chars=n)))
+    assert "## Open out-of-scope findings (1 of 2 in scope, 4 in project)" in small
+    # the same counts, or no scope: the title says nothing more
+    assert "## Open out-of-scope findings (4 of 4)" in compile_brief(lg, None, 2000, log=False)
+    assert "## Open out-of-scope findings (4 of 4)" in compile_brief(
+        lg, None, 2000, log=False, tags=["mod:auth", "mod:media", "file:src/app/modules/media/"])
 
 
 def test_a_finding_line_names_where_it_came_from(db_url: str, code: str) -> None:
@@ -441,6 +464,30 @@ def test_here_scope_finds_a_discarded_approach_without_piece_start(tmp_path: Pat
     (r / "other").mkdir()
     (r / "other" / "new.py").write_text("x\n")  # an untracked file joins the scope
     assert changed_scope(r)[:2] == ["file:media/", "file:other/"]
+
+
+def test_here_scope_leaves_out_untracked_root_files_of_kinds_nothing_tracks(tmp_path: Path) -> None:
+    """Field report 2026-12-19 §2.4: the Scope line held TWEE_..._20261216.docx and assetization-install.zip, files a
+    person had dropped in the repository's root."""
+    from benchbook.packs.code.brief import changed_scope
+    from tests.conftest import make_repo
+
+    repo = make_repo(tmp_path / "repo")
+    git(repo, "switch", "-qc", "feature")
+    (repo / "media").mkdir()
+    (repo / "media" / "upload.py").write_text("x\n")
+    git(repo, "add", "media/upload.py")
+    git(repo, "commit", "-qm", "media")
+    for name in ("TWEE_마스터DB_용량산정_확인요청_20261216.docx", "assetization-install.zip", "notes"):
+        (repo / name).write_text("x\n")
+    assert changed_scope(repo) == ["file:media/", "piece:feature"]
+    # new work not added yet still counts: in a directory, or at the root when the repository tracks its kind
+    (repo / "other").mkdir()
+    (repo / "other" / "report.docx").write_text("x\n")
+    (repo / "tool.py").write_text("x\n")
+    tracked = git(repo, "ls-files")
+    assert ".py" in tracked and ".docx" not in tracked
+    assert changed_scope(repo) == ["file:media/", "file:other/", "file:tool.py", "piece:feature"]
 
 
 # ------------------------------------------------------------------------------------ the brief's five properties (T10)
