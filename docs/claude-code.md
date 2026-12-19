@@ -260,11 +260,17 @@ imported), and compares the command with each declared check:
 
 - Both are split into words the way the shell would, so quoting does not matter (`pytest -k 'a b'` is
   `pytest -k "a b"`).
-- Leading `VAR=value` assignments (also after `env`) and output redirections (`> out.txt`, `>> out.txt`,
-  `2>&1`, `&> out.txt`) are dropped: they change the environment or where the output goes, not which check ran or
-  its exit code, so `uv run pytest -q > out.txt 2>&1` is the check. A number written right before `>` is read as a
-  file descriptor. An input redirection (`<`, `<<<`, `<>`) the declaration does not have, or output redirected
-  into a path the check names (`ruff check src > src`, `--junitxml=r.xml > r.xml`), is `unrecordable`.
+- Leading `VAR=value` assignments (also after `env`) are dropped: they change the environment, not which check
+  ran.
+- Redirections are compared as the shell applies them: each one's file descriptor (`<` is `0<`, `>` is `1>`; a
+  number written right before the operator is its descriptor), operator and target, in order. Every redirection of
+  the declaration must be there in the same order. A redirection the run adds may only send stdout or stderr to a
+  file, or one of them to the other (`> out.txt`, `>> out.txt`, `2>&1`, `&> out.txt`): that changes where the
+  output goes, not the exit code, so `uv run pytest -q > out.txt 2>&1` is the check. The run is `unrecordable`
+  when it adds input (`<`, `3<`, `<<<`), redirects or closes another descriptor (`1>&3`, `>&-`), redirects an
+  output the declaration already redirects, or writes into a file the declaration reads, writes or names
+  (`cat < data.txt > data.txt` empties the input before `cat` reads it). When several checks have the same words,
+  the one whose redirections fit is the match.
 - One leading `cd DIR &&` is allowed; the check is then looked up, and its commit read, in DIR.
 - The check must have run from the repository root, where a declared check runs; the same words run in a
   subdirectory are observed as `unrecordable`.

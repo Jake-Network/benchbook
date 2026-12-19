@@ -144,6 +144,53 @@ def test_an_input_redirection_of_the_declaration_is_part_of_the_check(tmp_path: 
                     "python seed.py < other.txt": "unrecordable"}
 
 
+def _kinds(checks: dict[str, Any], commands: list[str], cwd: Path) -> dict[str, tuple[str, str] | None]:
+    cfg = LocalConfig(project="p", checks=parse_checks(checks))
+    return {c: ((f.check, f.kind) if (f := check_hooks.match(c, cwd, load=lambda _: cfg)) else None)
+            for c in commands}
+
+
+def test_redirections_keep_their_order_and_file_descriptor(tmp_path: Path) -> None:
+    """Review of PR #74 (P1): input redirections were sorted and their descriptors dropped, so the declared grep with
+    its two inputs swapped (exit 0 where the declared one exits 1) was spooled as the declared check's pass."""
+    (tmp_path / "hay.txt").write_text("needle\n")
+    (tmp_path / "empty.txt").write_text("")
+    declared, swapped = "grep -q needle < hay.txt < empty.txt", "grep -q needle < empty.txt < hay.txt"
+    codes = [subprocess.run(["bash", "-c", c], cwd=tmp_path).returncode for c in (declared, swapped)]
+    assert codes == [1, 0]  # the last input redirection is the one grep reads
+    assert _kinds({"grep": {"cmd": declared}}, [declared, swapped], tmp_path) == {
+        declared: ("grep", "direct"), swapped: ("grep", "unrecordable")}
+    cat = {"cat": {"cmd": "cat < data.txt"}}
+    assert _kinds(cat, ["cat < data.txt", "cat 0< data.txt", "cat 3< data.txt", "cat < data.txt > data.txt",
+                        "cat < data.txt >> ./data.txt", "cat < data.txt > out.txt 2>&1", "cat < data.txt >&-",
+                        "cat < data.txt 1>&3", "cat < data.txt 2> err.txt"], tmp_path) == {
+        "cat < data.txt": ("cat", "direct"),
+        "cat 0< data.txt": ("cat", "direct"),  # < is 0<
+        "cat 3< data.txt": ("cat", "unrecordable"),  # another descriptor: cat reads its stdin
+        "cat < data.txt > data.txt": ("cat", "unrecordable"),  # the output empties the input before cat reads it
+        "cat < data.txt >> ./data.txt": ("cat", "unrecordable"),
+        "cat < data.txt > out.txt 2>&1": ("cat", "direct"),
+        "cat < data.txt >&-": ("cat", "unrecordable"),  # a closed stdout can fail the check
+        "cat < data.txt 1>&3": ("cat", "unrecordable"),
+        "cat < data.txt 2> err.txt": ("cat", "direct")}
+
+
+def test_every_declaration_is_tried_before_a_redirection_makes_a_run_unrecordable(tmp_path: Path) -> None:
+    """Review of PR #74 (P2): with two checks of the same words and different inputs, the first declared hid the
+    second: running the second exactly was reported as the first's unrecordable run."""
+    both = {"data": {"cmd": "cat < data.txt"}, "expected": {"cmd": "cat < expected.txt"}}
+    assert _kinds(both, ["cat < expected.txt", "cat < data.txt", "cat < other.txt"], tmp_path) == {
+        "cat < expected.txt": ("expected", "direct"), "cat < data.txt": ("data", "direct"),
+        "cat < other.txt": ("data", "unrecordable")}
+    # a declaration's own output redirection is part of the check; only redirections added to it are free
+    own = {"lint": {"cmd": "ruff check src > lint.txt"}}
+    assert _kinds(own, ["ruff check src > lint.txt", "ruff check src > lint.txt 2>&1", "ruff check src > other.txt",
+                        "ruff check src", "ruff check src 2> lint.txt"], tmp_path) == {
+        "ruff check src > lint.txt": ("lint", "direct"), "ruff check src > lint.txt 2>&1": ("lint", "direct"),
+        "ruff check src > other.txt": ("lint", "unrecordable"), "ruff check src": ("lint", "unrecordable"),
+        "ruff check src 2> lint.txt": ("lint", "unrecordable")}
+
+
 def test_a_leading_cd_moves_the_check(tmp_path: Path) -> None:
     seen: list[Path] = []
 

@@ -6,8 +6,10 @@
 
 - A declared check run the Bash hook cannot record (`check > out.txt; tail out.txt`, `check | tail`, a raw pass of a
   JUnit check, a run outside the repository root) now gives the agent that ran it one line, once per session, agent
-  and check: why, and `benchbook --agent NAME check run <check>` to record one. A check run with an input redirection
-  its declaration lacks, or with its output redirected into a path it names, is no longer recorded as the check.
+  and check: why, and `benchbook --agent NAME check run <check>` to record one. A run whose redirections differ from its declaration's in more than added stdout or
+  stderr to a file it neither reads, writes nor names (other or reordered input, another descriptor, an output that
+  empties an input) is no longer recorded as the check; with several checks of the same words, the one whose
+  redirections fit is the match.
 
 ### Code pack: verified completion
 

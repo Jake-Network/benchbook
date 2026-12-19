@@ -13,10 +13,11 @@ hook.log) whenever it cannot tell: benchbook broken or the database unreachable,
 no piece, or no commit.
 
 Matching rule (docs/claude-code.md): the command and the declaration are split into words the way the shell would
-(quotes removed), leading VAR=value assignments (and `env` with them) and redirections are dropped, and the words
-must then be equal. Output redirections (`> f`, `>> f`, `2>&1`, `&> f`) leave the exit code the check's, so the
-run is still `direct`; an input redirection the declaration does not have, or output written into a path the check
-names, makes it `unrecordable`. One leading `cd DIR &&` is allowed (the check runs in DIR). A word with {junit} in
+(quotes removed), leading VAR=value assignments (and `env` with them) are dropped, and the words must then be
+equal. Redirections are kept apart as (descriptor, operator, target) in order: the declaration's must all be there,
+in order, and an added one may only send stdout or stderr to a file the declaration neither reads, writes nor names
+(`> f`, `>> f`, `2>&1`, `&> f`), which leaves the exit code the check's (_redirect_problem). Any other difference
+makes the run `unrecordable`. One leading `cd DIR &&` is allowed (the check runs in DIR). A word with {junit} in
 the declaration matches a word of that shape or nothing. A successful raw Bash call of a JUnit check is observed
 only: a shared report path cannot identify its producing invocation. Run it with `benchbook check run NAME`, which
 gives each invocation its own report path and validates its report. The check must have run from the repository root.
@@ -87,51 +88,87 @@ def _is_op(w: str) -> bool:
     return bool(w) and all(c in "();<>|&" for c in w)
 
 
-def segments(ws: list[str]) -> tuple[list[list[str]], list[str]]:
-    """Simple commands and the control operators between them. Redirections and leading assignments are dropped
-    from each: they change where the output goes or the environment, not which check ran."""
+@dataclass(frozen=True)
+class Redirection:
+    """One redirection as the shell applies it: the descriptor (`<` is 0, `>` is 1, `&>` is "&", stdout and
+    stderr), the operator and its target, kept in the order written."""
+    fd: str
+    op: str
+    target: str
+
+    @property
+    def dup(self) -> bool:
+        """`2>&1`, `>&2`, `>&-`: a descriptor copied or closed, not a file."""
+        return self.op in (">&", "<&") and (self.target.isdigit() or self.target == "-")
+
+    @property
+    def sets(self) -> frozenset[str]:
+        """The descriptors it changes: `&> f`, and `>& f` to a file, set both stdout and stderr."""
+        if self.fd == "&" or (self.op == ">&" and not self.dup and self.fd == "1"):
+            return frozenset({"1", "2"})
+        return frozenset({self.fd})
+
+
+OUTPUT_OPS = frozenset({">", ">>", ">|", "&>", "&>>", ">&"})
+
+
+def segments(ws: list[str]) -> tuple[list[list[str]], list[str], list[list[Redirection]]]:
+    """Simple commands, the control operators between them, and each command's redirections in order. Redirections
+    and leading assignments are not words of the command: they change where output goes or the environment, and
+    _redirect_problem decides whether a run's redirections still run the declared check."""
     segs: list[list[str]] = [[]]
     ops: list[str] = []
+    reds: list[list[Redirection]] = [[]]
     i = 0
     while i < len(ws):
         w = ws[i]
         if w in CONTROL or (_is_op(w) and not any(c in w for c in "<>")):
             ops.append(w)
             segs.append([])
-        elif _is_op(w):  # a redirection: drop it, its target and a file descriptor number written before it
+            reds.append([])
+        elif _is_op(w):  # a redirection, its target and a file descriptor number written before it
             cur = segs[-1]
             if cur and cur[-1].isdigit():
-                cur.pop()
+                fd = cur.pop()
+            else:
+                fd = "&" if w.startswith("&") else "0" if w.startswith("<") else "1"
+            reds[-1].append(Redirection(fd, w, ws[i + 1] if i + 1 < len(ws) else ""))
             i += 1
         else:
             segs[-1].append(w)
         i += 1
-    return [_strip_env(s) for s in segs], ops
+    return [_strip_env(s) for s in segs], ops, reds
 
 
-def redirections(ws: list[str]) -> list[tuple[str, str]]:
-    """(operator, target) of each redirection segments drops, in order. A file descriptor written before the operator
-    is not part of it: `2>&1` is (">&", "1")."""
-    return [(w, ws[i + 1] if i + 1 < len(ws) else "") for i, w in enumerate(ws)
-            if w not in CONTROL and _is_op(w) and any(c in w for c in "<>")]
-
-
-def _inputs(ws: list[str]) -> list[tuple[str, str]]:
-    return sorted(r for r in redirections(ws) if "<" in r[0])
-
-
-def _redirect_problem(ws: list[str], declared_inputs: list[tuple[str, str]], ran: list[list[str]]) -> str:
-    """Why a command whose words equal a declared check's still is not that check, or "". Output redirections
-    leave the exit code the check's; reading other input, or writing into a path the check names (truncated before
-    the check starts), does not run the declared check."""
-    if _inputs(ws) != declared_inputs:
-        return "an input redirection the declaration does not have"
-    named = {os.path.normpath(p) for w in (x for seg in ran for x in seg) for p in (w, w.partition("=")[2]) if p}
-    for op, target in redirections(ws):
-        if op.endswith("&") and (target.isdigit() or target == "-"):
-            continue  # 2>&1, >&2, >&-: a file descriptor, not a file
-        if target and os.path.normpath(target) in named:
-            return f"its output is redirected into {target}, a path the check names"
+def _redirect_problem(got: list[list[Redirection]], want: list[list[Redirection]], ran: list[list[str]]) -> str:
+    """Why a command whose words equal a declared check's still is not that check, or "". Each declared redirection
+    must be there, in its order and on its descriptor. Added ones may only send stdout or stderr (not a descriptor
+    the declaration already redirects) to a file the declaration neither reads, writes nor names, or to each other:
+    those leave the exit code the check's. Anything else (other input, a closed or another descriptor, output that
+    empties an input before the check reads it) runs something else."""
+    named = {os.path.normpath(p) for seg in ran for w in seg for p in (w, w.partition("=")[2]) if p}
+    for have, declared in zip(got, want, strict=True):
+        added: list[Redirection] = []
+        n = 0
+        for r in have:
+            if n < len(declared) and r == declared[n]:
+                n += 1
+            else:
+                added.append(r)
+        if n < len(declared):
+            return "it lacks, changes or reorders a redirection of the declaration"
+        taken = frozenset().union(*(r.sets for r in declared))
+        files = {os.path.normpath(r.target) for r in declared if not r.dup and r.target}
+        for r in added:
+            if r.op not in OUTPUT_OPS:
+                return "an input redirection the declaration does not have"
+            if not r.sets <= {"1", "2"} or (r.dup and r.target not in ("1", "2")):
+                return f"it redirects a descriptor other than stdout and stderr ({r.fd if r.fd != '&' else ''}{r.op}" \
+                       f"{r.target})"
+            if r.sets & taken:
+                return "it redirects an output the declaration already redirects"
+            if not r.dup and os.path.normpath(r.target) in files | named:
+                return f"its output is redirected into {r.target}, a path the check reads or names"
     return ""
 
 
@@ -173,7 +210,7 @@ class Declared:
     name: str
     segs: list[re.Pattern[str]]
     ops: list[str]
-    inputs: list[tuple[str, str]]  # the declaration's own input redirections (_redirect_problem)
+    reds: list[list[Redirection]]  # each command's own redirections, in order (_redirect_problem)
 
 
 def declare(checks: dict[str, Any]) -> list[Declared]:
@@ -182,9 +219,9 @@ def declare(checks: dict[str, Any]) -> list[Declared]:
         ws = words(spec.cmd)
         if not ws:
             continue
-        segs, ops = segments(ws)
+        segs, ops, reds = segments(ws)
         if all(segs):
-            out.append(Declared(name, [_word_pattern(s) for s in segs], ops, _inputs(ws)))
+            out.append(Declared(name, [_word_pattern(s) for s in segs], ops, reds))
     return out
 
 
@@ -226,13 +263,13 @@ def match(command: str, cwd: Path, load: Any = config.load) -> Match | None:
     ws = words(command)
     if not ws:
         return None
-    segs, ops = segments(ws)
+    segs, ops, reds = segments(ws)
     where = cwd
     if len(segs) > 1 and len(segs[0]) == 2 and segs[0][0] == "cd" and ops[0] == "&&":
         where = (cwd / os.path.expanduser(segs[0][1])).resolve()
-        rest, rest_ops = segs[1:], ops[1:]
+        rest, rest_ops, rest_reds = segs[1:], ops[1:], reds[1:]
     else:
-        rest, rest_ops = segs, ops
+        rest, rest_ops, rest_reds = segs, ops, reds
     cfg = load(where)
     if not cfg.checks:
         return None
@@ -240,12 +277,15 @@ def match(command: str, cwd: Path, load: Any = config.load) -> Match | None:
         if (name := wrapped_check(seg)) is not None and name in cfg.checks:
             return Match(name, "wrapped", where, cfg.project, "benchbook check run records it")
     declared = declare(cfg.checks)
+    unrecordable = None  # the first declaration of these words whose redirections differ, if none is exact
     for d in declared:
         if _equal(d, rest, rest_ops):
-            if why := _redirect_problem(ws, d.inputs, rest):
-                return Match(d.name, "unrecordable", where, cfg.project, why)
-            return Match(d.name, "direct", where, cfg.project, junit=cfg.checks[d.name].junit,
-                         definition=cfg.checks[d.name].definition)
+            if not (why := _redirect_problem(rest_reds, d.reds, rest)):
+                return Match(d.name, "direct", where, cfg.project, junit=cfg.checks[d.name].junit,
+                             definition=cfg.checks[d.name].definition)
+            unrecordable = unrecordable or Match(d.name, "unrecordable", where, cfg.project, why)
+    if unrecordable is not None:
+        return unrecordable
     for d in declared:
         if _contains(d, segs, ops):
             return Match(d.name, "unrecordable", where, cfg.project,

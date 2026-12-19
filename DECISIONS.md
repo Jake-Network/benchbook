@@ -873,10 +873,16 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
 - **Adoption is idempotent.** A copy's name derives from the original's, and it is written only when neither it nor its
   record in `adopted.done` exists. An entry keeps its receipt through rotations; for a check attempt that is its
   experiment id, so a retry after the database committed reuses the row.
-- **Hook matching is word equality** after dropping quotes, leading assignments and output redirections, with one
-  leading `cd DIR &&` and optional `{junit}`, from the repo root. Output redirections (`> f`, `2>&1`) leave the
-  exit code the check's; an input redirection the declaration lacks, or output written into a path the check names,
-  changes what ran, so those are observed, not recorded. Pipelines and lists are observed, not recorded (their exit
+- **Hook matching is word equality** after dropping quotes and leading assignments, with one leading `cd DIR &&` and
+  optional `{junit}`, from the repo root, **and redirection containment**: each redirection is kept as (descriptor,
+  operator, target) in order, the declaration's must all be there in order, and the run may add only stdout or
+  stderr sent to a file the declaration neither reads, writes nor names, or to each other. Those leave the exit code
+  the check's, which is why `check > out.txt 2>&1` is recorded; anything else runs something else and is observed,
+  not recorded. The first fix dropped every redirection and compared only the sorted input ones: review found a
+  swapped pair of inputs (last one wins) recorded as the declared grep's pass, `<` taken for `3<`, an output that
+  empties the input first, and a same-words declaration listed earlier hiding the exact one. Each was one more case
+  of comparing a projection of the redirections, so the matcher now compares the redirections themselves and tries
+  every declaration before calling a run unrecordable. Pipelines and lists are observed, not recorded (their exit
   code is not the check's); `check run` is recorded once, by the wrapper.
 - **An unrecorded check run is explained to the agent that ran it.** In one field ledger 154 of 190 observed runs were
   `unrecordable` (`check > out.txt; tail out.txt`, `check | tail`) and only hook.log said so, so agents kept
