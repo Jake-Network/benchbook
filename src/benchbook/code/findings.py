@@ -16,7 +16,8 @@ whose text is what follows the colon (T05: the report formats seen in the field)
 Items: each top-level list item (-, *, + or 1. / 1)) is one finding: its first paragraph is the finding's text;
 nested items and indented paragraphs under it are its details. Lines inside fenced code blocks never start or end
 anything. The completion lines that close an implementer's report (`piece: <slug>`, `DONE <sha>`, read by
-checks/verify_requests.py with DONE_LINE and PIECE_LINE) end a section too, so they never join the last item. Empty
+checks/verify_requests.py with DONE_LINE and PIECE_LINE) end a section too when they are no deeper than the section's
+items, so they never join the last item; indented under an item, such a line is that item's text or detail. Empty
 items and items that only say there is nothing ("none", "없음", "CSS 요청: 없습니다", ...) are not
 findings (_is_nothing).
 """
@@ -76,6 +77,11 @@ _ONE_LINE = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?(.+?)[:：][ \t]*(.*)$")
 # the hook path imports without the database layer, so both readers share one pattern.
 DONE_LINE = re.compile(r"(?m)^\s*DONE[ \t]+([0-9a-fA-F]{7,40})[ \t]*$")
 PIECE_LINE = re.compile(r"(?im)^[ \t]*piece:[ \t]*(\S+)[ \t]*$")
+def _footer(line: str, top: int | None) -> bool:
+    """A completion line that closes the report, not one indented into a list item's description."""
+    return bool(DONE_LINE.fullmatch(line) or PIECE_LINE.fullmatch(line)) and _indent(line) <= (top or 0)
+
+
 _MOD = re.compile(r"(?<![A-Za-z0-9_:/-])mod:([A-Za-z0-9](?:[A-Za-z0-9_.-]{0,62}[A-Za-z0-9_])?)")
 
 
@@ -204,7 +210,7 @@ def _items(lines: list[str], want: str) -> list[tuple[str, list[str]]]:
         atx = _ATX.match(line)
         bold = None if atx else _BOLD.match(line)
         if section is not None and (
-                _BREAK.match(line) or DONE_LINE.fullmatch(line) or PIECE_LINE.fullmatch(line)
+                _BREAK.match(line) or _footer(line, top)
                 or (atx is not None and (section[0] == "bold" or len(atx.group(1)) <= section[1]))
                 or (bold is not None and section[0] == "bold")):
             close()
