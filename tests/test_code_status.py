@@ -140,6 +140,25 @@ def test_a_retry_that_failed_with_another_count_is_still_environment_suspected(d
     assert (status["rerun_mismatch"], status["rerun_environment"]) == (0, 4)
 
 
+def test_runs_that_disagree_stay_a_mismatch_whatever_the_failure(db_url: str, project: str, tmp_path: Path) -> None:
+    """Review of PR #75 (P2): a piece whose re-run failed with the outage's signature and whose retry passed showed
+    `rerun failed (environment suspected)` beside a latest run that passed. Runs that disagree go to a person."""
+    repo = code_repo(tmp_path / "repo", project)
+    lg = agent(db_url, project, "impl-a")
+    rerun = agent(db_url, project, "verifier", "harness")
+    outage = [["tests/test_media.py::test_put", "ClientError"]]
+    for i, piece in enumerate(("p1", "p2", "p3", "retried")):
+        sha = str(i + 1) * 40
+        c = lg.propose_claim("completion", f"{piece} done", payload={"piece": piece, "commit": sha})
+        rerun.link(attempt(rerun, piece, sha=sha, failed=outage).experiment_id, "refutes", c.id)
+        if piece == "retried":
+            rerun.link(attempt(rerun, piece, status="ok", sha=sha).experiment_id, "supports", c.id)
+    status = json.loads(cli(repo, "--json", "status"))["pieces"]
+    assert (status["rerun_mismatch"], status["rerun_environment"]) == (1, 3)
+    states = {r["piece"]: (r["label"], r["verdict"]) for r in code_status.pieces(lg)}
+    assert states["retried"] == ("rerun mismatch", "pass")
+
+
 def test_assertion_failures_many_pieces_share_stay_mismatches(db_url: str, project: str, tmp_path: Path) -> None:
     """Review of PR #75 (P2): one AssertionError on three pieces, or a first OperationalError followed by each piece's
     own assertion failures, counted as `rerun failed (environment suspected)` and left the red mismatch count."""

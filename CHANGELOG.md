@@ -65,7 +65,8 @@
   (`+63 more, all OperationalError #hash`); a signature recorded before keeps its exact text. A failure that is a
   test's own verdict (an assertion's type, or tests of several types) is grouped without `environment suspected`. Such lines come
   first in the section, before newer single failures, and `benchbook status` and the viewer count a piece refuted
-  by such a failure as `rerun failed (environment suspected)` (`rerun_environment`), not as a red `rerun mismatch`. Its
+  by such a failure as `rerun failed (environment suspected)` (`rerun_environment`), not as a red `rerun mismatch`,
+  unless a run also supports it (a retry that passed): runs that disagree stay a mismatch. Its
   `test changed since` mark is judged claim by claim (`test changed since for 1 of 3 claims` when only some changed).
 - While no line it shows names an approach, the code brief titles "Discarded approaches, do not repeat" "Failed
   re-runs by signature".

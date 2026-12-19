@@ -36,8 +36,11 @@ WITH reports AS (
   FROM reports r JOIN latest l USING (piece, commit)
   GROUP BY r.piece
 ), pieces AS (
-  -- a mismatch whose newest refuting run failed with a signature the code brief groups as environment suspected
-  SELECT j.piece, CASE WHEN j.state = 'rerun_mismatch' AND (
+  -- a mismatch whose newest refuting run failed with a signature the code brief groups as environment suspected, when
+  -- no run supports a report of that commit: runs that disagree (a retry that passed) stay a mismatch for a person
+  SELECT j.piece, CASE WHEN j.state = 'rerun_mismatch' AND NOT EXISTS (
+           SELECT 1 FROM reports r WHERE r.piece = j.piece AND r.commit = l.commit
+             AND (r.n_support > 0 OR r.status = 'inconclusive')) AND (
            SELECT e.metrics ->> 'failure_signature' FROM benchbook.links k
            JOIN benchbook.experiments_valid e ON e.project_id = k.project_id AND e.id = k.src_id
            WHERE k.project_id = %(project)s AND k.relation = 'refutes' AND k.src_type = 'experiment'

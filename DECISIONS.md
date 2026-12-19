@@ -383,7 +383,9 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   group of 15 pieces whose last failure was older sat in "+4 more", and a sign to fix the environment should be read
   before any one piece's approach. `benchbook status` and the viewer count a piece refuted by such a failure as `rerun
   failed (environment suspected)`, apart from `rerun mismatch`: 26 red mismatches in the field were mostly one
-  outage's. The decision is unchanged (the claim stays refuted); only the count says where to look first.
+  outage's. The decision is unchanged (the claim stays refuted); only the count says where to look first. A piece one
+  run also supports (a retry that passed) stays a mismatch: runs that disagree are a person's to read, and the viewer
+  showed "environment suspected" beside a passing latest run.
   The `test changed since` mark is judged per claim, each at its own commit: taken from the newest claim alone, one
   failure on an older test version marked and moved a group two pieces still failed on. A group moves to the end only
   when the test changed for all its claims, else it says for how many.

@@ -9,7 +9,8 @@ and dead reports, and recent hook failures. Run in a checkout, it says how many 
 are merged passes, by the rule the brief folds them by below (`2 re-run not decided (1 merged into HEAD)`;
 `rerun_undecided_merged` in `--json`). A piece whose newest refuting re-run failed
 with a signature the brief groups as environment suspected (section 4) is `rerun failed (environment suspected)`
-(`rerun_environment`), not `rerun mismatch`; the viewer shows it on its own card, not in red. If recording needs attention, the brief leads with the reason and
+(`rerun_environment`), not `rerun mismatch`, unless a run supports it too (runs that disagree, such as a retry that
+passed, stay a mismatch); the viewer shows it on its own card, not in red. If recording needs attention, the brief leads with the reason and
 the `benchbook hook replay` command. The spool and the cached `benchbook statusline` refer to the selected
 database and writer.
 
