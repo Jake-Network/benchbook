@@ -34,18 +34,21 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   silent 24-second loop and `--serve`. The pitch and the first install stay the coding re-run (owner
   decision, 2026-12-12). A research-first top screen was proposed for this release. The owner kept the coding pitch
   until people new to benchbook have been shown both and their choices recorded (the growth work order's user test).
-  A pitch change also changes what PyPI shows. The demo line is `uvx --python 3.13 benchbook demo`, switched only
-  after 0.3.0 ran from PyPI with an empty uv cache: a README line that fails for every reader costs more than a
-  longer one. Claims stay as in the coding section: the SciFact field record is quoted as one
+  A pitch change also changes what PyPI shows. The demo line is `uvx benchbook demo`, which runs from PyPI with an
+  empty uv cache. Claims stay as in the coding section: the SciFact field record is quoted as one
   owner's run, not a benchmark, with its limits linked.
-- **The first install is the hook plugin alone.** The README's start is `uvx --python 3.13 benchbook install` (the
+- **The first install is the hook plugin alone.** The README's start is `uvx benchbook install` (the
   CLI and the `benchbook@benchbook` hook plugin) and `benchbook init`; the `benchbook-mcp` plugin is named in the
   experiment swarm's start only. Why: the re-run of a reported `DONE <sha>` needs only the hooks (SubagentStop and
   PostToolUse on Agent queue it, the lead's next prompt or tool result delivers the verdict), the CLI and the ledger
   `init` starts; the MCP server, the worker agent and the lead skill serve experiment swarms, and their tool
   definitions are in every prompt. A separate `--light` install was not added: without `--mcp` the install already
   is the light one, and a third plugin with a subset of the hooks would double-fire next to the full one. Postgres
-  stays: the verdict is an experiment and a claim, and the merge gate reads them.
+  stays: the verdict is an experiment and a claim, and the merge gate reads them. The install lines name no Python:
+  `--python 3.13` made a package that supports 3.11 and later look like a 3.13-only one, and current uv picks a
+  regular (GIL) build. It guarded against one case, a free-threaded 3.14t found first, for which
+  `pixeltable-pgserver` has no wheel; uv names that cause in its error, and the README's troubleshooting gives the
+  fix. `benchbook install` still reinstalls the CLI under the interpreter it runs on, by path.
 
 ## Name
 

@@ -107,7 +107,7 @@ def check_path(root: Path) -> Check:
     return Check("benchbook on PATH", False,
                  f"`benchbook` is not on the {where} Claude Code starts `benchbook mcp` and `benchbook hook` from",
                  "uv tool update-shell, then open a new terminal and restart Claude Code (if `uv tool list` has no "
-                 "benchbook: uv tool install --python 3.13 benchbook)")
+                 "benchbook: uv tool install benchbook)")
 
 
 def _manual_install(root: Path) -> str | None:
@@ -429,7 +429,7 @@ def check_hook_cli() -> Check | None:
         return Check("hook cli", False, f"{detail}; benchbook is on this shell's PATH now ({cli})",
                      f"start Claude Code from a shell where `command -v benchbook` finds it, then remove {found[0]}")
     return Check("hook cli", False, detail,
-                 "uv tool install --python 3.13 benchbook "
+                 "uv tool install benchbook "
                  f"(then remove {found[0]})")
 
 

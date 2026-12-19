@@ -5,6 +5,9 @@
 ### Project
 
 - Python 3.14 is supported and tested: CI runs Python 3.11 and 3.14 on Linux and 3.14 on macOS.
+- The install lines name no Python version (`uvx benchbook install`, `uv tool install benchbook`); `--python 3.13`
+  is left to the one case that needs it, a free-threaded Python found first, and to the MCP Registry entry. The hook
+  plugin is 0.2.13 for its missing-CLI note.
 
 ## 0.4.0 - 2026-12-19
 

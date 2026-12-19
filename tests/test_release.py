@@ -66,7 +66,7 @@ def test_the_wheel_is_smoke_tested_on_linux_and_macos_on_every_push_and_at_relea
 
 def test_smoke_script_runs_doctor_init_doctor_from_the_wheel() -> None:
     script = SMOKE.read_text(encoding="utf-8")
-    assert 'uvx --python "${UV_PYTHON:-3.13}" --from "$WHEEL" benchbook "$@"' in script  # never a free-threaded one
+    assert 'uvx --from "$WHEEL" benchbook "$@"' in script  # the Python a user's uvx picks
     steps = re.findall(r"^(?:out=\"\$\()?bb (doctor|init)\b", script, re.M)
     # then init --yes in a git repository: the code pack, proposed checks and nothing to commit (T07)
     assert steps == ["doctor", "init", "doctor", "init"]
@@ -112,7 +112,7 @@ def test_release_doc_lists_the_steps_that_wait_for_the_owner_and_the_exit_condit
     doc = (ROOT / "docs" / "releasing.md").read_text(encoding="utf-8")
     for step in ("Trademark search", "gh repo rename benchbook", "GitHub organisation", "npm", "crates.io",
                  "pending publisher", "git push origin v0.1.0", "## Phase 0 exit condition",
-                 "uvx --python 3.13 benchbook doctor"):
+                 "uvx benchbook doctor"):
         assert step in doc, step
     assert "The owner confirms each one right before it is done." in " ".join(doc.split())
 

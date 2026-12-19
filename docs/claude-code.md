@@ -32,7 +32,7 @@ benchbook project they leave without touching the database.
 ## Install
 
 ```bash
-uv tool install --python 3.13 benchbook
+uv tool install benchbook
 benchbook install --no-cli          # the marketplace and the hook plugin; --mcp adds benchbook-mcp
 ```
 
@@ -82,7 +82,7 @@ Bump `version` in `integrations/claude-code/.claude-plugin/plugin.json` whenever
 ### From a checkout
 
 ```bash
-uv tool install --python 3.13 --from /path/to/benchbook benchbook   # puts `benchbook` on PATH
+uv tool install --from /path/to/benchbook benchbook   # puts `benchbook` on PATH
 claude plugin marketplace add /path/to/benchbook      # the repository root has .claude-plugin/marketplace.json
 claude plugin install benchbook@benchbook             # hooks only: no MCP tools in the session
 claude plugin install benchbook-mcp@benchbook         # optional: the MCP server, worker subagent and lead skill
