@@ -13,6 +13,9 @@
 
 - A `piece: <slug>` or `DONE <sha>` line ends a report's out-of-scope section, so an item written right above them
   (`- 없음` with no blank line after it) no longer becomes the finding "없음 piece: ... DONE <sha>".
+- Every declared check benchbook runs gets `BENCHBOOK_RUN_ID`, a short id new for each run (`check run`, and each
+  worktree of `check verify` and the automatic re-run: the commit's, its retry's, the merge-base's) and shared by
+  that run's `[verify] prepare`, so a repository can name a temporary database, port or bucket after it.
 
 ## 0.3.0 - 2026-12-12
 

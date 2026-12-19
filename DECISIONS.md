@@ -883,6 +883,14 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   database or a shared directory would fail from the overlap in a way that reads as the commit's, so the default is
   sequential. The early run is used only when both runs counted the same JUnit checks, and an interruption stops it and
   removes its worktree.
+- **Each run of the checks gets its own `BENCHBOOK_RUN_ID`, not a lock.** In a field run (2026-12-19) every re-run
+  of a swarm failed on one fixed temporary database name that the repository's tests create and drop, while the same
+  commit passed alone. benchbook's own re-runs of one spool already run one at a time (the verify lane's lock); what
+  overlapped them were runs benchbook does not start, the implementers' and the lead's own test runs, and inside one
+  verify the merge-base run of `parallel_baseline`. A lock or a `[verify] max_parallel` would order only benchbook's
+  runs, slowing the queue without covering those, so each run gets a name instead: a short id, new per run of the
+  checks and shared by its `prepare` and checks, after which a repository names what lives outside the worktree.
+  Runs benchbook does not start need the repository's own fallback (`${BENCHBOOK_RUN_ID:-$$}`).
 - **Measured** (`scripts/measure_rerun_queue.py`, eight pieces at once, a check suite of about 11 s): the first
   verdict came after 23 s and the last after 183 s, or 11 s and 92 s with `[verify] parallel_baseline`; for a suite
   that waits more than it computes one verify went from 22.8 s to 11.5 s. The merge-base run is 47% to 50% of a verify

@@ -925,6 +925,24 @@ def test_without_copy_the_check_fails(tmp_path: Path, vtmp: Path, lead_lg: Ledge
     assert [r.status for r in v.results] == ["fail"]
 
 
+def test_each_run_of_the_checks_has_its_own_run_id(tmp_path: Path, vtmp: Path) -> None:
+    """Field report 2026-12-19: re-runs of several pieces created and dropped one fixed temporary database name at
+    once. BENCHBOOK_RUN_ID lets a repository name it per run: prepare and the checks of one run share it, and two runs
+    (a commit's and its retry, or the merge-base's beside it) differ, whatever the caller's environment held."""
+    seen = tmp_path / "ids"
+    write = f'echo "$BENCHBOOK_RUN_ID" >> {shlex.quote(str(seen))}'
+    repo = make_repo(tmp_path / "repo")
+    sha = git(repo, "rev-parse", "main")
+    specs = [config.CheckSpec("a", write), config.CheckSpec("b", write)]
+    prep = config.VerifyPrep(prepare=write)
+    for _ in range(2):
+        results, _ = rerun.run_checks(repo, sha, specs, {**rerun.check_env(), "BENCHBOOK_RUN_ID": "outer"}, prep)
+        assert [r.status for r in results] == ["ok", "ok"]
+    ids = seen.read_text().split()
+    assert len(ids) == 6 and all(re.fullmatch(r"[0-9a-f]{12}", i) for i in ids)
+    assert len(set(ids[:3])) == 1 and len(set(ids[3:])) == 1 and ids[0] != ids[3]
+
+
 @pytest.mark.parametrize(("verify", "error"), [
     ('copy = ["missing.env"]', "missing.env is not a regular file"),
     ('copy = ["impl.txt"]', "impl.txt is tracked"),

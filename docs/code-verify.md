@@ -129,6 +129,14 @@ Leave it off when two copies of the checks would share something: a fixed port, 
 directory outside the worktree. The early run's result is used only when the commit's run counted exactly the same
 checks; an interrupted verify stops it with its own.
 
+Every run of the checks has its own `BENCHBOOK_RUN_ID` in its environment: 12 hex characters, new for each worktree
+`check verify` runs the checks in (the commit's, its retry's, the merge-base's) and for each `check run`, and the same
+for `prepare` and every check of one run. A check that makes something outside the worktree can name it after the
+id, so that two runs at once do not share it: a test database `app_test_${BENCHBOOK_RUN_ID:-$$}`, a port, a bucket,
+a directory. Re-runs of one spool run one at a time, but they can overlap runs benchbook does not start (an
+implementer's own `pytest`, the lead's, CI), which have no id, hence the fallback, and the merge-base run of
+`parallel_baseline`, which has its own. With the shared things named this way, `parallel_baseline` can stay on.
+
 ### Environment failures
 
 A check can fail in the clean worktree for reasons that are not the commit's: a missing `.env`, a service that is

@@ -250,7 +250,8 @@ def run(name: str, piece: str | None = None, approach: str | None = None, *, pro
     signum: int | None = None
     try:
         try:
-            res = run_command(cmd, p.repo, tmp / "out.log", p.timeout, metric=None, tee=True)
+            res = run_command(cmd, p.repo, tmp / "out.log", p.timeout, metric=None, tee=True,
+                              env=config.with_run_id())
             status = {"ok": "ok", "timeout": "timeout"}.get(res.run_status, "fail")
             exit, duration = res.exit_code, res.duration_ms
         except (KeyboardInterrupt, Interrupted) as e:
