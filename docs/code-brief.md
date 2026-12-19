@@ -80,7 +80,7 @@ checkout's HEAD and ends it with a mark:
 | `· applies at HEAD` | the piece's paths are unchanged between its commit and HEAD |
 | `· changed since (N commits)` | N commits since the piece's commit changed its paths |
 | `· commit not in this checkout` | this checkout lacks the commit |
-| `· merged (cherry-pick)` | the commit is not in HEAD's history, but HEAD has each of its own commits (merge-base to the commit, merges left out) under another commit with the same patch id, as `git cherry HEAD <commit>` compares them; `, changed since (N commits)` follows when N commits after HEAD's copy changed its paths |
+| `· merged (cherry-pick)` | the commit is not in HEAD's history, but HEAD has each of its own commits (merge-base to the commit, merges left out) under another commit with the same patch id, as `git cherry HEAD <commit>` compares them, and with the same patch once whitespace is kept (`git patch-id --verbatim`: `value = "a b"` and `value = "ab"` differ); `, changed since (N commits)` follows when N commits after HEAD's copy changed its paths |
 | `· not merged into this branch` | the commit exists but is not in HEAD's history, and HEAD lacks at least one of its patches (a piece's branch read from the base, or the lead's branch before the merge) |
 | `· test changed since` | a discarded approach whose failing test file (the signature before `::`) changed since the commit it failed at; the line moves to the end of its section |
 

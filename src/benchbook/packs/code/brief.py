@@ -348,7 +348,8 @@ def merged_commits(repo: Path) -> list[str]:
 
 class Patches:
     """Whether HEAD has a commit's own patches under other commits (a cherry-pick): git's patch ids, as `git cherry
-    HEAD <commit>` compares them, over merge-base..HEAD and merge-base..<commit> only. The comparisons of one brief
+    HEAD <commit>` compares them, over merge-base..HEAD and merge-base..<commit> only, each match confirmed with the
+    whitespace kept (`git patch-id --verbatim`). The comparisons of one brief
     share PATCH_TIMEOUT of their own git time (the brief's other git calls do not count: on a slow checkout they used
     it up first); once it has run out none is tried and the answer is unknown, so a long branch costs at most that."""
 
@@ -357,13 +358,13 @@ class Patches:
         self.left = PATCH_TIMEOUT
         self.known: dict[str, str] = {}
 
-    def _run(self, *args: str) -> str | None:
+    def _run(self, *args: str, stdin: str | None = None) -> str | None:
         if self.left <= 0:
             return None
         start = time.monotonic()
         try:
             p = subprocess.run(["git", "-C", str(self.repo), *args], capture_output=True, text=True,
-                               timeout=self.left, stdin=subprocess.DEVNULL)
+                               timeout=self.left, input=stdin or "")  # no stdin: an empty one, never the hook's
         except (OSError, subprocess.TimeoutExpired):
             self.left = 0.0
             return None
@@ -379,9 +380,22 @@ class Patches:
         own = None if marks is None else self._run("rev-list", "--no-merges", commit, "--not", "HEAD")
         if marks is None or own is None:
             return None
-        mine = set(own.split())
-        found = "" if not mine or any(m.startswith(">") for m in marks.split()) else next(
-            (m[1:] for m in marks.split() if m.startswith("=") and m[1:] not in mine), "")
+        mine = own.split()
+        if not mine or any(m.startswith(">") for m in marks.split()):
+            self.known[commit] = ""
+            return ""
+        copies = [m[1:] for m in marks.split() if m.startswith("=") and m[1:] not in mine]  # newest first
+        # git's patch ids leave whitespace out, so `value = "a b"` and `value = "ab"` pair up: each pair is
+        # confirmed with the patch as it is (patch-id --verbatim), in the same time budget
+        diffs = self._run("log", "--no-walk=unsorted", "--stdin", "-p", "--no-color", "--no-ext-diff",
+                          "--format=commit %H", stdin="".join(f"{c}\n" for c in [*mine, *copies]))
+        ids = None if diffs is None else self._run("patch-id", "--verbatim", stdin=diffs)
+        if ids is None:
+            return None
+        verbatim = {c: p for p, c in (line.split() for line in ids.splitlines() if len(line.split()) == 2)}
+        wanted = {verbatim[c] for c in mine if c in verbatim}  # an empty commit has no patch, as for git cherry
+        held = {verbatim[c] for c in copies if c in verbatim}
+        found = "" if not wanted <= held else next((c for c in copies if verbatim.get(c) in wanted), "")
         self.known[commit] = found
         return found
 

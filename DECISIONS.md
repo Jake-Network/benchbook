@@ -298,7 +298,9 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   that touched them, which says how much of the piece moved, not how busy the branch was; `not merged into this branch`
   when HEAD never had the commit (a diff alone would read that as changed); `merged (cherry-pick)` when HEAD has every
   own commit of it under another commit with the same patch id, counting changes from HEAD's copy (a field lead
-  integrating by cherry-pick saw five of seven verified pieces as not merged); `commit not in this checkout`. The
+  integrating by cherry-pick saw five of seven verified pieces as not merged). Each pair is confirmed with
+  `patch-id --verbatim`: git's patch id leaves whitespace out, so `value = "a b"` and `value = "ab"` passed as one
+  patch, and whitespace can change what code does; `commit not in this checkout`. The
   patch comparison covers merge-base..HEAD and merge-base..commit, and all of one brief's share 2 s of their own
   git time, since a long integration branch makes each one slower; past that the line keeps `not merged into this
   branch`, which HEAD's history still shows. The brief's other git calls are not charged to it: on a slow checkout

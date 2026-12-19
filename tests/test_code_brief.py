@@ -677,6 +677,25 @@ def test_a_cherry_picked_piece_reads_merged(db_url: str, code: str, repo: Path,
     assert _line(out, f"picked at {tip[:12]}").endswith("checked: none)")
 
 
+def test_a_patch_that_differs_only_in_whitespace_is_not_a_cherry_pick(db_url: str, code: str, repo: Path) -> None:
+    """External review of PR #74: from one base a piece changed `value = "a b"` and main `value = "ab"`; git's patch
+    ids ignore whitespace, so both the verified and the undecided completion read `merged (cherry-pick)`."""
+    a = agent(db_url, code, "impl-a")
+    pieces.start(a, "media-upload", ["src/app/modules/media/upload.py"], repo, tags=["mod:media"])
+    git(repo, "checkout", "-qb", "media-upload")
+    _commit(repo, "src/app/modules/media/upload.py", 'value = "a b"\n')
+    tip = git(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "main")
+    _commit(repo, "src/app/modules/media/upload.py", 'value = "ab"\n')
+    assert git(repo, "cherry", "HEAD", tip).startswith("- ")  # git itself calls it the same patch
+    _verify(db_url, code, "media-upload", tip)
+    a.propose_claim("completion", "spaced is complete", payload={"piece": "spaced", "commit": tip},
+                    tags=["piece:spaced"])
+    out = compile_brief(agent(db_url, code, "reader"), None, 2000, log=False, repo=repo)
+    assert _line(out, f"media-upload at {tip[:12]}").endswith(" · not merged into this branch")
+    assert _line(out, f"spaced at {tip[:12]}").endswith("checked: none)")
+
+
 def test_slow_git_calls_before_a_patch_comparison_leave_it_its_time(db_url: str, code: str, repo: Path,
                                                                      monkeypatch: pytest.MonkeyPatch) -> None:
     """Review of the cherry-pick marks: the patch comparisons' 2 s ran from the start of the brief's git calls, so on a
