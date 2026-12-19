@@ -292,7 +292,7 @@ def test_an_unrecorded_run_is_explained_once_per_session_agent_and_check(gate_re
     data = fixture("post_tool_use_bash.json", gate_repo, piped)
     first = _hint(hook("bash-result", data, env, gate_repo))
     assert "check unit was not recorded (inside a pipeline or list" in first
-    assert "`benchbook --agent NAME check run unit`" in first
+    assert "`benchbook --agent benchbook-worker check run unit`" in first  # the fixture's agent_type
     assert _hint(hook("bash-result", data, env, gate_repo)) == ""  # told once
     assert "check unit" in _hint(hook("bash-result", {**data, "agent_id": "agent-impl-2"}, env, gate_repo))
     assert "check unit" in _hint(hook("bash-result", {**data, "session_id": "s-bash-2"}, env, gate_repo))
@@ -307,6 +307,18 @@ def test_an_unrecorded_run_is_explained_once_per_session_agent_and_check(gate_re
     [row] = wait_attempts(lg, 1)
     assert row["config"]["checks"] == ["unit"] and row["metrics"]["checks"] == {"unit": "ok"}
     assert [o["kind"] for o in observed(tmp_path)] == ["unrecordable"] * 6 + ["direct"]
+
+
+def test_the_hint_names_the_subagent_type_and_a_shorter_recorded_run(gate_repo: Path, tmp_path: Path,
+                                                                     lg: Ledger) -> None:
+    """Field report 2026-12-19 (§1.2): agents piped checks into tail to save context, and the hint's `check run`
+    printed the whole output; NAME did not say that an implementer's run counts only under its own name."""
+    env = cli_env(tmp_path)
+    data = {**fixture("post_tool_use_bash.json", gate_repo, f"{PY} check_ok.py | tail"), "agent_type": "implementer",
+            "agent_id": "agent-impl-9", "session_id": "s-bash-type"}
+    said = _hint(hook("bash-result", data, env, gate_repo))
+    assert "`benchbook --agent implementer check run unit`" in said and "NAME" not in said
+    assert "`benchbook --agent implementer check run unit 2>&1 | tail -20` is recorded too" in said
 
 
 def test_the_hint_is_given_once_per_repository_too(gate_repo: Path, tmp_path: Path, code_project: str) -> None:
