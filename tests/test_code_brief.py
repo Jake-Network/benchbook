@@ -177,6 +177,18 @@ def test_many_failures_of_one_error_group_across_counts(db_url: str, code: str) 
     assert sum(" on f" in x for x in section) == 3 and sum(" on k1: " in x for x in section) == 1
 
 
+@pytest.mark.parametrize("kind", ["AssertionError", "failed", "AssertionFailedError"])
+def test_many_assertion_failures_keep_their_exact_signatures(db_url: str, code: str, kind: str) -> None:
+    """Review of usage-check-2: three pieces breaking 12 or more tests each with real AssertionErrors in different
+    modules were grouped as "environment suspected" and left the red mismatch count. An assertion is the test's own
+    verdict, not the environment's, so only other exception types are grouped by type."""
+    impl = agent(db_url, code, "impl-a")
+    for name, n in (("a1", 12), ("a2", 15), ("a3", 20)):
+        attempt(impl, name, failed=[[f"tests/test_{name}.py::test_{i:02d}", kind] for i in range(n)])
+    out = compile_brief(impl, None, 4000, log=False)
+    assert "same failure on" not in out and sum(f" on a{i}: " in out for i in (1, 2, 3)) == 3
+
+
 @pytest.mark.parametrize("stale", ["one", "all"])
 def test_a_grouped_failure_is_marked_by_each_of_its_claims(db_url: str, code: str, repo: Path, stale: str) -> None:
     """External review of PR #74: two pieces failed on the current test file and one on an earlier version; the last

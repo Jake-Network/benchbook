@@ -76,6 +76,10 @@ GROUP_PIECES = 3
 # OperationalError, a different count each time, so every run had its own signature and kept its own line.
 GROUP_MIN_MORE = 10
 _MANY = re.compile(r"(?P<check>[^:]+):.+:(?P<type>[^:\s]+) \+(?P<more>\d+) more #[0-9a-f]+")
+# An assertion is the test's own verdict, not the environment's: such a type keeps its exact signature however many
+# tests failed, so unrelated regressions are never one "environment suspected" line (JUnit's "failed" when it names no
+# type, AssertionError, AssertionFailedError, ComparisonFailure, ...).
+_ASSERTION_TYPE = re.compile(r"assert|^failed$|failure|comparison", re.IGNORECASE)
 FILE_TAG = "file:"
 PIECE_TAG = "piece:"
 # A finding's file counts as changed since by commits dated this long after the finding: the commit the reporting
@@ -539,11 +543,14 @@ def test_files(sig: str | None) -> list[str]:
 
 def group_key(sig: str) -> str:
     """What failures are grouped by: the signature, with each JUnit part that has GROUP_MIN_MORE or more other failing
-    tests reduced to its check and the first failure's exception type (`unit:* OperationalError, many`)."""
+    tests reduced to its check and the first failure's exception type (`unit:* OperationalError, many`), unless that
+    type is an assertion's (_ASSERTION_TYPE)."""
     parts = []
     for part in sig.split("; "):
         m = _MANY.fullmatch(part)
-        parts.append(f"{m['check']}:* {m['type']}, many" if m and int(m["more"]) >= GROUP_MIN_MORE else part)
+        if m and int(m["more"]) >= GROUP_MIN_MORE and not _ASSERTION_TYPE.search(m["type"]):
+            part = f"{m['check']}:* {m['type']}, many"
+        parts.append(part)
     return "; ".join(parts)
 
 

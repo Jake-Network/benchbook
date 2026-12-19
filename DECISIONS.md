@@ -368,7 +368,8 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   A JUnit failure of 10 or more other tests (`+10 more`) is grouped by its check and the first failure's exception
   type, not its exact text (`GROUP_MIN_MORE`): a temporary database dropped under each run failed 40 to 64 tests with
   `OperationalError`, a different count each time, so exact signatures never matched. Fewer failures keep the exact
-  signature, so a real regression with a common exception type on a few tests is not taken for the environment; the
+  signature, and so does an assertion type (`AssertionError`, JUnit's `failed`, `...Failure`) however many failed:
+  an assertion is the test's own verdict, so three pieces' real regressions are never one environment line. The
   line says how many other signatures it holds. Such lines come first in the section, whatever their age: by recency a
   group of 15 pieces whose last failure was older sat in "+4 more", and a sign to fix the environment should be read
   before any one piece's approach. `benchbook status` and the viewer count a piece refuted by such a failure as `rerun

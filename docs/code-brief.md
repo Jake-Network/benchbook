@@ -57,7 +57,8 @@ It shows, in this order:
    agent-decision-api, console-ask-markdown (+11) · 14 claims, ×15, last 2h ago`. Such a failure is more likely the
    environment's (a service that was down) than each approach's. A dead end recorded with `benchbook discard` is never
    grouped. A JUnit failure with 10 or more other failing tests (`... +N more #hash`) is grouped by its check and the
-   first failure's exception type, whatever the count and tests, and the line adds `(+N signatures of the same
+   first failure's exception type, whatever the count and tests, unless that type is an assertion's (`AssertionError`,
+   `failed`, `...Failure`), and the line adds `(+N signatures of the same
    error)`. The section's counts are lines: a grouped failure counts once (of the 200 newest claims read; older ones
    count a line each).
 5. **Open out-of-scope findings**: [findings](code-findings.md#out-of-scope-findings) still `proposed` or `inconclusive`, matched by
