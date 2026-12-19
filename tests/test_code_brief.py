@@ -228,6 +228,27 @@ def test_many_failures_of_mixed_types_keep_their_exact_signatures(db_url: str, c
     assert group_key(new) == "unit:* OperationalError, many" and environment_suspected(group_key(new))
 
 
+def test_a_failure_recorded_before_the_type_marker_is_the_same_failure(db_url: str, code: str) -> None:
+    """Review of PR #75: the same 41 OperationalErrors recorded by 0.3.0 (`+40 more #h`) and again after the upgrade
+    (`+40 more, all OperationalError #h`) must still be seen before and add to the one discarded claim."""
+    from benchbook.checks import failures
+
+    impl = agent(db_url, code, "impl-a")
+    failed = [[f"tests/test_db.py::test_{i:02d}", "OperationalError"] for i in range(41)]
+    new = attempt(impl, "p0", failed=failed, sha="d" * 40)  # what this version records, to read its signature
+    [row] = impl.sql_internal("SELECT metrics FROM benchbook.experiments WHERE id = %s", (new.experiment_id,))
+    sig = row["metrics"]["failure_signature"]
+    assert ", all OperationalError #" in sig
+    old_sig = sig.replace(", all OperationalError #", " #")
+    old = impl.record_experiment({"piece": "p1", "checks": ["unit"]}, {
+        "checks": {"unit": "fail"}, "checks_total": 1, "checks_passed": 0, "failure_signature": old_sig},
+        code_ref="e" * 40)
+    claim = failures.record_discarded(impl, old.id, "p1", old_sig, None, "e" * 40)
+    assert [p.id for p in failures.earlier(impl, "p1", sig)] == [old.id]
+    again = attempt(impl, "p1", failed=failed, sha="f" * 40)
+    assert again.discarded_id == claim.id
+
+
 def test_one_assertion_failing_on_many_pieces_is_not_environment_suspected(db_url: str, code: str) -> None:
     """Review of PR #75 (P2): three pieces failing one test with the same AssertionError were one line "environment
     suspected" and `status` counted them apart from mismatches. They stay grouped, without the suspicion."""

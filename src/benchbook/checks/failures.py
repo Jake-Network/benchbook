@@ -44,13 +44,13 @@ LOOKUP_TIMEOUT = 2.0  # seconds check run waits for the seen-before lookup; then
 STATEMENT_TIMEOUT_MS = 1500
 
 # Earlier valid, finished attempts of a piece whose signature shares an element with this one, oldest first.
-PRIOR_SQL = """
+PRIOR_SQL = f"""
 SELECT e.id, e.author, greatest(0, extract(epoch FROM now() - e.created_at))::bigint AS age_s,
        e.config ->> 'approach' AS approach, e.code_ref,
        coalesce(e.metrics -> 'worktree_dirty' = 'true'::jsonb, false) AS dirty
 FROM benchbook.experiments_valid e
 WHERE e.project_id = %(p)s AND e.config ->> 'piece' = %(piece)s AND e.run_status = 'ok'
-  AND string_to_array(e.metrics ->> 'failure_signature', '; ') && %(el)s::text[]
+  AND string_to_array({signature.ALL_TYPE_SQL.format("e.metrics ->> 'failure_signature'")}, '; ') && %(el)s::text[]
 ORDER BY e.created_at, e.id
 LIMIT %(n)s
 """
@@ -161,7 +161,7 @@ def _quick_priors(project: str, piece: str, el: list[str], timeout: float) -> li
 
 def discarded_hash(piece: str, sig: str, approach: str | None) -> str:
     """Same piece, same signature, same approach (or none): same discarded approach, whoever ran it."""
-    raw = DISCARDED_DOMAIN + "\0".join((piece, sig, approach or "")).encode("utf-8")
+    raw = DISCARDED_DOMAIN + "\0".join((piece, signature.comparable(sig), approach or "")).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()
 
 

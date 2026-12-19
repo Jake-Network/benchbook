@@ -267,10 +267,21 @@ def _clip(part: str) -> str:
     return part if len(part) <= MAX_PART else part[:MAX_PART - 1] + "…"
 
 
+# The `, all <type>` of a JUnit part (junit_part) is left out when two signatures are compared: a part recorded
+# before it existed is the same failure (review of PR #75). ALL_TYPE_SQL is the same rule for a stored signature.
+_ALL_TYPE = re.compile(r", all [^:\s#;]+ #")
+ALL_TYPE_SQL = r"regexp_replace({0}, ', all [^:\s#;]+ #', ' #', 'g')"
+
+
+def comparable(sig: str) -> str:
+    """The signature as compared with another one (elements, the discarded-approach key): without `, all <type>`."""
+    return _ALL_TYPE.sub(" #", sig)
+
+
 def elements(signature: str | None) -> list[str]:
-    """A signature split back into its `check:part` elements: two attempts fail the same way on a check when they
-    share an element."""
-    return [x for x in (signature or "").split(SEPARATOR) if x]
+    """A signature split back into its `check:part` elements, as compared (comparable): two attempts fail the same way
+    on a check when they share an element."""
+    return [x for x in comparable(signature or "").split(SEPARATOR) if x]
 
 
 # ------------------------------------------------------------------------------------------- reading the files

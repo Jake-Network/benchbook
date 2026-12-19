@@ -200,6 +200,9 @@ def test_junit_files_are_read_whole_and_sorted(tmp_path: Path) -> None:
     assert len(failed) == 120 and failed == sorted(failed) and failed[0] == ("tests.t0::test_0", "AssertionError")
     part = signature.check_part("fail", 1, failed, "0" * 16)
     assert part is not None and part.startswith("tests.t0::test_0:AssertionError +119 more, all AssertionError #")
+    # review of PR #75: the same failure recorded before `, all <type>` existed compares equal
+    old = part.replace(", all AssertionError #", " #")
+    assert signature.elements(f"unit:{part}") == signature.elements(f"unit:{old}") == [f"unit:{old}"]
 
 
 TSC_1 = """src/media/upload.ts(42,7): error TS2322: Type 'string' is not assignable to type 'number'.
