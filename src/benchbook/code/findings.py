@@ -77,19 +77,24 @@ _ONE_LINE = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?(.+?)[:：][ \t]*(.*)$")
 # the hook path imports without the database layer, so both readers share one pattern.
 DONE_LINE = re.compile(r"(?m)^\s*DONE[ \t]+([0-9a-fA-F]{7,40})[ \t]*$")
 PIECE_LINE = re.compile(r"(?im)^[ \t]*piece:[ \t]*(\S+)[ \t]*$")
+# The approach the implementer names in the footer (usage check 2026-12-19 §1.7): the hook's re-run records it as
+# config.approach, as `check run --approach` does, since a delegated implementer never runs check verify itself.
+APPROACH_LINE = re.compile(r"(?im)^[ \t]*approach:[ \t]*(\S+)[ \t]*$")
 
 
 def _footer(line: str, top: int | None) -> bool:
     """A completion line that closes the report, not one indented into a list item's description: no deeper than the
     list items before it (top, their least indentation), at any indentation when there is no list."""
-    return bool(DONE_LINE.fullmatch(line) or PIECE_LINE.fullmatch(line)) and (top is None or _indent(line) <= top)
+    return bool(DONE_LINE.fullmatch(line) or PIECE_LINE.fullmatch(line) or APPROACH_LINE.fullmatch(line)) and (
+        top is None or _indent(line) <= top)
 
 
-def footer_pieces(report: str) -> list[str]:
+def footer_pieces(report: str, line_re: re.Pattern[str] = PIECE_LINE) -> list[str]:
     """The piece names a report's completion footer gives: the `piece:` lines _footer accepts, outside fenced code,
     with the list items before each tracked as _items tracks them (a heading starts afresh). The re-run hook
     (checks/verify_requests.py) reads the piece with it, so a `piece:` written into a finding's description is
-    neither the reported piece nor the end of the out-of-scope section."""
+    neither the reported piece nor the end of the out-of-scope section. line_re=APPROACH_LINE reads the `approach:`
+    lines the same way."""
     out: list[str] = []
     top: int | None = None
     fence: str | None = None
@@ -105,7 +110,7 @@ def footer_pieces(report: str) -> list[str]:
             top = None
         elif _ITEM.match(line):
             top = _indent(line) if top is None else min(top, _indent(line))
-        elif (m := PIECE_LINE.fullmatch(line)) and _footer(line, top):
+        elif (m := line_re.fullmatch(line)) and _footer(line, top):
             out.append(m.group(1))
     return out
 

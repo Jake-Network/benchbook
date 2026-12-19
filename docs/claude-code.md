@@ -293,8 +293,14 @@ spool directory (docs/code-brief.md, "Record coverage").
 When `benchbook check run NAME` would have recorded what the hook could not (a pipeline or list such as
 `check > out.txt; tail out.txt`, one of the redirections above, a raw pass of a JUnit check, a run outside the
 repository root), the agent that ran it gets one line as the call's `additionalContext`: why the run was not
-recorded and `benchbook --agent NAME check run <check>` to record one. It comes once per session, agent (`agent_id`),
-repository and check; an empty marker file under `~/.local/state/benchbook/check-hints/` says it was given, so the hint costs no
+recorded and `benchbook --agent NAME check run <check>` to record one, with the subagent's `agent_type` as NAME when the
+call came from a subagent (the name its completion is reported under, so the run counts as that implementer's), and the
+same command as `set -o pipefail; benchbook ... check run <check> 2>&1 | tail -20`, which is recorded too, exits with the
+check's status (without `pipefail` a pipeline's status is `tail`'s, so a failed check would read as a pass) and leaves
+only the end of the output in the agent's context. The other harnesses get the plain command alone: their shell may be
+a POSIX `sh`, where `set -o pipefail` is an error that ends the shell before the check runs.
+It comes once per session, agent (`agent_id`), repository and check;
+an empty marker file under `~/.local/state/benchbook/check-hints/` says it was given, so the hint costs no
 database access, and a Bash call that is not a declared check never reaches it.
 
 A failed attempt gets a failure signature from the tool result's error text (docs/code-verify.md, "Failure signatures"); the

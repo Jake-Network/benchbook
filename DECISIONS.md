@@ -332,24 +332,66 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   longer timeout, another command or name), and then no run has the old one again.
 - **Undecided completions leave the brief after 3 days** (`RECENT_DAYS`) and are only counted. In a field repository
   eleven completions, all merged and none decided, took most of every session's brief within four days. Recognising the
-  merge instead does not work in general: a clean cherry-pick keeps the patch id, so such a line says `merged
-  (cherry-pick)` (`merged into HEAD` for the commit itself), but squashes and review fixes change it, and a mark is
-  not a decision. Recording the integration at the merge gate would add a record kind that also counts commands that
-  failed. The cost:
+  merge instead does not work in general: a clean cherry-pick keeps the patch id, but squashes and review fixes
+  change it, and recognising a merge is not a decision. Where it is recognised (`--here`: reached HEAD by a merge
+  commit, off HEAD's first-parent line, or picked) and the re-run passed and decided nothing, the line is only
+  counted, `(N merged without a decision)`: a later field brief's eight undecided lines were all merged, and a mark
+  on each still left them in the list as work. Only those: a failed or weakened commit merged without a decision is
+  exactly what a lead must see, a commit on HEAD's own first-parent line is the branch's work rather than a merge of
+  it (workers committing on the lead's branch, the piece's worktree), and a completion never re-run can mean a stuck
+  spool. The completion stays undecided. One rule (`MergedPasses`) decides this for the brief and for `benchbook
+  status`: the first fix narrowed the brief alone and spared only HEAD itself, so status still counted weakened
+  passes and an earlier commit of the lead's own branch still folded; two copies of the rule had drifted apart, and
+  "in HEAD's history" was the wrong test for a merge. The pass is the completion's own evidence (support linked to
+  it and no refutation), not the newest run of its commit: a third review folded a refuted completion after the
+  worker's own unlinked run passed, since the rule read the runs of the commit rather than the claim. When git gives
+  HEAD's history but not its first-parent line, which commits are merges is unknown, and nothing is folded. Recording the integration at the merge gate would add a record
+  kind that also counts commands that failed. The cost:
   a completion that still needs a person is after 3 days only a number and a search command. "Re-run, not decided" has
   one line per piece, its newest completion among the recent ones: a piece judged recent by one commit and shown by
   another put an 8-day-old re-run on the line and hid yesterday's. `status` has no such cut and reads each piece at its
   latest reported commit.
-- **The footer asks for the approach name:** naming it is what makes a failure a discarded approach.
+- **The footer asks for the approach name:** naming it is what makes a failure a discarded approach. A delegated
+  implementer never runs `check verify`; the hook re-runs its DONE report, so the report's own `approach: <name>`
+  footer line, read by the `piece:` line's rule, is where it names one (in the field all 26 discarded approaches read
+  "(no approach named)"). While no shown line names one the section is titled "Failed re-runs by signature": a list
+  of failures titled as approaches told the lead nothing about what had been tried.
 - **A scoped brief's findings title also counts the project's open findings** when the two differ: `(2 of 41 in
   scope, 78 in project)`. In the field `status` said 78 open and the brief 2 of 41, and neither said what it left out.
-  The project's count is the one `status` gives; the lines stay those in scope.
+  The project's count is the one `status` gives; the lines stay those in scope. Each finding line gives its age and, with
+  a checkout, `file changed since (N commits)`: 79 findings were open and none was ever accepted, and a fixed one
+  read as an open one. Commits dated within 5 minutes of the finding do not count (the piece's own commit, a clock
+  step). git walks back to a day before the finding and the dates are compared after: `--since` alone stopped at a
+  commit dated before its parent and hid a change behind it, and walking the whole history took a large repository
+  past the brief's git timeout once per finding. Closing a finding as fixed or won't-fix is left to the owner's decision (report §1.6).
 - **One failure on 3 or more pieces is one brief line,** "same failure on N pieces, environment suspected", naming
   the first few. In the field 14 pieces that never touched the media module failed one media test while the object
   storage was down, and their 14 claims filled "Discarded approaches". Only the brief groups them: each claim is still
   recorded and still the piece's (whether such a failure counts against the piece is the verification policy's call,
   "Environment failures"), and `get`, `search` and the PR summary show them one by one. A noted dead end is not
   grouped, since its signature is a person's reason. The section counts lines, so its "N of M" stays what can be shown.
+  A JUnit failure of 10 or more other tests (`+10 more`) is grouped by its check and the first failure's exception
+  type, not its exact text (`GROUP_MIN_MORE`): a temporary database dropped under each run failed 40 to 64 tests with
+  `OperationalError`, a different count each time, so exact signatures never matched. Fewer failures keep the exact
+  signature, and so does an assertion type (`AssertionError`, JUnit's `failed`, `...Failure`) however many failed:
+  an assertion is the test's own verdict, so three pieces' real regressions are never one environment line. The type
+  is the one every test of the part failed with, which the signature names (`+40 more, all OperationalError`); a part
+  of several types, or recorded before that, keeps its exact text. Keeping assertion types out by the first test's type
+  was not enough: a first test's OperationalError followed by each piece's own assertion failures still grouped, since
+  the signature carried the first test's type only. Whether a shared failure is the environment's is one rule
+  (`environment_suspected`) for the brief's line and for `status`, and it needs evidence: every failing check timed
+  out or failed JUnit tests whose types are all known and none an assertion's. Anything else (an assertion, an exit
+  code and a hash of the last line, tsc errors, tests of several types) is grouped without the suspicion and stays a
+  mismatch. Two rounds excluded one case each (assertion types, then a first test's type standing for the others) and
+  a third found the next one, a check without JUnit whose signature names no type at all: as long as an unknown type
+  counted as the environment's, each kind of signature without a type was another such case. The
+  line says how many other signatures it holds. Such lines come first in the section, whatever their age: by recency a
+  group of 15 pieces whose last failure was older sat in "+4 more", and a sign to fix the environment should be read
+  before any one piece's approach. `benchbook status` and the viewer count a piece refuted by such a failure as `rerun
+  failed (environment suspected)`, apart from `rerun mismatch`: 26 red mismatches in the field were mostly one
+  outage's. The decision is unchanged (the claim stays refuted); only the count says where to look first. A piece one
+  run also supports (a retry that passed) stays a mismatch: runs that disagree are a person's to read, and the viewer
+  showed "environment suspected" beside a passing latest run.
   The `test changed since` mark is judged per claim, each at its own commit: taken from the newest claim alone, one
   failure on an older test version marked and moved a group two pieces still failed on. A group moves to the end only
   when the test changed for all its claims, else it says for how many.
@@ -577,6 +619,13 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   multi-line import sends a verified piece to a person. Both versions are parsed: a textual rule also passes
   `assert f(1)` rewritten as `assert f(1,` + `2)`. Other languages keep the line rule, and a file that does not parse is
   weakened (tests/test_mutations.py, `IMPORT_ROWS`).
+- **A weakened file carries a reason, and the reason decides nothing** (`guard_weakened_reasons`): in the field all 21
+  decisions sent to a person were intended test changes (imports moved, an expected value updated by a review), and
+  the brief named only the files. Counting removed tests and asserts from the diff's lines, comments and string
+  literals left out, is rough, and an expected value
+  changed to match a bug is the case the guard exists for, so "N assert lines rewritten" still goes to a person, and the
+  reason says what changed, never that it is harmless: `assert total == 42` loosened to `assert total or True` reads
+  the same as an updated value. It only makes that decision quicker.
 - **Fewer tests are counted per JUnit check,** since sums let tests added to one check hide tests gone from another
   (`fewer_tests_checks`).
 

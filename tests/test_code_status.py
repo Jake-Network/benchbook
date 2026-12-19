@@ -65,13 +65,150 @@ def test_status_counts_current_pieces_and_queue(db_url: str, project: str, tmp_p
 
     status = json.loads(cli(repo, "--json", "status"))
     assert status["project"] == project and status["pack"] == "code"
-    assert status["pieces"] == {"verified": 1, "rerun_undecided": 1, "reported_only": 1, "rerun_mismatch": 1}
+    assert status["pieces"] == {"verified": 1, "rerun_undecided": 1, "reported_only": 1, "rerun_mismatch": 1,
+                                "rerun_environment": 0, "rerun_undecided_merged": 0}
     assert status["open_findings"] == 1
     assert status["spool"] == {"pending": 1, "dead": 1, "stuck": 0}
     assert status["hook_failures_24h"] == 1
     text = cli(repo, "status")
     assert "1 verified, 1 re-run not decided, 1 reported only, 1 rerun mismatch" in text
     assert "1 pending, 1 dead" in text
+
+
+def test_status_counts_undecided_pieces_merged_into_head_apart(db_url: str, project: str, tmp_path: Path) -> None:
+    """Usage check 2026-12-19 §1.1: nobody decides a merged piece, so status says how many undecided ones were merged
+    into HEAD (by the brief's rule: a pass that decided nothing, merged off HEAD's first-parent line)."""
+    repo = code_repo(tmp_path / "repo", project)
+
+    def git_(*args: str) -> str:
+        return subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, check=True).stdout.strip()
+
+    git_("checkout", "-qb", "feature")
+    git_("commit", "-q", "--allow-empty", "-m", "feature work")
+    feature = git_("rev-parse", "HEAD")
+    git_("checkout", "-q", "-")
+    git_("merge", "-q", "--no-ff", "-m", "merge feature", "feature")
+    head = git_("rev-parse", "HEAD")
+    lg = agent(db_url, project, "impl-a")
+    rerun = agent(db_url, project, "verifier", "harness")
+    for piece, sha in (("merged", feature), ("own", head), ("open", "6" * 40)):
+        c = lg.propose_claim("completion", f"{piece} done", payload={"piece": piece, "commit": sha})
+        rerun.link(attempt(rerun, piece, status="ok", sha=sha).experiment_id, "supports", c.id)
+    lg.propose_claim("completion", "reported only, merged", payload={"piece": "quiet", "commit": feature})
+    status = json.loads(cli(repo, "--json", "status"))["pieces"]
+    assert (status["rerun_undecided"], status["rerun_undecided_merged"]) == (3, 1)  # HEAD itself is the work
+    assert status["reported_only"] == 1 and "reported_only_merged" not in status  # never re-run: maybe a stuck spool
+    assert "3 re-run not decided (1 merged into HEAD), 1 reported only, " in cli(repo, "status")
+def test_status_reads_every_count_from_one_snapshot(db_url: str, project: str, tmp_path: Path,
+                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review of PR #75 (P3): a background re-run recorded between the state counts and the merged count gave
+    `rerun_undecided=0, rerun_undecided_merged=1`. Here a re-run of the next merged piece is recorded each time
+    status reads its parameters: one snapshot sees none of them."""
+    repo = code_repo(tmp_path / "repo", project)
+
+    def git_(*args: str) -> str:
+        return subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, check=True).stdout.strip()
+
+    lg = agent(db_url, project, "impl-a")
+    rerun = agent(db_url, project, "verifier", "harness")
+    claims = []
+    for piece in ("a", "b"):
+        git_("checkout", "-qb", piece)
+        git_("commit", "-q", "--allow-empty", "-m", f"{piece} work")
+        sha = git_("rev-parse", "HEAD")
+        git_("checkout", "-q", "-")
+        git_("merge", "-q", "--no-ff", "-m", f"merge {piece}", piece)
+        claims.append((piece, sha, lg.propose_claim("completion", f"{piece} done", payload={"piece": piece,
+                                                                                            "commit": sha})))
+    read = code_status.status_params
+
+    def recording(conn: object, project_id: str) -> dict[str, object]:
+        out = read(conn, project_id)
+        if claims:  # what the background spool processor records meanwhile
+            piece, sha, c = claims.pop(0)
+            rerun.link(attempt(rerun, piece, status="ok", sha=sha).experiment_id, "supports", c.id)
+        return out
+
+    monkeypatch.setattr(code_status, "status_params", recording)
+    pieces = code_status.status(lg, repo)["pieces"]
+    assert pieces["rerun_undecided_merged"] <= pieces["rerun_undecided"]
+
+
+def test_a_mismatch_with_a_failure_many_pieces_share_is_counted_apart(db_url: str, project: str,
+                                                                      tmp_path: Path) -> None:
+    """Usage check 2026-12-19 §1.8: 26 rerun mismatches, many of them failed by an object storage outage that the brief
+    already groups as environment suspected, showed as one red count."""
+    repo = code_repo(tmp_path / "repo", project)
+    lg = agent(db_url, project, "impl-a")
+    rerun = agent(db_url, project, "verifier", "harness")
+    outage = [["tests/test_media.py::test_put", "ClientError"]]
+    for i, (piece, failed) in enumerate((("p1", outage), ("p2", outage), ("p3", outage),
+                                          ("own", [["tests/test_own.py::test_x", "AssertionError"]]))):
+        sha = str(i + 1) * 40
+        c = lg.propose_claim("completion", f"{piece} done", payload={"piece": piece, "commit": sha})
+        rerun.link(attempt(rerun, piece, sha=sha, failed=failed).experiment_id, "refutes", c.id)
+    status = json.loads(cli(repo, "--json", "status"))["pieces"]
+    assert (status["rerun_mismatch"], status["rerun_environment"]) == (1, 3)
+    assert "1 rerun mismatch, 3 rerun failed (environment suspected)" in cli(repo, "status")
+    states = {r["piece"]: r["label"] for r in code_status.pieces(lg)}
+    assert states == {"own": "rerun mismatch", "p1": "rerun failed (environment suspected)",
+                      "p2": "rerun failed (environment suspected)", "p3": "rerun failed (environment suspected)"}
+
+
+def test_a_retry_that_failed_with_another_count_is_still_environment_suspected(db_url: str, project: str,
+                                                                              tmp_path: Path) -> None:
+    """Review of usage-check-2: the re-run's retry failing with another `+N more` leaves no discarded claim, so its
+    exact signature was in no claim and the outage the brief groups showed as a red mismatch."""
+    repo = code_repo(tmp_path / "repo", project)
+    lg = agent(db_url, project, "impl-a")
+    rerun = agent(db_url, project, "verifier", "harness")
+    human = agent(db_url, project, "human", "human")
+    for i, (piece, n) in enumerate((("p1", 64), ("p2", 41), ("p3", 45), ("p4", 40))):
+        sha = str(i + 1) * 40
+        c = lg.propose_claim("completion", f"{piece} done", payload={"piece": piece, "commit": sha})
+        run = attempt(rerun, piece, sha=sha, failed=[[f"tests/test_db.py::test_{k:02d}", "OperationalError"]
+                                                     for k in range(n)])
+        rerun.link(run.experiment_id, "refutes", c.id)
+        if piece == "p4":  # what a retry that failed differently leaves: no discarded claim with this signature
+            human.decide(run.discarded_id, "retracted", "human", "no claim for this signature")
+    status = json.loads(cli(repo, "--json", "status"))["pieces"]
+    assert (status["rerun_mismatch"], status["rerun_environment"]) == (0, 4)
+
+
+def test_runs_that_disagree_stay_a_mismatch_whatever_the_failure(db_url: str, project: str, tmp_path: Path) -> None:
+    """Review of PR #75 (P2): a piece whose re-run failed with the outage's signature and whose retry passed showed
+    `rerun failed (environment suspected)` beside a latest run that passed. Runs that disagree go to a person."""
+    repo = code_repo(tmp_path / "repo", project)
+    lg = agent(db_url, project, "impl-a")
+    rerun = agent(db_url, project, "verifier", "harness")
+    outage = [["tests/test_media.py::test_put", "ClientError"]]
+    for i, piece in enumerate(("p1", "p2", "p3", "retried")):
+        sha = str(i + 1) * 40
+        c = lg.propose_claim("completion", f"{piece} done", payload={"piece": piece, "commit": sha})
+        rerun.link(attempt(rerun, piece, sha=sha, failed=outage).experiment_id, "refutes", c.id)
+        if piece == "retried":
+            rerun.link(attempt(rerun, piece, status="ok", sha=sha).experiment_id, "supports", c.id)
+    status = json.loads(cli(repo, "--json", "status"))["pieces"]
+    assert (status["rerun_mismatch"], status["rerun_environment"]) == (1, 3)
+    states = {r["piece"]: (r["label"], r["verdict"]) for r in code_status.pieces(lg)}
+    assert states["retried"] == ("rerun mismatch", "pass")
+
+
+def test_assertion_failures_many_pieces_share_stay_mismatches(db_url: str, project: str, tmp_path: Path) -> None:
+    """Review of PR #75 (P2): one AssertionError on three pieces, or a first OperationalError followed by each piece's
+    own assertion failures, counted as `rerun failed (environment suspected)` and left the red mismatch count."""
+    repo = code_repo(tmp_path / "repo", project)
+    lg = agent(db_url, project, "impl-a")
+    rerun = agent(db_url, project, "verifier", "harness")
+    shared = [["tests/test_shared.py::test_total", "AssertionError"]]
+    for i, piece in enumerate(("a1", "a2", "a3", "m1", "m2", "m3")):
+        sha = str(i + 1) * 40
+        failed = shared if piece.startswith("a") else [["tests/test_a.py::test_00", "OperationalError"]] + [
+            [f"tests/test_{piece}.py::test_{k:02d}", "AssertionError"] for k in range(11)]
+        c = lg.propose_claim("completion", f"{piece} done", payload={"piece": piece, "commit": sha})
+        rerun.link(attempt(rerun, piece, sha=sha, failed=failed).experiment_id, "refutes", c.id)
+    status = json.loads(cli(repo, "--json", "status"))["pieces"]
+    assert (status["rerun_mismatch"], status["rerun_environment"]) == (6, 0)
 
 
 def test_dead_queue_is_first_line_of_even_an_empty_brief(project: str, tmp_path: Path,

@@ -62,16 +62,34 @@ PATCH_TIMEOUT = GIT_TIMEOUT  # seconds that all patch comparisons of one brief s
 # as "HEAD moved, so the verification no longer applies".
 UNCHANGED = "applies at HEAD"
 _TEST_FILE = re.compile(r"([\w./-]+?)::")
-# Undecided completions older than this are counted on one line. Nothing closes one whose piece was merged: its line
-# says MERGED, or PICKED when HEAD has the commit's patches under other commits (a clean cherry-pick), but a squash or a
-# review fix changes the patch as well, so a merge is not recognised in general and only a person's decision closes it.
+# Undecided completions older than this are counted on one line. Nothing closes one whose piece was merged. With a
+# checkout, a merged pass (MergedPasses) is counted on one line instead of listed (fold_merged): a field brief's eight
+# undecided lines were all merged, and nobody decides a merged piece. A squash or a review fix changes the patch as
+# well, so such a merge is not recognised and its line stays.
 RECENT_DAYS = 3
 FETCH = 200  # rows read per section; the section's total counts all of them
 # Pieces whose discarded approaches share one failure signature that the brief lists as one line: 14 field pieces that
 # never touched the media module failed one media test while the object storage was down, and filled the section.
 GROUP_PIECES = 3
+# A JUnit part with this many other failing tests, all of one exception type (`, all <type>`), is grouped by its check
+# and that type, not its exact text (group_key): a shared temporary database dropped under each run failed 40 to 64
+# tests with OperationalError, a different count each time, so every run had its own signature and kept its own line.
+# A part without `, all` (several types, or recorded before the signature said so) keeps its exact text.
+GROUP_MIN_MORE = 10
+_MANY = re.compile(r"(?P<check>[^:]+):.+:(?P<type>[^:\s]+) \+(?P<more>\d+) more(?:, all (?P<all>[^:\s#]+))? #[0-9a-f]+")
+_ONE = re.compile(r"(?P<check>[^:]+):.+::.+:(?P<type>[A-Za-z_][\w.$]*)")  # one JUnit test: check:class::name:type
+# An assertion is the test's own verdict, not the environment's: such a type keeps its exact signature however many
+# tests failed, so unrelated regressions are never one "environment suspected" line (JUnit's "failed" when it names no
+# type, AssertionError, AssertionFailedError, ComparisonFailure, ...).
+_ASSERTION_TYPE = re.compile(r"assert|^failed$|failure|comparison", re.IGNORECASE)
 FILE_TAG = "file:"
 PIECE_TAG = "piece:"
+# A finding's file counts as changed since by commits dated this long after the finding: the commit the reporting
+# piece made just before it, or a clock that steps (a minute on WSL), is no change since.
+FINDING_MARGIN = timedelta(minutes=5)
+# How far before a finding git still walks for its file's changes (changed_after): a commit dated up to this much before
+# its parent does not hide the commits behind it.
+DATE_SLACK = timedelta(days=1)
 
 
 @dataclass(frozen=True)
@@ -125,7 +143,7 @@ WHERE s.project_id = %(p)s AND s.kind = 'observation' AND 'discarded' = ANY(s.ta
 ORDER BY last_at DESC NULLS LAST, s.created_at DESC, s.id
 LIMIT %(n)s"""
 FINDINGS = """
-SELECT s.id, s.statement, s.tags, s.n_support, count(*) OVER () AS total,
+SELECT s.id, s.statement, s.tags, s.n_support, s.created_at, count(*) OVER () AS total,
        coalesce((c.payload -> 'source') ? 'noted_by', false) AS noted
 FROM benchbook.v_claim_status s JOIN benchbook.claims c ON c.project_id = s.project_id AND c.id = s.id
 WHERE s.project_id = %(p)s AND s.kind = 'observation' AND 'out-of-scope' = ANY(s.tags)
@@ -204,7 +222,8 @@ FROM open ORDER BY last_at DESC, id LIMIT %(n)s"""
 # in v_claim_status's n_support and n_refute.
 RERUN = f"""
 WITH {PIECES}, open AS (
-  SELECT s.id, s.status, c.payload ->> 'piece' AS piece, c.payload ->> 'commit' AS commit, c.created_at,
+  SELECT s.id, s.status, s.n_support, s.n_refute, c.payload ->> 'piece' AS piece, c.payload ->> 'commit' AS commit,
+         c.created_at,
          (SELECT max(l.created_at) FROM benchbook.links l WHERE l.project_id = s.project_id AND l.dst_id = s.id
             AND l.relation IN ('supports', 'refutes')
             AND NOT (l.src_type = 'experiment' AND EXISTS (
@@ -425,6 +444,82 @@ def merge_mark(repo: Path, commit: str | None, patches: Patches) -> str | None:
     return PICKED if ancestor == 1 and patches.copy(commit) else None
 
 
+def changed_after(repo: Path, since: datetime, paths: Sequence[str]) -> str:
+    """The number of HEAD's commits after since (their committer date) that changed paths, "" when git did not
+    answer in time. git walks back to DATE_SLACK before since and the dates are compared here: `--since` alone stops
+    at the first older commit, so a commit dated before its parent (a clock step, a rebase) hid the changes behind it
+    (review of PR #75); reading the whole history instead (or `--since-as-filter`, git 2.37) took a large repository
+    past GIT_TIMEOUT for each finding."""
+    try:
+        p = subprocess.run(["git", "-C", str(repo), "log", "--format=%ct",
+                            f"--since={(since - DATE_SLACK).isoformat()}", "HEAD", "--",
+                            *[f":(literal){x}" for x in paths]], capture_output=True, text=True, timeout=GIT_TIMEOUT,
+                           stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    if p.returncode != 0:
+        return ""
+    cutoff = since.timestamp()
+    return str(sum(int(t) > cutoff for t in p.stdout.split() if t.isdigit()))
+
+
+PASSED_UNDECIDED = "passed, not decided"  # rerun_reason of a pass that decided nothing
+
+
+def first_parents(repo: Path) -> set[str] | None:
+    """HEAD's first-parent line, as deep as merged_commits reads (one git call); None when git does not answer."""
+    try:
+        p = subprocess.run(["git", "-C", str(repo), "rev-list", "--first-parent", f"--max-count={MERGED_DEPTH}",
+                            "HEAD"], capture_output=True, text=True, timeout=GIT_TIMEOUT, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return set(p.stdout.split()) if p.returncode == 0 and p.stdout.strip() else None
+
+
+class MergedPasses:
+    """The one rule for an undecided completion that is a merged pass nobody decides (usage check 2026-12-19 §1.1),
+    shared by the code brief's fold and `benchbook status` so that the two cannot disagree: its re-run passed and
+    decided nothing (rerun_reason; a failed or weakened commit still needs a person), and its commit reached HEAD by
+    a merge (in HEAD's history, off HEAD's first-parent line) or by a cherry-pick (Patches). HEAD's own line is the
+    branch's work, not a merge of it: workers committing on the lead's branch, the piece's worktree. A fast-forward
+    merge puts a piece's commits on that line too, so they stay listed, with their mark.
+
+    The pass is the completion's own evidence (row's n_support and n_refute, as v_claim_status counts the runs linked
+    to it), not the newest run of its commit: a worker's later pass, linked to nothing, folded a completion whose
+    re-run had refuted it (review of PR #75). When git gives HEAD's history but not its first-parent line, which
+    commits are merges is unknown and nothing is folded."""
+
+    def __init__(self, repo: Path, patches: Patches, history: Sequence[str] | None = None) -> None:
+        heads = merged_commits(repo) if history is None else history
+        line = first_parents(repo) if heads else None
+        self.known = bool(heads) and line is not None  # a checkout whose history git gave
+        self.merged = set(heads) - line if self.known and line is not None else set()
+        self.patches = patches
+
+    def __call__(self, row: dict[str, Any], attempts: list[dict[str, Any]], *, picks: bool = True) -> bool:
+        """row: the completion (commit, status, n_support, n_refute); picks: whether a commit outside HEAD's history
+        may be compared by patch (git calls, the brief's budget)."""
+        commit = row.get("commit")
+        if not self.known or not isinstance(commit, str) or not commit or row.get("status") != "proposed" \
+                or not int(row.get("n_support") or 0) or int(row.get("n_refute") or 0) \
+                or not rerun_reason(row["status"], attempts).startswith(PASSED_UNDECIDED):
+            return False
+        return commit in self.merged or (picks and bool(self.patches.copy(commit)))
+
+
+def fold_merged(rows: list[dict[str, Any]], shown: int, rule: MergedPasses,
+                attempts: dict[tuple[str, str], list[dict[str, Any]]]) -> tuple[list[dict[str, Any]], int]:
+    """The rows without the merged passes (rule), and how many were left out. Patches are compared only until shown
+    lines are kept, so past the lines the section shows a cherry-pick is not counted."""
+    kept: list[dict[str, Any]] = []
+    n = 0
+    for r in rows:
+        if rule(r, attempts.get((r["piece"], r["commit"]), []), picks=len(kept) < shown):
+            n += 1
+        else:
+            kept.append(r)
+    return kept, n
+
 def validity(repo: Path, commit: str | None, paths: Sequence[str], *, literal: bool = True,
              patches: Patches | None = None) -> str | None:
     """T10: whether what was checked at commit still holds at HEAD for paths: the mark the brief line carries
@@ -468,29 +563,64 @@ def test_files(sig: str | None) -> list[str]:
     return out
 
 
+def group_key(sig: str) -> str:
+    """What failures are grouped by: the signature, with each JUnit part that has GROUP_MIN_MORE or more other failing
+    tests, all of one exception type (`, all <type>`), reduced to its check and that type (`unit:* OperationalError,
+    many`), unless that type is an assertion's (_ASSERTION_TYPE)."""
+    parts = []
+    for part in sig.split("; "):
+        m = _MANY.fullmatch(part)
+        if m and m["all"] == m["type"] and int(m["more"]) >= GROUP_MIN_MORE and not _ASSERTION_TYPE.search(m["type"]):
+            part = f"{m['check']}:* {m['type']}, many"
+        parts.append(part)
+    return "; ".join(parts)
+
+
+def environment_suspected(key: str) -> bool:
+    """Whether a failure GROUP_PIECES pieces share (a group_key) reads as the environment's: every failing check of it
+    timed out or failed JUnit tests with exception types that are known and not an assertion's. A part whose types are
+    not all in the signature (an exit code and a hash of the last line, tsc errors, several JUnit tests of more than
+    one type) is not evidence of the environment, and an assertion is the test's own verdict. The brief's grouped line
+    says "environment suspected" and `benchbook status` counts `rerun failed (environment suspected)` by this one
+    rule (reviews of PR #75)."""
+    for part in key.split("; "):
+        if part.endswith((", many", ":timeout")):  # grouped by group_key: one type, not an assertion's
+            continue
+        if m := _MANY.fullmatch(part):
+            known = m["all"]
+        elif one := _ONE.fullmatch(part):
+            known = one["type"]
+        else:
+            return False
+        if not known or _ASSERTION_TYPE.search(known):
+            return False
+    return True
+
+
 def group_discarded(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Discarded approaches as the brief lists them, in the order given: the claims of a failure signature seen on
-    GROUP_PIECES pieces or more become one item at the place of the first (its id, payload and last_at), with all of
-    them under "rows"; the others stay one item each. A noted dead end (payload.noted_by) is never grouped: its
+    """Discarded approaches as the brief lists them, in the order given: the claims whose failures share a group_key
+    on GROUP_PIECES pieces or more become one item at the place of the first (its id, payload and last_at), with all
+    of them under "rows"; the others stay one item each. A noted dead end (payload.noted_by) is never grouped: its
     signature is a person's reason, not a failure."""
     pieces: dict[str, set[str]] = {}
-    for r in rows:
+    keys: dict[int, str] = {}
+    for i, r in enumerate(rows):
         pl = r["payload"] or {}
         if isinstance(sig := pl.get("signature"), str) and sig and not pl.get("noted_by"):
-            pieces.setdefault(sig, set()).add(str(pl.get("piece")))
-    common = {sig for sig, names in pieces.items() if len(names) >= GROUP_PIECES}
+            keys[i] = group_key(sig)
+            pieces.setdefault(keys[i], set()).add(str(pl.get("piece")))
+    common = {k for k, names in pieces.items() if len(names) >= GROUP_PIECES}
     out: list[dict[str, Any]] = []
     groups: dict[str, dict[str, Any]] = {}
-    for r in rows:
-        pl = r["payload"] or {}
-        sig = pl.get("signature")
-        if sig not in common or pl.get("noted_by"):
+    for i, r in enumerate(rows):
+        key = keys.get(i)
+        if key not in common:
             out.append(r)
-        elif sig in groups:
-            groups[sig]["rows"].append(r)
+        elif key in groups:
+            groups[key]["rows"].append(r)
         else:
-            groups[sig] = {**r, "rows": [r]}
-            out.append(groups[sig])
+            groups[key] = {**r, "rows": [r]}
+            out.append(groups[key])
     return out
 
 
@@ -509,6 +639,9 @@ def rerun_reason(status: str, attempts: list[dict[str, Any]]) -> str:
     passed = bool(summaries) and summaries[-1]["passed"]
     guarded = [a for a in summaries if a["guard_weakened"] is True]
     weakened = sorted({f for a in guarded for f in a["weakened_files"]})
+    reasons = {str(f): str(r) for m in attempts if isinstance(m.get("guard_weakened_reasons"), dict)
+               for f, r in m["guard_weakened_reasons"].items()}  # the newest attempt's reason last, so it is kept
+    weakened = [f"{f} ({reasons[f]})" if f in reasons else f for f in weakened]
     fewer = sorted({c for m in attempts for c in m.get("fewer_tests_checks") or [] if isinstance(c, str)})
     why = ([f"tests weakened: {_names(weakened)}"] if weakened else []) + (
         [f"fewer tests in {_names(fewer)}"] if fewer else [])
@@ -546,8 +679,11 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
     labels = lg.pack.brief_labels
     merged: list[str] = []
     label = scope.label()
+    heads = merged_commits(repo) if repo is not None else []
+    patches = Patches(repo) if repo is not None else None
+    folded = {"rerun": 0, "reported": 0}  # undecided completions whose commit HEAD has (fold_merged)
     with lg._conn() as conn:
-        if repo is not None and not scope.everything and (heads := merged_commits(repo)):
+        if repo is not None and not scope.everything and heads:
             # The pieces whose reported commit HEAD contains: on an integration branch their records (a worker's
             # findings, a lead's noted dead end, tagged piece:<piece>) belong to this checkout as much as its own
             # piece's do, and the second boundary pilot's brief left them out.
@@ -568,10 +704,13 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
         verified = conn.execute(VERIFIED, params).fetchall()
         reported, reported_older = _recent(conn.execute(REPORTED, params).fetchall())
         rerun, rerun_older = _recent(conn.execute(RERUN, params).fetchall())
+        totals = {"rerun": _total(rerun), "reported": _total(reported)}
         attempts: dict[tuple[str, str], list[dict[str, Any]]] = {}
-        if shown := rerun[: limits["rerun"]]:
-            for r in conn.execute(RERUN_ATTEMPTS, (p.id, [x["piece"] for x in shown], [x["commit"] for x in shown])):
+        if rerun:  # every row read, not only the shown ones: which may be folded depends on them
+            for r in conn.execute(RERUN_ATTEMPTS, (p.id, [x["piece"] for x in rerun], [x["commit"] for x in rerun])):
                 attempts.setdefault((r["piece"], r["commit"]), []).append(r["metrics"] or {})
+        if repo is not None and patches is not None and heads:
+            rerun, folded["rerun"] = fold_merged(rerun, limits["rerun"], MergedPasses(repo, patches, heads), attempts)
         piece_paths: dict[str, list[str]] = {}
         if repo is not None and verified:
             for r in conn.execute(PIECE_PATHS, (p.id, [v["piece"] for v in verified[: limits["verified"]]])):
@@ -582,10 +721,12 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
     discarded_total = max(0, _total(discarded) - len(discarded))
     discarded = group_discarded(discarded)
     discarded_total += len(discarded)
+    # a failure on many pieces first, whatever its age: it asks to fix the environment before any one piece's approach
+    # is read, and a field group of 15 pieces whose last failure was older sat in the "+4 more" (usage check §1.4)
+    discarded = [r for r in discarded if "rows" in r] + [r for r in discarded if "rows" not in r]
 
     marks: dict[Any, str] = {}
-    if repo is not None:  # T10: computed when read, never stored; only the lines shown, 2 s per git call
-        patches = Patches(repo)
+    if repo is not None and patches is not None:  # T10: computed when read, never stored; only the lines shown
         for r in verified[: limits["verified"]]:
             # the files the commit changed (recorded since the second boundary pilot), else the piece's declared
             # paths, else the directories: a directory also holds the other pieces' files, whose merges marked every
@@ -596,9 +737,6 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
             # Task declarations may contain glob patterns; the recorded Git paths and directory prefixes are literal.
             if (m := validity(repo, r["commit"], paths, literal=bool(files) or not declared,
                               patches=patches)) is not None:
-                marks[r["id"]] = m
-        for r in [*rerun[: limits["rerun"]], *reported[: limits["reported"]]]:
-            if (m := merge_mark(repo, r["commit"], patches)) is not None:
                 marks[r["id"]] = m
         seen: dict[tuple[str, tuple[str, ...]], bool] = {}
 
@@ -619,7 +757,15 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
                 stale.append(r)
             elif changed:  # current for the others, so it keeps its place
                 marks[r["id"]] = f"test changed since for {changed} of {len(r['rows'])} claims"
-        if stale:  # an approach whose failing test changed since goes to the end of its section
+        for r in [*rerun[: limits["rerun"]], *reported[: limits["reported"]]]:
+            if (m := merge_mark(repo, r["commit"], patches)) is not None:
+                marks[r["id"]] = m
+        for r in findings[: limits["findings"]]:
+            # usage check §1.6: 79 open findings, fixed and stale ones alike; a file changed since says to look again
+            files = [t[len(FILE_TAG):] for t in r["tags"] if t.startswith(FILE_TAG)][:3]
+            if files and (n := changed_after(repo, r["created_at"] + FINDING_MARGIN, files)) not in ("", "0"):
+                marks[r["id"]] = _changed(n).replace("changed since", "file changed since", 1)
+        if stale:  # an approach whose failing test changed since goes to the end of its section, a group too
             discarded = [r for r in discarded if r not in stale] + stale
 
     head = [f"# benchbook brief · {p.id} · {now.astimezone(UTC):%Y-%m-%d %H:%MZ}", f"Goal: {clip(p.goal, 300)}",
@@ -644,9 +790,13 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
         rows = r["rows"]
         named = list(dict.fromkeys(str((x["payload"] or {}).get("piece") or "?") for x in rows))
         when = f", last {age(now, r['last_at'])}" if r["last_at"] else ""
-        return (f"- {short('claim', r['id'])} same failure on {len(named)} pieces, environment suspected: "
-                f"{clip((r['payload'] or {}).get('signature', ''), 160)} · {_names(named)} · {len(rows)} claims, "
-                f"×{sum(int(x['n_support']) for x in rows)}{when}{mark(r)}")
+        sigs = len({(x["payload"] or {}).get("signature") for x in rows})
+        other = f" (+{sigs - 1} signature{'s' if sigs > 2 else ''} of the same error)" if sigs > 1 else ""
+        suspected = ", environment suspected" if environment_suspected(group_key(
+            str((r["payload"] or {}).get("signature") or ""))) else ""
+        return (f"- {short('claim', r['id'])} same failure on {len(named)} pieces{suspected}: "
+                f"{clip((r['payload'] or {}).get('signature', ''), 160)}{other} · {_names(named)} · "
+                f"{len(rows)} claims, ×{sum(int(x['n_support']) for x in rows)}{when}{mark(r)}")
 
     def finding_line(r: dict[str, Any]) -> str:
         files = [t[len(FILE_TAG):] for t in r["tags"] if t.startswith(FILE_TAG)]
@@ -655,7 +805,8 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
         # who it came from, as first recorded: the piece that reported it, the lead's finding add, or neither
         piece = next((t[len(PIECE_TAG):] for t in r["tags"] if t.startswith(PIECE_TAG)), None)
         origin = clip(piece, 60) if piece else "lead" if r["noted"] else "no piece"
-        return f'- {short("claim", r["id"])} [{origin}] "{clip(r["statement"], 160)}"{where}{reports}'
+        return (f'- {short("claim", r["id"])} [{origin}] "{clip(r["statement"], 160)}"{where}{reports}'
+                f" · {age(now, r['created_at'])}{mark(r)}")
 
     def occupied_line(r: dict[str, Any]) -> str:
         spec = r["spec"] or {}
@@ -685,25 +836,36 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
 
     def section(title: str, rows: list[dict[str, Any]], line: Any, key: str, hint: str, older: int = 0,
                 total: int | None = None) -> Section:
+        merged = folded.get(key, 0)
+        if key in folded:
+            total = totals[key] - merged
         s = Section(title, [line(r) for r in rows[: limits[key]]], total=_total(rows) if total is None else total,
                     hint=hint)
-        if older:
-            s.foot = [f"({older} older than {RECENT_DAYS} days: {hint})"]
-        elif not rows:
+        s.foot = [f"({merged} merged without a decision)"] * bool(merged) + [
+            f"({older} older than {RECENT_DAYS} days: {hint})"] * bool(older)
+        if not rows and not s.foot:
             s.tail = ["- none recorded"]
         return s
 
+    def discarded_title(shown: int) -> str:
+        """With no line it shows naming an approach the section lists failures, not approaches (usage check §1.7: all
+        26). A grouped line names none, and the lines the budget leaves out do not count (review of PR #75)."""
+        named = not discarded or any((r["payload"] or {}).get("approach") for r in discarded[:shown] if "rows" not in r)
+        title = "Discarded approaches, do not repeat" if named else "Failed re-runs by signature"
+        return title + " ({shown} of {total})"
+
+    failed_runs = section(discarded_title(limits["discarded"]), discarded,
+                          lambda r: common_line(r) if "rows" in r else discarded_line(r), "discarded",
+                          "benchbook search --tags discarded", total=discarded_total)
     sections = [
         section("Last verified commit per piece ({shown} of {total})", verified, verified_line, "verified",
                 "benchbook search --kind claim --status verified"),
         *([section("Re-run, not decided ({shown} of {total})", rerun, rerun_line, "rerun",
                    "benchbook search --kind completion --status proposed,inconclusive --limit 200", rerun_older)]
-          if rerun or rerun_older else []),
+          if rerun or rerun_older or folded["rerun"] else []),
         section("Reported done, not re-run ({shown} of {total})", reported, reported_line, "reported",
                 "benchbook search --kind completion --status proposed --limit 200", reported_older),
-        section("Discarded approaches, do not repeat ({shown} of {total})", discarded,
-                lambda r: common_line(r) if "rows" in r else discarded_line(r), "discarded",
-                "benchbook search --tags discarded", total=discarded_total),
+        failed_runs,
         section("Open out-of-scope findings ({shown} of {total}"
                 + (f" in scope, {in_project} in project)" if in_project not in (None, _total(findings)) else ")"),
                 findings, finding_line, "findings",
@@ -713,6 +875,7 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
     ]
 
     def render() -> str:
+        failed_runs.title = discarded_title(failed_runs.shown)
         lines = list(head)
         for s in sections:
             lines += s.render()

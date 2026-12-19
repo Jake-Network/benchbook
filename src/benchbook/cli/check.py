@@ -183,8 +183,9 @@ def render(v: Verification, rec: Recorded) -> str:
     integ = v.integrity
     if integ.guard_weakened_files:
         files = integ.guard_weakened_files
+        named = [f"{f} ({integ.guard_reasons[f]})" if f in integ.guard_reasons else f for f in files[:10]]
         lines.append(f"guard: {len(files)} test file(s) weakened since the merge-base (lines deleted or changed, a "
-                     "skip marker, or conftest): " + ", ".join(files[:10]) + (" ..." if len(files) > 10 else ""))
+                     "skip marker, or conftest): " + ", ".join(named) + (" ..." if len(files) > 10 else ""))
     if integ.fewer_tests:
         lines.append(f"guard: fewer tests ran than at the merge-base in {', '.join(integ.fewer_tests_in)} "
                      f"({integ.tests_after} in all, {integ.tests_before} at the merge-base)")

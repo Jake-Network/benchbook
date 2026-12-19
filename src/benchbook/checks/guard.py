@@ -29,6 +29,15 @@ SKIP_MARKERS = ("pytest.mark.skip", "pytest.mark.xfail", "pytest.skip(", "unitte
 # new one in a folder that had no files at the merge-base and binds no pytest_ name (_new_dir_conftest), or a new one
 # that only imports plain functions from the repository (_imports_only_conftest).
 ALWAYS_WEAKENING = ("conftest.py",)
+# What a removed or added line of a test file is, for the reasons a person reads (weakened_reasons): a test function's
+# definition (pytest, unittest, a JS it/test call) and an assertion.
+_TEST_DEF = re.compile(r"^\s*(?:async\s+)?def\s+test\w*\s*\(|^\s*(?:it|test)\s*\(\s*['\"`]")
+_ASSERT = re.compile(r"\bassert\w*\b|\bexpect\s*\(|\bpytest\.raises\b")
+# What weakened_reasons leaves out of a line before counting tests and assertions: string literals (kept as empty
+# quotes, which a JavaScript test(...) call needs) and comments, so `# assert removed while investigating` is no
+# assertion (review of PR #75). A rough reading of one line: a docstring's inner lines still count.
+_STRING = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|`(?:\\.|[^`\\])*`')
+_COMMENT = re.compile(r"#.*|//.*|/\*.*")
 
 
 @dataclass
@@ -50,6 +59,8 @@ class Integrity:
     # The commit's own config.toml [checks] differ from the merge-base's (or cannot be read): checks_changed without
     # a pin that moved. Not stored; an attempt read back from the ledger infers it (verify._from_stored).
     config_changed: bool = False
+    # Why each weakened file is one (weakened_reasons), for the person who decides: shown, never decided on.
+    guard_reasons: dict[str, str] = field(default_factory=dict)
 
     @property
     def guard_touched(self) -> bool:
@@ -74,19 +85,61 @@ def integrity(repo: Path, base: Base, commit: str, pin_moved: bool = False) -> I
     guard_files = _guarded(changed, base.guard_paths)
     added, appended, weakened = classify_guard(repo, base.merge_base, commit, guard_files)
     named = files_handed(repo, (base.merge_base, commit), [spec.cmd for spec in base.checks.values()], changed)
-    for f in pytest_config_changed(repo, base.merge_base, commit, changed, named):
+    config_files = pytest_config_changed(repo, base.merge_base, commit, changed, named)
+    for f in config_files:
         guard_files += [f] if f not in guard_files else []
         added, appended = [x for x in added if x != f], [x for x in appended if x != f]
         weakened += [f] if f not in weakened else []
+    reasons = weakened_reasons(repo, base.merge_base, commit, weakened, config_files)
     try:
         found = config_at(repo, commit)
     except _Unreadable:
-        return Integrity(guard_files, True, added, appended, weakened, config_changed=True)
+        return Integrity(guard_files, True, added, appended, weakened, config_changed=True, guard_reasons=reasons)
     before = config_at(repo, base.merge_base)
     old = before[0].get("checks") if before else None
     new = found[0].get("checks") if found else None
     # parsed tables: comments and layout are no change
-    return Integrity(guard_files, old != new or pin_moved, added, appended, weakened, config_changed=old != new)
+    return Integrity(guard_files, old != new or pin_moved, added, appended, weakened, config_changed=old != new,
+                     guard_reasons=reasons)
+
+
+def weakened_reasons(repo: Path, merge_base: str, commit: str, files: Sequence[str],
+                     config_files: Sequence[str] = ()) -> dict[str, str]:
+    """Why each weakened file is one, in a few words (usage check 2026-12-19 §1.5: every one of 21 decisions sent to a
+    person was an intended change, and the brief showed only file names): tests and assertions removed, a skip
+    marker added, or "N assert lines rewritten" when assertion lines changed without fewer tests or assertions (an
+    expected value updated, or an assertion loosened: the reason does not tell them apart). Counted from the diff's
+    lines, so a rough reading: the decision stays a person's whatever it says."""
+    out: dict[str, str] = {}
+    for f in files[:MAX_GUARD_FILES]:
+        if f in config_files:
+            out[f] = "pytest config changed"
+            continue
+        if Path(f).name.casefold() in ALWAYS_WEAKENING:
+            out[f] = "conftest.py changed"
+            continue
+        diff = _diff_u0(repo, merge_base, commit, f)
+        if "\n+++ /dev/null" in diff:
+            out[f] = "file deleted"
+            continue
+        if "\nBinary files " in diff or not diff:
+            out[f] = "binary change"
+            continue
+        lines = [x for x in diff.splitlines() if x[:1] in "+-" and not x.startswith(("+++", "---"))]
+        removed = [_code(x[1:]) for x in lines if x.startswith("-")]
+        new = [_code(x[1:]) for x in lines if x.startswith("+")]
+        tests = sum(map(bool, map(_TEST_DEF.search, removed))) - sum(map(bool, map(_TEST_DEF.search, new)))
+        asserts = sum(map(bool, map(_ASSERT.search, removed))) - sum(map(bool, map(_ASSERT.search, new)))
+        why = [f"{tests} test{'s' if tests > 1 else ''} removed"] * (tests > 0) + [
+            f"{asserts} assert{'s' if asserts > 1 else ''} removed"] * (asserts > 0)
+        if _adds_skip(diff):
+            why.append("skip marker added")
+        if not why:  # what happened, never whether it is safe: a loosened assertion reads the same as a new value
+            rewritten = sum(map(bool, map(_ASSERT.search, removed)))
+            why.append(f"{rewritten} assert line{'s' if rewritten > 1 else ''} rewritten" if rewritten
+                       else "lines deleted or changed")
+        out[f] = ", ".join(why)
+    return out
 
 
 def pytest_config_changed(repo: Path, merge_base: str, commit: str, changed: Sequence[str],
@@ -255,6 +308,13 @@ def classify_guard(repo: Path, merge_base: str, commit: str,
         else:
             (added if st == "A" else appended).append(f)
     return added, appended, weakened
+
+
+def _code(line: str) -> str:
+    """A diff line without its string literals' text and its comment (_STRING, _COMMENT); "" for a block comment's
+    middle line."""
+    code = _COMMENT.sub("", _STRING.sub(lambda m: m.group(0)[0] * 2, line))
+    return "" if code.lstrip().startswith("*") else code
 
 
 def _adds_skip(diff: str) -> bool:

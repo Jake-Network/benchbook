@@ -292,7 +292,7 @@ def test_a_rerun_that_decided_nothing_is_in_every_brief_with_why(db_url: str, co
         _, rec = checks.verify(lead, name, sha, repo=repo, reported_by="impl")
         ids[name] = short("claim", rec.claim_id)
     weak = (f"- weak at {shas['weak'][:12]} ({ids['weak']}, re-run AGE: passed, needs review (tests weakened: "
-            "tests/test_impl.py))")
+            "tests/test_impl.py (1 assert removed)))")
     bad = f"- bad at {shas['bad'][:12]} ({ids['bad']}, re-run AGE: failed (value))"
 
     def aged(lines: list[str]) -> list[str]:  # the age moves with this machine's clock steps (54.6 s)
@@ -312,6 +312,7 @@ def test_a_rerun_that_decided_nothing_is_in_every_brief_with_why(db_url: str, co
     p = subprocess.run([SCRIPT, "--agent", "reader", "brief", "--here"], capture_output=True, text=True, cwd=repo,
                        timeout=120, env=cli_env)
     assert p.returncode == 0, p.stderr
+    # HEAD's own commit, and one that needs review: listed, never counted as merged without a decision
     assert weak + " · merged into HEAD" in aged(p.stdout.splitlines()) and "## Re-run, not decided (" in p.stdout
 
 

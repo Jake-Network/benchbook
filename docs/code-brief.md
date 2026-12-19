@@ -5,7 +5,12 @@ Part of [the code pack](code.md).
 ## The brief
 
 `benchbook status` counts each piece at its latest active reported commit, open out-of-scope findings, pending
-and dead reports, and recent hook failures. If recording needs attention, the brief leads with the reason and
+and dead reports, and recent hook failures. Run in a checkout, it says how many pieces whose re-run decided nothing
+are merged passes, by the rule the brief folds them by below (`2 re-run not decided (1 merged into HEAD)`;
+`rerun_undecided_merged` in `--json`). A piece whose newest refuting re-run failed
+with a signature the brief groups as environment suspected (section 4) is `rerun failed (environment suspected)`
+(`rerun_environment`), not `rerun mismatch`, unless a run supports it too (runs that disagree, such as a retry that
+passed, stay a mismatch); the viewer shows it on its own card, not in red. If recording needs attention, the brief leads with the reason and
 the `benchbook hook replay` command. The spool and the cached `benchbook statusline` refer to the selected
 database and writer.
 
@@ -34,7 +39,7 @@ It shows, in this order:
 2. **Re-run, not decided** (only when there is one): for each piece the newest completion reported or re-run in the
    last 3 days that a re-run supported or refuted and nobody decided, unless a later completion of the piece is verified;
    most recently re-run first. An older commit re-run yesterday is shown when the piece's newer one was last touched 8
-   days ago. Each line says why: `passed, needs review (tests weakened: <files>)`, `(fewer tests in <check>)` or `([checks]
+   days ago. Each line says why: `passed, needs review (tests weakened: <file> (<reason>))`, `(fewer tests in <check>)` or `([checks]
    changed)` (a person decides, see [the guard](code-verify.md#added-tests-and-weakened-tests)), `failed (<checks>)`, `runs disagree
    (inconclusive)`, or `passed, not decided` (the run did not count, such as a worker's own run).
 3. **Reported done, not re-run**: completions still `proposed` with no supporting and no refuting evidence, newest
@@ -45,13 +50,21 @@ It shows, in this order:
    `check verify` of the commit, in one run or several, under the same definition (`metrics.check_definitions`), or
    until one later run finishes every check it declares, whatever their definitions. A pass of another check (`--checks
    lint`), the implementer's own runs and other experiments of the piece leave it.
-4. **Discarded approaches, do not repeat**: the claims above for the pieces in scope, each with its approach, piece,
+4. **Discarded approaches, do not repeat** (titled **Failed re-runs by signature** while no line it shows names an
+   approach; a grouped line names none, and a line the budget leaves out is not shown): the claims above for the pieces in scope, each with its approach, piece,
    signature, first attempt and number of failed attempts; most recently failed first. A failure signature that
-   discarded approaches of 3 or more different pieces share is one line instead, at the place of its newest claim, whose
-   id it carries: `- c:1a2b3c4d same failure on 14 pieces, environment suspected: <signature> · pc-docs,
+   discarded approaches of 3 or more different pieces share is one line instead, before the others whatever its age
+   (a test changed since for all its claims still sends it to the end), with its newest claim's id: `- c:1a2b3c4d same failure on 14 pieces, environment suspected: <signature> · pc-docs,
    agent-decision-api, console-ask-markdown (+11) · 14 claims, ×15, last 2h ago`. Such a failure is more likely the
    environment's (a service that was down) than each approach's. A dead end recorded with `benchbook discard` is never
-   grouped. The section's counts are lines: a grouped signature counts once (of the 200 newest claims read; older ones
+   grouped. A JUnit failure with 10 or more other failing tests, all of one exception type (`... +N more, all
+   OperationalError #hash`), is grouped by its check and that type, whatever the count and tests, unless that type is an
+   assertion's (`AssertionError`, `failed`, `...Failure`), and the line adds `(+N signatures of the same
+   error)`. A failure whose tests failed with several types, or recorded before the signature named one, keeps its
+   exact text. A shared failure reads `environment suspected` only when every failing check of it timed out or failed
+   JUnit tests whose types are all known and none an assertion's; any other (an assertion, an exit code and a hash of the
+   last line, tsc errors, tests of several types) is still one line, without it, and `benchbook status` counts it as a
+   mismatch. The section's counts are lines: a grouped failure counts once (of the 200 newest claims read; older ones
    count a line each).
 5. **Open out-of-scope findings**: [findings](code-findings.md#out-of-scope-findings) still `proposed` or `inconclusive`, matched by
    tag or by `file:` prefix; most reported first. A scoped brief whose count differs from the project's also gives
@@ -59,14 +72,23 @@ It shows, in this order:
    `- c:1a2b3c4d [w5-review-fix] "<text>" (<files>)` names the piece that reported it, `[lead]` a `benchbook finding
    add` without a piece, `[no piece]` a report the hook recorded without one. Claims are append-only, so the tags and
    payload are those of the first report: a later report of the same finding by another piece does not change it.
+   The line ends with the finding's age and, with `--here`, `· file changed since (N commits)` when N commits of HEAD
+   dated 5 minutes or more after the finding changed its first three `file:` paths: it may be fixed, or stale.
 6. **Occupied paths**: live pieces ([path occupancy](code-pieces.md#path-occupancy)) with their holder, time left, tags and paths.
 
 Sections 2 and 3 list completions reported or re-run in the last 3 days. Older ones are one line at the end of the
 section, `(N older than 3 days: benchbook search --kind completion --status proposed,inconclusive --limit 200)`
 (`--status proposed` in section 3): nothing closes a merged piece's completion unless a person decides it or the
 piece is reported done again. With `--here` a line whose commit HEAD has says so (`· merged into HEAD`, or
-`· merged (cherry-pick)` as below); a piece merged by squash or with review fixes has another patch in HEAD than the
-reported one, and its line has no mark. A later completion of the piece supersedes the earlier ones still `proposed`
+`· merged (cherry-pick)` as below). In section 2 a completion whose re-run passed and decided nothing (runs linked to
+it support it and none refutes it), at a commit merged into HEAD, is not listed: `(N merged without a decision)` at the end of the section counts
+those, and `{total}` leaves them out. Merged means reached HEAD by a merge commit (in HEAD's history, off its
+first-parent line) or by cherry-pick. A failed or weakened commit in HEAD still needs a person, a commit on HEAD's own
+first-parent line is the branch's work (workers committing on the lead's branch, the piece's worktree; a fast-forward
+merge reads the same), and a completion never re-run may be a stuck spool, so those stay listed, as does every line
+when git does not give HEAD's first-parent line. Past the lines the section shows only HEAD's history is read, so there a pick is
+not counted. A piece merged by squash or with review fixes has another patch in HEAD than the reported one, and its
+line has no mark. A later completion of the piece supersedes the earlier ones still `proposed`
 or `inconclusive` when a re-run with lead authority records it ([What `check verify` decides](code.md#what-check-verify-decides)),
 so sections 2 and 3 hold a piece's newest report, not every report it went through.
 

@@ -6,7 +6,9 @@
 
 - A declared check run the Bash hook cannot record (`check > out.txt; tail out.txt`, `check | tail`, a raw pass of a
   JUnit check, a run outside the repository root) now gives the agent that ran it one line, once per session, agent,
-  repository and check: why, and `benchbook --agent NAME check run <check>` to record one. A run whose redirections
+  repository and check: why, and `benchbook --agent NAME check run <check>` to record one (NAME is a Claude Code
+  subagent's `agent_type`), and on Claude Code also as `set -o pipefail; ... 2>&1 | tail -20`, which is recorded too
+  and keeps the check's exit status. A run whose redirections
   differ from its declaration's in more than added stdout or stderr to a file it neither reads, writes nor names
   (other or reordered input, another descriptor, an output that empties an input) is no longer recorded as the check;
   with several checks of the same words, the one whose redirections fit is the match.
@@ -32,18 +34,48 @@
   A re-run of a superseded completion is recorded and decides nothing, and the PR summary shows it `claimed only`
   (an open completion of the same commit, if there is one, is read instead); a supersede waits for a re-run that is
   deciding the same completion.
+- A report's `approach: <name>` footer line, read as its `piece:` line is, names the approach of the automatic
+  re-run's attempt (`config.approach`), so a failure of a delegated piece is a discarded approach with a name; like
+  `piece:` and `DONE`, the line ends an out-of-scope section written right above it. A later report of the same commit
+  that names another approach is re-run, not answered from the earlier run.
+
+- A weakened test file now carries what the change did (`guard_weakened_reasons`: `2 asserts removed`, `1 test
+  removed`, `skip marker added`, `1 assert line rewritten`, ...), shown beside the file in the brief's
+  "Re-run, not decided" line, `check verify`'s output and the PR summary. It decides nothing: a weakened test still
+  goes to a person.
 
 ### Brief and status
 
 - With `--here` (and in the boundary hooks) the code brief marks a verified piece whose commit HEAD has only by
   cherry-pick `merged (cherry-pick)`, with `changed since (N commits)` counted from HEAD's copy, instead of `not
-  merged into this branch`; an undecided completion's line ends `merged into HEAD` or `merged (cherry-pick)`. A
-  pick counts only when the patch ids match with whitespace kept, and the comparisons of one brief share 2 seconds.
+  merged into this branch`. A pick counts only when the patch ids match with whitespace kept, and the comparisons of
+  one brief share 2 seconds.
+- With `--here` a completion in "Re-run, not decided" whose re-run passed and decided nothing, at a commit merged
+  into HEAD (by a merge commit, off HEAD's first-parent line, or by cherry-pick), is no longer listed: `(N merged
+  without a decision)` counts them. The pass is the completion's own linked evidence (support and no refutation),
+  and when git does not give HEAD's first-parent line nothing is counted. Failed and weakened ones stay listed with their mark, and so do commits on
+  HEAD's own line and every "Reported done, not re-run" line.
+  `benchbook status` run in a checkout counts such pieces apart: `2 re-run not decided (1 merged into HEAD)`
+  (`rerun_undecided_merged` in `--json`).
 - A scoped code brief's findings title also counts the project's open findings when they differ, as `benchbook
   status` does: `Open out-of-scope findings (2 of 41 in scope, 78 in project)`.
 - The code brief's "Discarded approaches, do not repeat" lists a failure signature shared by 3 or more pieces as one
-  line, `same failure on N pieces, environment suspected`, with the first piece names; its counts are lines. Its
+  line, `same failure on N pieces, environment suspected`, with the first piece names; its counts are lines. A JUnit
+  failure of 10 or more other tests that all failed with one exception type (not an assertion's) counts as one failure
+  by its check and that type, whatever the count (`OperationalError +63 more` and `+39 more`), and the line says how
+  many signatures it holds. For this a JUnit signature of several tests names their type when they all share one
+  (`+63 more, all OperationalError #hash`); a signature recorded before keeps its exact text, and the two compare as
+  one failure (seen before, the discarded-approach claim). A failure is
+  `environment suspected` only when every failing check of it timed out or failed with known JUnit types that are not
+  an assertion's; any other is grouped without it. Such lines come
+  first in the section, before newer single failures, and `benchbook status` and the viewer count a piece refuted
+  by such a failure as `rerun failed (environment suspected)` (`rerun_environment`), not as a red `rerun mismatch`,
+  unless a run also supports it (a retry that passed): runs that disagree stay a mismatch. Its
   `test changed since` mark is judged claim by claim (`test changed since for 1 of 3 claims` when only some changed).
+- While no line it shows names an approach (a grouped line names none), the code brief titles "Discarded approaches,
+  do not repeat" "Failed re-runs by signature".
+- An open finding's line in the code brief ends with its age and, with `--here`, `file changed since (N commits)`
+  when its file changed later, so a finding that may be fixed or stale reads apart from a current one.
 - `brief --here` (and the boundary hooks) leave out of the scope an untracked file at the repository root whose
   suffix no tracked file has, such as a dropped `.docx` or `.zip`; untracked files in directories still count.
 

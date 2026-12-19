@@ -2,6 +2,7 @@
 docs/code-verify.md "Discarded approaches"; docs/code-brief.md "The brief", "Reads that changed a plan")."""
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -141,6 +142,138 @@ def test_one_failure_on_many_pieces_is_one_line(db_url: str, code: str) -> None:
     assert section[-1] == "(+1 more: benchbook search --tags discarded)"
 
 
+def test_a_failure_on_many_pieces_comes_first_however_old(db_url: str, code: str) -> None:
+    """Usage check 2026-12-19 §1.4: a group of 15 pieces (the object storage's 403) failed last before eight newer
+    single failures and was left in "+4 more"."""
+    impl = agent(db_url, code, "impl-a")
+    for name in ("p1", "p2", "p3"):
+        attempt(impl, name, failed=[["tests/test_media.py::test_put", "ClientError"]])
+    for i in range(9):
+        attempt(impl, f"s{i}", failed=[[f"tests/test_s.py::test_{i}", "AssertionError"]])
+    out = compile_brief(impl, None, 4000, log=False)
+    section = out.split("## Failed re-runs by signature ", 1)[1].split("\n## ", 1)[0].splitlines()
+    assert section[0] == "(8 of 10)" and "same failure on 3 pieces" in section[1]
+    assert " on s8: " in section[2]  # then the others, newest first
+    # usage check §1.7: with no approach named on any shown line it lists failures; one named line restores the title
+    attempt(impl, "s9", approach="cache-first", failed=[["tests/test_s.py::test_x", "AssertionError"]])
+    assert "## Discarded approaches, do not repeat (8 of 11)" in compile_brief(impl, None, 4000, log=False)
+
+
+def test_the_title_follows_the_lines_shown(db_url: str, code: str) -> None:
+    """Review of PR #75 (P3): three named failures grouped into one "same failure on 3 pieces" line, which names no
+    approach, kept the title "Discarded approaches, do not repeat"; so did a named line the budget left out."""
+    impl = agent(db_url, code, "impl-a")
+    for name in ("g1", "g2", "g3"):
+        attempt(impl, name, approach=f"try-{name}", failed=[["tests/test_media.py::test_put", "ClientError"]])
+    out = compile_brief(impl, None, 4000, log=False)
+    assert "## Failed re-runs by signature (1 of 1)" in out and "same failure on 3 pieces" in out
+    named = attempt(impl, "n1", approach="cache-first", failed=[["tests/test_n.py::test_n", "KeyError"]]).discarded_id
+    for i in range(3):  # newer, unnamed: listed before the named one
+        attempt(impl, f"u{i}", failed=[[f"tests/test_u.py::test_{i}", "KeyError"]])
+    full = compile_brief(impl, None, 4000, log=False)
+    assert "## Discarded approaches, do not repeat (5 of 5)" in full
+    for chars in range(len(full), 0, -10):
+        out = compile_brief(impl, None, 4000, log=False, max_chars=chars)
+        if short("claim", named) not in out:
+            break
+    assert "## Failed re-runs by signature (4 of 5)" in out, out
+
+
+def test_many_failures_of_one_error_group_across_counts(db_url: str, code: str) -> None:
+    """Usage check 2026-12-19 §1.3: a shared temporary database dropped under each run failed a different number of
+    tests with OperationalError (`+63 more`, `+39 more`, `+40 more`), so every run had its own signature and line."""
+    impl = agent(db_url, code, "impl-a")
+    for name, n in (("p1", 64), ("p2", 40), ("p3", 41)):
+        attempt(impl, name, failed=[[f"tests/test_db.py::test_{i:02d}", "OperationalError"] for i in range(n)])
+    for name, n in (("f1", 5), ("f2", 6), ("f3", 7)):  # few failures: their exact signatures still decide
+        attempt(impl, name, failed=[[f"tests/test_x.py::test_{i}", "OperationalError"] for i in range(n)])
+    attempt(impl, "k1", failed=[[f"tests/test_db.py::test_{i:02d}", "KeyError"] for i in range(30)])  # another type
+    out = compile_brief(impl, None, 4000, log=False)
+    section = out.split("## Failed re-runs by signature ", 1)[1].split("\n## ", 1)[0].splitlines()
+    assert section[0] == "(5 of 5)"
+    [line] = [x for x in section if "same failure" in x]
+    assert "same failure on 3 pieces, environment suspected: unit:tests/test_db.py::test_00:OperationalError +" in line
+    assert " (+2 signatures of the same error) · " in line and "3 claims" in line
+    assert sum(" on f" in x for x in section) == 3 and sum(" on k1: " in x for x in section) == 1
+
+
+@pytest.mark.parametrize("kind", ["AssertionError", "failed", "AssertionFailedError"])
+def test_many_assertion_failures_keep_their_exact_signatures(db_url: str, code: str, kind: str) -> None:
+    """Review of usage-check-2: three pieces breaking 12 or more tests each with real AssertionErrors in different
+    modules were grouped as "environment suspected" and left the red mismatch count. An assertion is the test's own
+    verdict, not the environment's, so only other exception types are grouped by type."""
+    impl = agent(db_url, code, "impl-a")
+    for name, n in (("a1", 12), ("a2", 15), ("a3", 20)):
+        attempt(impl, name, failed=[[f"tests/test_{name}.py::test_{i:02d}", kind] for i in range(n)])
+    out = compile_brief(impl, None, 4000, log=False)
+    assert "same failure on" not in out and sum(f" on a{i}: " in out for i in (1, 2, 3)) == 3
+
+
+def test_many_failures_of_mixed_types_keep_their_exact_signatures(db_url: str, code: str) -> None:
+    """Review of PR #75 (P2): the first failing test in sorted order failed with OperationalError and the 11 others
+    with each piece's own assertion failures; grouping by the first test's type made three regressions one
+    "environment suspected" line. Only a part whose every test failed with one type (`, all <type>`) is grouped by
+    type, and a part recorded before the signature said so keeps its exact text."""
+    from benchbook.packs.code.brief import environment_suspected, group_key
+
+    impl = agent(db_url, code, "impl-a")
+    for name in ("m1", "m2", "m3"):
+        attempt(impl, name, failed=[["tests/test_a.py::test_00", "OperationalError"]]
+                + [[f"tests/test_{name}.py::test_{i:02d}", "AssertionError"] for i in range(11)])
+    out = compile_brief(impl, None, 4000, log=False)
+    assert "same failure on" not in out and sum(f" on m{i}: " in out for i in (1, 2, 3)) == 3
+    old = "unit:tests/test_db.py::test_00:OperationalError +40 more #0123abcd"  # recorded before `, all`
+    assert group_key(old) == old and not environment_suspected(old)
+    new = "unit:tests/test_db.py::test_00:OperationalError +40 more, all OperationalError #0123abcd"
+    assert group_key(new) == "unit:* OperationalError, many" and environment_suspected(group_key(new))
+
+
+def test_a_failure_whose_types_the_signature_lacks_is_not_environment_suspected() -> None:
+    """Review of PR #75: a check without junit = true leaves `exit 1:<hash>`, which says nothing of the failure's type,
+    so three pieces failing one assertion in it read "environment suspected". Only a timeout or known, non-assertion
+    JUnit types are evidence of the environment."""
+    from benchbook.packs.code.brief import environment_suspected, group_key
+
+    assert not environment_suspected("unit:exit 1:ab12cd34ef56ab12")
+    assert not environment_suspected("tsc:tsc TS2322 src/a.ts")
+    assert not environment_suspected("unit:tests.t::test_a:ClientError; lint:exit 1:ab12cd34ef56ab12")
+    assert environment_suspected("unit:tests.t::test_a:ClientError") and environment_suspected("unit:timeout")
+    assert environment_suspected("unit:tests.t::test_a:ClientError +3 more, all ClientError #0123abcd")
+    assert environment_suspected(group_key("unit:tests.t::test_a:OperationalError +40 more, all OperationalError #01"))
+
+
+def test_a_failure_recorded_before_the_type_marker_is_the_same_failure(db_url: str, code: str) -> None:
+    """Review of PR #75: the same 41 OperationalErrors recorded by 0.3.0 (`+40 more #h`) and again after the upgrade
+    (`+40 more, all OperationalError #h`) must still be seen before and add to the one discarded claim."""
+    from benchbook.checks import failures
+
+    impl = agent(db_url, code, "impl-a")
+    failed = [[f"tests/test_db.py::test_{i:02d}", "OperationalError"] for i in range(41)]
+    new = attempt(impl, "p0", failed=failed, sha="d" * 40)  # what this version records, to read its signature
+    [row] = impl.sql_internal("SELECT metrics FROM benchbook.experiments WHERE id = %s", (new.experiment_id,))
+    sig = row["metrics"]["failure_signature"]
+    assert ", all OperationalError #" in sig
+    old_sig = sig.replace(", all OperationalError #", " #")
+    old = impl.record_experiment({"piece": "p1", "checks": ["unit"]}, {
+        "checks": {"unit": "fail"}, "checks_total": 1, "checks_passed": 0, "failure_signature": old_sig},
+        code_ref="e" * 40)
+    claim = failures.record_discarded(impl, old.id, "p1", old_sig, None, "e" * 40)
+    assert [p.id for p in failures.earlier(impl, "p1", sig)] == [old.id]
+    again = attempt(impl, "p1", failed=failed, sha="f" * 40)
+    assert again.discarded_id == claim.id
+
+
+def test_one_assertion_failing_on_many_pieces_is_not_environment_suspected(db_url: str, code: str) -> None:
+    """Review of PR #75 (P2): three pieces failing one test with the same AssertionError were one line "environment
+    suspected" and `status` counted them apart from mismatches. They stay grouped, without the suspicion."""
+    impl = agent(db_url, code, "impl-a")
+    for name in ("a1", "a2", "a3"):
+        attempt(impl, name, failed=[["tests/test_shared.py::test_total", "AssertionError"]])
+    out = compile_brief(impl, None, 4000, log=False)
+    line = _line(out, "same failure on 3 pieces")
+    assert "environment suspected" not in line and "same failure on 3 pieces: unit:tests/test_shared.py" in line
+
+
 @pytest.mark.parametrize("stale", ["one", "all"])
 def test_a_grouped_failure_is_marked_by_each_of_its_claims(db_url: str, code: str, repo: Path, stale: str) -> None:
     """External review of PR #74: two pieces failed on the current test file and one on an earlier version; the last
@@ -155,7 +288,7 @@ def test_a_grouped_failure_is_marked_by_each_of_its_claims(db_url: str, code: st
                       ("p3", base)):
         attempt(impl, name, sha=sha, failed=failed)
     out = compile_brief(impl, None, 4000, log=False, repo=repo)
-    section = out.split("## Discarded approaches, do not repeat ", 1)[1].split("\n## ", 1)[0].splitlines()
+    section = out.split("## Failed re-runs by signature ", 1)[1].split("\n## ", 1)[0].splitlines()
     assert section[0] == "(2 of 2)"
     if stale == "one":  # still current for two of them: in its place, and the mark says for how many it changed
         assert "same failure on 3 pieces" in section[1] and section[1].endswith(
@@ -280,7 +413,7 @@ Scope: mod:media
 {s['e_hash']} · ×2, last just now
 
 ## Open out-of-scope findings (1 of 1 in scope, 3 in project)
-- {s['f_media']} [no piece] "The retry loop ignores the timeout. mod:media" (src/app/modules/media/upload.py)
+- {s['f_media']} [no piece] "The retry loop ignores the timeout. mod:media" (src/app/modules/media/upload.py) · just now
 
 ## Occupied paths (1 of 1 live pieces)
 - {s['piece_media']} media-upload by impl-a, Nm left [mod:media]: src/app/modules/media/upload.py
@@ -691,9 +824,11 @@ def test_a_cherry_picked_piece_reads_merged(db_url: str, code: str, repo: Path,
     out = compile_brief(lg, None, 2000, now=now, log=False, repo=repo)
     assert _line(out, f"media-upload at {tip[:12]}").endswith(" · merged (cherry-pick), changed since (1 commit)")
     assert _line(out, f"auth-refresh at {other[:12]}").endswith(" · not merged into this branch")
+    # a completion never re-run stays listed, merged or not (review of usage-check-2: a stuck spool reads so)
     assert _line(out, f"picked at {tip[:12]}").endswith("checked: none) · merged (cherry-pick)")
     assert _line(out, f"unmerged at {other[:12]}").endswith("checked: none)")
     assert _line(out, f"ancestor at {base[:12]}").endswith("checked: none) · merged into HEAD")
+    assert "merged without a decision" not in out
     # the patch comparisons share one time limit: past it a verified line keeps what HEAD's history says
     monkeypatch.setattr(code_brief, "PATCH_TIMEOUT", 0.0)
     out = compile_brief(lg, None, 2000, now=now, log=False, repo=repo)
@@ -742,6 +877,109 @@ def test_slow_git_calls_before_a_patch_comparison_leave_it_its_time(db_url: str,
     out = compile_brief(lg, None, 2000, log=False, repo=repo)
     assert _line(out, f"media-upload at {tip[:12]}").endswith(" · merged (cherry-pick), changed since (1 commit)")
     assert _line(out, f"picked at {tip[:12]}").endswith("checked: none) · merged (cherry-pick)")
+
+
+def _merge_no_ff(repo: Path, branch: str, path: str) -> str:
+    """A commit on a new branch from main, merged into main with a merge commit; the branch's commit."""
+    git(repo, "checkout", "-qb", branch, "main")
+    _commit(repo, path, f"{branch}\n")
+    sha = git(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "main")
+    git(repo, "merge", "-q", "--no-ff", "-m", f"merge {branch}", branch)
+    return sha
+
+
+def _rerun(db_url: str, code: str, piece: str, sha: str, *, status: str = "ok", weakened: bool = False) -> UUID:
+    """A completion of piece at sha with one re-run linked to it (a refuting one when it failed)."""
+    claim = agent(db_url, code, "impl-a").propose_claim(
+        "completion", f"{piece} is complete", payload={"piece": piece, "commit": sha}, tags=[f"piece:{piece}"]).id
+    verifier = agent(db_url, code, "verifier", "harness")
+    if weakened:  # a pass whose commit weakened a test: a person decides it
+        run = verifier.record_experiment({"piece": piece, "checks": ["unit"]}, {
+            "checks": {"unit": "ok"}, "checks_total": 1, "checks_passed": 1, "guard_weakened": True,
+            "guard_weakened_files": ["tests/test_media.py"]}, code_ref=sha).id
+    else:
+        run = attempt(verifier, piece, status=status, sha=sha).experiment_id
+    verifier.link(run, "supports" if status == "ok" else "refutes", claim)
+    return claim
+
+
+def test_merged_undecided_completions_are_counted_not_listed(db_url: str, code: str, repo: Path) -> None:
+    """Usage check 2026-12-19 §1.1: all eight lines of a field brief's "Re-run, not decided" were merged pieces
+    nobody would decide. Only a pass that decided nothing, merged into HEAD, is a count; reviews of usage-check-2: a
+    failed or weakened commit merged without a decision still needs a person, and a commit on HEAD's own line is the
+    branch's work (workers committing on the lead's branch, the piece's worktree), not a merge."""
+    merged = _merge_no_ff(repo, "merged-piece", "src/app/modules/media/upload.py")
+    weak = _merge_no_ff(repo, "weak-piece", "src/app/modules/media/store.py")
+    git(repo, "checkout", "-qb", "side", "main")
+    _commit(repo, "src/app/modules/auth/login.py", "v2\n")
+    unmerged = git(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "main")
+    _commit(repo, "src/app/modules/auth/login.py", "on main\n")
+    own = git(repo, "rev-parse", "HEAD")
+    _commit(repo, "src/app/modules/auth/login.py", "later on main\n")  # own is HEAD's own line, not HEAD itself
+    ids = {"merged": _rerun(db_url, code, "merged-piece", merged),
+           "failed": _rerun(db_url, code, "failed-piece", merged, status="fail"),
+           "weak": _rerun(db_url, code, "weak-piece", weak, weakened=True),
+           "open": _rerun(db_url, code, "open-piece", unmerged),
+           "own": _rerun(db_url, code, "own-piece", own)}
+    lg = agent(db_url, code, "reader")
+    out = compile_brief(lg, None, 2000, log=False, repo=repo)
+    rerun = out.split("\n## Re-run, not decided ")[1].split("\n## ")[0]
+    assert rerun.startswith("(4 of 4)\n") and rerun.endswith("\n(1 merged without a decision)\n")
+    assert short("claim", ids["merged"]) not in out
+    assert _line(out, short("claim", ids["failed"])).endswith(": failed (unit)) · merged into HEAD")
+    assert _line(out, short("claim", ids["weak"])).endswith(
+        ": passed, needs review (tests weakened: tests/test_media.py)) · merged into HEAD")
+    assert _line(out, short("claim", ids["own"])).endswith(" · merged into HEAD")
+    assert _line(out, short("claim", ids["open"])).endswith(")")
+    out = compile_brief(lg, None, 2000, log=False)
+    assert "## Re-run, not decided (5 of 5)" in out and "merged without a decision" not in out
+    # benchbook status counts by the same rule (MergedPasses), so the two cannot disagree
+    from benchbook.code.status import merged_undecided
+
+    assert merged_undecided(lg, repo) == {"rerun_undecided": 1}
+
+
+def test_a_merged_completion_with_a_refuting_rerun_stays_listed(db_url: str, code: str, repo: Path,
+                                                                monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review of PR #75 (P2): the automatic re-run refuted a completion, then the worker's own check run at the same
+    commit passed, linked to nothing; the newest run read as a pass and the merged completion was folded although its
+    claim had one refutation and no support. And when git gave HEAD's history but not its first-parent line, HEAD
+    itself was folded."""
+    from benchbook.code.status import merged_undecided
+    from benchbook.packs.code import brief as brief_mod
+
+    merged = _merge_no_ff(repo, "merged-piece", "src/app/modules/media/upload.py")
+    refuted = _rerun(db_url, code, "refuted-piece", merged, status="fail")
+    attempt(agent(db_url, code, "impl-a"), "refuted-piece", status="ok", sha=merged)  # the worker's pass, unlinked
+    lg = agent(db_url, code, "reader")
+    out = compile_brief(lg, None, 2000, log=False, repo=repo)
+    assert "merged without a decision" not in out
+    assert _line(out, short("claim", refuted)).endswith(" · merged into HEAD")
+    head = git(repo, "rev-parse", "HEAD")
+    passed = _rerun(db_url, code, "head-piece", head)
+    monkeypatch.setattr(brief_mod, "first_parents", lambda repo: None)  # the first-parent call timed out
+    out = compile_brief(lg, None, 2000, log=False, repo=repo)
+    assert "merged without a decision" not in out and short("claim", passed) in out
+    assert merged_undecided(lg, repo) == {"rerun_undecided": 0}
+def test_a_findings_file_change_is_counted_whatever_the_commit_order(repo: Path) -> None:
+    """Review of PR #75 (P3): `rev-list --since` stops at the first commit dated before the cutoff, so a commit that
+    changed the finding's file after it, under a child committed with an earlier date (a rebase, a clock step), was
+    not counted."""
+    from benchbook.packs.code.brief import changed_after
+
+    cutoff = datetime.now(UTC) + timedelta(days=1)  # after the fixture's own commits
+
+    def commit_at(path: str, text: str, at: datetime) -> None:
+        (repo / path).write_text(text)
+        subprocess.run(["git", "commit", "-qam", f"change {path}"], cwd=repo, check=True,
+                       env={**os.environ, "GIT_COMMITTER_DATE": at.isoformat(), "GIT_AUTHOR_DATE": at.isoformat()})
+
+    commit_at("src/app/modules/media/upload.py", "after the finding\n", cutoff + timedelta(hours=2))
+    commit_at("src/app/modules/auth/login.py", "dated earlier\n", cutoff - timedelta(hours=1))
+    assert changed_after(repo, cutoff, ["src/app/modules/media/upload.py"]) == "1"
+    assert changed_after(repo, cutoff, ["src/app/modules/auth/login.py"]) == "0"
 
 
 def test_a_reported_completion_comes_second_checked_none(db_url: str, code: str, ledger: dict[str, Any]) -> None:
@@ -1013,6 +1251,30 @@ def test_rerun_reason_reads_older_guard_metrics(guard: bool) -> None:
         metrics["guard_weakened"] = False
         assert rerun_reason("proposed", [metrics]).startswith("passed, not decided")
 
+
+
+def test_a_finding_says_its_age_and_whether_its_file_changed_since(db_url: str, code: str, repo: Path) -> None:
+    """Usage check 2026-12-19 §1.6: 79 findings were open, and the brief did not tell a fixed one from a stale one."""
+    lg = agent(db_url, code, "impl-a")
+    changed = _finding(lg, "upload ignores the timeout", ["file:src/app/modules/media/upload.py"])
+    quiet = _finding(lg, "login logs the token", ["file:src/app/modules/auth/login.py"])
+    # commit dates set apart from the finding's: this machine's clock steps by about a minute (CLAUDE.local.md)
+    later = {**os.environ, "GIT_AUTHOR_DATE": "2099-01-01T00:00:00Z", "GIT_COMMITTER_DATE": "2099-01-01T00:00:00Z"}
+    (repo / "src/app/modules/media/upload.py").write_text("fixed\n")
+    subprocess.run(["git", "-C", str(repo), "commit", "-qam", "fix upload"], check=True, env=later)
+    out = compile_brief(lg, None, 4000, log=False, repo=repo)
+    assert _line(out, short("claim", changed)).endswith(" · just now · file changed since (1 commit)")
+    assert _line(out, short("claim", quiet)).endswith(" · just now")
+    assert "file changed since" not in compile_brief(lg, None, 4000, log=False)  # without a checkout: age only
+
+
+def test_rerun_reason_names_why_each_file_is_weakened() -> None:
+    """Usage check 2026-12-19 §1.5: a person deciding `tests weakened` saw only file names."""
+    metrics = {"checks_total": 1, "checks_passed": 1, "guard_weakened": True,
+               "guard_weakened_files": ["tests/test_a.py", "tests/test_b.py"],
+               "guard_weakened_reasons": {"tests/test_a.py": "2 asserts removed"}}
+    assert rerun_reason("proposed", [metrics]) == (
+        "passed, needs review (tests weakened: tests/test_a.py (2 asserts removed), tests/test_b.py)")
 
 
 def test_rerun_section_keeps_its_limit_and_the_budget(db_url: str, code: str, repo: Path) -> None:

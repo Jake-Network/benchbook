@@ -206,6 +206,8 @@ class Verification:
             "guard_base_sha": self.base.sha,
             **({"guard_weakened_files": self.integrity.guard_weakened_files[:MAX_GUARD_FILES]}
                if self.integrity.guard_weakened_files else {}),
+            **({"guard_weakened_reasons": dict(list(self.integrity.guard_reasons.items())[:MAX_GUARD_FILES])}
+               if self.integrity.guard_reasons else {}),
             **({"guard_added_files": (self.integrity.guard_added + self.integrity.guard_appended)[:MAX_GUARD_FILES]}
                if self.integrity.guard_added or self.integrity.guard_appended else {}),
             **({"tests_before": self.integrity.tests_before, "tests_after": self.integrity.tests_after}
@@ -395,7 +397,7 @@ def verify(lg: Ledger, piece: str, commit: str, *, repo: Path, base: str | None 
            report_file: Path | None = None, trace_ref: dict[str, Any] | None = None,
            decide: bool = True, claim: str | None = None,
            receipt_id: UUID | None = None, retry: bool = False,
-           started_at: datetime | None = None) -> tuple[Verification, Recorded]:
+           started_at: datetime | None = None, approach: str | None = None) -> tuple[Verification, Recorded]:
     """Steps 1 to 4 (the CLI prints step 5). `lg` acts as the verifier. Raises the interruption, after cleaning up
     and recording, when the run was interrupted. trace_ref is stored on the attempt as given (a CI run's URL, say);
     decide=False records without deciding, even with lead authority. claim: the completion claim the run is evidence
@@ -408,7 +410,8 @@ def verify(lg: Ledger, piece: str, commit: str, *, repo: Path, base: str | None 
     timing tests outside the pieces, which became refutations and discarded approaches.
 
     started_at: when the reporting agent's run started (the hook reads it from the subagent's transcript). A commit
-    committed before it, or an empty commit, is no work of the report (not_new)."""
+    committed before it, or an empty commit, is no work of the report (not_new). approach: what the implementer says
+    it tried (config.approach; the report footer's `approach:` line for the hook's re-run)."""
     if not PIECE.fullmatch(piece):
         raise BenchbookError("piece: 1-100 characters without spaces")
     if "completion" not in lg.pack.claim_kinds:
@@ -529,7 +532,8 @@ def verify(lg: Ledger, piece: str, commit: str, *, repo: Path, base: str | None 
     v = Verification(piece, sha, b, integ, results, int((time.monotonic() - t0) * 1000), _signal_name(interrupted),
                      declared=list(b.checks), environment=environment, prepared=prepared, baseline_signature=base_sig,
                      paths=scope, files=files, pin_stale=stale, not_new=decided[0], not_new_for=decided[1],
-                     new_for=decided[2], started_at=started_at if decided[1] or decided[2] else None)
+                     new_for=decided[2], started_at=started_at if decided[1] or decided[2] else None,
+                     approach=approach)
     sig = failure_signature(results) if interrupted is None else None
     seen = failures.earlier(lg, piece, sig) if sig else []  # before recording: this run is not its own match
     if (retry and interrupted is None and v.run_status == "ok" and v.complete and not v.all_passed
@@ -578,7 +582,7 @@ def _retry(lg: Ledger, v: Verification, repo: Path, env: dict[str, str], reporte
     v2 = Verification(v.piece, v.commit, v.base, integ, again, int((time.monotonic() - t0) * 1000), None,
                       declared=list(v.declared), paths=v.paths, files=v.files, prepared=prep,
                       retry_of=first.experiment_id, first_signature=sig, not_new=v.not_new,
-                      not_new_for=v.not_new_for, new_for=v.new_for, started_at=v.started_at)
+                      not_new_for=v.not_new_for, new_for=v.new_for, started_at=v.started_at, approach=v.approach)
     no_decision = Outcome(None, "recorded without a decision (--no-decide)")
     if unavailable:
         v2.environment = prep.error or "retry did not run every declared check"
@@ -643,6 +647,8 @@ def _from_stored(row: dict[str, Any], piece: str, commit: str, b: Base, scope: l
                for n, s in (statuses.items() if isinstance(statuses, dict) else ())]
     integ = Integrity(list(m.get("guard_files") or []), m.get("checks_changed") is True,
                       guard_weakened_files=list(m.get("guard_weakened_files") or []),
+                      guard_reasons={str(k): str(v) for k, v in reasons.items()}
+                      if isinstance(reasons := m.get("guard_weakened_reasons"), dict) else {},
                       tests_before=m.get("tests_before"), tests_after=m.get("tests_after"),
                       fewer_tests_in=list(m.get("fewer_tests_checks") or []),
                       config_changed=m.get("checks_changed") is True

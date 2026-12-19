@@ -11,14 +11,14 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid5
 
 from .. import config
+from ..code.findings import APPROACH_LINE, footer_pieces
 from ..code.findings import DONE_LINE as _DONE
-from ..code.findings import footer_pieces
 from ..code.pr import TRAILER
 from ..errors import BenchbookError
 from ..hooks import boundary as boundary_hooks
 from ..hooks import citations, merge_gate, session_notes, spooler
 from ..hooks import subagent as hooks
-from .run import PIECE
+from .run import APPROACH, PIECE
 
 if TYPE_CHECKING:
     from ..core.ledger import Ledger
@@ -53,6 +53,19 @@ def reported_piece(repo: Path, commit: str, report: str) -> str | None:
             name = next(iter(names))
             return name if len(names) == 1 and PIECE.fullmatch(name) and name.isprintable() else None
     return None
+
+
+def reported_approach(report: str) -> str | None:
+    """The approach the report's footer names (`approach: <name>`, read as the `piece:` line is), or None without
+    exactly one valid name."""
+    names = set(footer_pieces(report, APPROACH_LINE))
+    name = next(iter(names)) if len(names) == 1 else None
+    return name if name is not None and APPROACH.fullmatch(name) and name.isprintable() else None
+
+
+def _approach(value: Any) -> str | None:
+    """A queued request's approach, checked again: the request file is read back from the spool."""
+    return value if isinstance(value, str) and APPROACH.fullmatch(value) and value.isprintable() else None
 
 
 def reported_target(repo: Path, report: str) -> tuple[str, str] | None:
@@ -123,6 +136,8 @@ def enqueue(data: dict[str, Any]) -> str:
             posted = marker("posted")
             request = {"piece": piece, "commit": commit, "agent_type": reporter, "session_id": session,
                        "repo": str(where.repo), "report_sha256": report_hash}
+            if approach := reported_approach(report):
+                request["approach"] = approach
             if agent_id and not (stop and posted.is_file()):
                 request["agent_id"] = agent_id
             if started is not None:
@@ -299,7 +314,11 @@ def process(data: dict[str, Any], project: str, receipt: UUID, spool: Path) -> s
     # verify rebuilds it from the attempt it stored (its receipt) and it is decided again from the claim as it is now,
     # so a claim retracted since the first line was made is not cleared by that line (second review of PR #67).
     kind = checks.start_kind(Path(data["repo"]), commit, started)
-    shared_key = hashlib.sha256(json.dumps([project, piece, commit, reporter, kind]).encode()).hexdigest()
+    # The approach the report names is the run's (config.approach, its discarded claim): a report of the same commit
+    # naming another approach, or one where the first named none, is its own run (review of PR #75).
+    approach = _approach(data.get("approach"))
+    shared_key = hashlib.sha256(json.dumps([project, piece, commit, reporter, kind, *([approach] if approach else [])])
+                                .encode()).hexdigest()
     shared = results / f"{shared_key}.json"
     verdict = report_key(key, data)
     transient = results / f"report-{verdict}{'' if kind is None else '-' + kind}.json"
@@ -310,7 +329,8 @@ def process(data: dict[str, Any], project: str, receipt: UUID, spool: Path) -> s
     ran = _cached_run(lg, shared, piece, commit) or _cached_run(lg, transient, piece, commit) or receipt
     run, record = checks.verify(lg, piece, commit, repo=Path(data["repo"]), reported_by=reporter,
                                 trace_ref={"source": "agent-result", "report_sha256": data["report_sha256"]},
-                                receipt_id=ran, retry=True, started_at=started, decide=started is not None)
+                                receipt_id=ran, retry=True, started_at=started, decide=started is not None,
+                                approach=approach)
     notes.mkdir(parents=True, exist_ok=True, mode=0o700)
     name = f"verify-{verdict}.txt"
     # A start that came during the run (it ran without the notes lock) is seen here, before the run decides. The

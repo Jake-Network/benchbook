@@ -225,6 +225,14 @@ merge-base run of the JUnit checks in the same environment as the candidate (aft
 with `[verify] parallel_baseline`), made when a guarded file changed. The PR summary's "tests changed" column says
 "added" and "weakened" apart.
 
+`guard_weakened_reasons` says, per weakened file, what the change did, counted from the diff's lines: `N tests
+removed` (a removed `def test_...`, `it(` or `test(` line beyond those added), `N asserts removed` (`assert...`,
+`expect(`, `pytest.raises`), `skip marker added`, `N assert lines rewritten` (an expected value updated, or an assertion
+loosened: it does not say which),
+`conftest.py changed`, `pytest config changed`, `file deleted`, `binary change`, or `lines deleted or changed`. The
+brief's "Re-run, not decided" line, `check verify`'s output and the PR summary show it beside the file. It is a rough
+reading for the person who decides and decides nothing itself.
+
 **A new conftest.py in a new folder** (no file at the merge-base sits in its folder or below it; folder names are
 compared as macOS compares them, ignoring case and Unicode normalization, and the repository root is never new) is a
 test added like a new test module, unless it can bring a hook. pytest applies a conftest's fixtures, autouse ones
@@ -413,7 +421,7 @@ specific source the run has:
 
 | source | part | example |
 | --- | --- | --- |
-| JUnit XML (`junit = true`) | the first failing test id in sorted order and its exception type; with several, how many more and a hash of the whole set | `tests.media.test_upload::test_reupload:AssertionError`, `tests.a::test_x:KeyError +2 more #3fa2b1c0` |
+| JUnit XML (`junit = true`) | the first failing test id in sorted order and its exception type; with several, how many more, the type when all of them failed with one, and a hash of the whole set (two signatures are compared without the type, so one recorded before it was added is the same failure) | `tests.media.test_upload::test_reupload:AssertionError`, `tests.a::test_x:KeyError +2 more #3fa2b1c0`, `tests.db::test_a:OperationalError +40 more, all OperationalError #9e01c2d4` |
 | TypeScript compiler output (`error TS2322` lines, plain or `--pretty`) | the first (code, file) pair in sorted order, the same way | `tsc TS2322 src/media/upload.ts` |
 | anything else | the exit code and the sha256 (16 hex) of the normalised last error line | `exit 1:9c1d5e0a7b3f2d14` |
 | a timeout | | `timeout` |
@@ -508,7 +516,9 @@ and leaves no claim (its failure still shows up as "seen before"); an interrupte
 **Where the approach comes from.** `config.approach` of the attempt: `benchbook check run <check> --approach NAME`,
 or `BENCHBOOK_APPROACH` in the implementer's environment (1-100 characters without spaces; it becomes a tag).
 The pack's `dedup_ignore` holds `approach`, so naming an approach never makes a run new. The Bash hook and `check
-verify` record no approach.
+verify` run by hand record none. The hook's automatic re-run of a DONE report records the report's `approach:
+<name>` footer line, read as its `piece:` line is (no deeper than the out-of-scope items before it, outside fenced
+code, exactly one name), so a delegated implementer, which never runs `check verify` itself, can name what it tried.
 
 **When the piece is verified later** the claim stays as it is: a discarded approach records that this approach
 failed this way, and a verified commit (likely another approach) does not undo that. A lead who finds the failure was

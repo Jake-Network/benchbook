@@ -1437,6 +1437,71 @@ def test_a_piece_line_in_a_findings_description_is_not_the_reported_piece(tmp_pa
     assert reported_target(repo, f"  piece: real-piece\nDONE {sha}\n") == (sha, "real-piece")  # no list: as before
 
 
+def test_the_footers_approach_names_the_reruns_attempt(tmp_path: Path, vtmp: Path, lead_lg: Ledger,
+                                                         monkeypatch: pytest.MonkeyPatch) -> None:
+    """Usage check 2026-12-19 §1.7: all 26 discarded approaches of a delegated run read "(no approach named)": the hook
+    re-runs the DONE report, so the implementer had nowhere to name one. The footer's `approach:` line is read as the
+    `piece:` line is and recorded as the re-run's config.approach."""
+    from benchbook.checks import verify_requests
+    from benchbook.checks.verify_requests import reported_approach
+
+    report = ("Done.\n\n## 범위 밖\n- `src/a.py` 누락\n  approach: not-this-one\napproach: cache-first\npiece: media\n"
+              "DONE abc1234\n")
+    assert reported_approach(report) == "cache-first"
+    assert reported_approach("approach: two words\nDONE abc1234\n") is None
+    assert reported_approach("approach: a\napproach: b\nDONE abc1234\n") is None  # two names: neither
+    repo = make_repo(tmp_path / "repo", '[checks.unit]\ncmd = "false"\n[guard]\nbase = "main"\n')
+    sha = piece(repo, "media", {"impl.txt": "fixed\n"})
+    data = {"piece": "media", "commit": sha, "agent_type": "impl", "repo": str(repo), "session_id": "session",
+            "report_sha256": "a" * 64, "approach": "cache-first"}
+    monkeypatch.setenv("BENCHBOOK_AGENT", lead_lg.agent)
+    spool = tmp_path / "spool"
+    spool.mkdir()
+    verify_requests.process(data, lead_lg.project_id, uuid.uuid4(), spool)
+    rows = lead_lg.sql_internal("SELECT config FROM benchbook.experiments WHERE project_id = %s", (lead_lg.project_id,))
+    assert rows and all(r["config"]["approach"] == "cache-first" for r in rows)
+    [claim] = lead_lg.sql_internal("SELECT tags, payload FROM benchbook.claims WHERE project_id = %s"
+                                   " AND 'discarded' = ANY(tags)", (lead_lg.project_id,))
+    assert "approach:cache-first" in claim["tags"] and claim["payload"]["approach"] == "cache-first"
+
+
+def test_a_later_report_naming_another_approach_runs_again(tmp_path: Path, vtmp: Path, lead_lg: Ledger,
+                                                            monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review of PR #75 (P2): the shared result of a commit's run was reused for a later report of the same agent and
+    commit that named an approach, so its attempt and discarded claim kept no name. A report naming another approach
+    runs again; the same report from its two hooks still runs once."""
+    from benchbook.checks import verify_requests
+
+    repo = make_repo(tmp_path / "repo", '[checks.unit]\ncmd = "false"\n[guard]\nbase = "main"\n')
+    sha = piece(repo, "media", {"impl.txt": "fixed\n"})
+    monkeypatch.setenv("BENCHBOOK_AGENT", lead_lg.agent)
+    spool = tmp_path / "spool"
+    spool.mkdir()
+    base = {"piece": "media", "commit": sha, "agent_type": "impl", "repo": str(repo), "session_id": "session"}
+
+    def approaches() -> list[str | None]:
+        rows = lead_lg.sql_internal("SELECT config FROM benchbook.experiments WHERE project_id = %s ORDER BY"
+                                    " created_at, id", (lead_lg.project_id,))
+        return [r["config"].get("approach") for r in rows]
+
+    def discarded() -> set[str | None]:
+        return {r["payload"].get("approach") for r in lead_lg.sql_internal(
+            "SELECT payload FROM benchbook.claims WHERE project_id = %s AND 'discarded' = ANY(tags)",
+            (lead_lg.project_id,))}
+
+    verify_requests.process({**base, "report_sha256": "a" * 64}, lead_lg.project_id, uuid.uuid4(), spool)
+    assert set(approaches()) == {None}
+    named = {**base, "report_sha256": "b" * 64, "approach": "cache-first"}
+    verify_requests.process(named, lead_lg.project_id, uuid.uuid4(), spool)  # none, then a name
+    assert "cache-first" in approaches() and "cache-first" in discarded()
+    runs = len(approaches())
+    verify_requests.process(named, lead_lg.project_id, uuid.uuid4(), spool)  # the same report from its other hook
+    assert len(approaches()) == runs
+    verify_requests.process({**named, "report_sha256": "c" * 64, "approach": "retry-loop"}, lead_lg.project_id,
+                            uuid.uuid4(), spool)  # one name, then another
+    assert "retry-loop" in approaches() and discarded() == {None, "cache-first", "retry-loop"}
+
+
 def test_verify_requests_retry_and_reuse_only_the_same_environment_failure(
         tmp_path: Path, vtmp: Path, lead_lg: Ledger, monkeypatch: pytest.MonkeyPatch) -> None:
     from benchbook.checks import verify_requests

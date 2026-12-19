@@ -53,6 +53,7 @@ class PieceState:
     guard_touched: bool | None = None  # None: no attempt of the commit says
     guard_files: list[str] = field(default_factory=list)  # the weakened ones (T04); every touched one for old runs
     guard_weakened: bool | None = None
+    guard_reasons: dict[str, str] = field(default_factory=dict)  # why each one is weakened (guard.weakened_reasons)
     tests_added: list[str] = field(default_factory=list)  # guarded files only added to (T04)
     checks_changed: bool | None = None
 
@@ -157,8 +158,8 @@ def _describe(lg: Ledger, p: Piece) -> PieceState:
 
     pid, tag = lg.project_id, f"piece:{p.piece}"
     rows = lg.sql_internal(_CLAIM, _claim_params(lg, p))
-    attempts = [attempt_summary(r["id"], r["author"], r["metrics"]) for r in
-                lg.sql_internal(_ATTEMPTS, (pid, p.piece, p.commit))]
+    runs = lg.sql_internal(_ATTEMPTS, (pid, p.piece, p.commit))
+    attempts = [attempt_summary(r["id"], r["author"], r["metrics"]) for r in runs]
     s = PieceState(p.piece, p.commit, UNREPORTED, "")
     s.discarded = int(lg.sql_internal(_DISCARDED, (pid, [DISCARDED_TAG, tag]))[0]["n"])
     s.open_findings = [r["id"] for r in lg.sql_internal(_FINDINGS, (pid, [FINDING_TAG, tag]))]
@@ -168,6 +169,9 @@ def _describe(lg: Ledger, p: Piece) -> PieceState:
     s.checks_changed = _flag(a["checks_changed"] for a in attempts)
     s.guard_weakened = _flag(a["guard_weakened"] for a in attempts)
     s.guard_files = sorted({f for a in attempts if a["guard_weakened"] is True for f in a["weakened_files"]})
+    s.guard_reasons = {str(f): str(why) for r in runs
+                       if isinstance((r["metrics"] or {}).get("guard_weakened_reasons"), dict)
+                       for f, why in r["metrics"]["guard_weakened_reasons"].items()}
     s.tests_added = sorted({f for a in attempts if a["guard_touched"] is True for f in a["guard_files"]}
                            - set(s.guard_files))
     if not rows:
@@ -264,7 +268,8 @@ def render(states: Sequence[PieceState], *, project: str, agent: str, token: boo
                 ids = ", ".join(_short("claim", i) for i in s.open_findings[:10])
                 lines.append(f"  - open out-of-scope findings: {ids}{' ...' if len(s.open_findings) > 10 else ''}")
             if s.guard_files:
-                shown = ", ".join(_code(f, 80) for f in s.guard_files[:5])
+                shown = ", ".join(_code(f, 80) + (f" ({_escape(s.guard_reasons[f])})" if f in s.guard_reasons else "")
+                                  for f in s.guard_files[:5])
                 lines.append(f"  - tests weakened: {shown}{' ...' if len(s.guard_files) > 5 else ''}")
             if s.tests_added:
                 shown = ", ".join(_code(f, 80) for f in s.tests_added[:5])

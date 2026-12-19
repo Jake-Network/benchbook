@@ -95,7 +95,7 @@ the other work's own folder avoids all of this.
   whitespace collapsing and dropping a trailing colon. A heading section ends at the next heading of the same or a
   higher level (deeper headings inside it are group labels); a bold-line section ends at the next heading of any
   level or the next bold line. A thematic break (`---`) ends either, and so do the lines that close a completion
-  report, `piece: <slug>` and `DONE <sha>`, when they are not indented deeper than the section's items (the hook
+  report, `approach: <name>`, `piece: <slug>` and `DONE <sha>`, when they are not indented deeper than the section's items (the hook
   reads the commit and the piece to re-run by the same rule), so a report that writes them right under its last
   item does not add them to that item; indented under an item, such a line is part of that item. Every such section
   in the report is read.

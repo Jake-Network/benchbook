@@ -292,7 +292,7 @@ def test_an_unrecorded_run_is_explained_once_per_session_agent_and_check(gate_re
     data = fixture("post_tool_use_bash.json", gate_repo, piped)
     first = _hint(hook("bash-result", data, env, gate_repo))
     assert "check unit was not recorded (inside a pipeline or list" in first
-    assert "`benchbook --agent NAME check run unit`" in first
+    assert "`benchbook --agent benchbook-worker check run unit`" in first  # the fixture's agent_type
     assert _hint(hook("bash-result", data, env, gate_repo)) == ""  # told once
     assert "check unit" in _hint(hook("bash-result", {**data, "agent_id": "agent-impl-2"}, env, gate_repo))
     assert "check unit" in _hint(hook("bash-result", {**data, "session_id": "s-bash-2"}, env, gate_repo))
@@ -307,6 +307,58 @@ def test_an_unrecorded_run_is_explained_once_per_session_agent_and_check(gate_re
     [row] = wait_attempts(lg, 1)
     assert row["config"]["checks"] == ["unit"] and row["metrics"]["checks"] == {"unit": "ok"}
     assert [o["kind"] for o in observed(tmp_path)] == ["unrecordable"] * 6 + ["direct"]
+
+
+def test_the_hint_names_the_subagent_type_and_a_shorter_recorded_run(gate_repo: Path, tmp_path: Path,
+                                                                     lg: Ledger) -> None:
+    """Field report 2026-12-19 (§1.2): agents piped checks into tail to save context, and the hint's `check run`
+    printed the whole output; NAME did not say that an implementer's run counts only under its own name."""
+    env = cli_env(tmp_path)
+    data = {**fixture("post_tool_use_bash.json", gate_repo, f"{PY} check_ok.py | tail"), "agent_type": "implementer",
+            "agent_id": "agent-impl-9", "session_id": "s-bash-type"}
+    said = _hint(hook("bash-result", data, env, gate_repo))
+    assert "`benchbook --agent implementer check run unit`" in said and "NAME" not in said
+    assert "`set -o pipefail; benchbook --agent implementer check run unit 2>&1 | tail -20` is recorded too" in said
+
+
+def test_the_hints_shorter_run_is_recorded_and_keeps_the_exit_status(tmp_path: Path, code_project: str,
+                                                                     db_url: str) -> None:
+    """Review of PR #75 (P2): `check run ... 2>&1 | tail -20` exited 0 for a failed check, since a pipeline's status is
+    its last command's. The command the hint gives, run as written: the check's status, the run recorded, and the
+    Bash hook leaves it to check run."""
+    cfg = GATE_CONFIG.replace("[guard]", '[checks.broken]\ncmd = "false"\n\n[guard]')
+    repo = make_checkout(tmp_path / "repo", code_project, cfg=cfg.format(project=code_project, py=PY))
+    start_piece(db_url, code_project, repo)
+    env = cli_env(tmp_path)
+    data = {**fixture("post_tool_use_bash.json", repo, "false | tail"), "agent_type": "implementer"}
+    said = _hint(hook("bash-result", data, env, repo))
+    [shown] = [x for x in re.findall(r"`([^`]+)`", said) if "tail -20" in x]
+    exits = {}
+    for check in ("unit", "broken"):
+        command = shown.replace("benchbook ", f"{SCRIPT} ", 1).replace("check run broken", f"check run {check}")
+        exits[check] = subprocess.run(["bash", "-c", command], cwd=repo, env=env, capture_output=True,
+                                      timeout=120).returncode
+        out = hook("bash-result", {**data, "tool_input": {"command": command}, "session_id": f"s-{check}"}, env, repo)
+        assert _hint(out) == ""
+    assert exits == {"unit": 0, "broken": 1}
+    lg = Ledger.open(project=code_project, agent="lead", database_url=db_url)
+    rows = wait_attempts(lg, 2)
+    assert sorted(r["config"]["checks"][0] for r in rows) == ["broken", "unit"]
+    assert {r["author"] for r in rows} == {"implementer"}
+
+
+@pytest.mark.parametrize("harness", ["codex", "gemini", "cursor", "opencode", "pi"])
+def test_only_claude_code_gets_the_pipefail_run(tmp_path: Path, harness: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review of PR #75: `set -o pipefail` is an error in a POSIX sh such as dash, which ends the shell before the check
+    runs. Only Claude Code's Bash tool is known to run bash or zsh."""
+    from benchbook.hooks.harnesses import ShellCall
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setattr("benchbook.hooks.session_notes.notes_dir", lambda session: tmp_path / "notes")
+    call = ShellCall(harness, "true | cat", tmp_path, {}, session_id=f"s-{harness}")
+    said = check_hooks.hint(call, check_hooks.Match("quick", "unrecordable", tmp_path), "inside a pipeline")
+    text = said or "".join(p.read_text() for p in (tmp_path / "notes").glob("check-hint-*.md"))
+    assert "check run quick" in text and "pipefail" not in text and "tail -20" not in text
 
 
 def test_the_hint_is_given_once_per_repository_too(gate_repo: Path, tmp_path: Path, code_project: str) -> None:

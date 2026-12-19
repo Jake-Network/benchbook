@@ -145,6 +145,7 @@ def test_mutation_of_imports(tmp_path: Path, vtmp: Path, lead: Ledger, files: di
     else:
         assert out.decision is None and out.person, out.reason
         assert v.integrity.guard_weakened_files
+        assert set(v.integrity.guard_reasons) == set(v.integrity.guard_weakened_files)  # and why, for the person
 
 
 @pytest.mark.parametrize("updated", [
@@ -163,6 +164,38 @@ def test_import_rewrite_preserves_the_original_test_bindings(tmp_path: Path, upd
     base = git(repo, "rev-parse", "HEAD")
     sha = piece(repo, "changed-import", {path: updated + test})
     assert guard.classify_guard(repo, base, sha, [path]) == ([], [], [path])
+
+
+ORIGINAL = ("import pytest\n\n\ndef test_total():\n    assert total([1, 2]) == 3\n    assert total([]) == 0\n\n\n"
+            "def test_empty():\n    assert total(None) == 0\n")
+
+
+@pytest.mark.parametrize(("updated", "reason"), [
+    (ORIGINAL.replace("    assert total([]) == 0\n", ""), "1 assert removed"),
+    (ORIGINAL.split("\n\n\ndef test_empty")[0] + "\n", "1 test removed, 1 assert removed"),
+    (ORIGINAL.replace("== 3", "== 4"), "1 assert line rewritten"),
+    # review of usage-check-2: a loosened assertion read "assertions changed, none removed", which sounds harmless
+    (ORIGINAL.replace("assert total([1, 2]) == 3", "assert total([1, 2]) or True"), "1 assert line rewritten"),
+    (ORIGINAL.replace("def test_empty", "@pytest.mark.skip\ndef test_empty"), "skip marker added"),
+    (ORIGINAL.replace("import pytest\n", ""), "lines deleted or changed"),
+    # review of PR #75: an assertion turned into a comment, or into a string, is removed, not rewritten
+    (ORIGINAL.replace("    assert total([]) == 0\n", "    # assert removed while investigating\n    pass\n"),
+     "1 assert removed"),
+    (ORIGINAL.replace("    assert total([]) == 0\n", '    print("assert total([]) == 0")\n'), "1 assert removed"),
+], ids=["assert", "test", "expected-value", "loosened", "skip", "other", "commented-out", "in-a-string"])
+def test_weakened_reasons_say_what_the_change_did(tmp_path: Path, updated: str, reason: str) -> None:
+    """Usage check 2026-12-19 §1.5: all 21 decisions sent to a person were intended test changes (imports moved, an
+    expected value updated by a review), and the brief named only the files."""
+    repo = make_repo(tmp_path / "repo")
+    path = "tests/test_total.py"
+    (repo / path).write_text(ORIGINAL)
+    git(repo, "add", path)
+    git(repo, "commit", "-qm", "original tests")
+    base = git(repo, "rev-parse", "HEAD")
+    sha = piece(repo, "changed", {path: updated})
+    assert guard.classify_guard(repo, base, sha, [path]) == ([], [], [path])
+    assert guard.weakened_reasons(repo, base, sha, [path]) == {path: reason}
+    assert guard.weakened_reasons(repo, base, sha, [path], [path]) == {path: "pytest config changed"}
 
 
 # New guarded files (status A): a binary file is added; a new conftest.py in a folder that had files is added only when
