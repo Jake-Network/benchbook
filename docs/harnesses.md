@@ -143,7 +143,7 @@ definition."
 **Boundary context.** `SessionStart` covers startup, resume, clear, fork and compaction. The hook returns
 `hookSpecificOutput.additionalContext` with the firing event name. The reference says, “After Codex compacts a
 root session, `SessionStart` hooks that match `source: "compact"` run before the next model request.”
-`PostToolUse` accepts the same output shape for pending notes. [Codex hooks reference](https://learn.chatgpt.com/docs/hooks)
+`PostToolUse` accepts the same output shape for pending notes and the unrecorded-check hint (docs/claude-code.md). [Codex hooks reference](https://learn.chatgpt.com/docs/hooks)
 
 **Shell result.** codex_hooks.md, "Tool coverage": "Shell commands | Yes | Yes | Match as `Bash`." and "Unified exec
 (`exec_command`) | Yes | Yes | Match as `Bash`." "PostToolUse": "For Bash, it also runs after commands that exit
@@ -192,7 +192,7 @@ when the hook runs". "Matcher Configuration", for preToolUse / postToolUse / pos
 **Boundary context.** Cursor documents `sessionStart.additional_context` as “Additional context to add to the
 conversation's initial system context”. The hook resolves the checkout from the first workspace root when the
 event has no `cwd`. `postToolUse` and `postToolUseFailure` accept `additional_context` for
-pending notes. They identify the same session with `conversation_id`. The same reference says sessionStart "runs as
+pending notes and the unrecorded-check hint. They identify the same session with `conversation_id`. The same reference says sessionStart "runs as
 fire-and-forget; the agent loop does not wait for or enforce a blocking response", so a brief that takes long may
 miss the first model request. [Cursor hooks reference](https://cursor.com/docs/hooks)
 
@@ -235,7 +235,7 @@ same field. Whether a follow-up can hold a piece open is to be confirmed.
 
 **Boundary context.** `SessionStart` on startup, resume or clear accepts `hookSpecificOutput.additionalContext`.
 Gemini adds it to history in interactive mode and prepends it to the prompt in non-interactive mode. `AfterTool`
-accepts the same field for pending notes. `PreCompress` is advisory and “cannot block or modify the compression
+accepts the same field for pending notes and the unrecorded-check hint. `PreCompress` is advisory and “cannot block or modify the compression
 process”. [Gemini CLI hooks reference](https://geminicli.com/docs/hooks/reference/)
 
 **Manifest.** gemini_hooks_ref.md, "Configuration schema": "Hooks are defined in `settings.json` within the `hooks`
@@ -266,7 +266,7 @@ schema": `session_id`, `transcript_path`, `cwd`, `hook_event_name`, `timestamp`.
 **Boundary context.** The server plugin uses `ctx.session.hook("context")`, which “runs for the agent loop,
 including tool-driven continuations.” It adds the brief to `event.system` on the first outgoing model request
 and keeps the same snapshot in subsequent requests from that session and checkout. Pending notes drain on the
-next context hook. The plugin resolves the session with `ctx.session.get({ sessionID })` and reads its
+next context hook. The bridge ignores `bash-result`'s answer, so the unrecorded-check hint is queued as a note. The plugin resolves the session with `ctx.session.get({ sessionID })` and reads its
 `location.directory` and optional `subpath`. [Server plugin reference](https://opencode.ai/docs/build/plugins/server/),
 [Session.Info schema](https://opencode.ai/docs/api)
 
@@ -282,7 +282,7 @@ stderr. Background or signalled results with a null exit code remain unrecordabl
 **Boundary context.** `session_start` is “Fired when a session is started, loaded, or reloaded.” The extension
 uses `ctx.cwd` and `ctx.sessionManager.getSessionId()` and returns the brief as a custom message from the first
 `before_agent_start`. On `tool_result` it appends pending notes to the model-facing `content` and preserves
-`structuredContent`. [Pi extension reference](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md)
+`structuredContent`; the unrecorded-check hint is queued as a note, so it arrives with the same tool result. [Pi extension reference](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md)
 
 **Shell result.** Pi exposes the result's `toolName`, `toolCallId`, `input`, `isError` and `structuredContent`.
 Its built-in `bash` accepts `command` and emits `structuredContent.exit_code` and `structuredContent.output`

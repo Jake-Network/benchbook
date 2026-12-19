@@ -819,9 +819,17 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
 - **Adoption is idempotent.** A copy's name derives from the original's, and it is written only when neither it nor its
   record in `adopted.done` exists. An entry keeps its receipt through rotations; for a check attempt that is its
   experiment id, so a retry after the database committed reuses the row.
-- **Hook matching is word equality** after dropping quotes, leading assignments and redirections, with one leading
-  `cd DIR &&` and optional `{junit}`, from the repo root. Pipelines and lists are observed, not recorded (their exit
+- **Hook matching is word equality** after dropping quotes, leading assignments and output redirections, with one
+  leading `cd DIR &&` and optional `{junit}`, from the repo root. Output redirections (`> f`, `2>&1`) leave the
+  exit code the check's; an input redirection the declaration lacks, or output written into a path the check names,
+  changes what ran, so those are observed, not recorded. Pipelines and lists are observed, not recorded (their exit
   code is not the check's); `check run` is recorded once, by the wrapper.
+- **An unrecorded check run is explained to the agent that ran it.** In one field ledger 154 of 190 observed runs were
+  `unrecordable` (`check > out.txt; tail out.txt`, `check | tail`) and only hook.log said so, so agents kept
+  running checks that way. When `check run` would have recorded the run, the bash-result hook answers one line naming
+  it, once per session, agent and check (a marker file, no database), so a repeated pipeline costs no context.
+  Recording a pipeline's run was not chosen: the hook input carries the exit code of the whole command,
+  which is the last command's.
 - **The completion gate fails open** on no project, no checks, no piece, no commit, a project outside the code pack, or
   any error.
 - **The completion gate holds a task only on a live piece's branch** (a live `piece start` intent names it, or

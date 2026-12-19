@@ -14,13 +14,16 @@ no piece, or no commit.
 
 Matching rule (docs/claude-code.md): the command and the declaration are split into words the way the shell would
 (quotes removed), leading VAR=value assignments (and `env` with them) and redirections are dropped, and the words
-must then be equal. One leading `cd DIR &&` is allowed (the check runs in DIR). A word with {junit} in the declaration
-matches a word of that shape or nothing. A successful raw Bash call of a JUnit check is observed only: a shared
-report path cannot identify its producing invocation. Run it with `benchbook check run NAME`, which gives each
-invocation its own report path and validates its report. The check must have run from the repository root.
+must then be equal. Output redirections (`> f`, `>> f`, `2>&1`, `&> f`) leave the exit code the check's, so the
+run is still `direct`; an input redirection the declaration does not have, or output written into a path the check
+names, makes it `unrecordable`. One leading `cd DIR &&` is allowed (the check runs in DIR). A word with {junit} in
+the declaration matches a word of that shape or nothing. A successful raw Bash call of a JUnit check is observed
+only: a shared report path cannot identify its producing invocation. Run it with `benchbook check run NAME`, which
+gives each invocation its own report path and validates its report. The check must have run from the repository root.
 A command that contains the check inside a pipeline or a list (`check | tail`, `a && check`) is observed but not
 recorded: its exit code is not the check's. `benchbook check run NAME` is observed and not recorded either: the wrapper
-records it itself.
+records it itself. When a run the wrapper would have recorded is unrecordable, the agent that ran it gets one line
+saying so and naming the wrapper, once per session, agent and check (a marker file under the state directory).
 
 Every match is appended to observed.jsonl in the spool directory: the denominator of the record coverage metric.
 """
@@ -45,6 +48,7 @@ EVENT = "bash-result"
 VIA = "bash-hook"
 MAX_INPUT = 2_000_000
 OBSERVED = "observed.jsonl"
+HINTS = "check-hints"  # under the state directory: one empty file per session, agent and check already told
 CONTROL = frozenset({"|", "||", "&&", ";", "&", "|&", ";;", "(", ")"})
 _ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 _EXIT = re.compile(r"Exit code (-?\d+)\s*$")
@@ -105,6 +109,32 @@ def segments(ws: list[str]) -> tuple[list[list[str]], list[str]]:
     return [_strip_env(s) for s in segs], ops
 
 
+def redirections(ws: list[str]) -> list[tuple[str, str]]:
+    """(operator, target) of each redirection segments drops, in order. A file descriptor written before the operator
+    is not part of it: `2>&1` is (">&", "1")."""
+    return [(w, ws[i + 1] if i + 1 < len(ws) else "") for i, w in enumerate(ws)
+            if w not in CONTROL and _is_op(w) and any(c in w for c in "<>")]
+
+
+def _inputs(ws: list[str]) -> list[tuple[str, str]]:
+    return sorted(r for r in redirections(ws) if "<" in r[0])
+
+
+def _redirect_problem(ws: list[str], declared_inputs: list[tuple[str, str]], ran: list[list[str]]) -> str:
+    """Why a command whose words equal a declared check's still is not that check, or "". Output redirections
+    leave the exit code the check's; reading other input, or writing into a path the check names (truncated before
+    the check starts), does not run the declared check."""
+    if _inputs(ws) != declared_inputs:
+        return "an input redirection the declaration does not have"
+    named = {os.path.normpath(p) for w in (x for seg in ran for x in seg) for p in (w, w.partition("=")[2]) if p}
+    for op, target in redirections(ws):
+        if op.endswith("&") and (target.isdigit() or target == "-"):
+            continue  # 2>&1, >&2, >&-: a file descriptor, not a file
+        if target and os.path.normpath(target) in named:
+            return f"its output is redirected into {target}, a path the check names"
+    return ""
+
+
 def _strip_env(seg: list[str]) -> list[str]:
     i = 0
     if seg[:1] == ["env"]:
@@ -143,6 +173,7 @@ class Declared:
     name: str
     segs: list[re.Pattern[str]]
     ops: list[str]
+    inputs: list[tuple[str, str]]  # the declaration's own input redirections (_redirect_problem)
 
 
 def declare(checks: dict[str, Any]) -> list[Declared]:
@@ -153,7 +184,7 @@ def declare(checks: dict[str, Any]) -> list[Declared]:
             continue
         segs, ops = segments(ws)
         if all(segs):
-            out.append(Declared(name, [_word_pattern(s) for s in segs], ops))
+            out.append(Declared(name, [_word_pattern(s) for s in segs], ops, _inputs(ws)))
     return out
 
 
@@ -211,6 +242,8 @@ def match(command: str, cwd: Path, load: Any = config.load) -> Match | None:
     declared = declare(cfg.checks)
     for d in declared:
         if _equal(d, rest, rest_ops):
+            if why := _redirect_problem(ws, d.inputs, rest):
+                return Match(d.name, "unrecordable", where, cfg.project, why)
             return Match(d.name, "direct", where, cfg.project, junit=cfg.checks[d.name].junit,
                          definition=cfg.checks[d.name].definition)
     for d in declared:
@@ -316,35 +349,68 @@ def bash_start(harness: str = "claude-code") -> int:
 def bash_result(harness: str = "claude-code") -> int:
     """harness: which harness runs the hook (`--harness` in its manifest); harnesses.py reads its input."""
     config.hold_notices()  # the harness runs this: nothing may reach stderr
-    from .harnesses import answer, shell_call
+    from .harnesses import answer, context_answer, shell_call
 
-    output = ""
+    texts: list[str] = []
+    event: str | None = None
     try:
         data = _read_input()
         from .session_notes import deliver, for_lead
 
-        if harness == "claude-code" and data.get("session_id") and for_lead(data):
+        if harness == "claude-code":
             event = "PostToolUseFailure" if data.get("hook_event_name") == "PostToolUseFailure" else "PostToolUse"
-            if notes := deliver(data["session_id"]):
-                output = json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": notes}},
-                                    ensure_ascii=False) + "\n"
+            if data.get("session_id") and for_lead(data) and (notes := deliver(data["session_id"])):
+                texts.append(notes)
         call = shell_call(harness, data)
         if call is None:
             return 0
         found = match(call.command, call.cwd)
         if found is None:
             return 0
-        _record(call, found)
+        if (why := _record(call, found)) and (line := hint(call, found.check, why)):
+            texts.append(line)
     except Exception:  # noqa: BLE001 - a hook must not fail the tool call
         import traceback
 
         _log(f"{EVENT} failed ({harness}): " + traceback.format_exc())
     finally:
-        sys.stdout.write(output or answer(harness))
+        sys.stdout.write(context_answer(harness, "notes", "\n\n".join(texts), event) if texts else answer(harness))
     return 0
 
 
-def _record(call: ShellCall, found: Match) -> None:
+def hint(call: ShellCall, check: str, why: str) -> str:
+    """The line that tells the agent which ran a declared check why the run was not recorded and how to record one,
+    once per session, agent and check: an empty marker file under the state directory says it was told (no database).
+    Returned for the harnesses that read the hook's answer as context; OpenCode's and Pi's bridges read only the
+    notes hook's answer, so for them it is queued as a session note, which they deliver after the tool result."""
+    import hashlib
+
+    from .session_notes import notes_dir, write_note
+
+    agent = call.data.get("agent_id") if call.harness == "claude-code" else None
+    key = "\0".join((call.harness, call.session_id or "", agent if isinstance(agent, str) else "", check))
+    name = hashlib.sha256(key.encode("utf-8")).hexdigest()[:32]
+    if call.session_id:
+        marker = config.state_dir() / HINTS / name
+        marker.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        try:
+            os.close(os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+        except FileExistsError:
+            return ""
+    line = (f"benchbook: this run of the declared check {check} was not recorded ({why}). To record a run, use "
+            f"`benchbook --agent NAME check run {shlex.quote(check)}` (NAME: your agent name) "
+            "from the repository root.")
+    if call.harness in ("opencode", "pi"):
+        if (notes := notes_dir(call.session_id)) is not None:
+            notes.mkdir(parents=True, exist_ok=True, mode=0o700)
+            write_note(notes / f"check-hint-{name}.md", line)
+        return ""
+    return line
+
+
+def _record(call: ShellCall, found: Match) -> str:
+    """Spool a direct run, append the observation. Returns why the run was not recorded when `benchbook check run`
+    would record it (a pipeline or list, a redirection, a raw JUnit pass, a subdirectory), else ""."""
     from ..checks.run import find_repo, git_state, head_branch, resolve_piece, spool_attempt
     from .spooler import _spool_dir
 
@@ -353,6 +419,7 @@ def _record(call: ShellCall, found: Match) -> None:
     repo = find_repo(found.cwd)
     piece, piece_from = resolve_piece(None, head_branch(repo) if repo else None)
     kind, reason = found.kind, found.reason
+    fixable = reason if kind == "unrecordable" else ""
     spool = _spool_dir()
     spool.mkdir(parents=True, exist_ok=True, mode=0o700)
     state = None
@@ -362,12 +429,15 @@ def _record(call: ShellCall, found: Match) -> None:
         elif found.junit and res.status == "ok":
             command = f"benchbook check run {shlex.quote(found.check)}"
             kind, reason = "unrecordable", f"JUnit evidence requires an invocation-specific report; run {command}"
+            fixable = "a raw Bash pass of a JUnit check never counts: a shared report path cannot show which run " \
+                "wrote it"
         elif not project:
             kind, reason = "unrecordable", "no project"
         elif piece is None:
             kind, reason = "unrecordable", "no piece (HEAD is detached and BENCHBOOK_PIECE is unset)"
         elif repo is not None and found.cwd.resolve() != repo:
             kind, reason = "unrecordable", "not run from the repository root, where a declared check runs"
+            fixable = "it ran outside the repository root"
         elif repo is None or (state := git_state(repo)) is None or state.sha is None:
             kind, reason = "unrecordable", "no commit at HEAD"
     line: dict[str, Any] = {
@@ -381,7 +451,7 @@ def _record(call: ShellCall, found: Match) -> None:
     _observe(spool, line)
     if kind != "direct" or project is None or piece is None or state is None or state.sha is None:
         _log(f"{EVENT}: observed {found.check} ({kind}{': ' + reason if reason else ''})")
-        return
+        return fixable
     entry: dict[str, Any] = {
         "piece": piece, "piece_from": piece_from, "check": found.check, "status": res.status,
         "exit_code": res.exit_code, "duration_ms": call.duration_ms,
@@ -393,6 +463,7 @@ def _record(call: ShellCall, found: Match) -> None:
         entry["harness"] = call.harness
     spool_attempt(EVENT, project, entry)
     _log(f"{EVENT}: queued {found.check} {res.status} (exit {res.exit_code}) for piece {piece} at {state.sha[:12]}")
+    return ""
 
 
 def _base_branches(cfg: config.LocalConfig) -> set[str]:

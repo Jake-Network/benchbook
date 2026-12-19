@@ -260,9 +260,11 @@ imported), and compares the command with each declared check:
 
 - Both are split into words the way the shell would, so quoting does not matter (`pytest -k 'a b'` is
   `pytest -k "a b"`).
-- Leading `VAR=value` assignments (also after `env`) and redirections (`2>&1`, `> out.txt`) are dropped: they
-  change the environment or where the output goes, not which check ran. A number written right before `>` is read
-  as a file descriptor.
+- Leading `VAR=value` assignments (also after `env`) and output redirections (`> out.txt`, `>> out.txt`,
+  `2>&1`, `&> out.txt`) are dropped: they change the environment or where the output goes, not which check ran or
+  its exit code, so `uv run pytest -q > out.txt 2>&1` is the check. A number written right before `>` is read as a
+  file descriptor. An input redirection (`<`, `<<<`, `<>`) the declaration does not have, or output redirected
+  into a path the check names (`ruff check src > src`, `--junitxml=r.xml > r.xml`), is `unrecordable`.
 - One leading `cd DIR &&` is allowed; the check is then looked up, and its commit read, in DIR.
 - The check must have run from the repository root, where a declared check runs; the same words run in a
   subdirectory are observed as `unrecordable`.
@@ -281,6 +283,13 @@ wrapper records it itself. A check inside a pipeline or list (`check | tail`, `m
 repository root or in the background, interrupted, or without an exit code, piece or commit is `unrecordable`:
 observed, not recorded. Every match is appended to `observed.jsonl` in the
 spool directory (docs/code-brief.md, "Record coverage").
+
+When `benchbook check run NAME` would have recorded what the hook could not (a pipeline or list such as
+`check > out.txt; tail out.txt`, one of the redirections above, a raw pass of a JUnit check, a run outside the
+repository root), the agent that ran it gets one line as the call's `additionalContext`: why the run was not
+recorded and `benchbook --agent NAME check run <check>` to record one. It comes once per session, agent (`agent_id`)
+and check; an empty marker file under `~/.local/state/benchbook/check-hints/` says it was given, so the hint costs no
+database access, and a Bash call that is not a declared check never reaches it.
 
 A failed attempt gets a failure signature from the tool result's error text (docs/code-verify.md, "Failure signatures"); the
 output itself is never stored. A command that is not a declared check leaves nothing behind (no spool entry, no log

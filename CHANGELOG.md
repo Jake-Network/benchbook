@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Hooks and plugins
+
+- A declared check run the Bash hook cannot record (`check > out.txt; tail out.txt`, `check | tail`, a raw pass of a
+  JUnit check, a run outside the repository root) now gives the agent that ran it one line, once per session, agent
+  and check: why, and `benchbook --agent NAME check run <check>` to record one. A check run with an input redirection
+  its declaration lacks, or with its output redirected into a path it names, is no longer recorded as the check.
+
 ### Code pack: verified completion
 
 - A `piece: <slug>` or `DONE <sha>` line ends a report's out-of-scope section, so an item written right above them
