@@ -33,6 +33,9 @@
   A re-run of a superseded completion is recorded and decides nothing, and the PR summary shows it `claimed only`
   (an open completion of the same commit, if there is one, is read instead); a supersede waits for a re-run that is
   deciding the same completion.
+- A report's `approach: <name>` footer line, read as its `piece:` line is, names the approach of the automatic
+  re-run's attempt (`config.approach`), so a failure of a delegated piece is a discarded approach with a name; like
+  `piece:` and `DONE`, the line ends an out-of-scope section written right above it.
 
 ### Brief and status
 
@@ -53,6 +56,8 @@
   first in the section, before newer single failures, and `benchbook status` and the viewer count a piece refuted
   by such a failure as `rerun failed (environment suspected)` (`rerun_environment`), not as a red `rerun mismatch`. Its
   `test changed since` mark is judged claim by claim (`test changed since for 1 of 3 claims` when only some changed).
+- While no line it shows names an approach, the code brief titles "Discarded approaches, do not repeat" "Failed
+  re-runs by signature".
 - `brief --here` (and the boundary hooks) leave out of the scope an untracked file at the repository root whose
   suffix no tracked file has, such as a dropped `.docx` or `.zip`; untracked files in directories still count.
 

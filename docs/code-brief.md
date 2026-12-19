@@ -49,7 +49,8 @@ It shows, in this order:
    `check verify` of the commit, in one run or several, under the same definition (`metrics.check_definitions`), or
    until one later run finishes every check it declares, whatever their definitions. A pass of another check (`--checks
    lint`), the implementer's own runs and other experiments of the piece leave it.
-4. **Discarded approaches, do not repeat**: the claims above for the pieces in scope, each with its approach, piece,
+4. **Discarded approaches, do not repeat** (titled **Failed re-runs by signature** while no line it shows names an
+   approach): the claims above for the pieces in scope, each with its approach, piece,
    signature, first attempt and number of failed attempts; most recently failed first. A failure signature that
    discarded approaches of 3 or more different pieces share is one line instead, before the others whatever its age
    (a test changed since for all its claims still sends it to the end), with its newest claim's id: `- c:1a2b3c4d same failure on 14 pieces, environment suspected: <signature> · pc-docs,

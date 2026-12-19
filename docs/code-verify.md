@@ -508,7 +508,9 @@ and leaves no claim (its failure still shows up as "seen before"); an interrupte
 **Where the approach comes from.** `config.approach` of the attempt: `benchbook check run <check> --approach NAME`,
 or `BENCHBOOK_APPROACH` in the implementer's environment (1-100 characters without spaces; it becomes a tag).
 The pack's `dedup_ignore` holds `approach`, so naming an approach never makes a run new. The Bash hook and `check
-verify` record no approach.
+verify` run by hand record none. The hook's automatic re-run of a DONE report records the report's `approach:
+<name>` footer line, read as its `piece:` line is (no deeper than the out-of-scope items before it, outside fenced
+code, exactly one name), so a delegated implementer, which never runs `check verify` itself, can name what it tried.
 
 **When the piece is verified later** the claim stays as it is: a discarded approach records that this approach
 failed this way, and a verified commit (likely another approach) does not undo that. A lead who finds the failure was

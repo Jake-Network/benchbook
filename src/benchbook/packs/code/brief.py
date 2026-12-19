@@ -738,6 +738,9 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
             s.tail = ["- none recorded"]
         return s
 
+    # with no shown line naming an approach the section lists failures, not approaches (usage check §1.7: all 26)
+    named_approach = not discarded or any((x["payload"] or {}).get("approach")
+                                          for r in discarded[: limits["discarded"]] for x in r.get("rows") or [r])
     sections = [
         section("Last verified commit per piece ({shown} of {total})", verified, verified_line, "verified",
                 "benchbook search --kind claim --status verified"),
@@ -746,7 +749,8 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
           if rerun or rerun_older or folded["rerun"] else []),
         section("Reported done, not re-run ({shown} of {total})", reported, reported_line, "reported",
                 "benchbook search --kind completion --status proposed --limit 200", reported_older),
-        section("Discarded approaches, do not repeat ({shown} of {total})", discarded,
+        section(("Discarded approaches, do not repeat" if named_approach else "Failed re-runs by signature")
+                + " ({shown} of {total})", discarded,
                 lambda r: common_line(r) if "rows" in r else discarded_line(r), "discarded",
                 "benchbook search --tags discarded", total=discarded_total),
         section("Open out-of-scope findings ({shown} of {total}"

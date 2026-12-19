@@ -342,7 +342,11 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   one line per piece, its newest completion among the recent ones: a piece judged recent by one commit and shown by
   another put an 8-day-old re-run on the line and hid yesterday's. `status` has no such cut and reads each piece at its
   latest reported commit.
-- **The footer asks for the approach name:** naming it is what makes a failure a discarded approach.
+- **The footer asks for the approach name:** naming it is what makes a failure a discarded approach. A delegated
+  implementer never runs `check verify`; the hook re-runs its DONE report, so the report's own `approach: <name>`
+  footer line, read by the `piece:` line's rule, is where it names one (in the field all 26 discarded approaches read
+  "(no approach named)"). While no shown line names one the section is titled "Failed re-runs by signature": a list
+  of failures titled as approaches told the lead nothing about what had been tried.
 - **A scoped brief's findings title also counts the project's open findings** when the two differ: `(2 of 41 in
   scope, 78 in project)`. In the field `status` said 78 open and the brief 2 of 41, and neither said what it left out.
   The project's count is the one `status` gives; the lines stay those in scope.

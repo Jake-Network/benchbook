@@ -150,9 +150,12 @@ def test_a_failure_on_many_pieces_comes_first_however_old(db_url: str, code: str
     for i in range(9):
         attempt(impl, f"s{i}", failed=[[f"tests/test_s.py::test_{i}", "AssertionError"]])
     out = compile_brief(impl, None, 4000, log=False)
-    section = out.split("## Discarded approaches, do not repeat ", 1)[1].split("\n## ", 1)[0].splitlines()
+    section = out.split("## Failed re-runs by signature ", 1)[1].split("\n## ", 1)[0].splitlines()
     assert section[0] == "(8 of 10)" and "same failure on 3 pieces" in section[1]
     assert " on s8: " in section[2]  # then the others, newest first
+    # usage check §1.7: with no approach named on any shown line it lists failures; one named line restores the title
+    attempt(impl, "s9", approach="cache-first", failed=[["tests/test_s.py::test_x", "AssertionError"]])
+    assert "## Discarded approaches, do not repeat (8 of 11)" in compile_brief(impl, None, 4000, log=False)
 
 
 def test_many_failures_of_one_error_group_across_counts(db_url: str, code: str) -> None:
@@ -165,7 +168,7 @@ def test_many_failures_of_one_error_group_across_counts(db_url: str, code: str) 
         attempt(impl, name, failed=[[f"tests/test_x.py::test_{i}", "OperationalError"] for i in range(n)])
     attempt(impl, "k1", failed=[[f"tests/test_db.py::test_{i:02d}", "KeyError"] for i in range(30)])  # another type
     out = compile_brief(impl, None, 4000, log=False)
-    section = out.split("## Discarded approaches, do not repeat ", 1)[1].split("\n## ", 1)[0].splitlines()
+    section = out.split("## Failed re-runs by signature ", 1)[1].split("\n## ", 1)[0].splitlines()
     assert section[0] == "(5 of 5)"
     [line] = [x for x in section if "same failure" in x]
     assert "same failure on 3 pieces, environment suspected: unit:tests/test_db.py::test_00:OperationalError +" in line
@@ -187,7 +190,7 @@ def test_a_grouped_failure_is_marked_by_each_of_its_claims(db_url: str, code: st
                       ("p3", base)):
         attempt(impl, name, sha=sha, failed=failed)
     out = compile_brief(impl, None, 4000, log=False, repo=repo)
-    section = out.split("## Discarded approaches, do not repeat ", 1)[1].split("\n## ", 1)[0].splitlines()
+    section = out.split("## Failed re-runs by signature ", 1)[1].split("\n## ", 1)[0].splitlines()
     assert section[0] == "(2 of 2)"
     if stale == "one":  # still current for two of them: in its place, and the mark says for how many it changed
         assert "same failure on 3 pieces" in section[1] and section[1].endswith(
