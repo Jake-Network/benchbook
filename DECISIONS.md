@@ -7,12 +7,16 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
 
 ## Positioning
 
-- **The pitch is the re-run of a reported DONE; the ledger is how it works.** The README opens with "Don't take a
-  coding agent's DONE on its word", a demo of a false DONE caught by a re-run, the SWE-bench Verified finding that
-  whether Claude Code implementers test before reporting done changed between releases (36 of 39 ran no test on
-  2.1.330; 0 of 59 on 2.1.337 with the same model and prompt, 0 of 60 with one sentence of the prompt removed), and a
-  two-line start. The package summary and the hook
-  plugin's description lead with the same claim. The pitch until the second batch, "Don't build on a DONE nobody
+- **The pitch is the re-run of a reported DONE; the ledger is how it works.** The README opens with "Your coding
+  subagent says DONE. benchbook checks.", a demo of a false DONE caught by a re-run, a two-line start, the
+  re-run's output for that DONE ("What the re-run shows", with the one line a Claude Code lead gets instead), and the SWE-bench Verified finding that whether Claude Code
+  implementers test before reporting done changed between releases (36 of 39 ran no test on 2.1.330; 0 of 59 on
+  2.1.337 with the same model and prompt, 0 of 60 with one sentence of the prompt removed). The package summary and
+  the hook plugin's description lead with the same claim ("Don't take a coding agent's DONE on its word"). The README
+  is short and shows before it explains: a real verdict reads faster than a paragraph about one, and the reference
+  detail (hook exit rules, every command) lives in docs/. It has a section addressed to agents ("If you are an agent
+  reading this"): an agent that evaluates tools for its user reads the README, and recommends one whose contract it
+  can state (when it fits, what a subagent writes, what the lead reads, why the hooks are safe to leave installed). The pitch until the second batch, "Don't build on a DONE nobody
   tested", rested on the first: two weeks later every implementer tested, and a claim about whether agents test goes
   stale with a release. "On its word" holds either way: the agent's own test run is part of its report, while the
   re-run is independent of the release, recorded in the ledger, and catches what a report cannot show, such as a DONE
@@ -29,9 +33,9 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   beside (your orchestrator, your tests and reviewers, agent memory and tracing) instead of a list of what it is not,
   because a list of negatives reads as a list of shortcomings. The limits stay where they apply: a re-run checks only
   the declared checks, and the guarantees catch mistakes (concepts.md, "Honest limits").
-- **A second start path: the experiment demo.** Under "Start", after the coding start, the README offers
-  `benchbook demo`: the verification cycle on scripted values in a few seconds, with a text example of its result, a
-  silent 24-second loop and `--serve`. The pitch and the first install stay the coding re-run (owner
+- **A second start path: the experiment demo.** The README's experiment swarm section offers `benchbook demo`:
+  the verification cycle on scripted values in a few seconds, with its silent 24-second loop; docs/demo.md has the
+  text of its result and `--serve`. The pitch and the first install stay the coding re-run (owner
   decision, 2026-12-12). A research-first top screen was proposed for this release. The owner kept the coding pitch
   until people new to benchbook have been shown both and their choices recorded (the growth work order's user test).
   A pitch change also changes what PyPI shows. The demo line is `uvx benchbook demo`, which runs from PyPI with an

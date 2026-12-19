@@ -8,6 +8,9 @@
 - The install lines name no Python version (`uvx benchbook install`, `uv tool install benchbook`); `--python 3.13`
   is left to the one case that needs it, a free-threaded Python found first, and to the MCP Registry entry. The hook
   plugin is 0.2.13 for its missing-CLI note.
+- The README is shorter and leads with a re-run catching a DONE that does not hold, and has a section for agents
+  that evaluate benchbook for their user: when it fits, the `DONE <sha>` contract, the commands to read results and
+  why the hooks are safe to leave installed. README.ko.md follows it.
 
 ## 0.4.0 - 2026-12-19
 

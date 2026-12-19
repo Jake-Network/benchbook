@@ -12,7 +12,7 @@ with an installed plugin.
 
 ## First-run checklist
 
-Before a release, follow README.md's "Start" as a new user would, in a clean container with only uv and git and no
+Before a release, follow README.md's two setup commands as a new user would, in a clean container with only uv and git and no
 Claude Code, once from PyPI and once from a wheel of the release commit (`uv build`, then mount `dist/`):
 
 ```bash
