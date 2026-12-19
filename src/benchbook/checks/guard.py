@@ -33,6 +33,11 @@ ALWAYS_WEAKENING = ("conftest.py",)
 # definition (pytest, unittest, a JS it/test call) and an assertion.
 _TEST_DEF = re.compile(r"^\s*(?:async\s+)?def\s+test\w*\s*\(|^\s*(?:it|test)\s*\(\s*['\"`]")
 _ASSERT = re.compile(r"\bassert\w*\b|\bexpect\s*\(|\bpytest\.raises\b")
+# What weakened_reasons leaves out of a line before counting tests and assertions: string literals (kept as empty
+# quotes, which a JavaScript test(...) call needs) and comments, so `# assert removed while investigating` is no
+# assertion (review of PR #75). A rough reading of one line: a docstring's inner lines still count.
+_STRING = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|`(?:\\.|[^`\\])*`')
+_COMMENT = re.compile(r"#.*|//.*|/\*.*")
 
 
 @dataclass
@@ -121,8 +126,8 @@ def weakened_reasons(repo: Path, merge_base: str, commit: str, files: Sequence[s
             out[f] = "binary change"
             continue
         lines = [x for x in diff.splitlines() if x[:1] in "+-" and not x.startswith(("+++", "---"))]
-        removed = [x[1:] for x in lines if x.startswith("-")]
-        new = [x[1:] for x in lines if x.startswith("+")]
+        removed = [_code(x[1:]) for x in lines if x.startswith("-")]
+        new = [_code(x[1:]) for x in lines if x.startswith("+")]
         tests = sum(map(bool, map(_TEST_DEF.search, removed))) - sum(map(bool, map(_TEST_DEF.search, new)))
         asserts = sum(map(bool, map(_ASSERT.search, removed))) - sum(map(bool, map(_ASSERT.search, new)))
         why = [f"{tests} test{'s' if tests > 1 else ''} removed"] * (tests > 0) + [
@@ -303,6 +308,13 @@ def classify_guard(repo: Path, merge_base: str, commit: str,
         else:
             (added if st == "A" else appended).append(f)
     return added, appended, weakened
+
+
+def _code(line: str) -> str:
+    """A diff line without its string literals' text and its comment (_STRING, _COMMENT); "" for a block comment's
+    middle line."""
+    code = _COMMENT.sub("", _STRING.sub(lambda m: m.group(0)[0] * 2, line))
+    return "" if code.lstrip().startswith("*") else code
 
 
 def _adds_skip(diff: str) -> bool:

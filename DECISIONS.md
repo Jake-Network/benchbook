@@ -615,7 +615,8 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   weakened (tests/test_mutations.py, `IMPORT_ROWS`).
 - **A weakened file carries a reason, and the reason decides nothing** (`guard_weakened_reasons`): in the field all 21
   decisions sent to a person were intended test changes (imports moved, an expected value updated by a review), and
-  the brief named only the files. Counting removed tests and asserts from the diff is rough, and an expected value
+  the brief named only the files. Counting removed tests and asserts from the diff's lines, comments and string
+  literals left out, is rough, and an expected value
   changed to match a bug is the case the guard exists for, so "N assert lines rewritten" still goes to a person, and the
   reason says what changed, never that it is harmless: `assert total == 42` loosened to `assert total or True` reads
   the same as an updated value. It only makes that decision quicker.

@@ -178,7 +178,11 @@ ORIGINAL = ("import pytest\n\n\ndef test_total():\n    assert total([1, 2]) == 3
     (ORIGINAL.replace("assert total([1, 2]) == 3", "assert total([1, 2]) or True"), "1 assert line rewritten"),
     (ORIGINAL.replace("def test_empty", "@pytest.mark.skip\ndef test_empty"), "skip marker added"),
     (ORIGINAL.replace("import pytest\n", ""), "lines deleted or changed"),
-], ids=["assert", "test", "expected-value", "loosened", "skip", "other"])
+    # review of PR #75: an assertion turned into a comment, or into a string, is removed, not rewritten
+    (ORIGINAL.replace("    assert total([]) == 0\n", "    # assert removed while investigating\n    pass\n"),
+     "1 assert removed"),
+    (ORIGINAL.replace("    assert total([]) == 0\n", '    print("assert total([]) == 0")\n'), "1 assert removed"),
+], ids=["assert", "test", "expected-value", "loosened", "skip", "other", "commented-out", "in-a-string"])
 def test_weakened_reasons_say_what_the_change_did(tmp_path: Path, updated: str, reason: str) -> None:
     """Usage check 2026-12-19 §1.5: all 21 decisions sent to a person were intended test changes (imports moved, an
     expected value updated by a review), and the brief named only the files."""
