@@ -140,6 +140,23 @@ def test_a_retry_that_failed_with_another_count_is_still_environment_suspected(d
     assert (status["rerun_mismatch"], status["rerun_environment"]) == (0, 4)
 
 
+def test_assertion_failures_many_pieces_share_stay_mismatches(db_url: str, project: str, tmp_path: Path) -> None:
+    """Review of PR #75 (P2): one AssertionError on three pieces, or a first OperationalError followed by each piece's
+    own assertion failures, counted as `rerun failed (environment suspected)` and left the red mismatch count."""
+    repo = code_repo(tmp_path / "repo", project)
+    lg = agent(db_url, project, "impl-a")
+    rerun = agent(db_url, project, "verifier", "harness")
+    shared = [["tests/test_shared.py::test_total", "AssertionError"]]
+    for i, piece in enumerate(("a1", "a2", "a3", "m1", "m2", "m3")):
+        sha = str(i + 1) * 40
+        failed = shared if piece.startswith("a") else [["tests/test_a.py::test_00", "OperationalError"]] + [
+            [f"tests/test_{piece}.py::test_{k:02d}", "AssertionError"] for k in range(11)]
+        c = lg.propose_claim("completion", f"{piece} done", payload={"piece": piece, "commit": sha})
+        rerun.link(attempt(rerun, piece, sha=sha, failed=failed).experiment_id, "refutes", c.id)
+    status = json.loads(cli(repo, "--json", "status"))["pieces"]
+    assert (status["rerun_mismatch"], status["rerun_environment"]) == (6, 0)
+
+
 def test_dead_queue_is_first_line_of_even_an_empty_brief(project: str, tmp_path: Path,
                                                         capsys: pytest.CaptureFixture[str],
                                                         monkeypatch: pytest.MonkeyPatch) -> None:

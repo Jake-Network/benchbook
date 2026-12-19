@@ -56,10 +56,12 @@ It shows, in this order:
    (a test changed since for all its claims still sends it to the end), with its newest claim's id: `- c:1a2b3c4d same failure on 14 pieces, environment suspected: <signature> · pc-docs,
    agent-decision-api, console-ask-markdown (+11) · 14 claims, ×15, last 2h ago`. Such a failure is more likely the
    environment's (a service that was down) than each approach's. A dead end recorded with `benchbook discard` is never
-   grouped. A JUnit failure with 10 or more other failing tests (`... +N more #hash`) is grouped by its check and the
-   first failure's exception type, whatever the count and tests, unless that type is an assertion's (`AssertionError`,
-   `failed`, `...Failure`), and the line adds `(+N signatures of the same
-   error)`. The section's counts are lines: a grouped failure counts once (of the 200 newest claims read; older ones
+   grouped. A JUnit failure with 10 or more other failing tests, all of one exception type (`... +N more, all
+   OperationalError #hash`), is grouped by its check and that type, whatever the count and tests, unless that type is an
+   assertion's (`AssertionError`, `failed`, `...Failure`), and the line adds `(+N signatures of the same
+   error)`. A failure whose tests failed with several types, or recorded before the signature named one, keeps its
+   exact text. A shared failure that is a test's own verdict (an assertion's type, or several tests not all of one known
+   type) is still one line, without `environment suspected`, and `benchbook status` counts it as a mismatch. The section's counts are lines: a grouped failure counts once (of the 200 newest claims read; older ones
    count a line each).
 5. **Open out-of-scope findings**: [findings](code-findings.md#out-of-scope-findings) still `proposed` or `inconclusive`, matched by
    tag or by `file:` prefix; most reported first. A scoped brief whose count differs from the project's also gives

@@ -113,9 +113,9 @@ STATE_LABELS = {"verified": "verified", "rerun_undecided": "re-run not decided",
 
 def status_params(conn: Any, project: str) -> dict[str, Any]:
     """The parameters of PIECE_STATES: the project, and the failure signatures the code brief lists as one failure on
-    GROUP_PIECES pieces or more, environment suspected (group_key). A re-run that failed with one of them is counted
+    GROUP_PIECES pieces or more, environment suspected (group_key, environment_suspected). A re-run that failed with one of them is counted
     apart from a mismatch (usage check 2026-12-19 §1.8: 26 mismatches, many of them an outage's, showed as red)."""
-    from ..packs.code.brief import GROUP_PIECES, group_key
+    from ..packs.code.brief import GROUP_PIECES, environment_suspected, group_key
 
     pieces: dict[str, set[str]] = {}
     signatures: dict[str, set[str]] = {}
@@ -123,7 +123,7 @@ def status_params(conn: Any, project: str) -> dict[str, Any]:
         key = group_key(r["signature"])
         pieces.setdefault(key, set()).add(str(r["piece"]))
         signatures.setdefault(key, set()).add(r["signature"])
-    keys = {k for k, names in pieces.items() if len(names) >= GROUP_PIECES}
+    keys = {k for k, names in pieces.items() if len(names) >= GROUP_PIECES and environment_suspected(k)}
     suspected = {s for k in keys for s in signatures[k]}
     suspected.update(r["signature"] for r in conn.execute(REFUTING_SIGNATURES, (project,))
                      if group_key(r["signature"]) in keys)

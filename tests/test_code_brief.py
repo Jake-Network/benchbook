@@ -189,6 +189,36 @@ def test_many_assertion_failures_keep_their_exact_signatures(db_url: str, code: 
     assert "same failure on" not in out and sum(f" on a{i}: " in out for i in (1, 2, 3)) == 3
 
 
+def test_many_failures_of_mixed_types_keep_their_exact_signatures(db_url: str, code: str) -> None:
+    """Review of PR #75 (P2): the first failing test in sorted order failed with OperationalError and the 11 others
+    with each piece's own assertion failures; grouping by the first test's type made three regressions one
+    "environment suspected" line. Only a part whose every test failed with one type (`, all <type>`) is grouped by
+    type, and a part recorded before the signature said so keeps its exact text."""
+    from benchbook.packs.code.brief import environment_suspected, group_key
+
+    impl = agent(db_url, code, "impl-a")
+    for name in ("m1", "m2", "m3"):
+        attempt(impl, name, failed=[["tests/test_a.py::test_00", "OperationalError"]]
+                + [[f"tests/test_{name}.py::test_{i:02d}", "AssertionError"] for i in range(11)])
+    out = compile_brief(impl, None, 4000, log=False)
+    assert "same failure on" not in out and sum(f" on m{i}: " in out for i in (1, 2, 3)) == 3
+    old = "unit:tests/test_db.py::test_00:OperationalError +40 more #0123abcd"  # recorded before `, all`
+    assert group_key(old) == old and not environment_suspected(old)
+    new = "unit:tests/test_db.py::test_00:OperationalError +40 more, all OperationalError #0123abcd"
+    assert group_key(new) == "unit:* OperationalError, many" and environment_suspected(group_key(new))
+
+
+def test_one_assertion_failing_on_many_pieces_is_not_environment_suspected(db_url: str, code: str) -> None:
+    """Review of PR #75 (P2): three pieces failing one test with the same AssertionError were one line "environment
+    suspected" and `status` counted them apart from mismatches. They stay grouped, without the suspicion."""
+    impl = agent(db_url, code, "impl-a")
+    for name in ("a1", "a2", "a3"):
+        attempt(impl, name, failed=[["tests/test_shared.py::test_total", "AssertionError"]])
+    out = compile_brief(impl, None, 4000, log=False)
+    line = _line(out, "same failure on 3 pieces")
+    assert "environment suspected" not in line and "same failure on 3 pieces: unit:tests/test_shared.py" in line
+
+
 @pytest.mark.parametrize("stale", ["one", "all"])
 def test_a_grouped_failure_is_marked_by_each_of_its_claims(db_url: str, code: str, repo: Path, stale: str) -> None:
     """External review of PR #74: two pieces failed on the current test file and one on an earlier version; the last

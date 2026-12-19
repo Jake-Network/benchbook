@@ -372,7 +372,13 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   type, not its exact text (`GROUP_MIN_MORE`): a temporary database dropped under each run failed 40 to 64 tests with
   `OperationalError`, a different count each time, so exact signatures never matched. Fewer failures keep the exact
   signature, and so does an assertion type (`AssertionError`, JUnit's `failed`, `...Failure`) however many failed:
-  an assertion is the test's own verdict, so three pieces' real regressions are never one environment line. The
+  an assertion is the test's own verdict, so three pieces' real regressions are never one environment line. The type
+  is the one every test of the part failed with, which the signature names (`+40 more, all OperationalError`); a part
+  of several types, or recorded before that, keeps its exact text. Keeping assertion types out by the first test's type
+  was not enough: a first test's OperationalError followed by each piece's own assertion failures still grouped, since
+  the signature carried the first test's type only. Whether a shared failure is the environment's is one rule
+  (`environment_suspected`) for the brief's line and for `status`: one that is a test's own verdict (an assertion's
+  type, or a part not all of one known type) is grouped without the suspicion and stays a mismatch. The
   line says how many other signatures it holds. Such lines come first in the section, whatever their age: by recency a
   group of 15 pieces whose last failure was older sat in "+4 more", and a sign to fix the environment should be read
   before any one piece's approach. `benchbook status` and the viewer count a piece refuted by such a failure as `rerun

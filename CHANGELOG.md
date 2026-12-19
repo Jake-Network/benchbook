@@ -59,8 +59,11 @@
   status` does: `Open out-of-scope findings (2 of 41 in scope, 78 in project)`.
 - The code brief's "Discarded approaches, do not repeat" lists a failure signature shared by 3 or more pieces as one
   line, `same failure on N pieces, environment suspected`, with the first piece names; its counts are lines. A JUnit
-  failure of 10 or more other tests counts as one failure by its check and first exception type (not an assertion's),
-  whatever the count (`OperationalError +63 more` and `+39 more`), and the line says how many signatures it holds. Such lines come
+  failure of 10 or more other tests that all failed with one exception type (not an assertion's) counts as one failure
+  by its check and that type, whatever the count (`OperationalError +63 more` and `+39 more`), and the line says how
+  many signatures it holds. For this a JUnit signature of several tests names their type when they all share one
+  (`+63 more, all OperationalError #hash`); a signature recorded before keeps its exact text. A failure that is a
+  test's own verdict (an assertion's type, or tests of several types) is grouped without `environment suspected`. Such lines come
   first in the section, before newer single failures, and `benchbook status` and the viewer count a piece refuted
   by such a failure as `rerun failed (environment suspected)` (`rerun_environment`), not as a red `rerun mismatch`. Its
   `test changed since` mark is judged claim by claim (`test changed since for 1 of 3 claims` when only some changed).

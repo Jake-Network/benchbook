@@ -71,11 +71,13 @@ FETCH = 200  # rows read per section; the section's total counts all of them
 # Pieces whose discarded approaches share one failure signature that the brief lists as one line: 14 field pieces that
 # never touched the media module failed one media test while the object storage was down, and filled the section.
 GROUP_PIECES = 3
-# A JUnit part with this many other failing tests is grouped by its check and the first failure's exception type, not
-# its exact text (group_key): a shared temporary database dropped under each run failed 40 to 64 tests with
-# OperationalError, a different count each time, so every run had its own signature and kept its own line.
+# A JUnit part with this many other failing tests, all of one exception type (`, all <type>`), is grouped by its check
+# and that type, not its exact text (group_key): a shared temporary database dropped under each run failed 40 to 64
+# tests with OperationalError, a different count each time, so every run had its own signature and kept its own line.
+# A part without `, all` (several types, or recorded before the signature said so) keeps its exact text.
 GROUP_MIN_MORE = 10
-_MANY = re.compile(r"(?P<check>[^:]+):.+:(?P<type>[^:\s]+) \+(?P<more>\d+) more #[0-9a-f]+")
+_MANY = re.compile(r"(?P<check>[^:]+):.+:(?P<type>[^:\s]+) \+(?P<more>\d+) more(?:, all (?P<all>[^:\s#]+))? #[0-9a-f]+")
+_ONE = re.compile(r"(?P<check>[^:]+):.+:(?P<type>[A-Za-z_][\w.$]*)")  # one JUnit test: check:id:type
 # An assertion is the test's own verdict, not the environment's: such a type keeps its exact signature however many
 # tests failed, so unrelated regressions are never one "environment suspected" line (JUnit's "failed" when it names no
 # type, AssertionError, AssertionFailedError, ComparisonFailure, ...).
@@ -552,15 +554,32 @@ def test_files(sig: str | None) -> list[str]:
 
 def group_key(sig: str) -> str:
     """What failures are grouped by: the signature, with each JUnit part that has GROUP_MIN_MORE or more other failing
-    tests reduced to its check and the first failure's exception type (`unit:* OperationalError, many`), unless that
-    type is an assertion's (_ASSERTION_TYPE)."""
+    tests, all of one exception type (`, all <type>`), reduced to its check and that type (`unit:* OperationalError,
+    many`), unless that type is an assertion's (_ASSERTION_TYPE)."""
     parts = []
     for part in sig.split("; "):
         m = _MANY.fullmatch(part)
-        if m and int(m["more"]) >= GROUP_MIN_MORE and not _ASSERTION_TYPE.search(m["type"]):
+        if m and m["all"] == m["type"] and int(m["more"]) >= GROUP_MIN_MORE and not _ASSERTION_TYPE.search(m["type"]):
             part = f"{m['check']}:* {m['type']}, many"
         parts.append(part)
     return "; ".join(parts)
+
+
+def environment_suspected(key: str) -> bool:
+    """Whether a failure GROUP_PIECES pieces share (a group_key) reads as the environment's: no part of it is a test's
+    own verdict. A JUnit part is one when a type it names is an assertion's, and when it is several tests not all of
+    one known type (the others' types are not in the signature). The brief's grouped line says "environment
+    suspected" and `benchbook status` counts `rerun failed (environment suspected)` by this one rule; three pieces
+    failing one assertion are three regressions, or one shared test, to look at (review of PR #75)."""
+    for part in key.split("; "):
+        if part.endswith(", many"):  # grouped by group_key: one type, not an assertion's
+            continue
+        if m := _MANY.fullmatch(part):
+            if m["all"] is None or _ASSERTION_TYPE.search(m["all"]):
+                return False
+        elif (one := _ONE.fullmatch(part)) and _ASSERTION_TYPE.search(one["type"]):
+            return False
+    return True
 
 
 def group_discarded(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -758,7 +777,9 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
         when = f", last {age(now, r['last_at'])}" if r["last_at"] else ""
         sigs = len({(x["payload"] or {}).get("signature") for x in rows})
         other = f" (+{sigs - 1} signature{'s' if sigs > 2 else ''} of the same error)" if sigs > 1 else ""
-        return (f"- {short('claim', r['id'])} same failure on {len(named)} pieces, environment suspected: "
+        suspected = ", environment suspected" if environment_suspected(group_key(
+            str((r["payload"] or {}).get("signature") or ""))) else ""
+        return (f"- {short('claim', r['id'])} same failure on {len(named)} pieces{suspected}: "
                 f"{clip((r['payload'] or {}).get('signature', ''), 160)}{other} · {_names(named)} · "
                 f"{len(rows)} claims, ×{sum(int(x['n_support']) for x in rows)}{when}{mark(r)}")
 

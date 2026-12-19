@@ -421,7 +421,7 @@ specific source the run has:
 
 | source | part | example |
 | --- | --- | --- |
-| JUnit XML (`junit = true`) | the first failing test id in sorted order and its exception type; with several, how many more and a hash of the whole set | `tests.media.test_upload::test_reupload:AssertionError`, `tests.a::test_x:KeyError +2 more #3fa2b1c0` |
+| JUnit XML (`junit = true`) | the first failing test id in sorted order and its exception type; with several, how many more, the type when all of them failed with one, and a hash of the whole set | `tests.media.test_upload::test_reupload:AssertionError`, `tests.a::test_x:KeyError +2 more #3fa2b1c0`, `tests.db::test_a:OperationalError +40 more, all OperationalError #9e01c2d4` |
 | TypeScript compiler output (`error TS2322` lines, plain or `--pretty`) | the first (code, file) pair in sorted order, the same way | `tsc TS2322 src/media/upload.ts` |
 | anything else | the exit code and the sha256 (16 hex) of the normalised last error line | `exit 1:9c1d5e0a7b3f2d14` |
 | a timeout | | `timeout` |

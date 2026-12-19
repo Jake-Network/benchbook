@@ -4,8 +4,9 @@ when the same failure happens again and different when a different one does.
 Per check, from the most specific source the run has:
 
 1. JUnit XML (`junit = true`): the failing test ids and exception types. The signature names the first failing test
-   in sorted order and its type; when more than one test failed it adds how many more and a hash of the whole set,
-   so "A fails" and "A and B fail" are different failures and the order a parallel runner wrote them in is not.
+   in sorted order and its type; when more than one test failed it adds how many more, the type when every one of them
+   failed with the same type (`, all OperationalError`), and a hash of the whole set, so "A fails" and "A and B fail"
+   are different failures and the order a parallel runner wrote them in is not.
 2. TypeScript compiler output (`error TS2322` lines, plain or --pretty): the error codes and the files, the same way
    (the first (code, file) pair in sorted order, and the count and hash of the set when there are several).
 3. Anything else: the exit code and a hash of the normalised last error line (`last_error_line`, `normalise`).
@@ -180,21 +181,26 @@ def line_hash(output: str, root: str | Path | None = None) -> str | None:
 
 # ------------------------------------------------------------------------------------------- sets of failures
 
-def _set_part(items: Sequence[tuple[str, str]], fmt: str) -> str:
-    """The first item in sorted order, and for several the count of the others and a hash of all of them."""
+def _set_part(items: Sequence[tuple[str, str]], fmt: str, *, same_second: bool = False) -> str:
+    """The first item in sorted order, and for several the count of the others and a hash of all of them. same_second:
+    say so when every item has the same second element (`, all <it>`)."""
     unique = sorted(set(items))
     first = fmt.format(*unique[0])
     if len(unique) == 1:
         return first
     digest = hashlib.sha256("\n".join(f"{a}\t{b}" for a, b in unique).encode("utf-8")).hexdigest()[:SET_HASH_LEN]
-    return f"{first} +{len(unique) - 1} more #{digest}"
+    seconds = {b for _, b in unique}
+    every = f", all {unique[0][1]}" if same_second and len(seconds) == 1 else ""
+    return f"{first} +{len(unique) - 1} more{every} #{digest}"
 
 
 def junit_part(failed: Sequence[tuple[str, str | None]]) -> str | None:
-    """From (test id, exception type) pairs: `id:type`, or `id:type +N more #hash`."""
+    """From (test id, exception type) pairs: `id:type`, or `id:type +N more #hash`, with `, all type` before the
+    hash when every test failed with that one type: the code brief groups a failure of many tests by its type only
+    then, since the first test's type says nothing about the others' (review of PR #75)."""
     if not failed:
         return None
-    return _set_part([(_ADDRESS.sub("<addr>", t), k or "failed") for t, k in failed], "{}:{}")
+    return _set_part([(_ADDRESS.sub("<addr>", t), k or "failed") for t, k in failed], "{}:{}", same_second=True)
 
 
 # tsc's two formats: "src/a.ts(12,5): error TS2322: ..." and, with --pretty, "src/a.ts:12:5 - error TS2322: ...";
