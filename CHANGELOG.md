@@ -24,7 +24,8 @@
   at other commits that are still `proposed` or `inconclusive` when it decides a newer one that is not `refuted` or
   `retracted` (decision `superseded`, oracle `none`, and a `supersedes` link), so a piece reported done again after
   fixes leaves one open completion in the brief instead of one per report. `--json` lists them under `superseded`.
-  A re-run of a superseded completion is recorded and decides nothing; a supersede waits for a re-run that is
+  A re-run of a superseded completion is recorded and decides nothing, and the PR summary shows it `claimed only`
+  (an open completion of the same commit, if there is one, is read instead); a supersede waits for a re-run that is
   deciding the same completion.
 
 ### Brief and status

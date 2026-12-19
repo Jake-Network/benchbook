@@ -336,6 +336,31 @@ def test_check_verify_takes_a_trace_ref_and_no_decide(tmp_path: Path, db_url: st
     assert json.loads(verify().stdout)["decision"] == "verified"  # without the flag the lead decides, as before
 
 
+def test_a_superseded_completion_is_not_shown_as_verified(tmp_path: Path, db_url: str, code_project: str) -> None:
+    """External review of PR #74, finding 2: B superseded A's completion, then an older pull request's CI re-ran A with
+    --no-decide. A stayed superseded in the ledger, but the summary said verified, "nobody has decided it yet". An open
+    completion of the same commit, when there is one, is the one the summary reads."""
+    repo = tmp_path / "repo"
+    shas = pr_repo(repo, code_project)
+    impl = Ledger.open(project=code_project, agent="impl", database_url=db_url)
+    lead = Ledger.open(project=code_project, agent="lead", role="orchestrator", database_url=db_url)
+    old = report(impl, "alpha", shas["alpha"])
+    later = commit(repo, "alpha again\n\nBenchbook-Piece: alpha", {"a.txt": "alpha 2\n"})
+    assert lead.supersede_open(report(impl, "alpha", later), [old], "reported again") == [old]
+    ci = Ledger.open(project=code_project, agent="ci:41", database_url=db_url)
+    _, rec = checks.verify(ci, "alpha", shas["alpha"], repo=repo, base=shas["base"], reported_by="impl", decide=False)
+    assert rec.claim_id == old and rec.relation == "supports"
+    state = pr.describe(ci, [pr.Piece("alpha", shas["alpha"])])[0]
+    assert state.claim_id == old and state.claim_status == "superseded"
+    assert state.state == pr.CLAIMED and "superseded" in state.why and "nobody has decided" not in state.why
+    # another report of the same commit that is still open is the one the summary reads
+    reviewer = Ledger.open(project=code_project, agent="reviewer", database_url=db_url)
+    statement = f"alpha is complete at {shas['alpha'][:12]}, reported by reviewer"
+    open_claim = reviewer.propose_claim("completion", statement, payload={"piece": "alpha", "commit": shas["alpha"]},
+                                        tags=["piece:alpha", f"commit:{shas['alpha']}"]).id
+    state = pr.describe(ci, [pr.Piece("alpha", shas["alpha"])])[0]
+    assert state.claim_id == open_claim and state.claim_status == "proposed" and state.state == pr.VERIFIED
+
 # ------------------------------------------------------------------------------------------- the action, end to end
 
 def action_env(tmp_path: Path, shas: dict[str, str], **extra: str) -> dict[str, str]:

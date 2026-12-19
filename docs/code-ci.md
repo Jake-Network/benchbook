@@ -21,7 +21,7 @@ the piece's commit is the last commit carrying its trailer. A value that is not 
 spaces) is skipped with a warning. `--claims` adds the reporter and the id of the completion claim for that piece at
 that commit (`-` for none). The reporter is `payload.reported_by` when a lead, a person or a harness agent recorded the
 claim, otherwise its author ([Who the implementer is](code.md#who-the-implementer-is)). A claim counts when it carries both
-tags and its payload names that piece and commit; with several, a verified one, else the oldest. Passing the id to
+tags and its payload names that piece and commit; with several, a verified one, else the oldest one not superseded, else the oldest. Passing the id to
 `check verify --claim` links the re-run to that very claim, whatever its statement.
 
 **The action's run**, per piece: `check verify <piece> <commit> --base <base sha> --trace-ref '{"ci":
@@ -45,9 +45,9 @@ recorded without a piece tag is not counted), and whether tests changed (any att
 
 | state | when |
 | --- | --- |
-| **verified** | the claim is `verified`; or no run of the commit failed, none weakened a test or changed `[checks]`, and at least one passing run by an agent other than the implementer (not `via` check run or the hook) satisfies the pack's rule (`Ledger.check_rerun`, the same check `decide ... verified --oracle rerun` makes). The second case is shown with the claim's status: CI records, a lead decides. |
+| **verified** | the claim is `verified`; or, unless the claim is `superseded`, no run of the commit failed, none weakened a test or changed `[checks]`, and at least one passing run by an agent other than the implementer (not `via` check run or the hook) satisfies the pack's rule (`Ledger.check_rerun`, the same check `decide ... verified --oracle rerun` makes). The second case is shown with the claim's status: CI records, a lead decides. |
 | **re-run disagrees** | the claim is `refuted` or `inconclusive`, or a valid finished run of the commit failed a check (anyone's: the implementer's own failing run counts too). |
-| **claimed only** | a claim exists and none of the above: no independent re-run yet, or the commit weakened tests or changed `[checks]`, which a person decides. |
+| **claimed only** | a claim exists and none of the above: no independent re-run yet, the commit weakened tests or changed `[checks]`, which a person decides, or the claim is `superseded` by a later completion of the piece, which no run of this commit decides. |
 | **not reported** | the ledger has no completion claim for the piece at that commit. |
 
 Piece names, agent names and paths go into the comment as inline code with backticks and `|` neutralised, and the
