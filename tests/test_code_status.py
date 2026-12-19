@@ -72,7 +72,8 @@ def test_status_counts_current_pieces_and_queue(db_url: str, project: str, tmp_p
     assert status["spool"] == {"pending": 1, "dead": 1, "stuck": 0}
     assert status["hook_failures_24h"] == 1
     text = cli(repo, "status")
-    assert "1 verified, 1 re-run not decided, 1 reported only, 1 rerun mismatch" in text
+    assert "1 verified, 1 re-run not decided, 1 reported only, 1 rerun failed" in text
+    assert "base too" not in text and "environment" not in text  # counts of 0 are left out
     assert "1 pending, 1 dead" in text
 
 
@@ -150,10 +151,10 @@ def test_a_mismatch_with_a_failure_many_pieces_share_is_counted_apart(db_url: st
         rerun.link(attempt(rerun, piece, sha=sha, failed=failed).experiment_id, "refutes", c.id)
     status = json.loads(cli(repo, "--json", "status"))["pieces"]
     assert (status["rerun_mismatch"], status["rerun_environment"]) == (1, 3)
-    assert "1 rerun mismatch, 3 rerun failed (environment suspected)" in cli(repo, "status")
+    assert "1 rerun failed, 3 environment suspected (benchbook check reverify)" in cli(repo, "status")
     states = {r["piece"]: r["label"] for r in code_status.pieces(lg)}
-    assert states == {"own": "rerun mismatch", "p1": "rerun failed (environment suspected)",
-                      "p2": "rerun failed (environment suspected)", "p3": "rerun failed (environment suspected)"}
+    assert states == {"own": "rerun failed", "p1": "environment suspected", "p2": "environment suspected",
+                      "p3": "environment suspected"}
 
 
 def test_a_retry_that_failed_with_another_count_is_still_environment_suspected(db_url: str, project: str,
@@ -234,7 +235,7 @@ def test_runs_that_disagree_stay_a_mismatch_whatever_the_failure(db_url: str, pr
     status = json.loads(cli(repo, "--json", "status"))["pieces"]
     assert (status["rerun_mismatch"], status["rerun_environment"]) == (1, 3)
     states = {r["piece"]: (r["label"], r["verdict"]) for r in code_status.pieces(lg)}
-    assert states["retried"] == ("rerun mismatch", "pass")
+    assert states["retried"] == ("rerun failed", "pass")
 
 
 def test_assertion_failures_many_pieces_share_stay_mismatches(db_url: str, project: str, tmp_path: Path) -> None:

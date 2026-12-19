@@ -585,7 +585,7 @@ def environment_suspected(key: str, shared_exact: bool = False) -> bool:
     timed out or failed JUnit tests with exception types that are known and not an assertion's. A part whose types are
     not all in the signature (an exit code and a hash of the last line, tsc errors, several JUnit tests of more than
     one type) is not evidence of the environment, and an assertion is the test's own verdict. The brief's grouped line
-    says "environment suspected" and `benchbook status` counts `rerun failed (environment suspected)` by this one
+    says "environment suspected" and `benchbook status` counts `environment suspected` by this one
     rule (reviews of PR #75).
 
     SHARED_EXACT: GROUP_PIECES pieces or more share the signature itself, hash included, so the same set of tests
@@ -828,7 +828,8 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
             str((r["payload"] or {}).get("signature") or "")), shared_exact=sigs == 1) else ""
         return (f"- {short('claim', r['id'])} same failure on {len(named)} pieces{suspected}: "
                 f"{clip((r['payload'] or {}).get('signature', ''), 160)}{other} · {_names(named)} · "
-                f"{len(rows)} claims, ×{sum(int(x['n_support']) for x in rows)}{when}{at_base}{mark(r)}")
+                f"{len(rows)} claims, ×{sum(int(x['n_support']) for x in rows)}{when}{at_base}{mark(r)}"
+                + (" → benchbook check reverify" if suspected else ""))
 
     def finding_line(r: dict[str, Any]) -> str:
         files = [t[len(FILE_TAG):] for t in r["tags"] if t.startswith(FILE_TAG)]

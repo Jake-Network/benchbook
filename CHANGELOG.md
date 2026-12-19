@@ -26,6 +26,10 @@
   `--state`, `--piece`) once the environment is back, one line per piece and a summary. With
   `--invalidate-environment` a lead's run invalidates the failed runs of a piece that passes now when its failure was
   shared by 3 or more pieces, and decides from the passing run; without it, it prints the decide commands.
+- `benchbook status` says what each failed re-run is: `N rerun failed, N fail at their base too, N environment
+  suspected (benchbook check reverify)`, leaving out counts of 0; the viewer's cards and piece states use the same
+  names, with only `rerun failed` in red. The brief's line of a failure environment suspected ends `→ benchbook check
+  reverify`. The `--json` keys are unchanged (`rerun_mismatch`, `rerun_environment`, and the new `rerun_base`).
 
 ## 0.4.0 - 2026-12-19
 

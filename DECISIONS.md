@@ -399,9 +399,12 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   counted as the environment's, each kind of signature without a type was another such case. The
   line says how many other signatures it holds. Such lines come first in the section, whatever their age: by recency a
   group of 15 pieces whose last failure was older sat in "+4 more", and a sign to fix the environment should be read
-  before any one piece's approach. `benchbook status` and the viewer count a piece refuted by such a failure as `rerun
-  failed (environment suspected)`, apart from `rerun mismatch`: 26 red mismatches in the field were mostly one
-  outage's (and a piece whose failure is its recorded base's as `fail at their base too`, "Environment failures"). The decision is unchanged (the claim stays refuted); only the count says where to look first. A piece one
+  before any one piece's approach. `benchbook status` and the viewer count a piece refuted by such a failure as
+  `environment suspected` (yellow, with `benchbook check reverify` named as the next command), apart from `rerun
+  failed` (red): 26 red mismatches in the field were mostly one outage's, and a first user who sees three of four red
+  marks be their own machine stops trusting the tool. A piece whose failure is its recorded base's is `fail at their
+  base too` ("Environment failures"). The `--json` keys stay `rerun_mismatch` and `rerun_environment` for clients of
+  0.4.0. The decision is unchanged (the claim stays refuted); only the count says where to look first. A piece one
   run also supports (a retry that passed) stays a mismatch: runs that disagree are a person's to read, and the viewer
   showed "environment suspected" beside a passing latest run.
   The `test changed since` mark is judged per claim, each at its own commit: taken from the newest claim alone, one

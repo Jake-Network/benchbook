@@ -132,7 +132,7 @@ JOIN benchbook.v_claim_status s ON s.project_id = %(project)s AND s.id = l.id
 WHERE p.state = 'rerun_undecided'
 """
 STATE_LABELS = {"verified": "verified", "rerun_undecided": "re-run not decided", "reported_only": "reported only",
-                "rerun_mismatch": "rerun mismatch", "rerun_environment": "rerun failed (environment suspected)",
+                "rerun_mismatch": "rerun failed", "rerun_environment": "environment suspected",
                 "rerun_base": "fails at its base too"}
 
 
@@ -259,9 +259,9 @@ def render(s: dict[str, Any]) -> str:
         f"{s['project']}: {s['goal']}",
         f"pieces    {p['verified']} verified, {p['rerun_undecided']} re-run not decided"
         f"{_merged(p, 'rerun_undecided')}, {p['reported_only']} reported only, "
-        f"{p['rerun_mismatch']} rerun mismatch"
+        f"{p['rerun_mismatch']} rerun failed"
         + (f", {n} fail at their base too" if (n := p["rerun_base"]) else "")
-        + (f", {n} rerun failed (environment suspected)" if (n := p["rerun_environment"]) else ""),
+        + (f", {n} environment suspected (benchbook check reverify)" if (n := p["rerun_environment"]) else ""),
         f"findings  {s['open_findings']} open out-of-scope",
         f"spool     {spool['pending']} pending, {spool['dead']} dead, {spool['stuck']} overdue",
         f"hooks     {s['hook_failures_24h']} failure line(s) in the last 24h",
