@@ -70,8 +70,8 @@
   by such a failure as `rerun failed (environment suspected)` (`rerun_environment`), not as a red `rerun mismatch`,
   unless a run also supports it (a retry that passed): runs that disagree stay a mismatch. Its
   `test changed since` mark is judged claim by claim (`test changed since for 1 of 3 claims` when only some changed).
-- While no line it shows names an approach, the code brief titles "Discarded approaches, do not repeat" "Failed
-  re-runs by signature".
+- While no line it shows names an approach (a grouped line names none), the code brief titles "Discarded approaches,
+  do not repeat" "Failed re-runs by signature".
 - An open finding's line in the code brief ends with its age and, with `--here`, `file changed since (N commits)`
   when its file changed later, so a finding that may be fixed or stale reads apart from a current one.
 - `brief --here` (and the boundary hooks) leave out of the scope an untracked file at the repository root whose

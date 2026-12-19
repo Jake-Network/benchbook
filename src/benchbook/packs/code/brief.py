@@ -837,9 +837,15 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
             s.tail = ["- none recorded"]
         return s
 
-    # with no shown line naming an approach the section lists failures, not approaches (usage check §1.7: all 26)
-    named_approach = not discarded or any((x["payload"] or {}).get("approach")
-                                          for r in discarded[: limits["discarded"]] for x in r.get("rows") or [r])
+    def discarded_title(shown: int) -> str:
+        """With no line it shows naming an approach the section lists failures, not approaches (usage check §1.7: all
+        26). A grouped line names none, and the lines the budget leaves out do not count (review of PR #75)."""
+        named = not discarded or any((r["payload"] or {}).get("approach") for r in discarded[:shown] if "rows" not in r)
+        return ("Discarded approaches, do not repeat" if named else "Failed re-runs by signature") + " ({shown} of {total})"
+
+    failed_runs = section(discarded_title(limits["discarded"]), discarded,
+                          lambda r: common_line(r) if "rows" in r else discarded_line(r), "discarded",
+                          "benchbook search --tags discarded", total=discarded_total)
     sections = [
         section("Last verified commit per piece ({shown} of {total})", verified, verified_line, "verified",
                 "benchbook search --kind claim --status verified"),
@@ -848,10 +854,7 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
           if rerun or rerun_older or folded["rerun"] else []),
         section("Reported done, not re-run ({shown} of {total})", reported, reported_line, "reported",
                 "benchbook search --kind completion --status proposed --limit 200", reported_older),
-        section(("Discarded approaches, do not repeat" if named_approach else "Failed re-runs by signature")
-                + " ({shown} of {total})", discarded,
-                lambda r: common_line(r) if "rows" in r else discarded_line(r), "discarded",
-                "benchbook search --tags discarded", total=discarded_total),
+        failed_runs,
         section("Open out-of-scope findings ({shown} of {total}"
                 + (f" in scope, {in_project} in project)" if in_project not in (None, _total(findings)) else ")"),
                 findings, finding_line, "findings",
@@ -861,6 +864,7 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
     ]
 
     def render() -> str:
+        failed_runs.title = discarded_title(failed_runs.shown)
         lines = list(head)
         for s in sections:
             lines += s.render()
