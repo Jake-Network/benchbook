@@ -82,7 +82,7 @@ checkout's HEAD and ends it with a mark:
 | `· commit not in this checkout` | this checkout lacks the commit |
 | `· merged (cherry-pick)` | the commit is not in HEAD's history, but HEAD has each of its own commits (merge-base to the commit, merges left out) under another commit with the same patch id, as `git cherry HEAD <commit>` compares them, and with the same patch once whitespace is kept (`git patch-id --verbatim`: `value = "a b"` and `value = "ab"` differ); `, changed since (N commits)` follows when N commits after HEAD's copy changed its paths |
 | `· not merged into this branch` | the commit exists but is not in HEAD's history, and HEAD lacks at least one of its patches (a piece's branch read from the base, or the lead's branch before the merge) |
-| `· test changed since` | a discarded approach whose failing test file (the signature before `::`) changed since the commit it failed at; the line moves to the end of its section |
+| `· test changed since` | a discarded approach whose failing test file (the signature before `::`) changed since the commit it failed at; the line moves to the end of its section. A grouped failure is judged claim by claim: when the test changed for all of them it is marked so and moves; when only for some, it keeps its place and reads `· test changed since for 1 of 3 claims` |
 
 The paths compared (`git diff --quiet <commit> HEAD -- <paths>`) are the files the piece's own commits changed since
 the merge-base (`payload.files`, recorded by `check verify` when there are at most 200: a merge commit counts with

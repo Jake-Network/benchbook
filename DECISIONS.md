@@ -350,6 +350,9 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   recorded and still the piece's (whether such a failure counts against the piece is the verification policy's call,
   "Environment failures"), and `get`, `search` and the PR summary show them one by one. A noted dead end is not
   grouped, since its signature is a person's reason. The section counts lines, so its "N of M" stays what can be shown.
+  The `test changed since` mark is judged per claim, each at its own commit: taken from the newest claim alone, one
+  failure on an older test version marked and moved a group two pieces still failed on. A group moves to the end only
+  when the test changed for all its claims, else it says for how many.
 - **`--here` leaves out untracked root files of a kind nothing tracked has.** Untracked files are in the scope so that
   work not yet added counts; in the field the root held a person's `.docx` and `.zip`, which became scope in every
   session (and enough of them would lift the scope to the whole repository). An untracked file in a directory, or at

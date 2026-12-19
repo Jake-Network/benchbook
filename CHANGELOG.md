@@ -35,7 +35,8 @@
 - A scoped code brief's findings title also counts the project's open findings when they differ, as `benchbook
   status` does: `Open out-of-scope findings (2 of 41 in scope, 78 in project)`.
 - The code brief's "Discarded approaches, do not repeat" lists a failure signature shared by 3 or more pieces as one
-  line, `same failure on N pieces, environment suspected`, with the first piece names; its counts are lines.
+  line, `same failure on N pieces, environment suspected`, with the first piece names; its counts are lines. Its
+  `test changed since` mark is judged claim by claim (`test changed since for 1 of 3 claims` when only some changed).
 - `brief --here` (and the boundary hooks) leave out of the scope an untracked file at the repository root whose
   suffix no tracked file has, such as a dropped `.docx` or `.zip`; untracked files in directories still count.
 

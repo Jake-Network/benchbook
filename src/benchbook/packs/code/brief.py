@@ -600,13 +600,25 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
         for r in [*rerun[: limits["rerun"]], *reported[: limits["reported"]]]:
             if (m := merge_mark(repo, r["commit"], patches)) is not None:
                 marks[r["id"]] = m
+        seen: dict[tuple[str, tuple[str, ...]], bool] = {}
+
+        def test_changed(r: dict[str, Any]) -> bool:
+            pl = r["payload"] or {}
+            key = (str(pl.get("commit")), tuple(test_files(pl.get("signature"))))
+            if key not in seen:
+                seen[key] = bool(key[1]) and validity(repo, pl.get("commit"), key[1]) not in (
+                    None, UNCHANGED, *NOT_IN_HEAD)
+            return seen[key]
+
         stale = []
         for r in discarded[: limits["discarded"]]:
-            pl = r["payload"] or {}
-            files = test_files(pl.get("signature"))
-            if files and validity(repo, pl.get("commit"), files) not in (None, UNCHANGED, *NOT_IN_HEAD):
+            # each claim of a grouped failure by its own commit: the newest one alone marked the whole group
+            changed = sum(map(test_changed, r.get("rows") or [r]))
+            if changed == len(r.get("rows") or [r]):
                 marks[r["id"]] = "test changed since"
                 stale.append(r)
+            elif changed:  # current for the others, so it keeps its place
+                marks[r["id"]] = f"test changed since for {changed} of {len(r['rows'])} claims"
         if stale:  # an approach whose failing test changed since goes to the end of its section
             discarded = [r for r in discarded if r not in stale] + stale
 

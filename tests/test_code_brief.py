@@ -141,6 +141,31 @@ def test_one_failure_on_many_pieces_is_one_line(db_url: str, code: str) -> None:
     assert section[-1] == "(+1 more: benchbook search --tags discarded)"
 
 
+@pytest.mark.parametrize("stale", ["one", "all"])
+def test_a_grouped_failure_is_marked_by_each_of_its_claims(db_url: str, code: str, repo: Path, stale: str) -> None:
+    """External review of PR #74: two pieces failed on the current test file and one on an earlier version; the last
+    recorded, the earlier one, gave the whole group "test changed since" and moved it to the end."""
+    base = git(repo, "rev-parse", "HEAD")
+    _commit(repo, "tests/test_media.py", "v2\n")
+    head = git(repo, "rev-parse", "HEAD")
+    impl = agent(db_url, code, "impl-a")
+    attempt(impl, "q1", sha=head, failed=[["tests/test_q.py::test_q", "AssertionError"]])
+    failed = [["tests/test_media.py::test_reupload", "AssertionError"]]
+    for name, sha in (("p1", head if stale == "one" else base), ("p2", head if stale == "one" else base),
+                      ("p3", base)):
+        attempt(impl, name, sha=sha, failed=failed)
+    out = compile_brief(impl, None, 4000, log=False, repo=repo)
+    section = out.split("## Discarded approaches, do not repeat ", 1)[1].split("\n## ", 1)[0].splitlines()
+    assert section[0] == "(2 of 2)"
+    if stale == "one":  # still current for two of them: in its place, and the mark says for how many it changed
+        assert "same failure on 3 pieces" in section[1] and section[1].endswith(
+            " · test changed since for 1 of 3 claims")
+        assert " on q1: " in section[2] and "changed since" not in section[2]
+    else:  # changed for all: marked as one claim is, and after the current line
+        assert " on q1: " in section[1]
+        assert "same failure on 3 pieces" in section[2] and section[2].endswith(" · test changed since")
+
+
 def test_passing_dirty_and_interrupted_runs_leave_no_claim(db_url: str, code: str) -> None:
     impl = agent(db_url, code, "impl-a")
     assert attempt(impl, "media-upload", status="ok").discarded_id is None
