@@ -199,7 +199,8 @@ def _result_line(run: Verification, record: Recorded, oracle: str | None = None,
                  status: str | None = None) -> str:
     """role: the re-running agent's; when nothing decided the claim, the line says why the rest of it does not.
     status: the claim's now; a retracted or refuted claim is final whoever decided it (a person, or `decide --oracle
-    rerun`), and a passing re-run does not clear it."""
+    rerun`), and a passing re-run does not clear it. A superseded one is final too, but replaced, not judged: the line
+    says so and stays as the re-run left it."""
     from ..core.ids import short
     from ..core.ledger import DECIDERS
     from ..core.lookup import checked
@@ -236,7 +237,9 @@ def _result_line(run: Verification, record: Recorded, oracle: str | None = None,
         guard += "; attempts disagree"
     elif record.outcome and record.outcome.person and "needs review" not in guard:
         guard += "; needs review"
-    if oracle is None and record.claim_id is not None and result == "re-run passed" and "needs review" not in guard:
+    if status == "superseded":  # a later report of the piece replaced it: nothing decides this claim any more
+        verdict += " (the claim was superseded by a later completion of the piece)"
+    elif oracle is None and record.claim_id is not None and result == "re-run passed" and "needs review" not in guard:
         if role is not None and role not in DECIDERS:
             verdict += f" (recorded by a {role} agent; a lead decides)"
         elif not run.complete:
@@ -316,7 +319,7 @@ def process(data: dict[str, Any], project: str, receipt: UUID, spool: Path) -> s
     if started is None and _start_known(notes, verdict):
         return "skipped:the report came again with its start"
     if started is None:
-        record.outcome = checks._decide(lg, run, record)
+        record.outcome = checks._decide(lg, run, record, Path(data["repo"]))
     oracle = status = None
     if record.claim_id is not None:
         rows = lg.sql_internal(

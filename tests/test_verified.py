@@ -359,6 +359,10 @@ def test_under_a_token_the_verifier_records_the_claim_and_names_the_reporter(rep
     assert claim_row["author"] == "impl" and claim_row["payload"]["reported_by"] == "someone-else"
 
     lead = Ledger.open(project=code_project, database_url=writer, token=issue(db_url, code_project, "lead"))
+    # the first claim names impl and someone-else; impl's own runs never verify it, whoever decides
+    to_supported(lead, mine.claim_id, [own])
+    with pytest.raises(InvalidTransition, match="other than the implementer"):
+        lead.decide(mine.claim_id, "verified", "rerun", "x", [own, mine.experiment_id])
     other = piece(repo, "good2", {"impl.txt": "fixed\n", "value.txt": "ok\n", "extra.txt": "x\n"})
     _, rec = checks.verify(lead, "media", other, repo=repo, reported_by="impl")
     row = lead.sql_internal("SELECT author, payload FROM benchbook.claims WHERE id = %s", (rec.claim_id,))[0]
@@ -366,10 +370,7 @@ def test_under_a_token_the_verifier_records_the_claim_and_names_the_reporter(rep
     assert rec.outcome is not None and rec.outcome.decision == "verified"
     detail = decisions(lead, rec.claim_id)[-1]["oracle_detail"]["rerun_check"]
     assert detail["implementers"] == ["impl"] and detail["authors"] == ["lead"]
-    # the first claim names impl and someone-else; impl's own runs never verify it, whoever decides
-    to_supported(lead, mine.claim_id, [own])
-    with pytest.raises(InvalidTransition, match="other than the implementer"):
-        lead.decide(mine.claim_id, "verified", "rerun", "x", [own, mine.experiment_id])
+    assert rec.outcome.superseded == [] and lead.claim_status(mine.claim_id) == "supported"  # a judgement stays
 
 
 # ------------------------------------------------------------------------------------------- CLI
@@ -881,3 +882,101 @@ def test_a_start_without_a_reporter_is_refused(repo: Path, vtmp: Path, db_url: s
         checks.verify(lead, "media", sha, repo=repo, started_at=at + timedelta(hours=1))
     v, rec = checks.verify(lead, "media", sha, repo=repo, reported_by="impl")
     assert v.not_new is None and rec.outcome is not None and rec.outcome.decision == "verified", rec.outcome
+
+
+# ------------------------------------------------------------------------------------------- superseded completions
+
+def status_of(lg: Ledger, claim: Any) -> str:
+    return lg.claim_status(claim)
+
+
+def test_a_new_completion_supersedes_the_pieces_earlier_open_ones(repo: Path, vtmp: Path, db_url: str,
+                                                                  code_project: str) -> None:
+    """Field report 2026-12-19, §2.1: an implementer reports DONE at A, then at B after fixes; A stayed proposed beside
+    B and filled the brief's undecided list. B's decision step supersedes A (proposed) and A2 (inconclusive)."""
+    impl = open_as(db_url, code_project, "impl")
+    lead = open_as(db_url, code_project, "lead")
+    first = piece(repo, "a", {"impl.txt": "fixed\n"})
+    second = piece(repo, "a2", {"impl.txt": "fixed\n", "n1.txt": "x\n"}, start="a")
+    proposed = completion(impl, first, name="media")
+    inconclusive = completion(impl, second, name="media")
+    lead.decide(inconclusive, "inconclusive", "human", "runs disagree")
+    other_piece = completion(impl, first, name="search")
+    last = piece(repo, "b", {"impl.txt": "fixed\n", "n2.txt": "x\n"}, start="a2")
+    _, rec = checks.verify(lead, "media", last, repo=repo, reported_by="impl")
+    assert rec.outcome is not None and rec.outcome.decision == "verified"
+    assert set(rec.outcome.superseded) == {proposed, inconclusive}
+    assert "superseded 2 earlier completion(s) of media" in rec.outcome.reason
+    for old in (proposed, inconclusive):
+        assert status_of(lead, old) == "superseded"
+        d = decisions(lead, old)[-1]
+        assert d["oracle"] == "none" and d["decided_by"] == "lead" and d["evidence_ids"] == []
+        assert d["oracle_detail"] == {"superseded_by": str(rec.claim_id)}
+        assert lead.sql_internal("SELECT 1 FROM benchbook.links WHERE src_id = %s AND relation = 'supersedes'"
+                                 " AND dst_id = %s", (rec.claim_id, old))
+    assert status_of(lead, other_piece) == "proposed"  # another piece is untouched
+    # deciding again supersedes nothing more, and a decided claim stays as it is
+    _, again = checks.verify(lead, "media", last, repo=repo, reported_by="impl")
+    assert again.outcome is not None and again.outcome.superseded == []
+    assert len(decisions(lead, proposed)) == 1
+
+
+def test_a_decided_completion_is_never_superseded(repo: Path, vtmp: Path, db_url: str, code_project: str) -> None:
+    impl = open_as(db_url, code_project, "impl")
+    lead = open_as(db_url, code_project, "lead")
+    human = open_as(db_url, code_project, "human")
+    shas = [piece(repo, f"c{i}", {"impl.txt": "fixed\n", f"f{i}.txt": "x\n"}) for i in range(4)]
+    verified, supported, refuted, retracted = (completion(impl, s, name="media") for s in shas)
+    run = attempt(lead, PASS, shas[0], name="media")
+    human.decide(verified, "verified", "human", "read it", [run], force=True)
+    lead.decide(supported, "supported", "human", "looks right")
+    lead.decide(refuted, "refuted", "human", "wrong")
+    lead.decide(retracted, "retracted", "human", "withdrawn")
+    same_commit = piece(repo, "d", {"impl.txt": "fixed\n", "g.txt": "y\n"})
+    reviewer = completion(open_as(db_url, code_project, "reviewer"), same_commit, name="media")
+    _, rec = checks.verify(lead, "media", same_commit, repo=repo, reported_by="impl")
+    assert rec.outcome is not None and rec.outcome.superseded == []
+    assert [status_of(lead, c) for c in (verified, supported, refuted, retracted, reviewer)] == \
+        ["verified", "supported", "refuted", "retracted", "proposed"]  # the same commit: another report of it
+
+
+def test_a_report_of_older_work_or_without_lead_authority_supersedes_nothing(repo: Path, vtmp: Path, db_url: str,
+                                                                            code_project: str) -> None:
+    impl = open_as(db_url, code_project, "impl")
+    lead = open_as(db_url, code_project, "lead")
+    older = piece(repo, "a", {"impl.txt": "fixed\n"})
+    newer = piece(repo, "b", {"impl.txt": "fixed\n", "n1.txt": "x\n"}, start="a")
+    later = completion(impl, newer, name="media")
+    # a reviewer reports the older commit afterwards: the newer commit descends from it, so it replaces nothing
+    _, rec = checks.verify(lead, "media", older, repo=repo, reported_by="reviewer")
+    assert rec.outcome is not None and rec.outcome.superseded == []
+    assert status_of(lead, later) == "proposed"
+    # a nameless verifier only records (DECISIONS.md, "A nameless re-run that could decide says how")
+    third = piece(repo, "c", {"impl.txt": "fixed\n", "n2.txt": "x\n"}, start="b")
+    harness = open_as(db_url, code_project, "verifier@test", "harness")
+    _, rec = checks.verify(harness, "media", third, repo=repo, reported_by="impl")
+    assert rec.outcome is not None and rec.outcome.superseded == []
+    assert status_of(lead, later) == "proposed"
+
+
+def test_a_late_rerun_of_a_superseded_completion_is_kept_and_decides_nothing(repo: Path, vtmp: Path, db_url: str,
+                                                                            code_project: str) -> None:
+    """A re-run queued for A that finishes after B superseded A: the attempt and its link are recorded, no decision
+    is tried (superseded is final), and the output says what replaced the claim."""
+    from benchbook.checks import verify_requests
+    from benchbook.core.ids import short
+
+    impl = open_as(db_url, code_project, "impl")
+    lead = open_as(db_url, code_project, "lead")
+    first = piece(repo, "a", {"impl.txt": "fixed\n"})
+    old = completion(impl, first, name="media")
+    second = piece(repo, "b", {"impl.txt": "fixed\n", "n1.txt": "x\n"}, start="a")
+    _, new = checks.verify(lead, "media", second, repo=repo, reported_by="impl")
+    assert status_of(lead, old) == "superseded"
+    run, rec = checks.verify(lead, "media", first, repo=repo, reported_by="impl")
+    assert rec.claim_id == old and rec.relation == "supports"  # the attempt is kept, linked to its claim
+    assert rec.outcome is not None and rec.outcome.decision is None and not rec.outcome.person
+    assert f"superseded by {short('claim', new.claim_id)}" in rec.outcome.reason
+    assert status_of(lead, old) == "superseded" and len(decisions(lead, old)) == 1
+    line = verify_requests._result_line(run, rec, None, lead.role, "superseded")
+    assert "checked: none (the claim was superseded by a later completion of the piece)" in line

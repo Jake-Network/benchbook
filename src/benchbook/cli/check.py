@@ -149,6 +149,7 @@ def summary(v: Verification, rec: Recorded) -> dict[str, Any]:
         "needs_person": out.person if out else False,
         "evidence": [short("experiment", e) for e in out.evidence] if out else [],
         "decisions": [short("decision", d) for d in out.decision_ids] if out else [],
+        "superseded": [short("claim", c) for c in out.superseded] if out else [],
         "seen_before": [short("experiment", p.id) for p in rec.seen_before],
         "seen_before_approaches": list(dict.fromkeys(p.approach for p in rec.seen_before if p.approach)),
         "discarded": short("claim", rec.discarded_id) if rec.discarded_id else None,

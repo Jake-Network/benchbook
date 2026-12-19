@@ -346,6 +346,17 @@ the rule refused (its message is printed). Without lead authority (the default `
 role) verify records the claim, the attempt and the link, decides nothing, and says so; a lead can decide later
 from those records.
 
+With lead authority verify also supersedes the piece's earlier completions that nobody has decided: when the
+implementer reports the piece done again (after fixes, after a review), each completion of the same piece name at
+another commit, recorded before this one and still `proposed` or `inconclusive`, gets the decision `superseded`
+(oracle `none`, `oracle_detail.superseded_by` naming the new claim, decided by the verifier) and a `supersedes` link
+from the new claim, in one transaction. It is a replacement, not a judgement of the old report: a `supported`,
+`verified`, `refuted` or `retracted` completion is never superseded, nor is another report of the same commit or
+one at a commit that descends from the new one (the new report is then of older work), and `--no-decide` or a
+verifier without lead authority supersedes nothing. The decision line names the claims it superseded, and `--json`
+lists them under `superseded`. A re-run of a completion already superseded (queued before the new report, say) is
+recorded and linked as usual and decides nothing: superseded is final, and the line says which claim replaced it.
+
 The automatic re-run of a subagent's report (`benchbook hook agent-result`) decides as `rerun@<host>` (orchestrator
 role), or as the token's agent with the token's role. When it passed and still decided nothing, its line says why
 after `checked: none`, for example `checked: none (recorded by a worker agent; a lead decides)`.
@@ -384,8 +395,8 @@ benchbook --agent lead decide e:<failed run> invalidated --oracle human --ration
 benchbook --agent lead check verify <piece> <sha> --reported-by <worker>
 ```
 
-`--json` adds `decision` (`verified`, `inconclusive` or null), `decision_reason`, `needs_person`, `evidence`
-and `decisions`. The exit code still says only whether every check passed.
+`--json` adds `decision` (`verified`, `inconclusive` or null), `decision_reason`, `needs_person`, `evidence`,
+`decisions` and `superseded`. The exit code still says only whether every check passed.
 
 ### Local mode and tokens
 

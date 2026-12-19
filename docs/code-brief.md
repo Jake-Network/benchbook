@@ -57,7 +57,10 @@ It shows, in this order:
 Sections 2 and 3 list completions reported or re-run in the last 3 days. Older ones are one line at the end of the
 section, `(N older than 3 days: benchbook search --kind completion --status proposed,inconclusive --limit 200)`
 (`--status proposed` in section 3): a piece merged by cherry-pick, squash or with review fixes has another commit in
-HEAD than the reported one, so nothing closes its completion unless a person decides it.
+HEAD than the reported one, so nothing closes its completion unless a person decides it or the piece is reported
+done again. A later completion of the piece supersedes the earlier ones still `proposed` or `inconclusive` when a
+re-run with lead authority records it ([What `check verify` decides](code.md#what-check-verify-decides)), so sections
+2 and 3 hold a piece's newest report, not every report it went through.
 
 The footer names `benchbook get <id>` for one record's details (at most 400 tokens).
 

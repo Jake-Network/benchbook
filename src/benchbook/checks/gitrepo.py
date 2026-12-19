@@ -70,6 +70,11 @@ class _Unreadable(Exception):
     pass
 
 
+def descends_from(repo: Path, commit: str, ancestor: str) -> bool:
+    """Whether commit is ancestor or descends from it; False when either is unknown to repo."""
+    return _git(repo, "merge-base", "--is-ancestor", "--end-of-options", ancestor, commit, check=False).returncode == 0
+
+
 def config_at(repo: Path, sha: str) -> tuple[dict[str, Any], str] | None:
     """The committed config.toml of a commit and its path, None when it has none. _Unreadable: not valid TOML."""
     for rel in CONFIG_PATHS:

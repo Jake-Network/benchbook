@@ -61,6 +61,9 @@ TRANSITIONS: dict[str, set[str]] = {
     "superseded": set(),
     "retracted": set(),
 }
+# A claim a later one replaces (supersede_open): one nobody has judged yet. supported, verified, refuted and retracted
+# record a judgement, which a replacement must not overwrite.
+SUPERSEDABLE = ("proposed", "inconclusive")
 SQL_ROW_LIMIT = 200
 SQL_TOKEN_LIMIT = 4000
 _FORBIDDEN_SQL = re.compile(
@@ -1373,6 +1376,37 @@ class Ledger:
                 (self.project_id, tkind, tid, new_status, oracle, Jsonb(oracle_detail or {}), rationale, ev,
                  self.agent, last["created_at"] if last else None)).fetchone()
         return Decision(**{k: r[k] for k in Decision.model_fields})
+
+    def supersede_open(self, by: str | UUID, targets: Sequence[str | UUID], rationale: str) -> list[UUID]:
+        """Decide `superseded` (oracle none: a replacement, not a judgement) for each target claim that is still
+        proposed or inconclusive (SUPERSEDABLE) once the decision lock is held, and link `by` supersedes it; a target
+        decided anything else in the meantime is left as it is. Orchestrator or human only, as every decision (P2).
+        One transaction for all of them. Returns the claims it superseded."""
+        self._require_decider()
+        if not rationale or len(rationale) > 1000:
+            raise ValidationFailed(["rationale: required, at most 1000 characters"])
+        bid = self._rid(by, "claim")
+        assert bid is not None
+        ids = [t for t in dict.fromkeys(self.resolve(ref, ["claim"])[1] for ref in targets) if t != bid]
+        done: list[UUID] = []
+        with self._conn() as conn:
+            conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (self.project_id,))  # decide's lock
+            for tid in ids:
+                last = conn.execute(
+                    "SELECT new_status, created_at FROM benchbook.decisions"
+                    " WHERE project_id=%s AND target_id=%s AND target_type='claim'"
+                    " ORDER BY created_at DESC, id DESC LIMIT 1", (self.project_id, tid)).fetchone()
+                if (last["new_status"] if last else "proposed") not in SUPERSEDABLE:
+                    continue
+                conn.execute(
+                    "INSERT INTO benchbook.decisions(project_id,target_type,target_id,new_status,oracle,oracle_detail,"
+                    "rationale,evidence_ids,decided_by,created_at) VALUES (%s,'claim',%s,'superseded','none',%s,%s,"
+                    "'{}',%s,greatest(clock_timestamp(), %s::timestamptz + interval '1 microsecond'))",
+                    (self.project_id, tid, Jsonb({"superseded_by": str(bid)}), rationale, self.agent,
+                     last["created_at"] if last else None))
+                self._link(conn, "claim", bid, "supersedes", "claim", tid, None)
+                done.append(tid)
+        return done
 
     def check_rerun(self, claim: str | UUID, evidence_ids: Sequence[str | UUID],
                     baseline_ids: Sequence[str | UUID] | None = None) -> dict[str, Any]:

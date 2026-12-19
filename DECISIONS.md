@@ -615,6 +615,19 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   minute. Not a refutation: the commit may be right, and the report may say why nothing changed.
 - **Disagreement is inconclusive in either direction; a lone failing re-run decides nothing,** because `refuted` is
   final and flakes exist.
+- **A later completion of a piece supersedes its earlier undecided ones.** In a field ledger 43 of 51 completions
+  stayed `proposed`: an implementer reporting DONE at A, then at B after fixes, left A open beside B, and nobody
+  closes a report the implementer itself replaced. So `check verify` with lead authority, when it decides a claim,
+  decides `superseded` (oracle `none`) for the piece's completions at other commits recorded before it that are
+  still `proposed` or `inconclusive`, with a `supersedes` link, in one transaction under the decision lock. It is a
+  replacement, not a judgement, so it needs no oracle and never overwrites one: `supported`, `verified`, `refuted`
+  and `retracted` stay. The key is the piece name, across branches, as for every other piece record; another report
+  of the same commit is not a replacement, and neither is a report whose commit an earlier claim's commit descends
+  from (a late report of older work). It is decided by the verifier that decides the new claim (`rerun@<host>`,
+  `--agent lead`, a lead's token), at its decision step rather than when the claim is inserted: the hook's run
+  without the report's start records first and decides later, and `--no-decide` and nameless verifiers only record.
+  A re-run of an already superseded claim keeps its attempt and link and decides nothing, saying which claim replaced
+  it; superseded is final, so a late re-run cannot bring the old report back.
 - **A retried verification finishes from the attempt it recorded.** The spool's receipt is the attempt id; when it is
   already in the ledger, verify rebuilds the run from the stored metrics instead of running again, since a second run
   could disagree with what is stored and link the opposite way.
