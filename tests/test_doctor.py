@@ -125,6 +125,43 @@ def test_checks_pin_follows_the_working_trees_config(env: dict[str, Any]) -> Non
     assert not doctor(env)[2]["checks pin"]["ok"]
 
 
+def test_a_shared_environment_failure_without_a_service_probe_warns(env: dict[str, Any]) -> None:
+    """Work order 6, W5: 17 field pieces failed while a service was down, and a probe at the end of [verify] prepare
+    would have made each an environment failure. doctor warns once three pieces failed one environment suspected
+    failure this week and prepare checks no service, and proposes the compose file's probes."""
+    from benchbook import Ledger
+    from tests.conftest import make_project
+
+    repo = env["repo"]
+    pid = make_project(env["env"]["BENCHBOOK_DATABASE_URL"], metric="checks_passed", direction="max", pack="code",
+                       settings={"partition_key": "piece"})
+    env["env"]["BENCHBOOK_PROJECT"] = pid
+    settings = env["claude"] / "settings.json"
+    s = json.loads(settings.read_text())
+    s["env"]["BENCHBOOK_PROJECT"] = pid
+    settings.write_text(json.dumps(s))
+    (repo / ".benchbook").mkdir()
+    cfg = repo / ".benchbook" / "config.toml"
+    cfg.write_text(f'project = "{pid}"\n\n[checks.unit]\ncmd = "true"\n\n[verify]\nprepare = "uv sync"\n')
+    (repo / "docker-compose.yml").write_text('services:\n  db:\n    ports: ["5432:5432"]\n')
+    assert "service probe" not in doctor(env)[2]
+    lg = Ledger.open(project=pid, agent="rerun@host", role="orchestrator",
+                     database_url=env["env"]["BENCHBOOK_DATABASE_URL"])
+    for i in range(3):
+        lg.record_experiment({"piece": f"p{i}", "checks": ["unit"]}, {
+            "checks": {"unit": "fail"}, "checks_total": 1, "checks_passed": 0,
+            "failure_signature": "unit:tests/test_media.py::test_put:ClientError +6 more #0123abcd"},
+            code_ref=str(i + 1) * 40)
+    code, out, checks = doctor(env)
+    assert code == 0, out  # a warning, not a failure
+    c = checks["service probe"]
+    assert c["ok"] and c["warn"] and "3 pieces failed one environment suspected failure" in c["detail"]
+    assert '"uv sync && docker compose -p repo ps --status running --services | grep -qx db"' in c["detail"]
+    assert re.search(r"^WARN  service probe ", out, re.M)
+    cfg.write_text(cfg.read_text().replace('prepare = "uv sync"', 'prepare = "uv sync && pg_isready -q"'))
+    assert "service probe" not in doctor(env)[2]
+
+
 def test_benchbook_not_on_claude_codes_path(env: dict[str, Any]) -> None:
     env["env"]["PATH"] = "/usr/bin:/bin"
     if any(Path(d, "benchbook").exists() for d in ("/usr/bin", "/bin")):

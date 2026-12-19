@@ -52,6 +52,7 @@ class Check:
     ok: bool
     detail: str
     fix: str | None = None
+    warn: bool = False  # ok, but worth acting on: printed WARN, and doctor still exits 0
 
 
 @dataclass(frozen=True)
@@ -532,6 +533,57 @@ def check_pin(url: str, root: Path) -> Check | None:
         return Check("checks pin", True, f"{short('claim', pin.id)} matches {cfg.path}")
     return Check("checks pin", False, f"{cfg.path} changed after pin {short('claim', pin.id)}; check verify still "
                                       "runs the pin", "benchbook --agent lead check pin")
+
+
+# Failed re-runs of the last SERVICE_DAYS days, for check_service_probe.
+SERVICE_DAYS = 7
+_RECENT_FAILURES = """
+SELECT e.config ->> 'piece' AS piece, e.metrics ->> 'failure_signature' AS signature
+FROM benchbook.experiments_valid e
+WHERE e.project_id = %s AND e.created_at >= now() - make_interval(days => %s)
+  AND e.metrics ->> 'failure_signature' IS NOT NULL AND e.config ->> 'piece' IS NOT NULL"""
+# Words of a [verify] prepare that already checks a service (docs/code-verify.md, "Environment failures").
+_PROBES = ("docker compose", "docker-compose", "pg_isready", "curl ", "wget ", "nc -z", "redis-cli", "mysqladmin",
+           "/dev/tcp/")
+
+
+def check_service_probe(url: str, root: Path) -> Check | None:
+    """Work order 6, W5: GROUP_PIECES pieces or more failed one environment suspected failure in the last week and
+    [verify] prepare checks no service, so the next outage will refute pieces again. A warning with the probe to add:
+    the compose file's services when there is one (checks/proposals.py), else the docs."""
+    import psycopg
+    from psycopg.rows import dict_row
+
+    from ..checks.proposals import compose_services
+    from ..packs.code.brief import GROUP_PIECES, environment_suspected, group_key
+
+    cfg = config.load(root)
+    if not cfg.project or not cfg.checks or cfg.path is None:
+        return None
+    prepare = cfg.verify.prepare or ""
+    if any(p in prepare for p in _PROBES):
+        return None
+    with psycopg.connect(url, connect_timeout=10, row_factory=dict_row) as c:
+        rows = c.execute(_RECENT_FAILURES, (cfg.project, SERVICE_DAYS)).fetchall()
+    pieces: dict[str, set[str]] = {}
+    exact: dict[str, set[str]] = {}
+    for r in rows:
+        pieces.setdefault(group_key(r["signature"]), set()).add(r["piece"])
+        exact.setdefault(r["signature"], set()).add(r["piece"])
+    shared = [(k, len(v)) for k, v in pieces.items() if len(v) >= GROUP_PIECES
+              and environment_suspected(k, shared_exact=len(exact.get(k, ())) >= GROUP_PIECES)]
+    if not shared:
+        return None
+    n = max(x[1] for x in shared)
+    compose = compose_services(cfg.path.parent.parent)
+    if compose is not None and compose.services:
+        line = " && ".join([*([prepare] if prepare else []), *map(compose.probe, compose.services)])
+        how = f"in {cfg.path}, [verify] prepare = {json.dumps(line)} (keep the services the tests use)"
+    else:
+        how = (f"end [verify] prepare in {cfg.path} with a check of each service the tests use "
+               "(docs/code-verify.md, \"Environment failures\")")
+    return Check("service probe", True, f"{n} pieces failed one environment suspected failure in the last "
+                 f"{SERVICE_DAYS} days and [verify] prepare checks no service: {how}", warn=True)
 
 
 def _calls(words: list[str], name: str) -> Iterator[tuple[str | None, list[str]]]:

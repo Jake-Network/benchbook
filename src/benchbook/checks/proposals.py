@@ -35,6 +35,7 @@ class Proposal:
     notes: list[str] = field(default_factory=list)  # why something expected is not proposed, for init's output
     make_runs_node: bool = False  # a proposed Makefile target may need node_modules
     no_tests: str | None = None  # the note for a repository without tests, unless another file has a unit check
+    services: Compose | None = None  # a compose file's services with ports: probes proposed as comments in [verify]
 
     def add(self, name: str, cmd: str, source: str) -> None:
         if name not in self.checks:
@@ -59,6 +60,8 @@ class Proposal:
                 out.append(f"base = {json.dumps(self.base)}")
         if self.prepare and "verify" not in present:
             out += ["", "[verify]", f"prepare = {json.dumps(self.prepare)}"]
+        if self.services is not None and "verify" not in present:
+            out += ([] if self.prepare else ["", "[verify]"]) + self.services.comments(self.prepare)
         return "\n".join(out) + "\n"
 
 
@@ -406,11 +409,116 @@ def base_branch(root: Path) -> str | None:
     return None
 
 
+COMPOSE_FILES = ("compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml")  # docker compose's order
+_KEY = re.compile(r"""^(?P<key>"[^"]+"|'[^']+'|[^\s:#][^:#]*?)\s*:(?:\s+(?P<value>.*?))?\s*$""")
+
+
+@dataclass
+class Compose:
+    """The services of a repository's compose file that publish ports (work order 6, W5): what a re-run's tests are
+    likely to need. Read with a small reader of the file's block structure, not a YAML parser (standard library only):
+    a file it cannot read gives no services, and nothing is proposed."""
+    file: str
+    project: str  # the compose project name of the repository's own checkout, which a re-run's worktree does not share
+    services: list[str]  # no profile: started by `docker compose up`
+    profiled: list[str]  # under a profile: started only when asked for
+
+    def probe(self, service: str) -> str:
+        return (f"docker compose -p {shlex.quote(self.project)} ps --status running --services | "
+                f"grep -qx {shlex.quote(service)}")
+
+    def comments(self, prepare: str | None) -> list[str]:
+        """Commented lines for [verify]: not on by default, since a service the tests never use would make every
+        re-run fail as an environment failure."""
+        out = [f"# {self.file} publishes ports for these services. Checked at the end of prepare, a service",
+               "# that is down makes a re-run an environment failure, not the piece's failure",
+               "# (docs/code-verify.md). Keep the services the tests use and uncomment:"]
+        if self.services:
+            out.append("# prepare = " + json.dumps(" && ".join([*([prepare] if prepare else []),
+                                                                 *map(self.probe, self.services)])))
+        if self.profiled:
+            out.append("# profile services: add to prepare if the tests use them: "
+                       + " ".join(f"&& {self.probe(s)}" for s in self.profiled))
+        return out
+
+
+def _project_name(root: Path) -> str:
+    """docker compose's default project name: the directory's name, lower case, without other characters than
+    letters, digits, - and _."""
+    name = re.sub(r"[^a-z0-9_-]", "", root.resolve().name.lower()).lstrip("-_")
+    return name or "default"
+
+
+def compose_services(root: Path) -> Compose | None:
+    """The services with ports of the first compose file at the repository root, None without one or without such
+    services."""
+    path = next((root / n for n in COMPOSE_FILES if (root / n).is_file()), None)
+    if path is None:
+        return None
+    project = _project_name(root)
+    found: dict[str, dict[str, bool]] = {}
+    top = svc_indent = key_indent = None
+    current = pending = None
+    for raw in _read(path).splitlines():
+        line = re.sub(r"(^|\s)#.*$", "", raw.rstrip())
+        if not line.strip() or line.strip() == "---":
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        text = line.strip()
+        if indent == 0:
+            m = _KEY.match(text)
+            top = m["key"] if m else None
+            if top == "name" and m and m["value"]:
+                project = m["value"].strip("\"'")
+            svc_indent = key_indent = current = pending = None
+            continue
+        if top != "services":
+            continue
+        if svc_indent is None:
+            svc_indent = indent
+        if indent == svc_indent:
+            m = _KEY.match(text)
+            current = m["key"].strip("\"'") if m else None
+            if current is not None:
+                found.setdefault(current, {"ports": False, "profiles": False})
+            key_indent = pending = None
+            continue
+        if current is None or indent < svc_indent:
+            continue
+        if key_indent is None:
+            key_indent = indent
+        if text.startswith("-") and indent >= key_indent:  # an item of the key above, indented or not
+            if pending is not None:
+                found[current][pending] = True
+            continue
+        if indent == key_indent:
+            m = _KEY.match(text)
+            key = m["key"] if m else None
+            pending = None
+            if key in ("ports", "profiles"):
+                value = (m["value"] or "").strip() if m else ""
+                if value and value not in ("[]", "null", "~"):
+                    found[current][key] = True
+                elif not value:
+                    pending = key
+    services = [s for s, f in found.items() if f["ports"] and not f["profiles"]]
+    profiled = [s for s, f in found.items() if f["ports"] and f["profiles"]]
+    if not services and not profiled:
+        return None
+    return Compose(path.name, project, services, profiled)
+
+
 def propose(root: Path) -> Proposal:
     prop = Proposal()
     for find in (_make, _python, _node, _go_rust, _python_without_pyproject):
         find(root, prop)
     prop.base = base_branch(root)
+    prop.services = compose_services(root)
+    if prop.services is not None:
+        prop.notes.append(f"{prop.services.file} publishes ports for "
+                          f"{', '.join(prop.services.services + prop.services.profiled)}: config.toml's [verify] has a "
+                          "prepare line, commented out, that checks they run; uncomment it for the services the tests "
+                          "use, so a re-run while one is down is an environment failure and not the piece's")
     if prop.no_tests and "unit" not in prop.checks:
         prop.notes.append(prop.no_tests)
     return prop

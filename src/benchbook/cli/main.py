@@ -804,9 +804,10 @@ def doctor() -> None:
     checks = [Check("benchbook build", True, __version__), *_db_checks()]
     if any(c.name == "db schema" and c.ok for c in checks):
         from ..db.conn import database_url
-        from .doctor import _guarded, check_pin
+        from .doctor import _guarded, check_pin, check_service_probe
 
         checks += _guarded("checks pin", check_pin, database_url(), _repo_root())
+        checks += _guarded("service probe", check_service_probe, database_url(), _repo_root())
     checks.append(Check("python", sys.version_info >= (3, 11), platform.python_version()))
     checks += claude_code_checks(_repo_root())
     checks += legacy_checks()
@@ -873,9 +874,9 @@ def _db_checks() -> list[Any]:
 
 def _report(checks: list[Any]) -> None:
     ok = all(c.ok for c in checks)
-    emit({"ok": ok, "checks": [{"check": c.name, "ok": c.ok, "detail": c.detail, "fix": None if c.ok else c.fix}
-                               for c in checks]},
-         "\n".join(f"{'ok  ' if c.ok else 'FAIL'}  {c.name:<22} {c.detail}"
+    emit({"ok": ok, "checks": [{"check": c.name, "ok": c.ok, "detail": c.detail, "fix": None if c.ok else c.fix,
+                                **({"warn": True} if c.warn else {})} for c in checks]},
+         "\n".join(f"{'FAIL' if not c.ok else 'WARN' if c.warn else 'ok  '}  {c.name:<22} {c.detail}"
                    + (f"\n      fix: {c.fix}" if not c.ok and c.fix else "") for c in checks))
     if not ok:
         raise typer.Exit(1)

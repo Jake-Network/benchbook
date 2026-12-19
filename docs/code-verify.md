@@ -202,6 +202,14 @@ back:
 cut in the middle so the exit stays. The output is not shown there, so a probe that leaves no doubt exits with a code of
 its own (`curl -sf ... || exit 75`). Each re-run probes again: none of this is cached.
 
+`benchbook init` reads a compose file at the repository root (`compose.yaml`, `compose.yml`, `docker-compose.yml`,
+`docker-compose.yaml`) and, for its services that publish ports, writes such a `prepare` line into `[verify]` as a
+comment, `docker compose -p <project> ps --status running --services | grep -qx <service>` per service after the
+proposed `prepare`; services under a profile are on a comment line of their own. Uncomment it with the services the
+tests use: a service they never use would make every re-run an environment failure. `benchbook doctor` warns (`WARN
+service probe`) when 3 or more pieces failed one environment suspected failure in the last 7 days and `prepare` checks
+no service, with the line to add.
+
 ### A failure its base has too
 
 A failed re-run that is not an environment failure runs each failing JUnit check once more at the base (the merge-base

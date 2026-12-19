@@ -489,6 +489,14 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   `tsconfig.json` and, outside CI, installs missing type packages, so a commit broken there passed. Restoring the file and
   setting `CI=1` stops that, but then a commit without its type packages fails in `prepare`, which counts as the
   environment and not against the commit; the command also needs what `next.config` needs. That is the owner's choice.
+  A compose file's services that publish ports get a `prepare` line that checks each one runs (`docker compose -p
+  <project> ps --status running --services | grep -qx <service>`), written as a comment: required by default, a
+  service the tests never use would fail every re-run as the environment, and init cannot tell which ones the tests
+  use. Services under a profile get a comment of their own, since `docker compose up` does not start them. `-p` names
+  the checkout's compose project, which a re-run's worktree, in another folder, would not share. In the field 17 of 26
+  red re-runs were a stopped object storage and a shared database, which such a probe turns into environment failures
+  that refute nothing; `benchbook doctor` warns when 3 or more pieces failed one environment suspected failure in the
+  last 7 days and `prepare` checks no service.
   Python tests without a pyproject.toml (beside `setup.py`, `setup.cfg` or `requirements.txt`, or alone) get
   `python -m pytest`, since a repository with tests and no check gets nothing verified. It is looked for last: a
   Makefile, a package.json test script, go.mod or Cargo.toml says more about how the suite runs, and a Node repository
