@@ -7,7 +7,9 @@ Part of [the code pack](code.md).
 `benchbook status` counts each piece at its latest active reported commit, open out-of-scope findings, pending
 and dead reports, and recent hook failures. Run in a checkout, it says how many undecided pieces are counted at a
 commit HEAD has (`2 re-run not decided (1 merged into HEAD)`; `rerun_undecided_merged` and `reported_only_merged`
-in `--json`): in HEAD's history, or picked within the brief's patch time. If recording needs attention, the brief leads with the reason and
+in `--json`): in HEAD's history, or picked within the brief's patch time. A piece whose newest refuting re-run failed
+with a signature the brief groups as environment suspected (section 4) is `rerun failed (environment suspected)`
+(`rerun_environment`), not `rerun mismatch`; the viewer shows it on its own card, not in red. If recording needs attention, the brief leads with the reason and
 the `benchbook hook replay` command. The spool and the cached `benchbook statusline` refer to the selected
 database and writer.
 

@@ -66,7 +66,7 @@ def test_status_counts_current_pieces_and_queue(db_url: str, project: str, tmp_p
     status = json.loads(cli(repo, "--json", "status"))
     assert status["project"] == project and status["pack"] == "code"
     assert status["pieces"] == {"verified": 1, "rerun_undecided": 1, "reported_only": 1, "rerun_mismatch": 1,
-                                "rerun_undecided_merged": 0, "reported_only_merged": 0}
+                                "rerun_environment": 0, "rerun_undecided_merged": 0, "reported_only_merged": 0}
     assert status["open_findings"] == 1
     assert status["spool"] == {"pending": 1, "dead": 1, "stuck": 0}
     assert status["hook_failures_24h"] == 1
@@ -91,6 +91,47 @@ def test_status_counts_undecided_pieces_merged_into_head_apart(db_url: str, proj
     assert (status["reported_only"], status["reported_only_merged"]) == (1, 1)
     text = cli(repo, "status")
     assert "2 re-run not decided (1 merged into HEAD), 1 reported only (1 merged into HEAD)" in text
+
+
+def test_a_mismatch_with_a_failure_many_pieces_share_is_counted_apart(db_url: str, project: str,
+                                                                      tmp_path: Path) -> None:
+    """Usage check 2026-12-19 §1.8: 26 rerun mismatches, many of them failed by an object storage outage that the brief
+    already groups as environment suspected, showed as one red count."""
+    repo = code_repo(tmp_path / "repo", project)
+    lg = agent(db_url, project, "impl-a")
+    rerun = agent(db_url, project, "verifier", "harness")
+    outage = [["tests/test_media.py::test_put", "ClientError"]]
+    for i, (piece, failed) in enumerate((("p1", outage), ("p2", outage), ("p3", outage),
+                                          ("own", [["tests/test_own.py::test_x", "AssertionError"]]))):
+        sha = str(i + 1) * 40
+        c = lg.propose_claim("completion", f"{piece} done", payload={"piece": piece, "commit": sha})
+        rerun.link(attempt(rerun, piece, sha=sha, failed=failed).experiment_id, "refutes", c.id)
+    status = json.loads(cli(repo, "--json", "status"))["pieces"]
+    assert (status["rerun_mismatch"], status["rerun_environment"]) == (1, 3)
+    assert "1 rerun mismatch, 3 rerun failed (environment suspected)" in cli(repo, "status")
+    states = {r["piece"]: r["label"] for r in code_status.pieces(lg)}
+    assert states == {"own": "rerun mismatch", "p1": "rerun failed (environment suspected)",
+                      "p2": "rerun failed (environment suspected)", "p3": "rerun failed (environment suspected)"}
+
+
+def test_a_retry_that_failed_with_another_count_is_still_environment_suspected(db_url: str, project: str,
+                                                                              tmp_path: Path) -> None:
+    """Review of usage-check-2: the re-run's retry failing with another `+N more` leaves no discarded claim, so its
+    exact signature was in no claim and the outage the brief groups showed as a red mismatch."""
+    repo = code_repo(tmp_path / "repo", project)
+    lg = agent(db_url, project, "impl-a")
+    rerun = agent(db_url, project, "verifier", "harness")
+    human = agent(db_url, project, "human", "human")
+    for i, (piece, n) in enumerate((("p1", 64), ("p2", 41), ("p3", 45), ("p4", 40))):
+        sha = str(i + 1) * 40
+        c = lg.propose_claim("completion", f"{piece} done", payload={"piece": piece, "commit": sha})
+        run = attempt(rerun, piece, sha=sha, failed=[[f"tests/test_db.py::test_{k:02d}", "OperationalError"]
+                                                     for k in range(n)])
+        rerun.link(run.experiment_id, "refutes", c.id)
+        if piece == "p4":  # what a retry that failed differently leaves: no discarded claim with this signature
+            human.decide(run.discarded_id, "retracted", "human", "no claim for this signature")
+    status = json.loads(cli(repo, "--json", "status"))["pieces"]
+    assert (status["rerun_mismatch"], status["rerun_environment"]) == (0, 4)
 
 
 def test_dead_queue_is_first_line_of_even_an_empty_brief(project: str, tmp_path: Path,

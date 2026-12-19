@@ -26,7 +26,7 @@ WITH reports AS (
     AND c.payload ->> 'piece' IS NOT NULL AND c.payload ->> 'commit' IS NOT NULL
 ), latest AS (
   SELECT DISTINCT ON (piece) piece, commit, id, author, created_at FROM reports ORDER BY piece, created_at DESC, id DESC
-), pieces AS (
+), judged AS (
   SELECT r.piece,
          CASE WHEN bool_or(r.status = 'refuted' OR (r.status = 'inconclusive' AND r.last_oracle = 'rerun')
                            OR (r.status <> 'verified' AND r.n_refute > 0)) THEN 'rerun_mismatch'
@@ -35,12 +35,40 @@ WITH reports AS (
               ELSE 'reported_only' END AS state
   FROM reports r JOIN latest l USING (piece, commit)
   GROUP BY r.piece
+), pieces AS (
+  -- a mismatch whose newest refuting run failed with a signature the code brief groups as environment suspected
+  SELECT j.piece, CASE WHEN j.state = 'rerun_mismatch' AND (
+           SELECT e.metrics ->> 'failure_signature' FROM benchbook.links k
+           JOIN benchbook.experiments_valid e ON e.project_id = k.project_id AND e.id = k.src_id
+           WHERE k.project_id = %(project)s AND k.relation = 'refutes' AND k.src_type = 'experiment'
+             AND k.dst_id IN (SELECT r.id FROM reports r WHERE r.piece = j.piece AND r.commit = l.commit)
+           ORDER BY e.created_at DESC, e.id DESC LIMIT 1) = ANY(%(suspected)s::text[])
+         THEN 'rerun_environment' ELSE j.state END AS state
+  FROM judged j JOIN latest l USING (piece)
 )"""
+# The failure signatures of discarded approaches, project-wide, with the brief's filter (packs/code/brief.py
+# DISCARDED): status_params groups them as the brief does.
+DISCARDED_SIGNATURES = """
+SELECT c.payload ->> 'piece' AS piece, c.payload ->> 'signature' AS signature
+FROM benchbook.v_claim_status s JOIN benchbook.claims c ON c.project_id = s.project_id AND c.id = s.id
+WHERE s.project_id = %s AND s.kind = 'observation' AND 'discarded' = ANY(s.tags) AND s.n_support > 0
+  AND s.status NOT IN ('refuted', 'retracted', 'superseded') AND NOT c.payload ? 'noted_by'
+  AND c.payload ->> 'signature' IS NOT NULL
+"""
+# The signatures of the runs that refute a completion: one of the brief's groups by group_key, not by its exact text (a
+# retry that failed with another count leaves no discarded claim of its own).
+REFUTING_SIGNATURES = """
+SELECT DISTINCT e.metrics ->> 'failure_signature' AS signature FROM benchbook.links k
+JOIN benchbook.experiments_valid e ON e.project_id = k.project_id AND e.id = k.src_id
+WHERE k.project_id = %s AND k.relation = 'refutes' AND k.src_type = 'experiment'
+  AND e.metrics ->> 'failure_signature' IS NOT NULL
+"""
 COUNTS = PIECE_STATES + """
 SELECT count(*) FILTER (WHERE state = 'verified') AS verified,
        count(*) FILTER (WHERE state = 'rerun_undecided') AS rerun_undecided,
        count(*) FILTER (WHERE state = 'reported_only') AS reported_only,
        count(*) FILTER (WHERE state = 'rerun_mismatch') AS rerun_mismatch,
+       count(*) FILTER (WHERE state = 'rerun_environment') AS rerun_environment,
        (SELECT count(*) FROM benchbook.v_claim_status
         WHERE project_id = %(project)s AND kind = 'observation' AND 'out-of-scope' = ANY(tags)
           AND status IN ('proposed', 'inconclusive')) AS open_findings
@@ -59,6 +87,7 @@ SELECT p.piece, p.state, l.commit, l.id AS completion, l.author AS reported_by, 
        count(*) FILTER (WHERE p.state = 'rerun_undecided') OVER () AS n_rerun_undecided,
        count(*) FILTER (WHERE p.state = 'reported_only') OVER () AS n_reported_only,
        count(*) FILTER (WHERE p.state = 'rerun_mismatch') OVER () AS n_rerun_mismatch,
+       count(*) FILTER (WHERE p.state = 'rerun_environment') OVER () AS n_rerun_environment,
        count(*) OVER () AS total
 FROM pieces p JOIN latest l USING (piece)
 LEFT JOIN LATERAL (
@@ -67,7 +96,8 @@ LEFT JOIN LATERAL (
     AND e.metrics -> 'worktree_dirty' IS DISTINCT FROM 'true'::jsonb
   ORDER BY e.metrics ->> 'via' IS NULL DESC, e.created_at DESC, e.id DESC LIMIT 1
 ) r ON true
-ORDER BY array_position(ARRAY['rerun_mismatch', 'rerun_undecided', 'reported_only', 'verified'], p.state),
+ORDER BY array_position(ARRAY['rerun_mismatch', 'rerun_environment', 'rerun_undecided', 'reported_only', 'verified'],
+                        p.state),
          l.created_at DESC, p.piece
 LIMIT %(n)s
 """
@@ -77,12 +107,31 @@ SELECT p.state, l.commit FROM pieces p JOIN latest l USING (piece)
 WHERE p.state IN ('rerun_undecided', 'reported_only')
 """
 STATE_LABELS = {"verified": "verified", "rerun_undecided": "re-run not decided", "reported_only": "reported only",
-                "rerun_mismatch": "rerun mismatch"}
+                "rerun_mismatch": "rerun mismatch", "rerun_environment": "rerun failed (environment suspected)"}
+
+
+def status_params(conn: Any, project: str) -> dict[str, Any]:
+    """The parameters of PIECE_STATES: the project, and the failure signatures the code brief lists as one failure on
+    GROUP_PIECES pieces or more, environment suspected (group_key). A re-run that failed with one of them is counted
+    apart from a mismatch (usage check 2026-12-19 §1.8: 26 mismatches, many of them an outage's, showed as red)."""
+    from ..packs.code.brief import GROUP_PIECES, group_key
+
+    pieces: dict[str, set[str]] = {}
+    signatures: dict[str, set[str]] = {}
+    for r in conn.execute(DISCARDED_SIGNATURES, (project,)):
+        key = group_key(r["signature"])
+        pieces.setdefault(key, set()).add(str(r["piece"]))
+        signatures.setdefault(key, set()).add(r["signature"])
+    keys = {k for k, names in pieces.items() if len(names) >= GROUP_PIECES}
+    suspected = {s for k in keys for s in signatures[k]}
+    suspected.update(r["signature"] for r in conn.execute(REFUTING_SIGNATURES, (project,))
+                     if group_key(r["signature"]) in keys)
+    return {"project": project, "suspected": sorted(suspected)}
 
 
 def counts(lg: Ledger) -> dict[str, int]:
     with lg._conn() as conn:
-        result: dict[str, int] | None = conn.execute(COUNTS, {"project": lg.project_id}).fetchone()
+        result: dict[str, int] | None = conn.execute(COUNTS, status_params(conn, lg.project_id)).fetchone()
     assert result is not None
     return result
 
@@ -126,7 +175,7 @@ def pieces(lg: Ledger, limit: int = 200) -> list[dict[str, Any]]:
     commit (verdict and failure signature); every row carries the counts of all pieces by state (n_<state>) and
     their total."""
     with lg._conn() as conn:
-        rows: list[dict[str, Any]] = conn.execute(PIECES, {"project": lg.project_id, "n": limit}).fetchall()
+        rows: list[dict[str, Any]] = conn.execute(PIECES, {**status_params(conn, lg.project_id), "n": limit}).fetchall()
     for r in rows:
         r.update(label=STATE_LABELS[r["state"]], **run_fields(r["run_status"], r["metrics"]))
     return rows
@@ -143,7 +192,7 @@ def merged_undecided(lg: Ledger, repo: Path) -> dict[str, int]:
     if not history:
         return out
     with lg._conn() as conn:
-        rows = conn.execute(UNDECIDED_COMMITS, {"project": lg.project_id}).fetchall()
+        rows = conn.execute(UNDECIDED_COMMITS, status_params(conn, lg.project_id)).fetchall()
     patches = Patches(repo)
     for r in rows:
         if r["commit"] in history or patches.copy(r["commit"]):
@@ -160,6 +209,7 @@ def status(lg: Ledger, root: Path) -> dict[str, Any]:
     return {"project": lg.project_id, "goal": lg.project.goal, "pack": "code", "pieces": {
         "verified": current["verified"], "rerun_undecided": current["rerun_undecided"],
         "reported_only": current["reported_only"], "rerun_mismatch": current["rerun_mismatch"],
+        "rerun_environment": current["rerun_environment"],
         **{f"{k}_merged": v for k, v in merged.items()}},
         "open_findings": current["open_findings"],
         "spool": {"pending": h.pending, "dead": h.dead, "stuck": h.stuck}, "hook_failures_24h": h.failures}
@@ -171,7 +221,8 @@ def render(s: dict[str, Any]) -> str:
         f"{s['project']}: {s['goal']}",
         f"pieces    {p['verified']} verified, {p['rerun_undecided']} re-run not decided"
         f"{_merged(p, 'rerun_undecided')}, {p['reported_only']} reported only{_merged(p, 'reported_only')}, "
-        f"{p['rerun_mismatch']} rerun mismatch",
+        f"{p['rerun_mismatch']} rerun mismatch"
+        + (f", {n} rerun failed (environment suspected)" if (n := p["rerun_environment"]) else ""),
         f"findings  {s['open_findings']} open out-of-scope",
         f"spool     {spool['pending']} pending, {spool['dead']} dead, {spool['stuck']} overdue",
         f"hooks     {s['hook_failures_24h']} failure line(s) in the last 24h",
@@ -230,7 +281,8 @@ def refresh_cache(spool: Path, project: str) -> None:
             return
         current = counts(lg)
         verified = current["verified"]
-        total = verified + current["rerun_undecided"] + current["reported_only"] + current["rerun_mismatch"]
+        total = verified + current["rerun_undecided"] + current["reported_only"] + current["rerun_mismatch"] \
+            + current["rerun_environment"]
         line = f"benchbook: verified {verified}/{total}, open findings {current['open_findings']}\n"
         path = _cache_path(spool, project)
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
