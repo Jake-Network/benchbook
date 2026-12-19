@@ -8,7 +8,7 @@ license = "Apache-2.0"
 keywords = ["agents", "ai-agents", "multi-agent", "subagents", "agent-swarm", "coding-agents", "claude-code", "codex",
             "cursor", "mcp", "mcp-server", "context-engineering", "agent-memory", "experiment-tracking",
             "reproducibility", "verification", "ledger", "autoresearch", "postgres"]
-# Only what CI runs: Linux and macOS, Python 3.11 to 3.13. The licence is the SPDX expression above (PEP 639), so
+# Only what CI runs: Linux and macOS, Python 3.11 to 3.14. The licence is the SPDX expression above (PEP 639), so
 # there is no licence classifier.
 classifiers = [
   "Development Status :: 3 - Alpha",
@@ -21,6 +21,7 @@ classifiers = [
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
   "Topic :: Scientific/Engineering :: Artificial Intelligence",
   "Topic :: Software Development :: Quality Assurance",
   "Typing :: Typed",

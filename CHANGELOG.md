@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Project
+
+- Python 3.14 is supported and tested: CI runs Python 3.11 and 3.14 on Linux and 3.14 on macOS.
+
 ## 0.4.0 - 2026-12-19
 
 ### Hooks and plugins
