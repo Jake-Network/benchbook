@@ -19,10 +19,10 @@
 - The lead's line from the automatic re-run says why an environment failure is one (`environment failure ([verify]
   prepare (...) exit 7)`), so a service probe at the end of `[verify] prepare` reads as the outage it found.
 - `check verify` with lead authority (the hook's automatic re-run included) supersedes a piece's earlier completions
-  at other commits that are still `proposed` or `inconclusive` when it decides a newer one (decision `superseded`,
-  oracle `none`, and a `supersedes` link), so a piece reported done again after fixes leaves one open completion in
-  the brief instead of one per report. `--json` lists them under `superseded`. A re-run of a superseded completion
-  is recorded and decides nothing.
+  at other commits that are still `proposed` or `inconclusive` when it decides a newer one that is not `refuted` or
+  `retracted` (decision `superseded`, oracle `none`, and a `supersedes` link), so a piece reported done again after
+  fixes leaves one open completion in the brief instead of one per report. `--json` lists them under `superseded`.
+  A re-run of a superseded completion, also one superseded while it decides, is recorded and decides nothing.
 
 ### Brief and status
 

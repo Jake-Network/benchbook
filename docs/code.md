@@ -352,10 +352,13 @@ another commit, recorded before this one and still `proposed` or `inconclusive`,
 (oracle `none`, `oracle_detail.superseded_by` naming the new claim, decided by the verifier) and a `supersedes` link
 from the new claim, in one transaction. It is a replacement, not a judgement of the old report: a `supported`,
 `verified`, `refuted` or `retracted` completion is never superseded, nor is another report of the same commit or
-one at a commit that descends from the new one (the new report is then of older work), and `--no-decide` or a
-verifier without lead authority supersedes nothing. The decision line names the claims it superseded, and `--json`
+one at a commit that descends from the new one (the new report is then of older work). A new completion that is
+`refuted` or `retracted` when the transaction runs replaces nothing, whatever its re-run says; one still `proposed`
+or `inconclusive` does, since the implementer reported the piece again either way. `--no-decide` or a verifier
+without lead authority supersedes nothing. The decision line names the claims it superseded, and `--json`
 lists them under `superseded`. A re-run of a completion already superseded (queued before the new report, say) is
 recorded and linked as usual and decides nothing: superseded is final, and the line says which claim replaced it.
+The same holds when another verify supersedes it while this re-run is deciding.
 
 The automatic re-run of a subagent's report (`benchbook hook agent-result`) decides as `rerun@<host>` (orchestrator
 role), or as the token's agent with the token's role. When it passed and still decided nothing, its line says why

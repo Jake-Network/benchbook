@@ -648,8 +648,14 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   from (a late report of older work). It is decided by the verifier that decides the new claim (`rerun@<host>`,
   `--agent lead`, a lead's token), at its decision step rather than when the claim is inserted: the hook's run
   without the report's start records first and decides later, and `--no-decide` and nameless verifiers only record.
-  A re-run of an already superseded claim keeps its attempt and link and decides nothing, saying which claim replaced
-  it; superseded is final, so a late re-run cannot bring the old report back.
+  Only a new claim that is `proposed`, `inconclusive`, `supported` or `verified` under the lock replaces anything:
+  a refuted or retracted report was judged wrong or withdrawn, and superseding the earlier one would leave the piece
+  nothing open but a final no (a queued re-run of a report a person had refuted did that in review). A pending or
+  inconclusive one does, since the implementer reported again whatever the re-run says and disagreeing runs judge
+  neither report. A re-run of an already superseded claim keeps its attempt and link and decides nothing, saying
+  which claim replaced it; superseded is final, so a late re-run cannot bring the old report back. That includes a
+  claim superseded between the re-run's status read and its decision: the refused transition is read as superseded,
+  not raised, because the hook's request would fail and the lead get no line.
 - **A retried verification finishes from the attempt it recorded.** The spool's receipt is the attempt id; when it is
   already in the ledger, verify rebuilds the run from the stored metrics instead of running again, since a second run
   could disagree with what is stored and link the opposite way.

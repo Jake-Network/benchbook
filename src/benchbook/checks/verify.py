@@ -885,25 +885,39 @@ def _superseded_by(lg: Ledger, claim: UUID) -> str:
     return f" by {short('claim', by)}, a later completion of the piece" if by else ""
 
 
+def _superseded_outcome(lg: Ledger, rec: Recorded) -> Outcome:
+    from ..core.ids import short
+
+    assert rec.claim_id is not None
+    return Outcome(None, f"no decision: {short('claim', rec.claim_id)} was superseded"
+                         f"{_superseded_by(lg, rec.claim_id)}; this re-run is recorded as its evidence",
+                   [rec.experiment_id])
+
+
 def _decide(lg: Ledger, v: Verification, rec: Recorded, repo: Path | None = None) -> Outcome:
     """Step 5, and with lead authority the piece's earlier open completions superseded by this one (_supersede).
     A claim already superseded decides nothing: superseded is final, and the run stays recorded as its evidence.
     repo: where the commits are, to tell a report of older work (None: every earlier open completion is replaced)."""
     from ..core.ids import short
-    from ..core.ledger import DECIDERS
+    from ..core.ledger import DECIDERS, SUPERSEDERS
 
     if rec.claim_id is None:
         return Outcome(None, "no completion claim to decide (no --reported-by)")
     info = lg.completion_attempts(rec.claim_id)
     assert info is not None
     if info["status"] == "superseded":
-        return Outcome(None, f"no decision: {short('claim', rec.claim_id)} was superseded"
-                             f"{_superseded_by(lg, rec.claim_id)}; this re-run is recorded as its evidence",
-                       [rec.experiment_id])
+        return _superseded_outcome(lg, rec)
     replaced = []
-    if lg.role in DECIDERS and info["status"] != "retracted":
+    if lg.role in DECIDERS and info["status"] in SUPERSEDERS:  # Ledger.supersede_open checks it again, locked
         replaced = _supersede(lg, v, rec.claim_id, repo)
-    out = _judge(lg, v, rec)
+    try:
+        out = _judge(lg, v, rec)
+    except InvalidTransition:
+        # A verify of a later completion superseded this claim between _judge's read and its decision: superseded is
+        # final, so the run ends as a late re-run of a superseded claim does. Anything else is raised as before.
+        if lg.claim_status(rec.claim_id) != "superseded":
+            raise
+        return _superseded_outcome(lg, rec)
     if replaced:
         out.superseded = replaced
         out.reason += (f"; superseded {len(replaced)} earlier completion(s) of {v.piece} nobody had decided: "

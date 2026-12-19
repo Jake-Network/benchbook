@@ -64,6 +64,10 @@ TRANSITIONS: dict[str, set[str]] = {
 # A claim a later one replaces (supersede_open): one nobody has judged yet. supported, verified, refuted and retracted
 # record a judgement, which a replacement must not overwrite.
 SUPERSEDABLE = ("proposed", "inconclusive")
+# A claim that can replace another: not a judged-wrong (refuted), withdrawn (retracted) or itself replaced one. A
+# pending or inconclusive report still replaces the earlier one: the implementer reported the piece again whatever its
+# re-run says, and runs that disagree judge neither report.
+SUPERSEDERS = ("proposed", "inconclusive", "supported", "verified")
 SQL_ROW_LIMIT = 200
 SQL_TOKEN_LIMIT = 4000
 _FORBIDDEN_SQL = re.compile(
@@ -1380,7 +1384,8 @@ class Ledger:
     def supersede_open(self, by: str | UUID, targets: Sequence[str | UUID], rationale: str) -> list[UUID]:
         """Decide `superseded` (oracle none: a replacement, not a judgement) for each target claim that is still
         proposed or inconclusive (SUPERSEDABLE) once the decision lock is held, and link `by` supersedes it; a target
-        decided anything else in the meantime is left as it is. Orchestrator or human only, as every decision (P2).
+        decided anything else in the meantime is left as it is, and nothing is superseded when `by` is not in
+        SUPERSEDERS then (refuted, retracted or superseded itself). Orchestrator or human only, as every decision (P2).
         One transaction for all of them. Returns the claims it superseded."""
         self._require_decider()
         if not rationale or len(rationale) > 1000:
@@ -1391,11 +1396,18 @@ class Ledger:
         done: list[UUID] = []
         with self._conn() as conn:
             conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (self.project_id,))  # decide's lock
-            for tid in ids:
-                last = conn.execute(
+
+            def last_of(claim: UUID) -> Any:
+                return conn.execute(
                     "SELECT new_status, created_at FROM benchbook.decisions"
                     " WHERE project_id=%s AND target_id=%s AND target_type='claim'"
-                    " ORDER BY created_at DESC, id DESC LIMIT 1", (self.project_id, tid)).fetchone()
+                    " ORDER BY created_at DESC, id DESC LIMIT 1", (self.project_id, claim)).fetchone()
+
+            own = last_of(bid)
+            if (own["new_status"] if own else "proposed") not in SUPERSEDERS:
+                return []
+            for tid in ids:
+                last = last_of(tid)
                 if (last["new_status"] if last else "proposed") not in SUPERSEDABLE:
                     continue
                 conn.execute(
