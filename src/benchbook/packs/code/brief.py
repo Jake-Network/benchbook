@@ -442,14 +442,19 @@ def merge_mark(repo: Path, commit: str | None, patches: Patches) -> str | None:
 
 def changed_after(repo: Path, since: datetime, paths: Sequence[str]) -> str:
     """The number of HEAD's commits after since (their committer date) that changed paths, "" when git did not
-    answer in time or the paths are not in this checkout's history."""
+    answer in time. Every commit that changed paths is read and filtered here: `--since` stops the walk at the first
+    older commit, so a rebased or cherry-picked commit dated before its parent hid the changes behind it (review of
+    PR #75), and `--since-as-filter` needs git 2.37."""
     try:
-        n = subprocess.run(["git", "-C", str(repo), "rev-list", "--count", f"--since={since.isoformat()}", "HEAD", "--",
-                            *[f":(literal){p}" for p in paths]], capture_output=True, text=True, timeout=GIT_TIMEOUT,
-                           stdin=subprocess.DEVNULL).stdout.strip()
+        p = subprocess.run(["git", "-C", str(repo), "log", "--format=%ct", "HEAD", "--",
+                            *[f":(literal){x}" for x in paths]], capture_output=True, text=True, timeout=GIT_TIMEOUT,
+                           stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired):
-        n = ""
-    return n if n.isdigit() else ""
+        return ""
+    if p.returncode != 0:
+        return ""
+    cutoff = since.timestamp()
+    return str(sum(int(t) > cutoff for t in p.stdout.split() if t.isdigit()))
 
 
 PASSED_UNDECIDED = "passed, not decided"  # rerun_reason of a pass that decided nothing

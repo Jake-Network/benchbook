@@ -908,6 +908,25 @@ def test_a_merged_completion_with_a_refuting_rerun_stays_listed(db_url: str, cod
     out = compile_brief(lg, None, 2000, log=False, repo=repo)
     assert "merged without a decision" not in out and short("claim", passed) in out
     assert merged_undecided(lg, repo) == {"rerun_undecided": 0}
+def test_a_findings_file_change_is_counted_whatever_the_commit_order(repo: Path) -> None:
+    """Review of PR #75 (P3): `rev-list --since` stops at the first commit dated before the cutoff, so a commit that
+    changed the finding's file after it, under a child committed with an earlier date (a rebase, a clock step), was
+    not counted."""
+    from benchbook.packs.code.brief import changed_after
+
+    cutoff = datetime.now(UTC) + timedelta(days=1)  # after the fixture's own commits
+
+    def commit_at(path: str, text: str, at: datetime) -> None:
+        (repo / path).write_text(text)
+        subprocess.run(["git", "commit", "-qam", f"change {path}"], cwd=repo, check=True,
+                       env={**os.environ, "GIT_COMMITTER_DATE": at.isoformat(), "GIT_AUTHOR_DATE": at.isoformat()})
+
+    commit_at("src/app/modules/media/upload.py", "after the finding\n", cutoff + timedelta(hours=2))
+    commit_at("src/app/modules/auth/login.py", "dated earlier\n", cutoff - timedelta(hours=1))
+    assert changed_after(repo, cutoff, ["src/app/modules/media/upload.py"]) == "1"
+    assert changed_after(repo, cutoff, ["src/app/modules/auth/login.py"]) == "0"
+
+
 def test_a_reported_completion_comes_second_checked_none(db_url: str, code: str, ledger: dict[str, Any]) -> None:
     impl = agent(db_url, code, "impl-a")
     c = impl.propose_claim("completion", "media-upload is complete at 111111111111",
