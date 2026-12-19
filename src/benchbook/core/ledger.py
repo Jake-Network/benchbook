@@ -68,6 +68,8 @@ SUPERSEDABLE = ("proposed", "inconclusive")
 # pending or inconclusive report still replaces the earlier one: the implementer reported the piece again whatever its
 # re-run says, and runs that disagree judge neither report.
 SUPERSEDERS = ("proposed", "inconclusive", "supported", "verified")
+# The first key of a claim's judgement lock (Ledger.judging), a keyspace apart from the one-key project lock.
+_JUDGING_LOCK = 0x6262
 SQL_ROW_LIMIT = 200
 SQL_TOKEN_LIMIT = 4000
 _FORBIDDEN_SQL = re.compile(
@@ -1381,12 +1383,25 @@ class Ledger:
                  self.agent, last["created_at"] if last else None)).fetchone()
         return Decision(**{k: r[k] for k in Decision.model_fields})
 
+    @contextmanager
+    def judging(self, claim: str | UUID) -> Iterator[None]:
+        """Hold claim's judgement lock while a caller reads its status and writes the decision that status calls for
+        (check verify's step 5), on a connection of its own; supersede_open takes it for each target, so a claim is
+        never superseded between that read and that write. Held across several transactions of other connections,
+        which take only the project lock: supersede_open takes every judgement lock before the project lock, so
+        nobody holds the project lock while waiting for a judgement lock."""
+        cid = self._rid(claim, "claim")
+        with self._conn() as conn:
+            conn.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (_JUDGING_LOCK, str(cid)))
+            yield
+
     def supersede_open(self, by: str | UUID, targets: Sequence[str | UUID], rationale: str) -> list[UUID]:
         """Decide `superseded` (oracle none: a replacement, not a judgement) for each target claim that is still
         proposed or inconclusive (SUPERSEDABLE) once the decision lock is held, and link `by` supersedes it; a target
         decided anything else in the meantime is left as it is, and nothing is superseded when `by` is not in
         SUPERSEDERS then (refuted, retracted or superseded itself). Orchestrator or human only, as every decision (P2).
-        One transaction for all of them. Returns the claims it superseded."""
+        One transaction for all of them, which waits for a judgement in progress of any target (judging). Returns the
+        claims it superseded."""
         self._require_decider()
         if not rationale or len(rationale) > 1000:
             raise ValidationFailed(["rationale: required, at most 1000 characters"])
@@ -1395,6 +1410,8 @@ class Ledger:
         ids = [t for t in dict.fromkeys(self.resolve(ref, ["claim"])[1] for ref in targets) if t != bid]
         done: list[UUID] = []
         with self._conn() as conn:
+            for tid in sorted(ids):  # one order for every caller; before the project lock (judging)
+                conn.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (_JUDGING_LOCK, str(tid)))
             conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (self.project_id,))  # decide's lock
 
             def last_of(claim: UUID) -> Any:

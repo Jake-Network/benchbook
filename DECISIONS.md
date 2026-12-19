@@ -658,9 +658,17 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   nothing open but a final no (a queued re-run of a report a person had refuted did that in review). A pending or
   inconclusive one does, since the implementer reported again whatever the re-run says and disagreeing runs judge
   neither report. A re-run of an already superseded claim keeps its attempt and link and decides nothing, saying
-  which claim replaced it; superseded is final, so a late re-run cannot bring the old report back. That includes a
-  claim superseded between the re-run's status read and its decision: the refused transition is read as superseded,
-  not raised, because the hook's request would fail and the lead get no line.
+  which claim replaced it; superseded is final, so a late re-run cannot bring the old report back.
+- **A claim's judgement and its supersede never interleave.** `check verify` holds the claim's judgement lock
+  (`Ledger.judging`, an advisory lock on a connection of its own) from the status read its decision is based on
+  through the decision it writes, and `supersede_open` takes the same lock for each target before it reads the target's
+  status, so a supersede waits for a judgement in progress and then applies to what the claim is after it. A supersede
+  that landed before the lock is seen by the judgement's own read, which ends as a late re-run of a superseded claim
+  does. Catching the refused transition and re-reading the status was the first fix, and it was not enough: it
+  covered only a supersede that landed between the read and the write that failed, while the judgement still chose its
+  branch from a status that was stale by then, so a claim superseded just before the read asked a person to decide a
+  closed claim with a command that could not run. Every caller takes the judgement locks before the project lock and
+  in one order, so a lock wait never forms a cycle.
 - **A retried verification finishes from the attempt it recorded.** The spool's receipt is the attempt id; when it is
   already in the ledger, verify rebuilds the run from the stored metrics instead of running again, since a second run
   could disagree with what is stored and link the opposite way.

@@ -358,7 +358,9 @@ or `inconclusive` does, since the implementer reported the piece again either wa
 without lead authority supersedes nothing. The decision line names the claims it superseded, and `--json`
 lists them under `superseded`. A re-run of a completion already superseded (queued before the new report, say) is
 recorded and linked as usual and decides nothing: superseded is final, and the line says which claim replaced it.
-The same holds when another verify supersedes it while this re-run is deciding.
+A supersede of a claim waits while a re-run of it is deciding (from the status read its decision is based on through
+the decision it writes), so the two never interleave: a supersede that came first ends the re-run as above, one that
+comes during it applies after the decision.
 
 The automatic re-run of a subagent's report (`benchbook hook agent-result`) decides as `rerun@<host>` (orchestrator
 role), or as the token's agent with the token's role. When it passed and still decided nothing, its line says why

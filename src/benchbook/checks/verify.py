@@ -924,14 +924,10 @@ def _decide(lg: Ledger, v: Verification, rec: Recorded, repo: Path | None = None
     replaced = []
     if lg.role in DECIDERS and info["status"] in SUPERSEDERS:  # Ledger.supersede_open checks it again, locked
         replaced = _supersede(lg, v, rec.claim_id, repo)
-    try:
+    # The status _judge reads and the decision it writes stay together: a supersede of this claim waits for both
+    # (Ledger.judging); one that came after the read above is seen by _judge's own read.
+    with lg.judging(rec.claim_id):
         out = _judge(lg, v, rec)
-    except InvalidTransition:
-        # A verify of a later completion superseded this claim between _judge's read and its decision: superseded is
-        # final, so the run ends as a late re-run of a superseded claim does. Anything else is raised as before.
-        if lg.claim_status(rec.claim_id) != "superseded":
-            raise
-        return _superseded_outcome(lg, rec)
     if replaced:
         out.superseded = replaced
         out.reason += (f"; superseded {len(replaced)} earlier completion(s) of {v.piece} nobody had decided: "
@@ -940,14 +936,17 @@ def _decide(lg: Ledger, v: Verification, rec: Recorded, repo: Path | None = None
 
 
 def _judge(lg: Ledger, v: Verification, rec: Recorded) -> Outcome:
-    """The decision itself. The ledger's rule (decide, rule all_pass) is what makes a completion verified; this only
-    picks the decision the evidence calls for and asks the rule before writing anything."""
+    """The decision itself, under the claim's judgement lock (_decide). The ledger's rule (decide, rule all_pass) is
+    what makes a completion verified; this only picks the decision the evidence calls for and asks the rule before
+    writing anything."""
     from ..core.ids import short
     from ..core.ledger import DECIDERS, TRANSITIONS
 
     assert rec.claim_id is not None
     info = lg.completion_attempts(rec.claim_id)
     assert info is not None
+    if info["status"] == "superseded":  # since _decide's read; under the judgement lock nothing supersedes it now
+        return _superseded_outcome(lg, rec)
     status, claim, attempts = info["status"], rec.claim_id, info["attempts"]
     human = f"benchbook decide {short('claim', claim)} verified|refuted --oracle human --as human --rationale ..."
     if lg.role not in DECIDERS:

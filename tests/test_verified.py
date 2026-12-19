@@ -1004,37 +1004,82 @@ def test_a_refuted_or_retracted_completion_supersedes_nothing(repo: Path, vtmp: 
     assert lead.claim_status(old) == "proposed"
 
 
-@pytest.mark.parametrize("path", ["supported", "inconclusive"])
-def test_a_completion_superseded_while_its_rerun_decides_is_not_an_error(repo: Path, vtmp: Path, db_url: str,
-                                                                         code_project: str, path: str,
-                                                                         monkeypatch: pytest.MonkeyPatch) -> None:
-    """Review of the supersede change, finding 2: the hook re-runs A while the lead's verify of B supersedes A between
-    A's status read and its decision. The run ends as a late re-run of a superseded claim does, not with
-    InvalidTransition (which failed the hook request and left the lead no line)."""
-    from benchbook.core.ids import short
-
+def _two_reports(repo: Path, db_url: str, code_project: str, mixed: bool) -> tuple[Ledger, Ledger, Any, Any, str]:
+    """A at commit a and B at commit b (after a) of piece media, both open; mixed: the implementer's own failing run
+    of a, which a passing re-run disagrees with."""
     impl = open_as(db_url, code_project, "impl")
     lead = open_as(db_url, code_project, "lead")
     first = piece(repo, "a", {"impl.txt": "fixed\n"})
     second = piece(repo, "b", {"impl.txt": "fixed\n", "n1.txt": "x\n"}, start="a")
     old = completion(impl, first, name="media")
-    if path == "inconclusive":
-        attempt(impl, FAIL, first, name="media")  # the implementer's failing run disagrees with a passing re-run
-    newer = completion(impl, second, name="media")
-    other = open_as(db_url, code_project, "lead")
+    if mixed:
+        attempt(impl, FAIL, first, name="media")
+    return lead, open_as(db_url, code_project, "lead"), old, completion(impl, second, name="media"), first
+
+
+@pytest.mark.parametrize("mixed", [False, True])
+def test_a_completion_superseded_before_its_judgement_gets_the_superseded_result(
+        repo: Path, vtmp: Path, db_url: str, code_project: str, mixed: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    """External review of PR #74, finding 3: another verify supersedes A right after _decide's first status read.
+    _judge read superseded and still took the evidence branch: with passes and failures mixed it asked a person to
+    decide a closed claim ("needs review" and a `benchbook decide` that cannot run)."""
+    from benchbook.core.ids import short
+
+    lead, other, old, newer, first = _two_reports(repo, db_url, code_project, mixed)
     real = lead.completion_attempts
     calls = []
 
-    def read_then_superseded(claim: Any) -> Any:
+    def superseded_after_the_first_read(claim: Any) -> Any:
         info = real(claim)
         calls.append(claim)
-        if len(calls) == 2:  # _judge's read: B's verify supersedes A right after it
+        if len(calls) == 1:  # _decide's read, before the judgement lock
             assert other.supersede_open(newer, [old], "B replaces A") == [old]
         return info
 
-    monkeypatch.setattr(lead, "completion_attempts", read_then_superseded)
+    monkeypatch.setattr(lead, "completion_attempts", superseded_after_the_first_read)
     _, rec = checks.verify(lead, "media", first, repo=repo, reported_by="impl")
     assert rec.claim_id == old and rec.relation == "supports"
     assert rec.outcome is not None and rec.outcome.decision is None and not rec.outcome.person
-    assert f"superseded by {short('claim', newer)}" in rec.outcome.reason
+    assert f"superseded by {short('claim', newer)}" in rec.outcome.reason and "benchbook decide" not in \
+        rec.outcome.reason
     assert lead.claim_status(old) == "superseded" and len(decisions(lead, old)) == 1
+
+
+@pytest.mark.parametrize(("mixed", "decided"), [(False, "verified"), (True, "inconclusive")])
+def test_a_supersede_waits_for_a_judgement_in_progress(repo: Path, vtmp: Path, db_url: str, code_project: str,
+                                                       mixed: bool, decided: str,
+                                                       monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review of the supersede change, finding 2, and of PR #74, finding 3: a supersede of A that comes while A's
+    re-run judges it (between its status read and its decision) once raised InvalidTransition, then, re-read, still
+    left the judgement working from a stale status. It now waits for the judgement (Ledger.judging): A's decision is
+    written from the status it read, and the supersede then applies to what A is after it."""
+    import threading
+
+    lead, other, old, newer, first = _two_reports(repo, db_url, code_project, mixed)
+    real = lead.completion_attempts
+    calls: list[Any] = []
+    superseded: list[Any] = []
+    blocked: list[bool] = []
+
+    def supersede() -> None:
+        superseded.extend(other.supersede_open(newer, [old], "B replaces A"))
+
+    thread = threading.Thread(target=supersede)
+
+    def supersede_during_the_judgement(claim: Any) -> Any:
+        info = real(claim)
+        calls.append(claim)
+        if len(calls) == 2:  # _judge's read, under the judgement lock
+            thread.start()
+            thread.join(timeout=1.0)
+            blocked.append(thread.is_alive())
+        return info
+
+    monkeypatch.setattr(lead, "completion_attempts", supersede_during_the_judgement)
+    _, rec = checks.verify(lead, "media", first, repo=repo, reported_by="impl")
+    thread.join(timeout=30)
+    assert blocked == [True] and not thread.is_alive()
+    assert rec.outcome is not None and rec.outcome.decision == decided
+    # verified is a judgement and stays; inconclusive is open, so the waiting supersede applies after it
+    assert superseded == ([] if decided == "verified" else [old])
+    assert lead.claim_status(old) == ("verified" if decided == "verified" else "superseded")
