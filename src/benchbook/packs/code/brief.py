@@ -77,7 +77,7 @@ GROUP_PIECES = 3
 # A part without `, all` (several types, or recorded before the signature said so) keeps its exact text.
 GROUP_MIN_MORE = 10
 _MANY = re.compile(r"(?P<check>[^:]+):.+:(?P<type>[^:\s]+) \+(?P<more>\d+) more(?:, all (?P<all>[^:\s#]+))? #[0-9a-f]+")
-_ONE = re.compile(r"(?P<check>[^:]+):.+:(?P<type>[A-Za-z_][\w.$]*)")  # one JUnit test: check:id:type
+_ONE = re.compile(r"(?P<check>[^:]+):.+::.+:(?P<type>[A-Za-z_][\w.$]*)")  # one JUnit test: check:class::name:type
 # An assertion is the test's own verdict, not the environment's: such a type keeps its exact signature however many
 # tests failed, so unrelated regressions are never one "environment suspected" line (JUnit's "failed" when it names no
 # type, AssertionError, AssertionFailedError, ComparisonFailure, ...).
@@ -572,18 +572,22 @@ def group_key(sig: str) -> str:
 
 
 def environment_suspected(key: str) -> bool:
-    """Whether a failure GROUP_PIECES pieces share (a group_key) reads as the environment's: no part of it is a test's
-    own verdict. A JUnit part is one when a type it names is an assertion's, and when it is several tests not all of
-    one known type (the others' types are not in the signature). The brief's grouped line says "environment
-    suspected" and `benchbook status` counts `rerun failed (environment suspected)` by this one rule; three pieces
-    failing one assertion are three regressions, or one shared test, to look at (review of PR #75)."""
+    """Whether a failure GROUP_PIECES pieces share (a group_key) reads as the environment's: every failing check of it
+    timed out or failed JUnit tests with exception types that are known and not an assertion's. A part whose types are
+    not all in the signature (an exit code and a hash of the last line, tsc errors, several JUnit tests of more than
+    one type) is not evidence of the environment, and an assertion is the test's own verdict. The brief's grouped line
+    says "environment suspected" and `benchbook status` counts `rerun failed (environment suspected)` by this one
+    rule (reviews of PR #75)."""
     for part in key.split("; "):
-        if part.endswith(", many"):  # grouped by group_key: one type, not an assertion's
+        if part.endswith((", many", ":timeout")):  # grouped by group_key: one type, not an assertion's
             continue
         if m := _MANY.fullmatch(part):
-            if m["all"] is None or _ASSERTION_TYPE.search(m["all"]):
-                return False
-        elif (one := _ONE.fullmatch(part)) and _ASSERTION_TYPE.search(one["type"]):
+            known = m["all"]
+        elif one := _ONE.fullmatch(part):
+            known = one["type"]
+        else:
+            return False
+        if not known or _ASSERTION_TYPE.search(known):
             return False
     return True
 

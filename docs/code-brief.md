@@ -61,8 +61,10 @@ It shows, in this order:
    OperationalError #hash`), is grouped by its check and that type, whatever the count and tests, unless that type is an
    assertion's (`AssertionError`, `failed`, `...Failure`), and the line adds `(+N signatures of the same
    error)`. A failure whose tests failed with several types, or recorded before the signature named one, keeps its
-   exact text. A shared failure that is a test's own verdict (an assertion's type, or several tests not all of one known
-   type) is still one line, without `environment suspected`, and `benchbook status` counts it as a mismatch. The section's counts are lines: a grouped failure counts once (of the 200 newest claims read; older ones
+   exact text. A shared failure reads `environment suspected` only when every failing check of it timed out or failed
+   JUnit tests whose types are all known and none an assertion's; any other (an assertion, an exit code and a hash of the
+   last line, tsc errors, tests of several types) is still one line, without it, and `benchbook status` counts it as a
+   mismatch. The section's counts are lines: a grouped failure counts once (of the 200 newest claims read; older ones
    count a line each).
 5. **Open out-of-scope findings**: [findings](code-findings.md#out-of-scope-findings) still `proposed` or `inconclusive`, matched by
    tag or by `file:` prefix; most reported first. A scoped brief whose count differs from the project's also gives

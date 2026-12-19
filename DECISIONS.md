@@ -377,8 +377,12 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   of several types, or recorded before that, keeps its exact text. Keeping assertion types out by the first test's type
   was not enough: a first test's OperationalError followed by each piece's own assertion failures still grouped, since
   the signature carried the first test's type only. Whether a shared failure is the environment's is one rule
-  (`environment_suspected`) for the brief's line and for `status`: one that is a test's own verdict (an assertion's
-  type, or a part not all of one known type) is grouped without the suspicion and stays a mismatch. The
+  (`environment_suspected`) for the brief's line and for `status`, and it needs evidence: every failing check timed
+  out or failed JUnit tests whose types are all known and none an assertion's. Anything else (an assertion, an exit
+  code and a hash of the last line, tsc errors, tests of several types) is grouped without the suspicion and stays a
+  mismatch. Two rounds excluded one case each (assertion types, then a first test's type standing for the others) and
+  a third found the next one, a check without JUnit whose signature names no type at all: as long as an unknown type
+  counted as the environment's, each kind of signature without a type was another such case. The
   line says how many other signatures it holds. Such lines come first in the section, whatever their age: by recency a
   group of 15 pieces whose last failure was older sat in "+4 more", and a sign to fix the environment should be read
   before any one piece's approach. `benchbook status` and the viewer count a piece refuted by such a failure as `rerun

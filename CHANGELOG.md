@@ -65,8 +65,9 @@
   by its check and that type, whatever the count (`OperationalError +63 more` and `+39 more`), and the line says how
   many signatures it holds. For this a JUnit signature of several tests names their type when they all share one
   (`+63 more, all OperationalError #hash`); a signature recorded before keeps its exact text, and the two compare as
-  one failure (seen before, the discarded-approach claim). A failure that is a
-  test's own verdict (an assertion's type, or tests of several types) is grouped without `environment suspected`. Such lines come
+  one failure (seen before, the discarded-approach claim). A failure is
+  `environment suspected` only when every failing check of it timed out or failed with known JUnit types that are not
+  an assertion's; any other is grouped without it. Such lines come
   first in the section, before newer single failures, and `benchbook status` and the viewer count a piece refuted
   by such a failure as `rerun failed (environment suspected)` (`rerun_environment`), not as a red `rerun mismatch`,
   unless a run also supports it (a retry that passed): runs that disagree stay a mismatch. Its

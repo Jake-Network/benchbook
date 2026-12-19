@@ -228,6 +228,20 @@ def test_many_failures_of_mixed_types_keep_their_exact_signatures(db_url: str, c
     assert group_key(new) == "unit:* OperationalError, many" and environment_suspected(group_key(new))
 
 
+def test_a_failure_whose_types_the_signature_lacks_is_not_environment_suspected() -> None:
+    """Review of PR #75: a check without junit = true leaves `exit 1:<hash>`, which says nothing of the failure's type,
+    so three pieces failing one assertion in it read "environment suspected". Only a timeout or known, non-assertion
+    JUnit types are evidence of the environment."""
+    from benchbook.packs.code.brief import environment_suspected, group_key
+
+    assert not environment_suspected("unit:exit 1:ab12cd34ef56ab12")
+    assert not environment_suspected("tsc:tsc TS2322 src/a.ts")
+    assert not environment_suspected("unit:tests.t::test_a:ClientError; lint:exit 1:ab12cd34ef56ab12")
+    assert environment_suspected("unit:tests.t::test_a:ClientError") and environment_suspected("unit:timeout")
+    assert environment_suspected("unit:tests.t::test_a:ClientError +3 more, all ClientError #0123abcd")
+    assert environment_suspected(group_key("unit:tests.t::test_a:OperationalError +40 more, all OperationalError #01"))
+
+
 def test_a_failure_recorded_before_the_type_marker_is_the_same_failure(db_url: str, code: str) -> None:
     """Review of PR #75: the same 41 OperationalErrors recorded by 0.3.0 (`+40 more #h`) and again after the upgrade
     (`+40 more, all OperationalError #h`) must still be seen before and add to the one discarded claim."""
