@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Code pack: verified completion
+
+- A `piece: <slug>` or `DONE <sha>` line ends a report's out-of-scope section, so an item written right above them
+  (`- 없음` with no blank line after it) no longer becomes the finding "없음 piece: ... DONE <sha>".
+
 ## 0.3.0 - 2026-12-12
 
 ### Upgrading from 0.2.0

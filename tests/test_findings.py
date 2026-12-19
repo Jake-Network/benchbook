@@ -748,6 +748,26 @@ def test_a_label_followed_by_nothing_is_not_a_finding(item: str, n: int) -> None
     assert len(parse(f"## 범위 밖\n- {item}\n", "범위 밖")) == n
 
 
+SHA40 = "cc9c923b" + "0" * 32
+
+
+@pytest.mark.parametrize("head", ["## 범위 밖", "**범위 밖**", "**범위 밖:**", "### 범위 밖:"])
+@pytest.mark.parametrize(("items", "expected"), [
+    ("- 없음", []),
+    ("없음", []),
+    ("- `src/a.py`의 timeout 무시", ["`src/a.py`의 timeout 무시"]),
+])
+@pytest.mark.parametrize("tail", [f"piece: pc-switch-review1\nDONE {SHA40}", f"DONE {SHA40}",
+                                  "piece: pc-switch-review1", f"  Piece: x\n  DONE {SHA40[:7]}"])
+def test_completion_lines_end_the_section(head: str, items: str, expected: list[str], tail: str) -> None:
+    """The field report (2026-12-19): "- 없음" with piece: and DONE right under it, no blank line, was the finding
+    "없음 piece: pc-switch-review1 DONE <sha>". The lines the hook reads the completion from end the section."""
+    report = f"작업 끝.\n\n{head}\n{items}\n{tail}\n"
+    assert [f.text for f in parse(report, "범위 밖")] == expected
+    english = report.replace(head.strip("#*: "), "Out of scope").replace("없음", "none")
+    assert [f.text for f in parse(english, "Out of scope")] == expected
+
+
 def test_finding_add_drops_a_label_followed_by_nothing(lead: Ledger) -> None:
     assert findings.record_noted(lead, "CSS와 shell 요청: 없습니다.", []).claims == ()
     assert findings.record_noted(lead, "없음: 테스트가 깨진다", []).new == 1

@@ -11,6 +11,8 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid5
 
 from .. import config
+from ..code.findings import DONE_LINE as _DONE
+from ..code.findings import PIECE_LINE as _PIECE
 from ..code.pr import TRAILER
 from ..errors import BenchbookError
 from ..hooks import boundary as boundary_hooks
@@ -22,12 +24,10 @@ if TYPE_CHECKING:
     from ..core.ledger import Ledger
     from .verify import Recorded, Verification
 
-_DONE = re.compile(r"(?m)^\s*DONE[ \t]+([0-9a-fA-F]{7,40})[ \t]*$")
 # One parenthesised tail may follow the sha (`커밋: 1a2b3c4 (feat/x, /path/to/worktree)`); any other text after it
 # makes the line a sentence that mentions a sha, not a report of one.
 _COMMIT = re.compile(r"(?im)^[ \t]*(?:commit|커밋):[ \t]*([0-9a-f]{7,40})(?:[ \t]+\([^)\n]*\))?[ \t]*$")
 _SHA = re.compile(r"\b[0-9a-fA-F]{40}\b")
-_PIECE = re.compile(r"(?im)^[ \t]*piece:[ \t]*(\S+)[ \t]*$")
 
 
 def reported_ref(report: str) -> str | None:

@@ -15,7 +15,9 @@ whose text is what follows the colon (T05: the report formats seen in the field)
 
 Items: each top-level list item (-, *, + or 1. / 1)) is one finding: its first paragraph is the finding's text;
 nested items and indented paragraphs under it are its details. Lines inside fenced code blocks never start or end
-anything. Empty items and items that only say there is nothing ("none", "없음", "CSS 요청: 없습니다", ...) are not
+anything. The completion lines that close an implementer's report (`piece: <slug>`, `DONE <sha>`, read by
+checks/verify_requests.py with DONE_LINE and PIECE_LINE) end a section too, so they never join the last item. Empty
+items and items that only say there is nothing ("none", "없음", "CSS 요청: 없습니다", ...) are not
 findings (_is_nothing).
 """
 from __future__ import annotations
@@ -69,6 +71,11 @@ _PATH = re.compile(r"(?:/|\.{1,2}/)?\.?[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9
 _LINE_SUFFIX = re.compile(r"(?::\d+(?:[:-]\d+)?|#L\d+(?:-L?\d+)?)$")
 _EXT = re.compile(r"\.([A-Za-z][A-Za-z0-9]{0,7})$")
 _ONE_LINE = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?(.+?)[:：][ \t]*(.*)$")
+# The completion lines of an implementer's report. checks/verify_requests.py reads the reported commit and piece with
+# them; _items ends a section at either, so a report's last finding never takes them in. Defined here, in a module
+# the hook path imports without the database layer, so both readers share one pattern.
+DONE_LINE = re.compile(r"(?m)^\s*DONE[ \t]+([0-9a-fA-F]{7,40})[ \t]*$")
+PIECE_LINE = re.compile(r"(?im)^[ \t]*piece:[ \t]*(\S+)[ \t]*$")
 _MOD = re.compile(r"(?<![A-Za-z0-9_:/-])mod:([A-Za-z0-9](?:[A-Za-z0-9_.-]{0,62}[A-Za-z0-9_])?)")
 
 
@@ -197,7 +204,7 @@ def _items(lines: list[str], want: str) -> list[tuple[str, list[str]]]:
         atx = _ATX.match(line)
         bold = None if atx else _BOLD.match(line)
         if section is not None and (
-                _BREAK.match(line)
+                _BREAK.match(line) or DONE_LINE.fullmatch(line) or PIECE_LINE.fullmatch(line)
                 or (atx is not None and (section[0] == "bold" or len(atx.group(1)) <= section[1]))
                 or (bold is not None and section[0] == "bold")):
             close()
