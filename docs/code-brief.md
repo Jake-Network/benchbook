@@ -38,7 +38,7 @@ It shows, in this order:
 2. **Re-run, not decided** (only when there is one): for each piece the newest completion reported or re-run in the
    last 3 days that a re-run supported or refuted and nobody decided, unless a later completion of the piece is verified;
    most recently re-run first. An older commit re-run yesterday is shown when the piece's newer one was last touched 8
-   days ago. Each line says why: `passed, needs review (tests weakened: <files>)`, `(fewer tests in <check>)` or `([checks]
+   days ago. Each line says why: `passed, needs review (tests weakened: <file> (<reason>))`, `(fewer tests in <check>)` or `([checks]
    changed)` (a person decides, see [the guard](code-verify.md#added-tests-and-weakened-tests)), `failed (<checks>)`, `runs disagree
    (inconclusive)`, or `passed, not decided` (the run did not count, such as a worker's own run).
 3. **Reported done, not re-run**: completions still `proposed` with no supporting and no refuting evidence, newest

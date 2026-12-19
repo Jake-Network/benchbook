@@ -206,6 +206,8 @@ class Verification:
             "guard_base_sha": self.base.sha,
             **({"guard_weakened_files": self.integrity.guard_weakened_files[:MAX_GUARD_FILES]}
                if self.integrity.guard_weakened_files else {}),
+            **({"guard_weakened_reasons": dict(list(self.integrity.guard_reasons.items())[:MAX_GUARD_FILES])}
+               if self.integrity.guard_reasons else {}),
             **({"guard_added_files": (self.integrity.guard_added + self.integrity.guard_appended)[:MAX_GUARD_FILES]}
                if self.integrity.guard_added or self.integrity.guard_appended else {}),
             **({"tests_before": self.integrity.tests_before, "tests_after": self.integrity.tests_after}
@@ -645,6 +647,8 @@ def _from_stored(row: dict[str, Any], piece: str, commit: str, b: Base, scope: l
                for n, s in (statuses.items() if isinstance(statuses, dict) else ())]
     integ = Integrity(list(m.get("guard_files") or []), m.get("checks_changed") is True,
                       guard_weakened_files=list(m.get("guard_weakened_files") or []),
+                      guard_reasons={str(k): str(v) for k, v in reasons.items()}
+                      if isinstance(reasons := m.get("guard_weakened_reasons"), dict) else {},
                       tests_before=m.get("tests_before"), tests_after=m.get("tests_after"),
                       fewer_tests_in=list(m.get("fewer_tests_checks") or []),
                       config_changed=m.get("checks_changed") is True

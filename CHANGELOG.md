@@ -37,6 +37,11 @@
   re-run's attempt (`config.approach`), so a failure of a delegated piece is a discarded approach with a name; like
   `piece:` and `DONE`, the line ends an out-of-scope section written right above it.
 
+- A weakened test file now carries what the change did (`guard_weakened_reasons`: `2 asserts removed`, `1 test
+  removed`, `skip marker added`, `1 assert line rewritten`, ...), shown beside the file in the brief's
+  "Re-run, not decided" line, `check verify`'s output and the PR summary. It decides nothing: a weakened test still
+  goes to a person.
+
 ### Brief and status
 
 - With `--here` (and in the boundary hooks) the code brief marks a verified piece whose commit HEAD has only by

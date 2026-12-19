@@ -225,6 +225,14 @@ merge-base run of the JUnit checks in the same environment as the candidate (aft
 with `[verify] parallel_baseline`), made when a guarded file changed. The PR summary's "tests changed" column says
 "added" and "weakened" apart.
 
+`guard_weakened_reasons` says, per weakened file, what the change did, counted from the diff's lines: `N tests
+removed` (a removed `def test_...`, `it(` or `test(` line beyond those added), `N asserts removed` (`assert...`,
+`expect(`, `pytest.raises`), `skip marker added`, `N assert lines rewritten` (an expected value updated, or an assertion
+loosened: it does not say which),
+`conftest.py changed`, `pytest config changed`, `file deleted`, `binary change`, or `lines deleted or changed`. The
+brief's "Re-run, not decided" line, `check verify`'s output and the PR summary show it beside the file. It is a rough
+reading for the person who decides and decides nothing itself.
+
 **A new conftest.py in a new folder** (no file at the merge-base sits in its folder or below it; folder names are
 compared as macOS compares them, ignoring case and Unicode normalization, and the repository root is never new) is a
 test added like a new test module, unless it can bring a hook. pytest applies a conftest's fixtures, autouse ones

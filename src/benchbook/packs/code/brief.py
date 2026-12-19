@@ -542,6 +542,9 @@ def rerun_reason(status: str, attempts: list[dict[str, Any]]) -> str:
     passed = bool(summaries) and summaries[-1]["passed"]
     guarded = [a for a in summaries if a["guard_weakened"] is True]
     weakened = sorted({f for a in guarded for f in a["weakened_files"]})
+    reasons = {str(f): str(r) for m in attempts if isinstance(m.get("guard_weakened_reasons"), dict)
+               for f, r in m["guard_weakened_reasons"].items()}  # the newest attempt's reason last, so it is kept
+    weakened = [f"{f} ({reasons[f]})" if f in reasons else f for f in weakened]
     fewer = sorted({c for m in attempts for c in m.get("fewer_tests_checks") or [] if isinstance(c, str)})
     why = ([f"tests weakened: {_names(weakened)}"] if weakened else []) + (
         [f"fewer tests in {_names(fewer)}"] if fewer else [])

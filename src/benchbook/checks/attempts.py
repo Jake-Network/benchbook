@@ -36,7 +36,7 @@ if TYPE_CHECKING:
 
 GUARD_KEYS = ("guard_touched", "guard_files", "checks_changed", "guard_weakened", "guard_weakened_files",
               "guard_added_files", "tests_before", "tests_after", "fewer_tests_checks", "guard_base_source",
-              "guard_base_sha")
+              "guard_base_sha", "guard_weakened_reasons")
 STATUSES = {"ok": "ok", "fail": "fail", "timeout": "timeout", "interrupted": "not_run"}
 SOURCES = {"check-run": "check run", "bash-result": "Bash hook"}
 CONNECT_TIMEOUT = 5  # seconds; the gate fails open after that

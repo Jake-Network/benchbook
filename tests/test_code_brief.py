@@ -1079,6 +1079,15 @@ def test_rerun_reason_reads_older_guard_metrics(guard: bool) -> None:
 
 
 
+def test_rerun_reason_names_why_each_file_is_weakened() -> None:
+    """Usage check 2026-12-19 §1.5: a person deciding `tests weakened` saw only file names."""
+    metrics = {"checks_total": 1, "checks_passed": 1, "guard_weakened": True,
+               "guard_weakened_files": ["tests/test_a.py", "tests/test_b.py"],
+               "guard_weakened_reasons": {"tests/test_a.py": "2 asserts removed"}}
+    assert rerun_reason("proposed", [metrics]) == (
+        "passed, needs review (tests weakened: tests/test_a.py (2 asserts removed), tests/test_b.py)")
+
+
 def test_rerun_section_keeps_its_limit_and_the_budget(db_url: str, code: str, repo: Path) -> None:
     """30 pieces whose re-run decided nothing: the section shows the newest 8 and counts all 30 (pack.toml [brief]),
     and the budget and the 6,000-character limit trim it like any other section."""
