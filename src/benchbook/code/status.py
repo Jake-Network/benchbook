@@ -185,29 +185,38 @@ def pieces(lg: Ledger, limit: int = 200) -> list[dict[str, Any]]:
     return rows
 
 
-def merged_undecided(lg: Ledger, repo: Path) -> dict[str, int]:
+def merged_undecided(lg: Ledger, repo: Path, conn: Any = None, params: dict[str, Any] | None = None) -> dict[str, int]:
     """Of the pieces whose re-run decided nothing, how many are merged passes nobody decides, by the code brief's own
     rule (MergedPasses: a pass that decided nothing, merged off HEAD's first-parent line or cherry-picked). A piece
-    never re-run is not counted: that may be a stuck spool, not a merge. Zero outside a checkout."""
+    never re-run is not counted: that may be a stuck spool, not a merge. Zero outside a checkout. conn and params: the
+    transaction and status_params the other counts were read with, so the two cannot disagree."""
     from ..packs.code.brief import RERUN_ATTEMPTS, MergedPasses, Patches
 
     rule = MergedPasses(repo, Patches(repo))
     if not rule.known:
         return {"rerun_undecided": 0}
-    with lg._conn() as conn:
-        rows = conn.execute(UNDECIDED_COMMITS, status_params(conn, lg.project_id)).fetchall()
-        attempts: dict[tuple[str, str], list[dict[str, Any]]] = {}
-        if rows:
-            for a in conn.execute(RERUN_ATTEMPTS, (lg.project_id, [r["piece"] for r in rows],
-                                                   [r["commit"] for r in rows])):
-                attempts.setdefault((a["piece"], a["commit"]), []).append(a["metrics"] or {})
+    if conn is None:
+        with lg._conn() as own:
+            return merged_undecided(lg, repo, own)
+    rows = conn.execute(UNDECIDED_COMMITS, params or status_params(conn, lg.project_id)).fetchall()
+    attempts: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    if rows:
+        for a in conn.execute(RERUN_ATTEMPTS, (lg.project_id, [r["piece"] for r in rows],
+                                               [r["commit"] for r in rows])):
+            attempts.setdefault((a["piece"], a["commit"]), []).append(a["metrics"] or {})
     return {"rerun_undecided": sum(rule(r, attempts.get((r["piece"], r["commit"]), [])) for r in rows)}
+
 
 def status(lg: Ledger, root: Path) -> dict[str, Any]:
     from ..cli.doctor import hook_health
+    from ..core.results import snapshot
 
-    current = counts(lg)
-    merged = merged_undecided(lg, root)
+    # One REPEATABLE READ transaction for every count: a re-run recorded between two reads made `0 re-run not decided
+    # (1 merged into HEAD)` (review of PR #75).
+    with snapshot(lg) as conn:
+        params = status_params(conn, lg.project_id)
+        current = conn.execute(COUNTS, params).fetchone()
+        merged = merged_undecided(lg, root, conn, params)
     h = hook_health(root)
     return {"project": lg.project_id, "goal": lg.project.goal, "pack": "code", "pieces": {
         "verified": current["verified"], "rerun_undecided": current["rerun_undecided"],
