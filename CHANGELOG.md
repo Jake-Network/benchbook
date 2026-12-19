@@ -16,6 +16,8 @@
 - Every declared check benchbook runs gets `BENCHBOOK_RUN_ID`, a short id new for each run (`check run`, and each
   worktree of `check verify` and the automatic re-run: the commit's, its retry's, the merge-base's) and shared by
   that run's `[verify] prepare`, so a repository can name a temporary database, port or bucket after it.
+- The lead's line from the automatic re-run says why an environment failure is one (`environment failure ([verify]
+  prepare (...) exit 7)`), so a service probe at the end of `[verify] prepare` reads as the outage it found.
 
 ## 0.3.0 - 2026-12-12
 

@@ -185,6 +185,20 @@ declare those types, and that did not, is read wrongly: it stays undecided, not 
 The merge-base run happens only when condition 1 holds, and a commit that
 is its own merge-base is not compared. Declaring `[verify] copy` (above) avoids the question for known files.
 
+A service the checks need (a database, object storage, a queue) avoids it the same way: probe it at the end of
+`prepare`, so that an outage fails the preparation, which runs no check and refutes nothing, instead of failing tests
+the piece may not have touched:
+
+```toml
+[verify]
+prepare = "uv sync --frozen && curl -sf http://127.0.0.1:8333/ >/dev/null && pg_isready -q -h 127.0.0.1"
+```
+
+The attempt's notes and the lead's line from the automatic re-run name the step and how it exited:
+`environment failure ([verify] prepare (uv sync --frozen && curl ...) exit 7)`, a reason longer than 160 characters
+cut in the middle so the exit stays. The output is not shown there, so a probe that leaves no doubt exits with a code of
+its own (`curl -sf ... || exit 75`). Each re-run probes again: none of this is cached.
+
 ### Added tests and weakened tests
 
 A piece usually adds tests. `check verify` splits the guarded files a commit changed (`[guard] paths`, by default

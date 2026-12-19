@@ -960,6 +960,25 @@ def test_a_failed_preparation_is_an_environment_failure(tmp_path: Path, vtmp: Pa
     assert_clean(repo, vtmp)
 
 
+def test_the_leads_line_says_which_preparation_step_failed(tmp_path: Path, vtmp: Path, lead_lg: Ledger) -> None:
+    """Field report 2026-12-19: a service the checks need (object storage) was down. A probe at the end of prepare
+    makes that an environment failure, and the lead's line from the automatic re-run says it was prepare and how it
+    exited, not only "environment failure"; a long command keeps its end, where the exit code is."""
+    from benchbook.checks.verify_requests import _result_line
+
+    flag = tmp_path / "storage-up"
+    probe = f"true && test -f {shlex.quote(str(flag))} || exit 7"
+    repo = make_env_repo(tmp_path / "repo", f"\n[verify]\nprepare = {json.dumps(probe)}\n")
+    sha = piece(repo, "good", {"impl.txt": "fixed\n"})
+    v, rec = checks.verify(lead_lg, "media", sha, repo=repo, reported_by="impl")
+    assert v.environment == f"[verify] prepare ({probe}) exit 7" and rec.relation is None and rec.discarded_id is None
+    assert f"environment failure ([verify] prepare ({probe}) exit 7)" in _result_line(v, rec)
+    v.environment = f"[verify] prepare (uv sync --frozen && {'x' * 300}) exit 7"
+    line = _result_line(v, rec)
+    assert "environment failure ([verify] prepare (uv sync --frozen && x" in line and " ... " in line
+    assert "x) exit 7)" in line and len(line) < 400
+
+
 @pytest.mark.parametrize(("table", "message"), [
     ({"copy": ["/etc/passwd"]}, "inside the repository"),
     ({"copy": ["../x"]}, "inside the repository"),

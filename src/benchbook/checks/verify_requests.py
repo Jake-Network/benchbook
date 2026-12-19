@@ -205,8 +205,9 @@ def _result_line(run: Verification, record: Recorded, oracle: str | None = None,
     from ..core.lookup import checked
     from .verify import RETRY_FAILED, RETRY_FAILED_OTHER, RETRY_PASSED
 
-    if run.environment:
-        result = "environment failure"
+    if run.environment:  # what failed (a [verify] step and its exit, or the check failing at the merge-base)
+        why = run.environment if len(run.environment) <= 160 else f"{run.environment[:100]} ... {run.environment[-55:]}"
+        result = f"environment failure ({why})"
     elif run.retry == RETRY_PASSED:  # not "re-run passed", which clears a merge
         result = f"re-run failed ({(run.first_signature or 'a check')[:120]}), then passed on a retry"
     elif run.retry in (RETRY_FAILED, RETRY_FAILED_OTHER):
