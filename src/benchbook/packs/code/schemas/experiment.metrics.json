@@ -72,6 +72,11 @@
       "description": "The run says nothing about the commit: the worktree could not be prepared, or every failing check failed the same way at the merge-base. run_status is error.",
       "type": "boolean"
     },
+    "environment_reason": {
+      "description": "Why the run was an environment failure: the [verify] step that failed and how it exited (the command as declared, never its output), or the checks that failed the same way at the merge-base. Cut in the middle past 1000 characters.",
+      "type": "string",
+      "maxLength": 1000
+    },
     "guard_weakened": {
       "description": "A guarded file was weakened (lines deleted or changed, a skip marker added, a conftest.py changed other than a new one in a folder that had no files at the merge-base and can bind no pytest_ hook, or a new one that only imports) or a JUnit check ran fewer tests than it did at the merge-base (fewer_tests_checks). Tests only added are not.",
       "type": "boolean"

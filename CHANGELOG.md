@@ -17,7 +17,9 @@
   worktree of `check verify` and the automatic re-run: the commit's, its retry's, the merge-base's) and shared by
   that run's `[verify] prepare`, so a repository can name a temporary database, port or bucket after it.
 - The lead's line from the automatic re-run says why an environment failure is one (`environment failure ([verify]
-  prepare (...) exit 7)`), so a service probe at the end of `[verify] prepare` reads as the outage it found.
+  prepare (...) exit 7)`), so a service probe at the end of `[verify] prepare` reads as the outage it found. The
+  attempt keeps the reason in `metrics.environment_reason` (the step, its command as declared and its exit), so a
+  request that runs again and reads its attempt back says the same.
 - `check verify` with lead authority (the hook's automatic re-run included) supersedes a piece's earlier completions
   at other commits that are still `proposed` or `inconclusive` when it decides a newer one that is not `refuted` or
   `retracted` (decision `superseded`, oracle `none`, and a `supersedes` link), so a piece reported done again after

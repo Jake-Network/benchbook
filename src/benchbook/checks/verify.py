@@ -71,6 +71,9 @@ if TYPE_CHECKING:
     from ..core.ledger import Ledger
 
 MAX_REPORT_BYTES = 10_000_000
+# metrics.environment_reason: why a run was an environment failure (a [verify] step and its exit, with the command as
+# the config declares it; or the checks that failed the same way at the merge-base), never the output
+MAX_REASON = 1000
 # A commit committed more than this before the reporting agent's run started is not its work (not_new). The two times
 # come from one machine's clock, but a clock that steps (WSL2 stepped about a minute every 5 s) or git's whole
 # seconds must not mark a subagent's own commit; the hooks allow the same skew between clocks (citations.CLOCK_SKEW).
@@ -209,7 +212,8 @@ class Verification:
                if self.integrity.tests_before is not None and self.integrity.tests_after is not None else {}),
             **({"fewer_tests_checks": list(self.integrity.fewer_tests_in)} if self.integrity.fewer_tests_in else {}),
             **({"prepared": prep} if self.prepared is not None and (prep := self.prepared.metrics()) else {}),
-            **({"environment": True} if self.environment is not None else {}),
+            **({"environment": True, "environment_reason": shorten(self.environment, MAX_REASON)}
+               if self.environment is not None else {}),
             **({"baseline_signature": self.baseline_signature} if self.baseline_signature else {}),
             **({"retry": self.retry} if self.retry else {}),
             **({"retry_of": str(self.retry_of)} if self.retry_of else {}),
@@ -647,7 +651,8 @@ def _from_stored(row: dict[str, Any], piece: str, commit: str, b: Base, scope: l
         integ.fewer_tests_in = ["(recorded)"]  # an attempt that recorded only the flag still needs review
     environment = None
     if m.get("environment") is True or row["run_status"] != "ok":
-        environment = "recorded as an environment failure"
+        reason = m.get("environment_reason")
+        environment = reason if isinstance(reason, str) and reason else "recorded as an environment failure"
     approach = (row["config"] or {}).get("approach")
     return Verification(piece, commit, b, integ, results, int(row["duration_ms"] or 0), None,
                         approach=str(approach) if approach else None,
@@ -663,6 +668,15 @@ def _from_stored(row: dict[str, Any], piece: str, commit: str, b: Base, scope: l
                         else None,
                         new_for=m.get("commit_new_for") if isinstance(m.get("commit_new_for"), str) else None,
                         started_at=_time(m.get("report_started_at")))
+
+
+def shorten(text: str, limit: int) -> str:
+    """text, or its start and its end around " ... " in limit characters: the end of an environment reason holds the
+    exit code."""
+    if len(text) <= limit:
+        return text
+    head = limit * 5 // 8
+    return f"{text[:head]} ... {text[-(limit - head - 5):]}"
 
 
 def _uuid(value: Any) -> UUID | None:

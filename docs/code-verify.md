@@ -119,7 +119,8 @@ worktree: it is found from a linked worktree inside it, or when `core.worktree` 
 tree, a symlink (the file, or a folder of its path in the commit), a file missing from both or a tracked path fails the
 preparation. The attempt records the names of the copied files and whether `prepare` ran (`metrics.prepared`), never
 their content. When the preparation fails, no check runs: the attempt is an environment failure
-(`run_status = "error"`, `metrics.environment = true`), with no link to the completion and no discarded approach. `[verify]` comes from where the checks come from: the merge-base's config.toml, or the pin.
+(`run_status = "error"`, `metrics.environment = true`, and `metrics.environment_reason` naming the step and how it
+exited), with no link to the completion and no discarded approach. `[verify]` comes from where the checks come from: the merge-base's config.toml, or the pin.
 
 `parallel_baseline = true` starts the merge-base run that counts JUnit testcases ([Added tests and weakened
 tests](#added-tests-and-weakened-tests)) in its own worktree at the same time as the commit's checks, instead of
@@ -176,7 +177,7 @@ of an environment difference: a failing check is an environment failure only whe
    way (the same signature element, or every failing JUnit test fails there too).
 
 When every failing check is an environment failure, the attempt is `run_status = "error"` with
-`metrics.environment = true` and `baseline_signature`, and no refutes link or discarded approach is written; the
+`metrics.environment = true`, `metrics.environment_reason` and `baseline_signature`, and no refutes link or discarded approach is written; the
 command says "environment: unit fails the same way at the merge-base a1b2c3d4e5f6; not counted against the piece".
 For missing declarations it adds what to fix: have `[verify] copy` or `prepare` provide the `.d.ts`. Otherwise the
 failure refutes the claim. Any other failure needs the implementer's pass, whichever file it is in: a piece usually makes an
@@ -194,7 +195,9 @@ the piece may not have touched:
 prepare = "uv sync --frozen && curl -sf http://127.0.0.1:8333/ >/dev/null && pg_isready -q -h 127.0.0.1"
 ```
 
-The attempt's notes and the lead's line from the automatic re-run name the step and how it exited:
+The attempt (`metrics.environment_reason`, the command as declared and its exit, never its output) and the lead's
+line from the automatic re-run name the step and how it exited, also when a request runs again and reads its attempt
+back:
 `environment failure ([verify] prepare (uv sync --frozen && curl ...) exit 7)`, a reason longer than 160 characters
 cut in the middle so the exit stays. The output is not shown there, so a probe that leaves no doubt exits with a code of
 its own (`curl -sf ... || exit 75`). Each re-run probes again: none of this is cached.

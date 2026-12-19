@@ -963,20 +963,48 @@ def test_a_failed_preparation_is_an_environment_failure(tmp_path: Path, vtmp: Pa
 def test_the_leads_line_says_which_preparation_step_failed(tmp_path: Path, vtmp: Path, lead_lg: Ledger) -> None:
     """Field report 2026-12-19: a service the checks need (object storage) was down. A probe at the end of prepare
     makes that an environment failure, and the lead's line from the automatic re-run says it was prepare and how it
-    exited, not only "environment failure"; a long command keeps its end, where the exit code is."""
+    exited, not only "environment failure". The probe names a relative path, so the reason stays short on every
+    machine (macOS CI's temporary folders pushed an absolute one past the line's cut)."""
     from benchbook.checks.verify_requests import _result_line
 
-    flag = tmp_path / "storage-up"
-    probe = f"true && test -f {shlex.quote(str(flag))} || exit 7"
+    probe = "true && test -f storage-up || exit 7"
     repo = make_env_repo(tmp_path / "repo", f"\n[verify]\nprepare = {json.dumps(probe)}\n")
     sha = piece(repo, "good", {"impl.txt": "fixed\n"})
     v, rec = checks.verify(lead_lg, "media", sha, repo=repo, reported_by="impl")
     assert v.environment == f"[verify] prepare ({probe}) exit 7" and rec.relation is None and rec.discarded_id is None
     assert f"environment failure ([verify] prepare ({probe}) exit 7)" in _result_line(v, rec)
+
+
+def test_a_long_environment_reason_is_cut_in_the_middle(tmp_path: Path, vtmp: Path, lead_lg: Ledger) -> None:
+    """A long prepare command keeps its start and its end, where the exit code is, in the lead's line."""
+    from benchbook.checks.verify_requests import _result_line
+
+    repo = make_env_repo(tmp_path / "repo", '\n[verify]\nprepare = "exit 7"\n')
+    sha = piece(repo, "good", {"impl.txt": "fixed\n"})
+    v, rec = checks.verify(lead_lg, "media", sha, repo=repo, reported_by="impl")
     v.environment = f"[verify] prepare (uv sync --frozen && {'x' * 300}) exit 7"
     line = _result_line(v, rec)
     assert "environment failure ([verify] prepare (uv sync --frozen && x" in line and " ... " in line
-    assert "x) exit 7)" in line and len(line) < 400
+    assert "x) exit 7)" in line and "x" * 300 not in line
+
+
+def test_a_request_read_back_from_its_receipt_keeps_the_environment_reason(tmp_path: Path, vtmp: Path,
+                                                                           lead_lg: Ledger) -> None:
+    """Review of PR #74: the same request run again finds its attempt under the receipt and reads it back; the reason
+    (prepare's command and exit, never its output) came back as "recorded as an environment failure"."""
+    from benchbook.checks.verify_requests import _result_line
+
+    probe = "test -f storage-up || exit 7"
+    repo = make_env_repo(tmp_path / "repo", f"\n[verify]\nprepare = {json.dumps(probe)}\n")
+    sha = piece(repo, "good", {"impl.txt": "fixed\n"})
+    receipt = uuid.uuid4()
+    first, rec = checks.verify(lead_lg, "media", sha, repo=repo, reported_by="impl", receipt_id=receipt)
+    again, rec2 = checks.verify(lead_lg, "media", sha, repo=repo, reported_by="impl", receipt_id=receipt)
+    assert rec2.experiment_id == rec.experiment_id == receipt
+    assert again.environment == first.environment == f"[verify] prepare ({probe}) exit 7"
+    assert f"environment failure ([verify] prepare ({probe}) exit 7)" in _result_line(again, rec2)
+    m = row(lead_lg, "experiments", receipt)["metrics"]
+    assert m["environment"] is True and m["environment_reason"] == first.environment
 
 
 @pytest.mark.parametrize(("table", "message"), [
