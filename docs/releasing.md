@@ -34,66 +34,32 @@ To run the smoke check yourself (it moves `HOME` to a temp directory, so it neve
 uv build --no-sources && bash scripts/smoke_wheel.sh
 ```
 
-## Before the first release
+## Publishing setup
 
-Every step in this section acts outside the repository and no commit undoes it. **The owner confirms each one right
-before it is done.** Neither CI nor an agent working in this repository runs them. The order matters: the names in
-steps 4 and 5 depend on the rename in step 3.
+PyPI publishes through a trusted publisher; the repository and the PyPI project are configured once, outside the
+repository, and only the owner changes them.
 
-1. **Trademark search (once).** Search `benchbook` in the USPTO trademark search, the WIPO Global Brand Database and
-   KIPRIS, for software and software services (Nice classes 9 and 42). The name was chosen from registry
-   availability alone; `DECISIONS.md`, "Trademark", has what was searched and when. Write the date and the result
-   there. A live registration for developer software under the same name is a reason to stop before step 3.
+| PyPI trusted publisher field | value |
+|---|---|
+| PyPI Project Name | `benchbook` |
+| Owner | `Jake-Network` |
+| Repository name | `benchbook` |
+| Workflow name | `release.yml` |
+| Environment name | `pypi` |
 
-2. **Check that the names are still free.** They were on 2026-11-21. `404` means free:
+The `pypi` environment (*Settings → Environments*) has the owner as a required reviewer, so the `publish` job waits
+for an approval click in the Actions run after `build` and `smoke` have passed: that click is the confirmation right
+before the upload. Without a required reviewer a pushed `v*` tag would publish with no further question.
 
-   ```bash
-   for url in https://pypi.org/pypi/benchbook/json https://registry.npmjs.org/benchbook \
-              https://crates.io/api/v1/crates/benchbook https://api.github.com/users/benchbook; do
-       curl -s -o /dev/null -A name-check -w "%{http_code} $url\n" "$url"
-   done
-   ```
+Still open. Each acts outside the repository and no commit undoes it. The owner confirms each one right before it is
+done. Neither CI nor an agent working in this repository runs them.
 
-3. **Rename the repository.**
-
-   ```bash
-   gh repo rename benchbook --repo Jake-Network/assay
-   git remote set-url origin git@github.com:Jake-Network/benchbook.git
-   ```
-
-   GitHub redirects the old web and git URLs for as long as no new repository takes the old name, so existing
-   clones keep working. This comes first because PyPI identifies the publisher by the repository's current name
-   (step 5), and because the package's project URLs, the README install lines and
-   `claude plugin marketplace add Jake-Network/benchbook` already use the new name.
-
-4. **Reserve the name where it is not used yet.**
-   - GitHub organisation `benchbook`: created in the browser (github.com/account/organizations/new, free plan).
-   - npm and crates.io: a name is held by publishing a package, so reserving means publishing a placeholder that
-     points at this repository (`npm publish`, `cargo publish`). Both registries may remove or reassign names that
-     are held without use; read their current policy before publishing one.
-   - PyPI has no reservation. The name becomes ours with the first upload, which is the release itself (below).
-
-5. **Register the PyPI pending publisher.** On pypi.org, in *Your account → Publishing*, add a pending publisher on
-   the GitHub tab:
-
-   | field | value |
-   |---|---|
-   | PyPI Project Name | `benchbook` |
-   | Owner | `Jake-Network` |
-   | Repository name | `benchbook` (the name after step 3) |
-   | Workflow name | `release.yml` |
-   | Environment name | `pypi` |
-
-   A pending publisher does not create the project or hold its name until it is used to publish, and it is
-   invalidated if someone else registers the name first
-   ([PyPI docs](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/)). Do this step and the
-   first tag close together.
-
-6. **Create the `pypi` environment** in the repository's *Settings → Environments*, and add the owner as a required
-   reviewer. The `publish` job then waits for an approval click in the Actions run, after `build` and `smoke` have
-   passed: that click is the confirmation right before the upload. Without a required reviewer a pushed `v*` tag
-   publishes with no further question. A tag ruleset that limits who may create `v*` tags is the second guard.
-
+- **Trademark search.** Search `benchbook` in the USPTO trademark search, the WIPO Global Brand Database and KIPRIS
+  for Nice classes 9 and 42, and write the date and result in `DECISIONS.md`, "Trademark".
+- **Name reservations.** The GitHub organisation `benchbook` (github.com/account/organizations/new), and npm and
+  crates.io, where a name is held only by publishing a placeholder that points at this repository; both registries
+  may reclaim names held without use, so read their current policy first.
+- **A tag ruleset** that limits who may create `v*` tags, the second guard after the required reviewer.
 ## Every release
 
 - [ ] `main` is green in CI, `smoke` included on both systems.
