@@ -97,8 +97,9 @@ benchbook exp run --config '{"lr": 3e-4}' --seed 0 --code-ref v3 -- python eval.
 
 - **Before running** it calls `check_tried` (which also validates the config, so a bad one never runs). When this
   config, code_ref and seed already ran, a pack with `dedup_mode = "refuse"` stops there: it prints the earlier run
-  (id, author, outcome, value) and exits 2, the code `exp record` uses for a refused duplicate. An earlier ok run,
-  invalidated or not, always stops it, because the ledger would refuse the record. A run that only failed is run
+  (id, author, outcome, value) and exits 2, the code `exp record` uses for a refused duplicate. A valid earlier ok run
+  stops it, because the ledger would refuse the record; an invalidated one does not, and the new run is recorded as
+  its repeat (`duplicate_of` names the invalidated run). A run that only failed is run
   again with `--retry-failed`, which is what the ledger allows. A `"notify"` pack runs it and reports the earlier
   id (stderr before the run, `duplicate_of` and `notice` after). Other seeds of the same config are replicates:
   they run, with a note on stderr naming the earlier runs.
