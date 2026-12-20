@@ -8,12 +8,12 @@
     "source": "github",
     "id": "1464258903"
   },
-  "version": "0.4.0",
+  "version": "0.5.0",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "benchbook",
-      "version": "0.4.0",
+      "version": "0.5.0",
       "runtimeHint": "uvx",
       "runtimeArguments": [
         {
