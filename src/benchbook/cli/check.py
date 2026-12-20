@@ -103,8 +103,9 @@ def verify(
 @check_app.command("reverify")
 def reverify(
     state: Annotated[str | None, typer.Option(
-        "--state", help="The status states to re-run, comma separated: rerun_environment (the default), "
-                        "rerun_mismatch, rerun_base")] = None,
+        "--state", help="The status states to re-run, as benchbook status shows them, comma separated: "
+                        "rerun_environment, rerun_mismatch, rerun_base, rerun_undecided. Default: the environment "
+                        "suspected pieces and those an earlier reverify left undecided")] = None,
     piece: Annotated[list[str] | None, typer.Option(
         "--piece", help="Re-run this piece, whatever its state (repeatable); instead of --state")] = None,
     invalidate_environment: Annotated[bool, typer.Option(
@@ -133,21 +134,26 @@ def reverify(
                      role=None if name or token else "harness")
     if lg.pack.name != "code":
         die(f"check reverify re-runs pieces: {lg.project_id} uses the {lg.pack.name} pack")
-    chosen, shared = rv.targets(lg, csv(state) or rv.STATES[:1], piece or [])
+    sel = rv.targets(lg, csv(state) if state else None, piece or [])
     results: list[rv.Result] = []
     try:
-        for r in rv.reverify(lg, Path.cwd(), chosen, shared, invalidate=invalidate_environment):
+        for r in rv.run(lg, Path.cwd(), sel.targets, invalidate=invalidate_environment):
             results.append(r)
             if not STATE["json"]:
-                print("\n".join(rv.line(r)), flush=True)
+                print(rv.run_line(r), flush=True)
+        rv.settle(lg, Path.cwd(), results, sel.suspected, invalidate=invalidate_environment)
     except (Interrupted, KeyboardInterrupt) as e:
         signum = e.signum if isinstance(e, Interrupted) else int(signal.SIGINT)
-        print(f"interrupted ({signal.Signals(signum).name}) at the {len(results) + 1}th piece", file=sys.stderr)
+        print(f"interrupted ({signal.Signals(signum).name}); run the same command again to go on", file=sys.stderr)
         raise typer.Exit(128 + signum) from None
-    text = rv.summary_line(results, invalidate_environment) if chosen else "reverify: no piece in " + (
-        ", ".join(csv(state) or rv.STATES[:1]))
+    if not STATE["json"]:
+        for r in results:
+            for x in rv.settle_lines(r, invalidate_environment):
+                print(x)
+    text = rv.summary_line(results, invalidate_environment) if sel.targets else (
+        "reverify: no piece " + (f"in {state}" if state else "to re-run"))
     emit({"pieces": [rv.as_json(r) for r in results], "summary": text}, text)
-    if any(r.stopped or not r.passed for r in results):
+    if any(r.stopped or not r.passed or r.error is not None for r in results):
         raise typer.Exit(1)
 
 

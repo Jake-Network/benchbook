@@ -820,10 +820,17 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
 - **`check reverify --invalidate-environment` invalidates a shared failure that is gone.** A lead asks for it
   explicitly, so a passing retry is still never a pass by itself (the retry rule below): the failed runs are invalidated
   by a lead's command, as `decide <run> invalidated --oracle environment` would, and only then does the passing run
-  decide. The evidence is two facts no model judges: the same failure on 3 or more pieces (environment suspected, or
-  the same signature with a large JUnit failure reduced to its check and first type, which also takes the 0.3.0
-  database outages whose counts and hashes differ) and the same commit passing now. A failure only one piece had is
-  left to a person: one flaky test looks the same. Without the flag reverify decides nothing and prints the commands;
+  decide. The evidence is two facts no model judges, the same commit passing now and the failure being shared: its
+  signature is environment suspected, or 3 or more other pieces whose refutation is of the same kind (a large JUnit
+  failure reduced to its check and first type, which takes the 0.3.0 database outages whose counts and hashes differ)
+  pass in the same reverify. Each run is invalidated by its own evidence, and a piece with any failed run without it
+  is left whole to a person: one flaky test looks the same. The first version took "shared" from the ledger's failed
+  pieces and invalidated every refuting run of a piece whose newest failure qualified, so one piece named alone was
+  verified on others' old failures, and an older failure of its own went with the shared one; a review fix that
+  compared the failure kind of each run still did (external review of PR #78). The evidence is now what the same
+  reverify saw pass, run by run. Invalidating and deciding are two writes, so a reverify cut off between them left a
+  piece nobody decided: its invalidation decisions (rationale `reverify: ...`) are now the evidence the next reverify
+  finishes from, and a lock of the report keeps two leads from deciding it twice. Without the flag reverify decides nothing and prints the commands;
   in the field the alternative was an invalidate and a verify per piece, 36 commands for 18 pieces. The owner chose
   the flag on 2026-12-19 (work order 6, W3).
 

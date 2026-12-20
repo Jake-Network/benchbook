@@ -24,8 +24,9 @@
   base too` when a lead recorded that base (`piece base`). The run still refutes the report.
 - `benchbook check reverify` re-runs the pieces whose re-run failed (by default those environment suspected;
   `--state`, `--piece`) once the environment is back, one line per piece and a summary. With
-  `--invalidate-environment` a lead's run invalidates the failed runs of a piece that passes now when its failure was
-  shared by 3 or more pieces, and decides from the passing run; without it, it prints the decide commands.
+  `--invalidate-environment` a lead's run invalidates the failed runs of a piece that passes now when its failure is
+  environment suspected or 3 or more other pieces that failed so pass in the same reverify, and decides from the
+  passing run; without it, it prints the decide commands. A reverify cut off before deciding finishes on the next.
 - `benchbook init` proposes a `[verify] prepare` line, commented out, that checks each service with published ports
   in the repository's compose file is running (profile services on a line of their own), and `benchbook doctor` warns
   when 3 or more pieces failed one environment suspected failure in the last 7 days and `prepare` checks no service.

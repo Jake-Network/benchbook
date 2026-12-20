@@ -241,16 +241,27 @@ base)`. A piece that still fails says whether it fails at its base too ([above](
 `[verify] prepare` that fails stops the command at that piece: the service is still down.
 
 A piece that passes now has failed runs and a passing one, which disagree, so it stays a mismatch until someone
-decides. When its failure was shared (environment suspected, or 3 or more pieces' re-runs failed the same way: the
-signature, with a JUnit failure of 10 or more other tests reduced to its check and first type), reverify prints the
-`benchbook decide <run> invalidated --oracle environment` command for each run that failed that way; a run of the piece
-that failed another way is left to a person. With
-`--invalidate-environment` a lead (orchestrator or human) has reverify run them, with the rationale `reverify: passes
-now; the failure was shared by N pieces`, and decide from the passing run, as `check verify` then would. A failure that
-was not shared is left to a person even when the piece passes now: one piece failing once can be its own flaky test.
-A piece that cannot be re-run (its commit is gone, or the agent running reverify reported it) gets an `error:` line,
-and the others go on. After a reverify without the flag the pieces that passed count as mismatches (the runs
-disagree), and the same command with `--invalidate-environment` still finds them.
+decides. Once every piece has run, each failed run of a piece that passes now is sorted by its evidence of the
+environment:
+
+- its signature is environment suspected (3 or more pieces' failures, as `status` counts them);
+- it failed exactly as the piece's newest refutation did, and 3 or more other pieces whose refutation is of the same
+  kind (the signature, with a JUnit failure of 10 or more other tests reduced to its check and first type) pass now in
+  this same reverify, not in an earlier one, and not merely failed so in the ledger;
+- an earlier reverify invalidated a run of that signature for the same report.
+
+Without a flag reverify prints `benchbook decide <run> invalidated --oracle environment` for each run with evidence.
+With `--invalidate-environment` a lead (orchestrator or human) has reverify run them, with the rationale `reverify:
+passes now; <the evidence>`, and decide from the passing run once no refutation is left, as `check verify` then
+would. A piece with a failed run without evidence (another failure, or one only it had) is left whole to a person: one
+piece failing once can be its own flaky test. Invalidating and deciding hold a lock of the report, so two leads do not
+decide it twice; a reverify cut off in between finishes on the next one, which the default picks again (the earlier
+reverify's decisions are its evidence). A piece that cannot be re-run (its commit is gone, or the agent running
+reverify reported it) gets an `error:` line, and the others go on.
+
+`--state` takes the pieces `status` shows in those states. Without it reverify takes the environment suspected
+pieces, those whose newest refutation is environment suspected though a reverify's passing run made them a mismatch,
+and those an earlier reverify left undecided.
 
 ### Added tests and weakened tests
 
