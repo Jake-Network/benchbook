@@ -46,7 +46,8 @@ the product, docs/ how each part works, DECISIONS.md why, CHANGELOG.md what chan
 - A behavior change gets one line in CHANGELOG.md under `## Unreleased`, in its area's `###` group. The section
   describes the release as it will ship: when a later change replaces an earlier line, rewrite that line.
 - A changed rule or default updates its entry in DECISIONS.md, which is grouped by topic and states current
-  decisions with their reasons: rewrite the entry in place rather than appending a dated section.
+  decisions with their reasons: rewrite the entry in place rather than appending a dated section. An entry is the rule
+  and why in a few sentences; how it works belongs in docs/, how it got there in the commit message.
 - docs/ and README describe current behaviour in the present tense. History ("before, it...", pilot and review
   stories) goes to the commit message, CHANGELOG.md or bench/results/, not into a reference doc.
 - One piece of work (a work order and all its items) is one branch and one pull request, based on main. Do not stack
