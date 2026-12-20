@@ -809,10 +809,11 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   `fails_otherwise_at_base`). The run still refutes the report and leaves its discarded approach, because failing at
   the base proves nothing about the piece: its goal tests fail there by design (the rule above). What it tells the lead
   is where to look first: a piece stacked on a broken one fails with it, and in the field three such pieces read as
-  three failures of their own. The brief says `fails at its base <sha> too`, and `status` counts a piece as `fail at
-  their base too` (yellow, apart from the red count) only when every failing check fails there the same way and the
-  base is one a lead recorded for the piece (`piece base`). A default or `--base` merge-base is where a piece's own
-  goal tests fail too, so those pieces stay red with the note in the brief. A shared failure that is the base's is not
+  three failures of their own. The brief says `fails at its base <sha> too` and `status` counts a piece as `fail at
+  their base too` (yellow, apart from the red count) by one rule (`failing_base`, read from the newest valid refuting
+  run): every failing check fails there the same way and the base is one a lead recorded for the piece (`piece base`).
+  A default or `--base` merge-base is where a piece's own goal tests fail too, so those pieces stay red; the brief
+  once noted them anyway and so disagreed with `status` on the same run (external review of PR #78). A shared failure that is the base's is not
   read as the environment's: a piece counted as failing at its base is not counted as environment suspected, and a
   brief line whose pieces all fail at one base says so instead. The base result stays in the run that made it (the rule
   above). Within that run, T03, T04 (the test count, the early baseline) and this comparison share one store of base

@@ -228,6 +228,12 @@ RERUN = f"""
 WITH {PIECES}, open AS (
   SELECT s.id, s.status, s.n_support, s.n_refute, c.payload ->> 'piece' AS piece, c.payload ->> 'commit' AS commit,
          c.created_at,
+         -- the newest valid run that refutes it, as status reads it: an implementer's own run since does not replace it
+         (SELECT jsonb_build_object('checks', e.metrics -> 'checks',
+                                    'base_attribution', e.metrics -> 'base_attribution')
+          FROM benchbook.links l JOIN benchbook.experiments_valid e ON e.project_id = l.project_id AND e.id = l.src_id
+          WHERE l.project_id = s.project_id AND l.dst_id = s.id AND l.relation = 'refutes' AND l.src_type = 'experiment'
+          ORDER BY e.created_at DESC, e.id DESC LIMIT 1) AS refuted_by,
          (SELECT max(l.created_at) FROM benchbook.links l WHERE l.project_id = s.project_id AND l.dst_id = s.id
             AND l.relation IN ('supports', 'refutes')
             AND NOT (l.src_type = 'experiment' AND EXISTS (
@@ -634,11 +640,16 @@ def suspected_signatures(rows: Iterable[tuple[str, str]]) -> set[str]:
 
 
 def failing_base(metrics: Any) -> str | None:
-    """The base a failed run's every failing check also fails at, the same way (metrics.base_attribution, W2), else
-    None. Shown on the run's lines so a lead fixes the piece below a stacked one first; it decides nothing."""
+    """The base a failed run's every failing check also fails at, the same way (metrics.base_attribution, W2), when a
+    lead recorded that base for the piece (source piece), else None: the rule status's rerun_base counts by
+    (code/status.py PIECE_STATES), so the brief, status and reverify say the same of one run. A default or --base
+    merge-base is where a piece's own goal tests fail too. Shown so a lead fixes the piece below first; decides
+    nothing."""
     m = metrics if isinstance(metrics, dict) else {}
     a, ran = m.get("base_attribution"), m.get("checks")
     if not isinstance(a, dict) or not isinstance(ran, dict) or not isinstance(a.get("merge_base"), str):
+        return None
+    if a.get("source") != "piece":
         return None
     at = a.get("checks")
     at = at if isinstance(at, dict) else {}
@@ -886,8 +897,8 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
     def rerun_line(r: dict[str, Any]) -> str:
         when = f"re-run {age(now, r['last_at'])}" if r["last_at"] else "re-run"
         return (f"- {clip(r['piece'] or '?', 60)} at {str(r['commit'] or '?')[:12]} ({short('claim', r['id'])}, "
-                f"{when}: {rerun_reason(r['status'], ran := attempts.get((r['piece'], r['commit']), []))})"
-                f"{_at_base(ran[-1] if ran else None)}{mark(r)}")
+                f"{when}: {rerun_reason(r['status'], attempts.get((r['piece'], r['commit']), []))})"
+                f"{_at_base(r.get('refuted_by'))}{mark(r)}")
 
     def reported_line(r: dict[str, Any]) -> str:
         state = f"checked: {checked(None, labels)}"

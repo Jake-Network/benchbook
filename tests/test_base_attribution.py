@@ -79,9 +79,10 @@ def test_a_piece_on_a_broken_base_fails_at_its_base_too(stacked: tuple[Path, dic
     assert states == {"upper": "rerun_base", "upper-retry": "rerun_base", "upper-cli": "rerun_mismatch",
                       "own": "rerun_mismatch"}
     lines = compile_brief(lead, None, 4000, log=False).splitlines()
-    # the three share one failure, which is their base's: one line, not "environment suspected"
+    # the three share one failure; two failed at the base a lead recorded, as status counts them (external review of
+    # PR #78: the brief also counted --base, which status does not)
     [grouped] = [x for x in lines if "same failure on 3 pieces" in x]
-    assert grouped.endswith(f" · fails at its base {shas['lower'][:12]} too") and "environment" not in grouped
+    assert grouped.endswith(" · 2 of 3 claims fail at their base too") and "environment" not in grouped
     rerun = [x for x in lines if x.startswith("- upper ") or x.startswith("- own ")]
     assert sum(f"fails at its base {shas['lower'][:12]} too" in x for x in rerun) == 1, rerun  # upper; own passes there
     [mine] = [x for x in lines if " on own: " in x]
@@ -186,6 +187,23 @@ def test_a_base_that_cannot_be_prepared_is_tried_once(stacked: tuple[Path, dict[
     for _ in range(2):
         assert runs.get(repo, b, [b.checks["unit"]], None) == ({}, None)
     assert len(calls) == 1 and runs.unprepared
+
+
+def test_the_brief_keeps_the_base_note_after_the_implementers_own_run(stacked: tuple[Path, dict[str, str]],
+                                                                       lead: Ledger) -> None:
+    """External review of PR #78 (P2): the brief read the base note from the newest attempt of the commit, so an
+    implementer's own run recorded after the refutation took it away while status still counted the piece."""
+    repo, shas = stacked
+    record_piece_base(lead, "upper", "lower", shas["lower"])
+    checks.verify(lead, "upper", shas["upper"], repo=repo, reported_by="impl")
+    lead.as_agent("impl").record_experiment(
+        {"piece": "upper", "checks": ["unit", "value"]},
+        {"checks_passed": 1, "checks_total": 2, "checks": {"unit": "fail", "value": "ok"},
+         "checks_declared": ["unit", "value"], "failure_signature": "unit:tests.test_a::test_a:AssertionError",
+         "via": "check-run", "worktree_dirty": False}, code_ref=shas["upper"])
+    assert code_status.counts(lead)["rerun_base"] == 1
+    [line] = [x for x in compile_brief(lead, None, 4000, log=False).splitlines() if x.startswith("- upper ")]
+    assert f"fails at its base {shas['lower'][:12]} too" in line
 
 
 def test_a_passing_run_runs_nothing_at_the_base(stacked: tuple[Path, dict[str, str]], lead: Ledger,

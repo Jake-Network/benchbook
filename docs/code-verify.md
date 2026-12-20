@@ -220,9 +220,10 @@ where a check is `fails_at_base` (the same way, as above), `passes_at_base` or `
 `source` is where the base came from (`piece` for a lead's `piece base`, `cli`, `config`, `default`). The
 automatic re-run does it on a retry that failed the same way, `check verify` on its one run. It decides nothing: the
 run still refutes the report and leaves its discarded approach, since a piece's goal tests fail at its base by design.
-The brief adds `· fails at its base <sha> too` to the piece's lines when every failing check fails there the same way,
-and `benchbook status` counts the piece as `fail at their base too` when, in addition, a lead recorded that base: a
-piece stacked on a broken one, whose base is to be fixed first. The result is not reused by any other run.
+When every failing check fails there the same way and a lead recorded that base for the piece (`piece base`), the
+brief adds `· fails at its base <sha> too` to the piece's lines (read from its newest valid refuting run) and
+`benchbook status` counts the piece as `fail at their base too`: a piece stacked on a broken one, whose base is to be
+fixed first. A default or `--base` merge-base gets neither, since a piece's own goal tests fail there too. The result is not reused by any other run.
 
 ### After the environment is back
 

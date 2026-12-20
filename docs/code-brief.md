@@ -69,8 +69,8 @@ It shows, in this order:
    (the same set of tests failing the same way on pieces that changed different things). A shared failure reads `environment suspected` only when every failing check of it timed out or failed
    JUnit tests whose types are all known and none an assertion's; any other (an assertion, an exit code and a hash of the
    last line, tsc errors, tests of several types) is still one line, without it, and `benchbook status` counts it as a
-   mismatch. A line, or a single failure's line, whose runs all fail the same way at one base ends `· fails at its base
-   <sha> too` instead of reading `environment suspected` (`· N of M claims fail at their base too` when only some do);
+   mismatch. A line, or a single failure's line, whose runs all fail the same way at one base a lead recorded for the
+   piece ends `· fails at its base <sha> too` instead of reading `environment suspected` (`· N of M claims fail at their base too` when only some do);
    the "Re-run, not decided" line of such a piece ends the same way. The section's counts are lines: a grouped failure counts once (of the 200 newest claims read; older ones
    count a line each).
 5. **Open out-of-scope findings**: [findings](code-findings.md#out-of-scope-findings) still `proposed` or `inconclusive`, matched by
