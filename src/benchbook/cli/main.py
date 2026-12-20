@@ -229,7 +229,8 @@ def _init_code(root: Path, project: str, out: dict[str, Any], yes: bool = False)
 
         prop = propose(root)
         if prop.checks:
-            text = prop.toml(present=tomllib.loads(cfg.path.read_text("utf-8")))
+            present = tomllib.loads(cfg.path.read_text("utf-8"))
+            text = prop.toml(present=present)
             ok = yes or not sys.stdin.isatty() or typer.confirm(
                 f"benchbook: checks found in {', '.join(prop.found_in)}:\n{text}\nWrite them to {cfg.path}?",
                 default=True)
@@ -238,6 +239,11 @@ def _init_code(root: Path, project: str, out: dict[str, Any], yes: bool = False)
                     f.write("\n" + text)
                 out["proposed"] = prop.checks
                 lines.append(f"  checks: {', '.join(prop.checks)} from {', '.join(prop.found_in)} (edit config.toml)")
+                if prop.services is not None and "verify" not in present:  # what toml() wrote, as comments
+                    lines.append(f"  verify: {prop.services.file} publishes ports for "
+                                 f"{', '.join(prop.services.services + prop.services.profiled)}: [verify] in "
+                                 "config.toml has prepare lines, commented out, that check they run; use one for the "
+                                 "services the tests need (docs/code-verify.md)")
             cfg = load(root)
         if prop.notes:
             out["notes"] = prop.notes

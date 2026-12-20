@@ -13,7 +13,7 @@ import shlex
 import shutil
 import subprocess
 import tomllib
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -419,13 +419,18 @@ class Compose:
     likely to need. Read with a small reader of the file's block structure, not a YAML parser (standard library only):
     a file it cannot read gives no services, and nothing is proposed."""
     file: str
-    project: str  # the compose project name of the repository's own checkout, which a re-run's worktree does not share
+    # The compose project of the repository's own checkout, which a re-run's worktree, in another folder, does not
+    # share; None when it cannot be told without running compose (an interpolated name with no value found).
+    project: str | None
     services: list[str]  # no profile: started by `docker compose up`
     profiled: list[str]  # under a profile: started only when asked for
 
     def probe(self, service: str) -> str:
-        return (f"docker compose -p {shlex.quote(self.project)} ps --status running --services | "
-                f"grep -qx {shlex.quote(service)}")
+        project = shlex.quote(self.project) if self.project else "<project>"
+        return f"docker compose -p {project} ps --status running --services | grep -Fqx -- {shlex.quote(service)}"
+
+    def line(self, prepare: str | None, services: Sequence[str]) -> str:
+        return " && ".join([*([prepare] if prepare else []), *map(self.probe, services)])
 
     def comments(self, prepare: str | None) -> list[str]:
         """Commented lines for [verify]: not on by default, since a service the tests never use would make every
@@ -433,21 +438,58 @@ class Compose:
         out = [f"# {self.file} publishes ports for these services. Checked at the end of prepare, a service",
                "# that is down makes a re-run an environment failure, not the piece's failure",
                "# (docs/code-verify.md). Keep the services the tests use and "
-               + ("put this line in place of the prepare line above:" if prepare else "uncomment:")]
+               + ("put one line in place of the prepare line above:" if prepare else "uncomment one line:")]
+        if self.project is None:
+            out.append("# Replace <project> with the name `docker compose ls` shows for this checkout.")
         if self.services:
-            out.append("# prepare = " + json.dumps(" && ".join([*([prepare] if prepare else []),
-                                                                 *map(self.probe, self.services)])))
+            out.append("# prepare = " + json.dumps(self.line(prepare, self.services)))
         if self.profiled:
-            out.append("# profile services: add to prepare if the tests use them: "
-                       + " ".join(f"&& {self.probe(s)}" for s in self.profiled))
+            out.append("# with the services under a profile too (only if the tests start them):")
+            out.append("# prepare = " + json.dumps(self.line(prepare, self.services + self.profiled)))
         return out
 
 
-def _project_name(root: Path) -> str:
-    """docker compose's default project name: the directory's name, lower case, without other characters than
-    letters, digits, - and _."""
-    name = re.sub(r"[^a-z0-9_-]", "", root.resolve().name.lower()).lstrip("-_")
-    return name or "default"
+def _normalized(name: str) -> str:
+    """A project name as docker compose makes one: lower case, letters, digits, - and _ only."""
+    return re.sub(r"[^a-z0-9_-]", "", name.lower()).lstrip("-_")
+
+
+def _dotenv(root: Path) -> dict[str, str]:
+    """The plain KEY=value lines of the .env next to the compose file, which compose reads for its own variables."""
+    out = {}
+    for line in _read(root / ".env").splitlines() if (root / ".env").is_file() else []:
+        if m := re.match(r"\s*(?:export\s+)?([A-Za-z_]\w*)\s*=\s*(.*?)\s*$", line):
+            out[m[1]] = m[2].strip("\"'")
+    return out
+
+
+_INTERPOLATED = re.compile(r"\$\{(?P<var>[A-Za-z_]\w*)(?:(?P<op>:?-)(?P<default>[^}]*))?\}|\$(?P<bare>[A-Za-z_]\w*)")
+
+
+def _project_name(root: Path, name: str | None) -> str | None:
+    """The compose project name of the checkout at root, by compose's order: COMPOSE_PROJECT_NAME (this shell, then
+    .env), the file's top-level name (its ${VAR} and ${VAR:-default} filled from the shell and .env), then the
+    folder's name. None when the name has a variable with no value and no default."""
+    env = {**_dotenv(root), **os.environ}
+    if env.get("COMPOSE_PROJECT_NAME"):
+        return _normalized(env["COMPOSE_PROJECT_NAME"]) or None
+    if name:
+        unknown = False
+
+        def fill(m: re.Match[str]) -> str:
+            nonlocal unknown
+            var = m["var"] or m["bare"]
+            value = env.get(var)
+            if value or (value is not None and m["op"] != ":-"):
+                return value
+            if m["op"]:
+                return m["default"]
+            unknown = True
+            return ""
+
+        filled = _INTERPOLATED.sub(fill, name)
+        return None if unknown else (_normalized(filled) or None)
+    return _normalized(root.resolve().name) or "default"
 
 
 def compose_services(root: Path) -> Compose | None:
@@ -456,7 +498,7 @@ def compose_services(root: Path) -> Compose | None:
     path = next((root / n for n in COMPOSE_FILES if (root / n).is_file()), None)
     if path is None:
         return None
-    project = _project_name(root)
+    name = None
     found: dict[str, dict[str, bool]] = {}
     top = svc_indent = key_indent = None
     current = pending = None
@@ -470,7 +512,7 @@ def compose_services(root: Path) -> Compose | None:
             m = _KEY.match(text)
             top = m["key"] if m else None
             if top == "name" and m and m["value"]:
-                project = m["value"].strip("\"'")
+                name = m["value"].strip("\"'")
             svc_indent = key_indent = current = pending = None
             continue
         if top != "services":
@@ -506,7 +548,7 @@ def compose_services(root: Path) -> Compose | None:
     profiled = [s for s, f in found.items() if f["ports"] and f["profiles"]]
     if not services and not profiled:
         return None
-    return Compose(path.name, project, services, profiled)
+    return Compose(path.name, _project_name(root, name), services, profiled)
 
 
 def propose(root: Path) -> Proposal:
@@ -515,11 +557,6 @@ def propose(root: Path) -> Proposal:
         find(root, prop)
     prop.base = base_branch(root)
     prop.services = compose_services(root)
-    if prop.services is not None:
-        prop.notes.append(f"{prop.services.file} publishes ports for "
-                          f"{', '.join(prop.services.services + prop.services.profiled)}: config.toml's [verify] has a "
-                          "prepare line, commented out, that checks they run; uncomment it for the services the tests "
-                          "use, so a re-run while one is down is an environment failure and not the piece's")
     if prop.no_tests and "unit" not in prop.checks:
         prop.notes.append(prop.no_tests)
     return prop

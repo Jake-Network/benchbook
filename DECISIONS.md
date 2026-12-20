@@ -497,8 +497,11 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   A compose file's services that publish ports get a `prepare` line that checks each one runs (`docker compose -p
   <project> ps --status running --services | grep -qx <service>`), written as a comment: required by default, a
   service the tests never use would fail every re-run as the environment, and init cannot tell which ones the tests
-  use. Services under a profile get a comment of their own, since `docker compose up` does not start them. `-p` names
-  the checkout's compose project, which a re-run's worktree, in another folder, would not share. In the field 17 of 26
+  use. Services under a profile get a line of their own, since `docker compose up` does not start them. `-p` names
+  the checkout's compose project, which a re-run's worktree, in another folder, would not share, resolved as compose
+  does (`COMPOSE_PROJECT_NAME` from the shell, then `.env`, then `name:` with its variables filled, then the folder):
+  the file's `name:` taken as written was `${STACK_NAME:-...}`, which compose refused as a project name (external
+  review of PR #78). The service is matched with `grep -Fqx --`, so `db.prod` is not a pattern. In the field 17 of 26
   red re-runs were a stopped object storage and a shared database, which such a probe turns into environment failures
   that refute nothing; `benchbook doctor` warns when 3 or more pieces failed one environment suspected failure in the
   last 7 days and `prepare` checks no service.

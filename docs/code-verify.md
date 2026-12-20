@@ -203,13 +203,18 @@ cut in the middle so the exit stays. The output is not shown there, so a probe t
 its own (`curl -sf ... || exit 75`). Each re-run probes again: none of this is cached.
 
 `benchbook init` reads a compose file at the repository root (`compose.yaml`, `compose.yml`, `docker-compose.yml`,
-`docker-compose.yaml`) and, for its services that publish ports, writes such a `prepare` line into `[verify]` as a
-comment, `docker compose -p <project> ps --status running --services | grep -qx <service>` per service after the
-proposed `prepare`; services under a profile are on a comment line of their own. Keep the services the tests use and
-put the line in place of the proposed `prepare` (two `prepare` keys are not valid TOML), or uncomment it when none was
-proposed: a service they never use would make every re-run an environment failure. `benchbook doctor` warns (`WARN
-service probe`) when 3 or more pieces failed one environment suspected failure in the last 7 days and `prepare` checks
-no service, with the line to add.
+`docker-compose.yaml`) and, for its services that publish ports, writes `prepare` lines into `[verify]` as comments:
+`docker compose -p <project> ps --status running --services | grep -Fqx -- <service>` per service after the proposed
+`prepare`, and a second line with the services under a profile too. `<project>` is the name compose gives the
+checkout (`COMPOSE_PROJECT_NAME` from the shell, then `.env`; the file's `name:`, its `${VAR:-default}` filled from
+the same; the folder's name), since a re-run's worktree, in another folder, would be another project; a name with a
+variable that has no value is left as `<project>` to fill in. Keep the services the tests use and put the line in
+place of the proposed `prepare` (two `prepare` keys are not valid TOML), or uncomment it when none was proposed: a
+service the tests never use would make every re-run an environment failure. A compose file written in flow style
+(`services: {...}`) is not read. `benchbook doctor` warns (`WARN service probe`) when 3 or more pieces' re-runs failed
+one environment suspected failure in the last 7 days (not counting a failure their recorded base has too) and
+`prepare` runs no service check (`docker compose ps`, `pg_isready`, `curl -f`, `nc -z`, ...; a word in an `echo` is
+not one), with the line to add.
 
 ### A failure its base has too
 

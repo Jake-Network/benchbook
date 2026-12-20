@@ -147,18 +147,28 @@ def test_a_shared_environment_failure_without_a_service_probe_warns(env: dict[st
     assert "service probe" not in doctor(env)[2]
     lg = Ledger.open(project=pid, agent="rerun@host", role="orchestrator",
                      database_url=env["env"]["BENCHBOOK_DATABASE_URL"])
-    for i in range(3):
-        lg.record_experiment({"piece": f"p{i}", "checks": ["unit"]}, {
-            "checks": {"unit": "fail"}, "checks_total": 1, "checks_passed": 0,
-            "failure_signature": "unit:tests/test_media.py::test_put:ClientError +6 more #0123abcd"},
-            code_ref=str(i + 1) * 40)
+
+    def failed(via: bool) -> None:
+        for i in range(3):
+            lg.record_experiment({"piece": f"p{i}", "checks": ["unit"]}, {
+                "checks": {"unit": "fail"}, "checks_total": 1, "checks_passed": 0,
+                "failure_signature": "unit:tests/test_media.py::test_put:ClientError +6 more #0123abcd",
+                **({"via": "check-run", "worktree_dirty": False} if via else {})}, code_ref=str(i + 1) * 40)
+
+    # external review of PR #78 (P3): an implementer's own runs are no outage the re-runs saw
+    failed(via=True)
+    assert "service probe" not in doctor(env)[2]
+    failed(via=False)
     code, out, checks = doctor(env)
     assert code == 0, out  # a warning, not a failure
     c = checks["service probe"]
     assert c["ok"] and c["warn"] and "3 pieces failed one environment suspected failure" in c["detail"]
-    assert '"uv sync && docker compose -p repo ps --status running --services | grep -qx db"' in c["detail"]
+    assert '"uv sync && docker compose -p repo ps --status running --services | grep -Fqx -- db"' in c["detail"]
+    assert "check pin" in c["detail"]
     assert re.search(r"^WARN  service probe ", out, re.M)
-    cfg.write_text(cfg.read_text().replace('prepare = "uv sync"', 'prepare = "uv sync && pg_isready -q"'))
+    cfg.write_text(cfg.read_text().replace('prepare = "uv sync"', 'prepare = "uv sync && echo docker compose ps"'))
+    assert "service probe" in doctor(env)[2]  # a word in an echo checks nothing
+    cfg.write_text(cfg.read_text().replace("echo docker compose ps", "pg_isready -q"))
     assert "service probe" not in doctor(env)[2]
 
 
