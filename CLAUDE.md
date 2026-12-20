@@ -49,7 +49,8 @@ the product, docs/ how each part works, DECISIONS.md why, CHANGELOG.md what chan
   decisions with their reasons: rewrite the entry in place rather than appending a dated section.
 - docs/ and README describe current behaviour in the present tense. History ("before, it...", pilot and review
   stories) goes to the commit message, CHANGELOG.md or bench/results/, not into a reference doc.
-- Keep pull requests small and stack them (base = the previous branch) rather than growing one large PR.
+- One piece of work (a work order and all its items) is one branch and one pull request, based on main. Do not stack
+  pull requests unless the owner asks for it.
 - Before pushing a non-trivial change, run `/code-review high` on it.
 
 ## Review findings
