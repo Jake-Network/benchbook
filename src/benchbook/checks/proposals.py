@@ -13,7 +13,7 @@ import shlex
 import shutil
 import subprocess
 import tomllib
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -35,6 +35,7 @@ class Proposal:
     notes: list[str] = field(default_factory=list)  # why something expected is not proposed, for init's output
     make_runs_node: bool = False  # a proposed Makefile target may need node_modules
     no_tests: str | None = None  # the note for a repository without tests, unless another file has a unit check
+    services: Compose | None = None  # a compose file's services with ports: probes proposed as comments in [verify]
 
     def add(self, name: str, cmd: str, source: str) -> None:
         if name not in self.checks:
@@ -59,6 +60,8 @@ class Proposal:
                 out.append(f"base = {json.dumps(self.base)}")
         if self.prepare and "verify" not in present:
             out += ["", "[verify]", f"prepare = {json.dumps(self.prepare)}"]
+        if self.services is not None and "verify" not in present:
+            out += ([] if self.prepare else ["", "[verify]"]) + self.services.comments(self.prepare)
         return "\n".join(out) + "\n"
 
 
@@ -406,11 +409,154 @@ def base_branch(root: Path) -> str | None:
     return None
 
 
+COMPOSE_FILES = ("compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml")  # docker compose's order
+_KEY = re.compile(r"""^(?P<key>"[^"]+"|'[^']+'|[^\s:#][^:#]*?)\s*:(?:\s+(?P<value>.*?))?\s*$""")
+
+
+@dataclass
+class Compose:
+    """The services of a repository's compose file that publish ports (work order 6, W5): what a re-run's tests are
+    likely to need. Read with a small reader of the file's block structure, not a YAML parser (standard library only):
+    a file it cannot read gives no services, and nothing is proposed."""
+    file: str
+    # The compose project of the repository's own checkout, which a re-run's worktree, in another folder, does not
+    # share; None when it cannot be told without running compose (an interpolated name with no value found).
+    project: str | None
+    services: list[str]  # no profile: started by `docker compose up`
+    profiled: list[str]  # under a profile: started only when asked for
+
+    def probe(self, service: str) -> str:
+        project = shlex.quote(self.project) if self.project else "<project>"
+        return f"docker compose -p {project} ps --status running --services | grep -Fqx -- {shlex.quote(service)}"
+
+    def line(self, prepare: str | None, services: Sequence[str]) -> str:
+        return " && ".join([*([prepare] if prepare else []), *map(self.probe, services)])
+
+    def comments(self, prepare: str | None) -> list[str]:
+        """Commented lines for [verify]: not on by default, since a service the tests never use would make every
+        re-run fail as an environment failure."""
+        out = [f"# {self.file} publishes ports for these services. Checked at the end of prepare, a service",
+               "# that is down makes a re-run an environment failure, not the piece's failure",
+               "# (docs/code-verify.md). Keep the services the tests use and "
+               + ("put one line in place of the prepare line above:" if prepare else "uncomment one line:")]
+        if self.project is None:
+            out.append("# Replace <project> with the name `docker compose ls` shows for this checkout.")
+        if self.services:
+            out.append("# prepare = " + json.dumps(self.line(prepare, self.services)))
+        if self.profiled:
+            out.append("# with the services under a profile too (only if the tests start them):")
+            out.append("# prepare = " + json.dumps(self.line(prepare, self.services + self.profiled)))
+        return out
+
+
+def _normalized(name: str) -> str:
+    """A project name as docker compose makes one: lower case, letters, digits, - and _ only."""
+    return re.sub(r"[^a-z0-9_-]", "", name.lower()).lstrip("-_")
+
+
+def _dotenv(root: Path) -> dict[str, str]:
+    """The plain KEY=value lines of the .env next to the compose file, which compose reads for its own variables."""
+    out = {}
+    for line in _read(root / ".env").splitlines() if (root / ".env").is_file() else []:
+        if m := re.match(r"\s*(?:export\s+)?([A-Za-z_]\w*)\s*=\s*(.*?)\s*$", line):
+            out[m[1]] = m[2].strip("\"'")
+    return out
+
+
+_INTERPOLATED = re.compile(r"\$\{(?P<var>[A-Za-z_]\w*)(?:(?P<op>:?-)(?P<default>[^}]*))?\}|\$(?P<bare>[A-Za-z_]\w*)")
+
+
+def _project_name(root: Path, name: str | None) -> str | None:
+    """The compose project name of the checkout at root, by compose's order: COMPOSE_PROJECT_NAME (this shell, then
+    .env), the file's top-level name (its ${VAR} and ${VAR:-default} filled from the shell and .env), then the
+    folder's name. None when the name has a variable with no value and no default."""
+    env = {**_dotenv(root), **os.environ}
+    if env.get("COMPOSE_PROJECT_NAME"):
+        return _normalized(env["COMPOSE_PROJECT_NAME"]) or None
+    if name:
+        unknown = False
+
+        def fill(m: re.Match[str]) -> str:
+            nonlocal unknown
+            var = m["var"] or m["bare"]
+            value = env.get(var)
+            if value or (value is not None and m["op"] != ":-"):
+                return value
+            if m["op"]:
+                return m["default"]
+            unknown = True
+            return ""
+
+        filled = _INTERPOLATED.sub(fill, name)
+        return None if unknown else (_normalized(filled) or None)
+    return _normalized(root.resolve().name) or "default"
+
+
+def compose_services(root: Path) -> Compose | None:
+    """The services with ports of the first compose file at the repository root, None without one or without such
+    services."""
+    path = next((root / n for n in COMPOSE_FILES if (root / n).is_file()), None)
+    if path is None:
+        return None
+    name = None
+    found: dict[str, dict[str, bool]] = {}
+    top = svc_indent = key_indent = None
+    current = pending = None
+    for raw in _read(path).splitlines():
+        line = re.sub(r"(^|\s)#.*$", "", raw.rstrip())
+        if not line.strip() or line.strip() == "---":
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        text = line.strip()
+        if indent == 0:
+            m = _KEY.match(text)
+            top = m["key"] if m else None
+            if top == "name" and m and m["value"]:
+                name = m["value"].strip("\"'")
+            svc_indent = key_indent = current = pending = None
+            continue
+        if top != "services":
+            continue
+        if svc_indent is None:
+            svc_indent = indent
+        if indent == svc_indent:
+            m = _KEY.match(text)
+            current = m["key"].strip("\"'") if m else None
+            if current is not None:
+                found.setdefault(current, {"ports": False, "profiles": False})
+            key_indent = pending = None
+            continue
+        if current is None or indent < svc_indent:
+            continue
+        if key_indent is None:
+            key_indent = indent
+        if text.startswith("-") and indent >= key_indent:  # an item of the key above, indented or not
+            if pending is not None:
+                found[current][pending] = True
+            continue
+        if indent == key_indent:
+            m = _KEY.match(text)
+            key = m["key"] if m else None
+            pending = None
+            if key in ("ports", "profiles"):
+                value = (m["value"] or "").strip() if m else ""
+                if value and value not in ("[]", "null", "~"):
+                    found[current][key] = True
+                elif not value:
+                    pending = key
+    services = [s for s, f in found.items() if f["ports"] and not f["profiles"]]
+    profiled = [s for s, f in found.items() if f["ports"] and f["profiles"]]
+    if not services and not profiled:
+        return None
+    return Compose(path.name, _project_name(root, name), services, profiled)
+
+
 def propose(root: Path) -> Proposal:
     prop = Proposal()
     for find in (_make, _python, _node, _go_rust, _python_without_pyproject):
         find(root, prop)
     prop.base = base_branch(root)
+    prop.services = compose_services(root)
     if prop.no_tests and "unit" not in prop.checks:
         prop.notes.append(prop.no_tests)
     return prop

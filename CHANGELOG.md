@@ -12,6 +12,29 @@
   that evaluate benchbook for their user: when it fits, the `DONE <sha>` contract, the commands to read results and
   why the hooks are safe to leave installed. README.ko.md follows it.
 
+### Brief and status
+
+- A failure signature recorded before 0.4.0 (no `, all <type>`) that three or more pieces share exactly, hash
+  included, reads as environment suspected when its first failing test's type is not an assertion's: the brief's
+  grouped line says so and `benchbook status` counts those pieces as `environment suspected` instead of red
+  mismatches. Signatures that differ in their hash stay mismatches.
+- A failed re-run runs each failing JUnit check once more at the piece's base and keeps the result
+  (`metrics.base_attribution`). The brief's re-run and failure lines say `fails at its base <sha> too` when every
+  failing check fails there the same way, and `benchbook status` and the viewer count such a piece as `fail at their
+  base too` when a lead recorded that base (`piece base`). The run still refutes the report.
+- `benchbook check reverify` re-runs the pieces whose re-run failed (by default those environment suspected;
+  `--state`, `--piece`) once the environment is back, one line per piece and a summary. With
+  `--invalidate-environment` a lead's run invalidates the failed runs of a piece that passes now when its failure is
+  environment suspected or 3 or more other pieces that failed so pass in the same reverify, and decides from the
+  passing run; without it, it prints the decide commands. A reverify cut off before deciding finishes on the next.
+- `benchbook init` proposes a `[verify] prepare` line, commented out, that checks each service with published ports
+  in the repository's compose file is running (profile services on a line of their own), and `benchbook doctor` warns
+  when 3 or more pieces failed one environment suspected failure in the last 7 days and `prepare` checks no service.
+- `benchbook status` says what each failed re-run is: `N rerun failed, N fail at their base too, N environment
+  suspected (benchbook check reverify)`, leaving out counts of 0; the statusline, the viewer's cards and piece states
+  use the same names, with only `rerun failed` in red. The brief's line of a failure environment suspected ends `→ benchbook check
+  reverify`. The `--json` keys are unchanged (`rerun_mismatch`, `rerun_environment`, and the new `rerun_base`).
+
 ## 0.4.0 - 2026-12-19
 
 ### Hooks and plugins

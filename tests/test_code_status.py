@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -66,12 +67,13 @@ def test_status_counts_current_pieces_and_queue(db_url: str, project: str, tmp_p
     status = json.loads(cli(repo, "--json", "status"))
     assert status["project"] == project and status["pack"] == "code"
     assert status["pieces"] == {"verified": 1, "rerun_undecided": 1, "reported_only": 1, "rerun_mismatch": 1,
-                                "rerun_environment": 0, "rerun_undecided_merged": 0}
+                                "rerun_environment": 0, "rerun_base": 0, "rerun_undecided_merged": 0}
     assert status["open_findings"] == 1
     assert status["spool"] == {"pending": 1, "dead": 1, "stuck": 0}
     assert status["hook_failures_24h"] == 1
     text = cli(repo, "status")
-    assert "1 verified, 1 re-run not decided, 1 reported only, 1 rerun mismatch" in text
+    assert "1 verified, 1 re-run not decided, 1 reported only, 1 rerun failed" in text
+    assert "base too" not in text and "environment" not in text  # counts of 0 are left out
     assert "1 pending, 1 dead" in text
 
 
@@ -98,7 +100,7 @@ def test_status_counts_undecided_pieces_merged_into_head_apart(db_url: str, proj
     status = json.loads(cli(repo, "--json", "status"))["pieces"]
     assert (status["rerun_undecided"], status["rerun_undecided_merged"]) == (3, 1)  # HEAD itself is the work
     assert status["reported_only"] == 1 and "reported_only_merged" not in status  # never re-run: maybe a stuck spool
-    assert "3 re-run not decided (1 merged into HEAD), 1 reported only, " in cli(repo, "status")
+    assert "3 re-run not decided (1 merged into HEAD), 1 reported only\n" in cli(repo, "status")
 def test_status_reads_every_count_from_one_snapshot(db_url: str, project: str, tmp_path: Path,
                                                     monkeypatch: pytest.MonkeyPatch) -> None:
     """Review of PR #75 (P3): a background re-run recorded between the state counts and the merged count gave
@@ -149,10 +151,16 @@ def test_a_mismatch_with_a_failure_many_pieces_share_is_counted_apart(db_url: st
         rerun.link(attempt(rerun, piece, sha=sha, failed=failed).experiment_id, "refutes", c.id)
     status = json.loads(cli(repo, "--json", "status"))["pieces"]
     assert (status["rerun_mismatch"], status["rerun_environment"]) == (1, 3)
-    assert "1 rerun mismatch, 3 rerun failed (environment suspected)" in cli(repo, "status")
+    assert "1 rerun failed, 3 environment suspected (benchbook check reverify)" in cli(repo, "status")
+    # external review of PR #78 (P3): the statusline counted them in the total only
+    spool = spooler._spool_dir()
+    spool.mkdir(parents=True, exist_ok=True)
+    code_status.refresh_cache(spool, project)
+    assert code_status.read_cache(project) == ("benchbook: verified 0/4, 1 rerun failed, 3 environment suspected, "
+                                               "open findings 0")
     states = {r["piece"]: r["label"] for r in code_status.pieces(lg)}
-    assert states == {"own": "rerun mismatch", "p1": "rerun failed (environment suspected)",
-                      "p2": "rerun failed (environment suspected)", "p3": "rerun failed (environment suspected)"}
+    assert states == {"own": "rerun failed", "p1": "environment suspected", "p2": "environment suspected",
+                      "p3": "environment suspected"}
 
 
 def test_a_retry_that_failed_with_another_count_is_still_environment_suspected(db_url: str, project: str,
@@ -175,6 +183,56 @@ def test_a_retry_that_failed_with_another_count_is_still_environment_suspected(d
     assert (status["rerun_mismatch"], status["rerun_environment"]) == (0, 4)
 
 
+def _recorded_before_the_type_marker(rerun: Any, piece: str, sha: str, sig: str) -> Any:
+    """A failed re-run as 0.3.0 recorded it: a JUnit signature without `, all <type>`, and its discarded claim."""
+    from benchbook.checks import failures
+
+    run = rerun.record_experiment({"piece": piece, "checks": ["unit"]}, {
+        "checks": {"unit": "fail"}, "checks_total": 1, "checks_passed": 0, "failure_signature": sig}, code_ref=sha)
+    failures.record_discarded(rerun, run.id, piece, sig, None, sha)
+    return run
+
+
+@pytest.mark.parametrize(("sigs", "suspected"), [
+    # (a) one signature, hash included, on three pieces, of a type that is not an assertion's
+    (["unit:tests/test_media.py::test_put:ClientError +6 more #0123abcd"] * 3, True),
+    # (b) the same on two pieces: too few to say
+    (["unit:tests/test_media.py::test_put:ClientError +6 more #0123abcd"] * 2, False),
+    # (c) three pieces, but the first failing test is the test's own verdict
+    (["unit:tests/test_media.py::test_put:AssertionError +6 more #0123abcd"] * 3, False),
+    # (d) three pieces whose failing test sets differ (the hash): types unknown, as before
+    ([f"unit:tests/test_db.py::test_00:OperationalError +{n} more #{h}" for n, h in
+      ((63, "0123abcd"), (40, "4567abcd"), (39, "89abcdef"))], False),
+    # (e) review of work order 6: several parts, one of them grouped by its type; status missed what the brief saw
+    (["unit:a::t:OperationalError +40 more, all OperationalError #4567abcd; "
+      "integ:b::u:ConnectionError +3 more #0123abcd"] * 3, True),
+    # (f) external review of PR #78: the part without `, all` is the same, but a grouped part's hash differs on each
+    # piece: the signatures are not shared, so the first type says nothing of the others
+    ([f"unit:a::t:ClientError +6 more #0123abcd; db:x::y:OperationalError +{n} more, all OperationalError #{h}"
+      for n, h in ((40, "4567abcd"), (41, "89abcdef"), (42, "fedcba98"))], False),
+], ids=["shared-by-3", "shared-by-2", "assertion", "hashes-differ", "several-parts", "one-part-differs"])
+def test_one_old_signature_many_pieces_share_is_environment_suspected(db_url: str, project: str, tmp_path: Path,
+                                                                      sigs: list[str], suspected: bool) -> None:
+    """Work order 6, W1: 15 pieces failed one media test's set with ClientError while the object storage was down, as
+    0.3.0 recorded it (no `, all <type>`), and stayed 15 red mismatches. Different pieces failing the same set of
+    tests the same way is the environment's mark; signatures that differ in their hash are not."""
+    from benchbook.packs.code.brief import compile_brief
+
+    repo = code_repo(tmp_path / "repo", project)
+    lg = agent(db_url, project, "impl-a")
+    rerun = agent(db_url, project, "verifier", "harness")
+    for i, sig in enumerate(sigs):
+        sha = str(i + 1) * 40
+        c = lg.propose_claim("completion", f"p{i} done", payload={"piece": f"p{i}", "commit": sha})
+        rerun.link(_recorded_before_the_type_marker(rerun, f"p{i}", sha, sig).id, "refutes", c.id)
+    status = json.loads(cli(repo, "--json", "status"))["pieces"]
+    n = len(sigs)
+    assert (status["rerun_mismatch"], status["rerun_environment"]) == ((0, n) if suspected else (n, 0))
+    assert ("rerun failed" in cli(repo, "status")) == (not suspected)  # a count of 0 is left out (review of PR #78)
+    grouped = [x for x in compile_brief(lg, None, 4000, log=False).splitlines() if "same failure on" in x]
+    assert any("environment suspected" in x for x in grouped) == suspected
+
+
 def test_runs_that_disagree_stay_a_mismatch_whatever_the_failure(db_url: str, project: str, tmp_path: Path) -> None:
     """Review of PR #75 (P2): a piece whose re-run failed with the outage's signature and whose retry passed showed
     `rerun failed (environment suspected)` beside a latest run that passed. Runs that disagree go to a person."""
@@ -191,7 +249,7 @@ def test_runs_that_disagree_stay_a_mismatch_whatever_the_failure(db_url: str, pr
     status = json.loads(cli(repo, "--json", "status"))["pieces"]
     assert (status["rerun_mismatch"], status["rerun_environment"]) == (1, 3)
     states = {r["piece"]: (r["label"], r["verdict"]) for r in code_status.pieces(lg)}
-    assert states["retried"] == ("rerun mismatch", "pass")
+    assert states["retried"] == ("rerun failed", "pass")
 
 
 def test_assertion_failures_many_pieces_share_stay_mismatches(db_url: str, project: str, tmp_path: Path) -> None:

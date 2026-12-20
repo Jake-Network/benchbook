@@ -29,7 +29,7 @@ from __future__ import annotations
 import re
 import subprocess
 import time
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -134,7 +134,11 @@ DISCARDED = f"""
 WITH {PIECES}
 SELECT s.id, s.tags, s.n_support, c.payload, count(*) OVER () AS total,
        (SELECT max(l.created_at) FROM benchbook.links l
-        WHERE l.project_id = s.project_id AND l.dst_id = s.id AND l.relation = 'supports') AS last_at
+        WHERE l.project_id = s.project_id AND l.dst_id = s.id AND l.relation = 'supports') AS last_at,
+       (SELECT jsonb_build_object('checks', e.metrics -> 'checks', 'base_attribution', e.metrics -> 'base_attribution')
+        FROM benchbook.links l JOIN benchbook.experiments_valid e ON e.project_id = l.project_id AND e.id = l.src_id
+        WHERE l.project_id = s.project_id AND l.dst_id = s.id AND l.relation = 'supports' AND l.src_type = 'experiment'
+        ORDER BY e.created_at DESC, e.id DESC LIMIT 1) AS last_run
 FROM benchbook.v_claim_status s JOIN benchbook.claims c ON c.project_id = s.project_id AND c.id = s.id
 WHERE s.project_id = %(p)s AND s.kind = 'observation' AND 'discarded' = ANY(s.tags) AND s.n_support > 0
   AND s.status NOT IN ('refuted', 'retracted', 'superseded')
@@ -224,6 +228,12 @@ RERUN = f"""
 WITH {PIECES}, open AS (
   SELECT s.id, s.status, s.n_support, s.n_refute, c.payload ->> 'piece' AS piece, c.payload ->> 'commit' AS commit,
          c.created_at,
+         -- the newest valid run that refutes it, as status reads it: an implementer's own run since does not replace it
+         (SELECT jsonb_build_object('checks', e.metrics -> 'checks',
+                                    'base_attribution', e.metrics -> 'base_attribution')
+          FROM benchbook.links l JOIN benchbook.experiments_valid e ON e.project_id = l.project_id AND e.id = l.src_id
+          WHERE l.project_id = s.project_id AND l.dst_id = s.id AND l.relation = 'refutes' AND l.src_type = 'experiment'
+          ORDER BY e.created_at DESC, e.id DESC LIMIT 1) AS refuted_by,
          (SELECT max(l.created_at) FROM benchbook.links l WHERE l.project_id = s.project_id AND l.dst_id = s.id
             AND l.relation IN ('supports', 'refutes')
             AND NOT (l.src_type = 'experiment' AND EXISTS (
@@ -576,18 +586,21 @@ def group_key(sig: str) -> str:
     return "; ".join(parts)
 
 
-def environment_suspected(key: str) -> bool:
+def environment_suspected(key: str, shared_exact: bool = False) -> bool:
     """Whether a failure GROUP_PIECES pieces share (a group_key) reads as the environment's: every failing check of it
     timed out or failed JUnit tests with exception types that are known and not an assertion's. A part whose types are
     not all in the signature (an exit code and a hash of the last line, tsc errors, several JUnit tests of more than
     one type) is not evidence of the environment, and an assertion is the test's own verdict. The brief's grouped line
-    says "environment suspected" and `benchbook status` counts `rerun failed (environment suspected)` by this one
-    rule (reviews of PR #75)."""
+    says "environment suspected" and `benchbook status` counts `environment suspected` by this one
+    rule (reviews of PR #75).
+
+    SHARED_EXACT: the caller found the whole signature on GROUP_PIECES pieces or more (suspected_signatures), so a
+    JUnit part without `, all <type>` counts by its first test's type."""
     for part in key.split("; "):
         if part.endswith((", many", ":timeout")):  # grouped by group_key: one type, not an assertion's
             continue
         if m := _MANY.fullmatch(part):
-            known = m["all"]
+            known = m["all"] or (m["type"] if shared_exact else None)
         elif one := _ONE.fullmatch(part):
             known = one["type"]
         else:
@@ -595,6 +608,57 @@ def environment_suspected(key: str) -> bool:
         if not known or _ASSERTION_TYPE.search(known):
             return False
     return True
+
+
+def suspected_signatures(rows: Iterable[tuple[str, str]]) -> set[str]:
+    """The failure signatures that read as the environment's, from (piece, signature) pairs of failed re-runs: one
+    rule for the brief's grouped line, `benchbook status`, `check reverify` and `doctor`.
+
+    A group_key GROUP_PIECES pieces or more share is suspected as a whole when environment_suspected(key) holds. When
+    it holds only by a part's first type (a JUnit part without `, all <type>`: recorded before 0.4.0, or of several
+    types), only a signature that GROUP_PIECES pieces share whole, every part's hash included, is: the same set of
+    tests failing the same way on pieces that changed different things (work order 6, W1). Signatures that differ in
+    any part are not, though their unreduced parts match (external review of PR #78). The signature carries no mark of
+    the version that wrote it, so a current several-type part shared whole counts the same way as a 0.3.0 one."""
+    by_key: dict[str, set[str]] = {}
+    by_sig: dict[str, set[str]] = {}
+    sigs: dict[str, set[str]] = {}
+    for piece, sig in rows:
+        key = group_key(sig)
+        by_key.setdefault(key, set()).add(str(piece))
+        by_sig.setdefault(sig, set()).add(str(piece))
+        sigs.setdefault(key, set()).add(sig)
+    out: set[str] = set()
+    for key, names in by_key.items():
+        if len(names) < GROUP_PIECES:
+            continue
+        if environment_suspected(key):
+            out |= sigs[key]
+        elif environment_suspected(key, shared_exact=True):
+            out |= {s for s in sigs[key] if len(by_sig[s]) >= GROUP_PIECES}
+    return out
+
+
+def failing_base(metrics: Any) -> str | None:
+    """The base a failed run's every failing check also fails at, the same way (metrics.base_attribution, W2), when a
+    lead recorded that base for the piece (source piece), else None: the rule status's rerun_base counts by
+    (code/status.py PIECE_STATES), so the brief, status and reverify say the same of one run. A default or --base
+    merge-base is where a piece's own goal tests fail too. Shown so a lead fixes the piece below first; decides
+    nothing."""
+    m = metrics if isinstance(metrics, dict) else {}
+    a, ran = m.get("base_attribution"), m.get("checks")
+    if not isinstance(a, dict) or not isinstance(ran, dict) or not isinstance(a.get("merge_base"), str):
+        return None
+    if a.get("source") != "piece":
+        return None
+    at = a.get("checks")
+    at = at if isinstance(at, dict) else {}
+    failing = [k for k, v in ran.items() if v in ("fail", "timeout")]
+    return a["merge_base"] if failing and all(at.get(k) == "fails_at_base" for k in failing) else None
+
+
+def _at_base(metrics: Any) -> str:
+    return f" · fails at its base {sha[:12]} too" if (sha := failing_base(metrics)) else ""
 
 
 def group_discarded(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -719,6 +783,9 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
     # the lines of the section: one per signature that failed on GROUP_PIECES pieces or more, else one per claim; the
     # claims past FETCH count one line each
     discarded_total = max(0, _total(discarded) - len(discarded))
+    env_sigs = suspected_signatures((str(pl.get("piece")), pl["signature"]) for r in discarded
+                                    if isinstance(sig := (pl := r["payload"] or {}).get("signature"), str) and sig
+                                    and not pl.get("noted_by"))
     discarded = group_discarded(discarded)
     discarded_total += len(discarded)
     # a failure on many pieces first, whatever its age: it asks to fix the environment before any one piece's approach
@@ -784,7 +851,8 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
         first = f" · first {short('experiment', pl['first_attempt'])}" if pl.get("first_attempt") else ""
         when = f", last {age(now, r['last_at'])}" if r["last_at"] else ""
         return (f"- {short('claim', r['id'])} {clip(approach, 60)} on {clip(pl.get('piece', '?'), 60)}: "
-                f"{clip(pl.get('signature', ''), 160)}{first} · ×{r['n_support']}{when}{mark(r)}")
+                f"{clip(pl.get('signature', ''), 160)}{first} · ×{r['n_support']}{when}{_at_base(r.get('last_run'))}"
+                f"{mark(r)}")
 
     def common_line(r: dict[str, Any]) -> str:
         rows = r["rows"]
@@ -792,11 +860,16 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
         when = f", last {age(now, r['last_at'])}" if r["last_at"] else ""
         sigs = len({(x["payload"] or {}).get("signature") for x in rows})
         other = f" (+{sigs - 1} signature{'s' if sigs > 2 else ''} of the same error)" if sigs > 1 else ""
-        suspected = ", environment suspected" if environment_suspected(group_key(
-            str((r["payload"] or {}).get("signature") or ""))) else ""
+        # pieces stacked on one broken base share its failure exactly: that is the base's, not the environment's (W2)
+        bases = [b for x in rows if (b := failing_base(x.get("last_run")))]
+        at_base = (f" · fails at its base {bases[0][:12]} too" if len(bases) == len(rows) and len(set(bases)) == 1
+                   else f" · {len(bases)} of {len(rows)} claims fail at their base too" if bases else "")
+        suspected = ", environment suspected" if len(bases) < len(rows) and all(
+            (x["payload"] or {}).get("signature") in env_sigs for x in rows) else ""
         return (f"- {short('claim', r['id'])} same failure on {len(named)} pieces{suspected}: "
                 f"{clip((r['payload'] or {}).get('signature', ''), 160)}{other} · {_names(named)} · "
-                f"{len(rows)} claims, ×{sum(int(x['n_support']) for x in rows)}{when}{mark(r)}")
+                f"{len(rows)} claims, ×{sum(int(x['n_support']) for x in rows)}{when}{at_base}{mark(r)}"
+                + (" → benchbook check reverify" if suspected else ""))
 
     def finding_line(r: dict[str, Any]) -> str:
         files = [t[len(FILE_TAG):] for t in r["tags"] if t.startswith(FILE_TAG)]
@@ -824,7 +897,8 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
     def rerun_line(r: dict[str, Any]) -> str:
         when = f"re-run {age(now, r['last_at'])}" if r["last_at"] else "re-run"
         return (f"- {clip(r['piece'] or '?', 60)} at {str(r['commit'] or '?')[:12]} ({short('claim', r['id'])}, "
-                f"{when}: {rerun_reason(r['status'], attempts.get((r['piece'], r['commit']), []))}){mark(r)}")
+                f"{when}: {rerun_reason(r['status'], attempts.get((r['piece'], r['commit']), []))})"
+                f"{_at_base(r.get('refuted_by'))}{mark(r)}")
 
     def reported_line(r: dict[str, Any]) -> str:
         state = f"checked: {checked(None, labels)}"

@@ -52,6 +52,7 @@ class Check:
     ok: bool
     detail: str
     fix: str | None = None
+    warn: bool = False  # ok, but worth acting on: printed WARN, and doctor still exits 0
 
 
 @dataclass(frozen=True)
@@ -532,6 +533,80 @@ def check_pin(url: str, root: Path) -> Check | None:
         return Check("checks pin", True, f"{short('claim', pin.id)} matches {cfg.path}")
     return Check("checks pin", False, f"{cfg.path} changed after pin {short('claim', pin.id)}; check verify still "
                                       "runs the pin", "benchbook --agent lead check pin")
+
+
+# Failed re-runs of the last SERVICE_DAYS days, for check_service_probe.
+SERVICE_DAYS = 7
+# Re-runs only (an implementer's own run, metrics.via, is not one): what an outage refutes.
+_RECENT_FAILURES = """
+SELECT e.config ->> 'piece' AS piece, e.metrics ->> 'failure_signature' AS signature, e.metrics
+FROM benchbook.experiments_valid e
+WHERE e.project_id = %s AND e.created_at >= now() - make_interval(days => %s)
+  AND e.metrics ->> 'failure_signature' IS NOT NULL AND e.config ->> 'piece' IS NOT NULL
+  AND e.metrics -> 'via' IS NULL"""
+
+
+def probes_a_service(prepare: str) -> bool:
+    """Whether a [verify] prepare runs a command that checks a service: docker compose ps, pg_isready, redis-cli or
+    mysqladmin ping, nc -z, curl --fail, wget, or a shell's /dev/tcp. Read by command, so a word in an echo or a
+    comment does not count."""
+    for step in re.split(r"&&|\|\||;|\||\n", prepare):
+        try:
+            words = shlex.split(step, comments=True)
+        except ValueError:
+            continue
+        while words and (re.fullmatch(r"[A-Za-z_]\w*=.*", words[0]) or words[0] in ("timeout", "command", "exec")
+                         or (words[0].replace(".", "").isdigit())):
+            words = words[1:]  # VAR=x cmd, timeout 5 cmd
+        if not words:
+            continue
+        cmd, rest = os.path.basename(words[0]), words[1:]
+        if ((cmd == "docker" and rest[:1] == ["compose"] and "ps" in rest) or (cmd == "docker-compose" and "ps" in rest)
+                or cmd in ("pg_isready", "wget") or (cmd in ("redis-cli", "mysqladmin") and "ping" in rest)
+                or (cmd == "nc" and any(w.startswith("-") and "z" in w for w in rest))
+                or (cmd == "curl" and any(w in ("--fail", "-f") or (re.fullmatch(r"-[a-zA-Z]+", w) and "f" in w)
+                                          for w in rest))
+                or (cmd in ("bash", "sh") and "/dev/tcp/" in step)):
+            return True
+    return False
+
+
+def check_service_probe(url: str, root: Path) -> Check | None:
+    """Work order 6, W5: GROUP_PIECES pieces or more failed one environment suspected failure in the last week and
+    [verify] prepare checks no service, so the next outage will refute pieces again. A warning with the probe to add:
+    the compose file's services when there is one (checks/proposals.py), else the docs."""
+    import psycopg
+    from psycopg.rows import dict_row
+
+    from ..checks.proposals import compose_services
+    from ..packs.code.brief import failing_base, suspected_signatures
+
+    cfg = config.load(root)
+    if not cfg.project or not cfg.checks or cfg.path is None:
+        return None
+    prepare = cfg.verify.prepare or ""
+    if probes_a_service(prepare):
+        return None
+    with psycopg.connect(url, connect_timeout=10, row_factory=dict_row) as c:
+        # a failure the piece's recorded base has too is the base's, not a service's
+        rows = [r for r in c.execute(_RECENT_FAILURES, (cfg.project, SERVICE_DAYS)).fetchall()
+                if not failing_base(r["metrics"])]
+    suspected = suspected_signatures((r["piece"], r["signature"]) for r in rows)
+    if not suspected:
+        return None
+    n = len({r["piece"] for r in rows if r["signature"] in suspected})
+    compose = compose_services(cfg.path.parent.parent)
+    if compose is not None and (compose.services or compose.profiled):
+        line = compose.line(prepare, compose.services or compose.profiled)
+        how = (f"in {cfg.path}, [verify] prepare = {json.dumps(line)} (keep the services the tests use"
+               + ("; <project>: the name `docker compose ls` shows" if compose.project is None else "") + ")")
+    else:
+        how = (f"end [verify] prepare in {cfg.path} with a check of each service the tests use "
+               "(docs/code-verify.md, \"Environment failures\")")
+    how += ("; then commit config.toml, or run `benchbook --agent lead check pin` where it is not committed at the "
+            "base (check verify runs the pin there)")
+    return Check("service probe", True, f"{n} pieces failed one environment suspected failure in the last "
+                 f"{SERVICE_DAYS} days and [verify] prepare checks no service: {how}", warn=True)
 
 
 def _calls(words: list[str], name: str) -> Iterator[tuple[str | None, list[str]]]:

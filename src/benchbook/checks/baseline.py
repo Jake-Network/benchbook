@@ -49,6 +49,30 @@ def baseline(repo: Path, b: Base, specs: Sequence[CheckSpec],
             for r in results}, None
 
 
+class BaseRuns:
+    """One verification's runs at the merge-base, shared by T03 (classify_environment), T04 (count_tests, the early
+    baseline) and W2 (base_attribution): each check runs there at most once per verification, and a base that could
+    not be prepared is not tried again. A new one for each verification, the automatic re-run's retry included: no
+    base result outlives the run that made it (DECISIONS.md, "No merge-base result is cached")."""
+
+    def __init__(self) -> None:
+        self.runs: dict[str, BaseRun] = {}
+        self.unprepared = False
+
+    def get(self, repo: Path, b: Base, specs: Sequence[CheckSpec],
+            env: dict[str, str] | None) -> tuple[dict[str, BaseRun], BaseException | None]:
+        """The base runs of specs, running those not run yet in this verification; {} for a check the base could not
+        be prepared for."""
+        missing = [s for s in specs if s.name not in self.runs]
+        if missing and not self.unprepared:
+            ran, interrupted = baseline(repo, b, missing, env)
+            if interrupted is not None:
+                return {}, interrupted
+            self.unprepared = not ran  # [verify] failed at the base: says nothing, and would fail again
+            self.runs.update(ran)
+        return {s.name: self.runs[s.name] for s in specs if s.name in self.runs}, None
+
+
 class EarlyBaseline:
     """[verify] parallel_baseline: count_tests's merge-base run, started in a thread beside the commit's checks. Its
     result is used only when count_tests would have run exactly these checks; otherwise it runs them as before."""
@@ -95,7 +119,8 @@ class EarlyBaseline:
 
 
 def count_tests(repo: Path, b: Base, results: list[CheckResult], integ: Integrity,
-                env: dict[str, str] | None, early: EarlyBaseline | None = None) -> BaseException | None:
+                env: dict[str, str] | None, early: EarlyBaseline | None = None,
+                base_runs: BaseRuns | None = None) -> BaseException | None:
     """T04: the JUnit testcases that ran here and at the merge-base. Each JUnit check that reported a count is
     compared with its own merge-base run (integ.fewer_tests_in names those that ran fewer); tests_before and
     tests_after are the sums, for the record. Run only when guarded files changed; the merge-base runs come from
@@ -103,10 +128,13 @@ def count_tests(repo: Path, b: Base, results: list[CheckResult], integ: Integrit
     counted = [r for r in results if b.checks[r.name].junit and r.tests is not None]
     if not counted:
         return None
+    base_runs = base_runs if base_runs is not None else BaseRuns()
     if early is not None and early.names == [r.name for r in counted]:
         runs, interrupted = early.result()
+        if interrupted is None:
+            base_runs.runs.update(runs)
     else:
-        runs, interrupted = baseline(repo, b, [b.checks[r.name] for r in counted], env)
+        runs, interrupted = base_runs.get(repo, b, [b.checks[r.name] for r in counted], env)
     if interrupted is not None:
         return interrupted
     before = after = 0
@@ -132,6 +160,33 @@ def same_failure(r: CheckResult, base: BaseRun) -> bool:
         return True
     mine = {t for t, _ in r.failed_tests}
     return bool(mine) and len(r.failed_tests) < MAX_FAILED_SHOWN and mine <= set(base.failed)
+
+
+# metrics.base_attribution.checks (work order 6, W2): how each failing JUnit check of a failed re-run ran at the base
+FAILS_AT_BASE = "fails_at_base"  # the same way (same_failure)
+PASSES_AT_BASE = "passes_at_base"
+FAILS_OTHERWISE_AT_BASE = "fails_otherwise_at_base"
+
+
+def base_attribution(repo: Path, b: Base, results: list[CheckResult], env: dict[str, str] | None,
+                     base_runs: BaseRuns | None = None) -> tuple[dict[str, Any] | None, BaseException | None]:
+    """W2: run each failing JUnit check of a failed re-run once at the merge-base and say whether it fails there the
+    same way (same_failure). Shown, never a verdict: a piece's goal tests fail at its base by design, so failing
+    there too does not clear the piece (T03); it tells the lead that a stacked piece may only inherit its base's
+    failure. Run for this re-run alone and kept in its metrics: a base result kept for later runs could hide a real
+    regression once a service is back. Returns ({"merge_base", "source", "checks"} or None when there is nothing to
+    say, the baseline run's interruption). base_runs: this verification's runs at the base, which T03 and T04 may
+    have made already."""
+    failing = [r for r in results if r.status in ("fail", "timeout") and r.name in b.checks and b.checks[r.name].junit]
+    if not failing:
+        return None, None
+    runs, interrupted = (base_runs or BaseRuns()).get(repo, b, [b.checks[r.name] for r in failing], env)
+    if interrupted is not None or not runs:  # not prepared at the base: that says nothing of the piece
+        return None, interrupted
+    out = {r.name: (FAILS_AT_BASE if same_failure(r, runs[r.name]) else
+                    PASSES_AT_BASE if runs[r.name].status == "ok" else FAILS_OTHERWISE_AT_BASE)
+           for r in failing if r.name in runs}
+    return ({"merge_base": b.merge_base, "source": b.base_source, "checks": out} if out else None), None
 
 
 # The checks an implementer's own clean run of PIECE at COMMIT passed (check run, the Bash hook: metrics.via): run
@@ -307,7 +362,7 @@ def missing_program(r: CheckResult, cmd: str, path: str | None = None) -> bool:
 
 
 def classify_environment(repo: Path, b: Base, results: list[CheckResult], env: dict[str, str] | None,
-                         elsewhere: set[str], own: Collection[str] = ()
+                         elsewhere: set[str], own: Collection[str] = (), base_runs: BaseRuns | None = None
                          ) -> tuple[str | None, str | None, BaseException | None]:
     """T03: a failing check is an environment failure when it fails the same way at the merge-base, which is then
     re-run, and something says the piece did not cause or have to fix it: the implementer's own clean run of this
@@ -331,7 +386,7 @@ def classify_environment(repo: Path, b: Base, results: list[CheckResult], env: d
 
         if not all(lacks_only_declarations(r, b.checks[r.name].cmd, own, tree, read) for r in undeclared):
             return None, None, None
-    runs, interrupted = baseline(repo, b, [b.checks[r.name] for r in failing], env)
+    runs, interrupted = (base_runs or BaseRuns()).get(repo, b, [b.checks[r.name] for r in failing], env)
     for r in failing:
         r.environment = r.name in runs and same_failure(r, runs[r.name]) and (
             r.name in elsewhere or r.name in missing or r.tsc_output == runs[r.name].tsc_output)

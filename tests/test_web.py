@@ -75,7 +75,7 @@ def test_code_project_overview_shows_pieces_as_status_does(db_url: str) -> None:
     [row] = lead.sql_internal("SELECT outcome FROM benchbook.experiments WHERE id = %s", (run.id,))
     assert row["outcome"] == "improved"  # what the page must not repeat
     assert code_status.counts(lead) == {"verified": 1, "rerun_undecided": 0, "reported_only": 1, "rerun_mismatch": 1,
-                                        "rerun_environment": 0, "open_findings": 0}
+                                        "rerun_environment": 0, "rerun_base": 0, "open_findings": 0}
 
     with TestClient(create_app(name, with_mcp=False), base_url="http://127.0.0.1:7466") as client:
         page = client.get("/").text
@@ -83,15 +83,16 @@ def test_code_project_overview_shows_pieces_as_status_does(db_url: str) -> None:
         record = client.get(f"/r/e:{str(run.id)[:8]}").text
         assert client.get("/lineage").status_code == 404
         filtered = client.get("/experiments?outcome=improved").text
-    for label, n in (("verified", 1), ("re-run not decided", 0), ("reported only", 1), ("rerun mismatch", 1),
-                     ("rerun failed (environment suspected)", 0)):
+    for label, n in (("verified", 1), ("re-run not decided", 0), ("reported only", 1), ("rerun failed", 1),
+                     ("fail at their base too", 0), ("environment suspected", 0)):
+        assert f'<div class="card"><div class="k">{label}</div>' in page or label == "rerun failed"
         assert f'<div class="k">{label}</div><div class="v">{n}</div>' in page
     for experiment_only in ("improved", "GPU", "replication", "best-so-far", "Lineage", "Knobs"):
         assert experiment_only not in page
     rows = page.split("<h3>pieces</h3>")[1].split("<h3>recent activity</h3>")[0]
     assert rows.index("<td>feature</td>") < rows.index("<td>untested</td>") < rows.index("<td>other</td>")
     feature = rows.split("<td>feature</td>")[1].split("</tr>")[0]
-    assert "rerun mismatch" in feature and 'class="v-fail">fail</a> 0/1 checks' in feature and signature in feature
+    assert "rerun failed" in feature and 'class="v-fail">fail</a> 0/1 checks' in feature and signature in feature
     assert "pass" not in feature
     assert "not run at this commit" in rows.split("<td>untested</td>")[1].split("</tr>")[0]
     assert f"check run of feature at {sha[:12]}: fail 0/1 checks: {signature}" in page  # the activity line

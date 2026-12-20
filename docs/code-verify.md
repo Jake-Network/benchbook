@@ -202,6 +202,73 @@ back:
 cut in the middle so the exit stays. The output is not shown there, so a probe that leaves no doubt exits with a code of
 its own (`curl -sf ... || exit 75`). Each re-run probes again: none of this is cached.
 
+`benchbook init` reads a compose file at the repository root (`compose.yaml`, `compose.yml`, `docker-compose.yml`,
+`docker-compose.yaml`) and, for its services that publish ports, writes `prepare` lines into `[verify]` as comments:
+`docker compose -p <project> ps --status running --services | grep -Fqx -- <service>` per service after the proposed
+`prepare`, and a second line with the services under a profile too. `<project>` is the name compose gives the
+checkout (`COMPOSE_PROJECT_NAME` from the shell, then `.env`; the file's `name:`, its `${VAR:-default}` filled from
+the same; the folder's name), since a re-run's worktree, in another folder, would be another project; a name with a
+variable that has no value is left as `<project>` to fill in. Keep the services the tests use and put the line in
+place of the proposed `prepare` (two `prepare` keys are not valid TOML), or uncomment it when none was proposed: a
+service the tests never use would make every re-run an environment failure. A compose file written in flow style
+(`services: {...}`) is not read. `benchbook doctor` warns (`WARN service probe`) when 3 or more pieces' re-runs failed
+one environment suspected failure in the last 7 days (not counting a failure their recorded base has too) and
+`prepare` runs no service check (`docker compose ps`, `pg_isready`, `curl -f`, `nc -z`, ...; a word in an `echo` is
+not one), with the line to add.
+
+### A failure its base has too
+
+A failed re-run that is not an environment failure runs each failing JUnit check once more at the base (the merge-base
+of the commit and the piece's base), in a clean worktree with the same `[verify]` preparation, and keeps how it ran
+there in `metrics.base_attribution`: `{"merge_base": <sha>, "source": "piece", "checks": {"unit": "fails_at_base"}}`,
+where a check is `fails_at_base` (the same way, as above), `passes_at_base` or `fails_otherwise_at_base`, and
+`source` is where the base came from (`piece` for a lead's `piece base`, `cli`, `config`, `default`). The
+automatic re-run does it on a retry that failed the same way, `check verify` on its one run. It decides nothing: the
+run still refutes the report and leaves its discarded approach, since a piece's goal tests fail at its base by design.
+When every failing check fails there the same way and a lead recorded that base for the piece (`piece base`), the
+brief adds `· fails at its base <sha> too` to the piece's lines (read from its newest valid refuting run) and
+`benchbook status` counts the piece as `fail at their base too`: a piece stacked on a broken one, whose base is to be
+fixed first. A default or `--base` merge-base gets neither, since a piece's own goal tests fail there too. The result is not reused by any other run.
+
+### After the environment is back
+
+When a service was down while pieces were re-run, `benchbook status` shows them as `environment suspected`, and a
+probe in `[verify] prepare` keeps it from happening again. Once the service is back, one command re-runs them:
+
+```bash
+benchbook --agent lead check reverify                                   # the environment suspected pieces
+benchbook --agent lead check reverify --state rerun_environment,rerun_mismatch,rerun_base
+benchbook --agent lead check reverify --piece media-upload --piece auth-refresh
+```
+
+Each piece's latest reported commit is re-run as `check verify` runs it, recorded against that report and decided by
+nothing; one line per piece, then `reverify: 18 pieces: 17 pass now, 1 still fails (1 with a test that passes at its
+base)`. A piece that still fails says whether it fails at its base too ([above](#a-failure-its-base-has-too)). A
+`[verify] prepare` that fails stops the command at that piece: the service is still down.
+
+A piece that passes now has failed runs and a passing one, which disagree, so it stays a mismatch until someone
+decides. Once every piece has run, each failed run of a piece that passes now is sorted by its evidence of the
+environment:
+
+- its signature is environment suspected (3 or more pieces' failures, as `status` counts them);
+- it failed exactly as the piece's newest refutation did, and 3 or more other pieces whose refutation is of the same
+  kind (the signature, with a JUnit failure of 10 or more other tests reduced to its check and first type) pass now in
+  this same reverify, not in an earlier one, and not merely failed so in the ledger;
+- an earlier reverify invalidated a run of that signature for the same report.
+
+Without a flag reverify prints `benchbook decide <run> invalidated --oracle environment` for each run with evidence.
+With `--invalidate-environment` a lead (orchestrator or human) has reverify run them, with the rationale `reverify:
+passes now; <the evidence>`, and decide from the passing run once no refutation is left, as `check verify` then
+would. A piece with a failed run without evidence (another failure, or one only it had) is left whole to a person: one
+piece failing once can be its own flaky test. Invalidating and deciding hold a lock of the report, so two leads do not
+decide it twice; a reverify cut off in between finishes on the next one, which the default picks again (the earlier
+reverify's decisions are its evidence). A piece that cannot be re-run (its commit is gone, or the agent running
+reverify reported it) gets an `error:` line, and the others go on.
+
+`--state` takes the pieces `status` shows in those states. Without it reverify takes the environment suspected
+pieces, those whose newest refutation is environment suspected though a reverify's passing run made them a mismatch,
+and those an earlier reverify left undecided.
+
 ### Added tests and weakened tests
 
 A piece usually adds tests. `check verify` splits the guarded files a commit changed (`[guard] paths`, by default

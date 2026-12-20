@@ -252,8 +252,14 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   approach. Only the brief groups; each claim stays recorded and refuted. A large JUnit failure is grouped by check and
   exception type (`GROUP_MIN_MORE`), never an assertion type, which is the test's own verdict (docs/code-brief.md). The
   suspicion needs evidence (`environment_suspected`, one rule for the brief and `status`): excluding cases one at a time
-  was not enough while an unknown type counted as the environment's. `status` counts such a refutation as `rerun failed
-  (environment suspected)`; a piece a run also supports stays a mismatch.
+  was not enough while an unknown type counted as the environment's. A JUnit part without `, all <type>` (recorded
+  before 0.4.0, or of several types) counts by its first type only when 3 or more pieces share the whole signature,
+  every hash included: the same failing set on pieces that changed different things (work order 6, W1). Matching on
+  the group key let signatures whose grouped part differed count too; `suspected_signatures` is now the one rule for
+  the brief, `status`, `check reverify` and `doctor`. `status` counts such a refutation as `environment suspected`
+  (yellow, naming `benchbook check reverify`) apart from `rerun failed` (red), since three of four red marks being the
+  user's own machine costs the tool their trust; a piece a run also supports stays a mismatch. The `--json` keys stay
+  those of 0.4.0.
 - **`--here` leaves out untracked root files of a kind nothing tracked has.** A person's `.docx` or `.zip` is not scope,
   while an untracked file in a directory, or a root file with a tracked suffix, still counts: a suffix rule alone would
   drop new code in a directory, a root rule alone a new root `tool.py`.
@@ -310,7 +316,11 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   pytest check without a runner names `python3` when only that is on PATH, since exit 127 would refute the commit for
   its environment, the false "not done". pytest collection follows pytest's own code (`checks/pytestcfg.py`), tested
   against `--collect-only`: a rule written from the documentation missed one more case each review round. init never
-  runs pytest, since collection runs the project's code.
+  runs pytest, since collection runs the project's code. A compose file's services with ports get `prepare` probes as
+  comments only, since a service the tests never use would fail every re-run; `-p` names the checkout's compose
+  project as compose resolves it (shell, `.env`, `name:` with variables filled, folder), which a re-run's worktree
+  in another folder would not share. `doctor` warns when 3 or more pieces' re-runs failed one environment suspected
+  failure in 7 days and `prepare` runs no service check.
 - **Worktrees.** With no `.benchbook/config.toml` upward, the main worktree's copy is used (`git rev-parse
   --git-common-dir`); a `[verify] copy` file a linked worktree lacks comes from the main worktree (docs/code-verify.md).
   Git, not the folder holding the git directory, decides which worktree is the main one.
@@ -459,7 +469,14 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
 - **"The same way" includes subsets:** a JUnit check whose failing tests all fail at the merge-base too.
 - **No merge-base result is cached,** for environment failures or test counts. A cache key cannot see the environment: a
   failure cached while a service was down would excuse a real regression later, and an environment-dependent skip
-  would make a cached count wrong.
+  would make a cached count wrong. Within one verification T03, T04 and the base comparison share one store of base
+  runs (`BaseRuns`), so each check runs at the base once; reusing only T04's runs left T03's to be repeated.
+- **"Fails at its base too" is a cause shown, not a verdict.** A failed re-run runs each failing JUnit check once at
+  the base (`metrics.base_attribution`); the run still refutes, since goal tests fail at the base by design. The
+  brief's note and `status`'s yellow `fail at their base too` follow one rule (`failing_base`, from the newest valid
+  refuting run): every failing check fails there the same way and a lead recorded that base (`piece base`). A default
+  or `--base` merge-base is where the piece's own goal tests fail, so those stay red. An interrupted comparison never
+  costs the finished run: it is recorded whole, then the interruption is raised.
 
 ### The automatic re-run
 
@@ -474,6 +491,15 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   one the retry does not repeat decides inconclusive, not a pass. Manual `check verify` does not retry (docs/code.md).
 - **The failed run is recorded before its retry runs,** under an id from the receipt, so a later try finds where it
   stopped; recording both after the retry lost the refutation on a crash between the writes.
+- **`check reverify --invalidate-environment` invalidates a shared failure that is gone,** at a lead's explicit request,
+  so a passing retry is still never a pass by itself (the owner chose the flag on 2026-12-19). Each failed run is
+  invalidated by its own evidence that no model judges: the same commit passes now, and the run's signature is
+  environment suspected, or it failed as the newest refutation did while 3 or more other pieces of that failure kind
+  pass in the same reverify. A piece with any failed run without evidence is left whole to a person, since one flaky
+  test looks the same. Taking "shared" from the ledger's history, then per failure kind, both let a piece be verified
+  on others' old failures (two reviews of PR #78); the evidence is now what the same reverify saw pass, run by run.
+  Invalidating and deciding are two writes, so a reverify cut off between them is finished by the next one from its
+  `reverify:` decisions, under a lock of the report so two leads decide once.
 
 ### JUnit evidence
 

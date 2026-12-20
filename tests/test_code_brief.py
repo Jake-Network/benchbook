@@ -135,7 +135,7 @@ def test_one_failure_on_many_pieces_is_one_line(db_url: str, code: str) -> None:
     assert section[0] == "(8 of 9)"  # 1 line for p1-p4, 2 for q, 3 for r, 3 noted
     assert re.fullmatch(r"- c:[0-9a-f]{8} same failure on 4 pieces, environment suspected: unit:tests/"
                         r"test_media_manager\.py::test_add_is_idempotent:ClientError · p\d, p\d, p\d \(\+1\) · "
-                        r"4 claims, ×4, last just now", section[1]), section[1]
+                        r"4 claims, ×4, last just now → benchbook check reverify", section[1]), section[1]
     assert sum("same failure" in x for x in section) == 1
     assert sum(" on q" in x for x in section) == 2 and sum(" on r" in x for x in section) == 3
     assert sum("noted: drops the acronym" in x for x in section) == 2
@@ -194,6 +194,7 @@ def test_many_failures_of_one_error_group_across_counts(db_url: str, code: str) 
     [line] = [x for x in section if "same failure" in x]
     assert "same failure on 3 pieces, environment suspected: unit:tests/test_db.py::test_00:OperationalError +" in line
     assert " (+2 signatures of the same error) · " in line and "3 claims" in line
+    assert line.endswith(" → benchbook check reverify")  # work order 6, W4: what to run once the service is back
     assert sum(" on f" in x for x in section) == 3 and sum(" on k1: " in x for x in section) == 1
 
 

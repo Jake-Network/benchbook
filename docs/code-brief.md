@@ -8,16 +8,21 @@ Part of [the code pack](code.md).
 and dead reports, and recent hook failures. Run in a checkout, it says how many pieces whose re-run decided nothing
 are merged passes, by the rule the brief folds them by below (`2 re-run not decided (1 merged into HEAD)`;
 `rerun_undecided_merged` in `--json`). A piece whose newest refuting re-run failed
-with a signature the brief groups as environment suspected (section 4) is `rerun failed (environment suspected)`
-(`rerun_environment`), not `rerun mismatch`, unless a run supports it too (runs that disagree, such as a retry that
-passed, stay a mismatch); the viewer shows it on its own card, not in red. If recording needs attention, the brief leads with the reason and
+with a signature the brief groups as environment suspected (section 4) is `environment suspected`
+(`rerun_environment`, with `benchbook check reverify` to run once the service is back), not `rerun failed`
+(`rerun_mismatch`), unless a run supports it too (runs that disagree, such as a retry that
+passed, stay a mismatch); the viewer shows it on its own card, not in red. A piece whose newest refuting re-run fails
+the same way at the base a lead recorded for it (`piece base`; [code-verify.md](code-verify.md#a-failure-its-base-has-too))
+is `fail at their base too` (`rerun_base`), also on its own card and not in red: fix the piece below it first. If recording needs attention, the brief leads with the reason and
 the `benchbook hook replay` command. The spool and the cached `benchbook statusline` refer to the selected
 database and writer.
 
 `benchbook serve` (http://127.0.0.1:7466) shows the same piece counts and open findings, then each piece with its
 latest report and the latest re-run of that report's commit (check verify or the hook's re-run; the implementer's own
 run in a clean checkout, marked as such, when there is none; never a run with uncommitted changes, which tested
-something else): pass, fail or error, checks passed, and the failure signature. Rerun mismatches come first. A check
+something else): pass, fail or error, checks passed, and the failure signature. Failed re-runs come first (`rerun failed` in red, then `fail at their base too` and `environment suspected` in yellow,
+their cards too). The statusline names the same counts: `benchbook: verified 3/8, 1 rerun failed, 4 environment
+suspected, open findings 2`, each left out at 0, as in `status`. A check
 run is pass, fail or error on every page of a code project's viewer, never an experiment's outcome, and the viewer
 has no lineage, knob or GPU-time pages for it.
 
@@ -55,16 +60,20 @@ It shows, in this order:
    signature, first attempt and number of failed attempts; most recently failed first. A failure signature that
    discarded approaches of 3 or more different pieces share is one line instead, before the others whatever its age
    (a test changed since for all its claims still sends it to the end), with its newest claim's id: `- c:1a2b3c4d same failure on 14 pieces, environment suspected: <signature> · pc-docs,
-   agent-decision-api, console-ask-markdown (+11) · 14 claims, ×15, last 2h ago`. Such a failure is more likely the
+   agent-decision-api, console-ask-markdown (+11) · 14 claims, ×15, last 2h ago → benchbook check reverify` (the
+   command that re-runs them once the service is back, on lines that read `environment suspected`). Such a failure is more likely the
    environment's (a service that was down) than each approach's. A dead end recorded with `benchbook discard` is never
    grouped. A JUnit failure with 10 or more other failing tests, all of one exception type (`... +N more, all
    OperationalError #hash`), is grouped by its check and that type, whatever the count and tests, unless that type is an
    assertion's (`AssertionError`, `failed`, `...Failure`), and the line adds `(+N signatures of the same
    error)`. A failure whose tests failed with several types, or recorded before the signature named one, keeps its
-   exact text. A shared failure reads `environment suspected` only when every failing check of it timed out or failed
+   exact text; when 3 or more pieces share that exact text, hash included, its first test's type stands for the part
+   (the same set of tests failing the same way on pieces that changed different things). A shared failure reads `environment suspected` only when every failing check of it timed out or failed
    JUnit tests whose types are all known and none an assertion's; any other (an assertion, an exit code and a hash of the
    last line, tsc errors, tests of several types) is still one line, without it, and `benchbook status` counts it as a
-   mismatch. The section's counts are lines: a grouped failure counts once (of the 200 newest claims read; older ones
+   mismatch. A line, or a single failure's line, whose runs all fail the same way at one base a lead recorded for the
+   piece ends `· fails at its base <sha> too` instead of reading `environment suspected` (`· N of M claims fail at their base too` when only some do);
+   the "Re-run, not decided" line of such a piece ends the same way. The section's counts are lines: a grouped failure counts once (of the 200 newest claims read; older ones
    count a line each).
 5. **Open out-of-scope findings**: [findings](code-findings.md#out-of-scope-findings) still `proposed` or `inconclusive`, matched by
    tag or by `file:` prefix; most reported first. A scoped brief whose count differs from the project's also gives

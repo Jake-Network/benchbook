@@ -143,6 +143,20 @@
         "maxLength": 64
       }
     },
+    "base_attribution": {
+      "description": "A failed re-run's failing JUnit checks, each run once at the base: whether it fails there the same way (fails_at_base), passes there (passes_at_base) or fails otherwise (fails_otherwise_at_base). merge_base is the commit it ran at, source where the base came from (piece: a lead's piece base). Shown only; it decides nothing and no other run reuses it.",
+      "type": "object",
+      "properties": {
+        "merge_base": {"type": "string", "maxLength": 64},
+        "source": {"type": "string", "maxLength": 20},
+        "checks": {
+          "type": "object",
+          "additionalProperties": {"enum": ["fails_at_base", "passes_at_base", "fails_otherwise_at_base"]},
+          "maxProperties": 100
+        }
+      },
+      "additionalProperties": false
+    },
     "run_by": {
       "description": "An implementer's own run (via): the agent, or the agent type the Bash hook saw, that ran it.",
       "type": "string",
