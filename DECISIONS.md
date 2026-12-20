@@ -390,9 +390,14 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   out or failed JUnit tests whose types are all known and none an assertion's. Anything else (an assertion, an exit
   code and a hash of the last line, tsc errors, tests of several types) is grouped without the suspicion and stays a
   mismatch. One exception reads a JUnit part without `, all <type>` by its first test's type: 3 or more pieces sharing
-  the signature itself, hash included (`environment_suspected(shared_exact=True)`). Pieces that changed different
-  things do not fail the same set of tests the same way, and the field's 15 outage pieces were recorded by 0.3.0,
-  before the signature named a part's single type, so the rule written for them never fired on them. Signatures that
+  the whole signature, every part's hash included (`suspected_signatures`, the one rule for the brief, `status`,
+  `check reverify` and `doctor`). Pieces that changed different things do not fail the same set of tests the same
+  way, and the field's 15 outage pieces were recorded by 0.3.0, before the signature named a part's single type, so
+  the rule written for them never fired on them. Matching on the group key instead (the parts it keeps whole) let
+  three signatures whose grouped part differed on each piece count too (external review of PR #78). A signature
+  carries no mark of the version that wrote it, so a current part of several types shared whole by 3 pieces counts
+  as a 0.3.0 one does: the identical failing set is the evidence either way, and a stacked base's failure, the other
+  reason for one, is told apart by "fails at its base too". Signatures that
   differ in their hash (an `OperationalError +63 more` beside a `+40 more`) still say nothing of their types; those are
   left to `check reverify` once the service is back. Two rounds excluded one case each (assertion types, then a first test's type standing for the others) and
   a third found the next one, a check without JUnit whose signature names no type at all: as long as an unknown type

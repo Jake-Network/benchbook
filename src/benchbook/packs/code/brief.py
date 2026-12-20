@@ -29,7 +29,7 @@ from __future__ import annotations
 import re
 import subprocess
 import time
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -588,12 +588,8 @@ def environment_suspected(key: str, shared_exact: bool = False) -> bool:
     says "environment suspected" and `benchbook status` counts `environment suspected` by this one
     rule (reviews of PR #75).
 
-    SHARED_EXACT: GROUP_PIECES pieces or more share KEY. A part group_key keeps whole is then the same text on
-    each, hash included: the same set of tests failed on each the same way. So a JUnit part without `, all <type>`
-    (recorded before the signature said so, or of several types) counts by its first test's type, since pieces that
-    changed different things do not break the same tests the same way (work order 6, W1: 15 pieces failed one media
-    test's set while the object storage was down, recorded by 0.3.0). Signatures that differ in their hash are other
-    keys and stay a mismatch."""
+    SHARED_EXACT: the caller found the whole signature on GROUP_PIECES pieces or more (suspected_signatures), so a
+    JUnit part without `, all <type>` counts by its first test's type."""
     for part in key.split("; "):
         if part.endswith((", many", ":timeout")):  # grouped by group_key: one type, not an assertion's
             continue
@@ -606,6 +602,35 @@ def environment_suspected(key: str, shared_exact: bool = False) -> bool:
         if not known or _ASSERTION_TYPE.search(known):
             return False
     return True
+
+
+def suspected_signatures(rows: Iterable[tuple[str, str]]) -> set[str]:
+    """The failure signatures that read as the environment's, from (piece, signature) pairs of failed re-runs: one
+    rule for the brief's grouped line, `benchbook status`, `check reverify` and `doctor`.
+
+    A group_key GROUP_PIECES pieces or more share is suspected as a whole when environment_suspected(key) holds. When
+    it holds only by a part's first type (a JUnit part without `, all <type>`: recorded before 0.4.0, or of several
+    types), only a signature that GROUP_PIECES pieces share whole, every part's hash included, is: the same set of
+    tests failing the same way on pieces that changed different things (work order 6, W1). Signatures that differ in
+    any part are not, though their unreduced parts match (external review of PR #78). The signature carries no mark of
+    the version that wrote it, so a current several-type part shared whole counts the same way as a 0.3.0 one."""
+    by_key: dict[str, set[str]] = {}
+    by_sig: dict[str, set[str]] = {}
+    sigs: dict[str, set[str]] = {}
+    for piece, sig in rows:
+        key = group_key(sig)
+        by_key.setdefault(key, set()).add(str(piece))
+        by_sig.setdefault(sig, set()).add(str(piece))
+        sigs.setdefault(key, set()).add(sig)
+    out: set[str] = set()
+    for key, names in by_key.items():
+        if len(names) < GROUP_PIECES:
+            continue
+        if environment_suspected(key):
+            out |= sigs[key]
+        elif environment_suspected(key, shared_exact=True):
+            out |= {s for s in sigs[key] if len(by_sig[s]) >= GROUP_PIECES}
+    return out
 
 
 def failing_base(metrics: Any) -> str | None:
@@ -747,6 +772,9 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
     # the lines of the section: one per signature that failed on GROUP_PIECES pieces or more, else one per claim; the
     # claims past FETCH count one line each
     discarded_total = max(0, _total(discarded) - len(discarded))
+    env_sigs = suspected_signatures((str(pl.get("piece")), pl["signature"]) for r in discarded
+                                    if isinstance(sig := (pl := r["payload"] or {}).get("signature"), str) and sig
+                                    and not pl.get("noted_by"))
     discarded = group_discarded(discarded)
     discarded_total += len(discarded)
     # a failure on many pieces first, whatever its age: it asks to fix the environment before any one piece's approach
@@ -825,9 +853,8 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
         bases = [b for x in rows if (b := failing_base(x.get("last_run")))]
         at_base = (f" · fails at its base {bases[0][:12]} too" if len(bases) == len(rows) and len(set(bases)) == 1
                    else f" · {len(bases)} of {len(rows)} claims fail at their base too" if bases else "")
-        # a grouped line has GROUP_PIECES pieces, and a part group_key keeps whole is the same text on each of them
-        suspected = ", environment suspected" if len(bases) < len(rows) and environment_suspected(group_key(
-            str((r["payload"] or {}).get("signature") or "")), shared_exact=True) else ""
+        suspected = ", environment suspected" if len(bases) < len(rows) and all(
+            (x["payload"] or {}).get("signature") in env_sigs for x in rows) else ""
         return (f"- {short('claim', r['id'])} same failure on {len(named)} pieces{suspected}: "
                 f"{clip((r['payload'] or {}).get('signature', ''), 160)}{other} · {_names(named)} · "
                 f"{len(rows)} claims, ×{sum(int(x['n_support']) for x in rows)}{when}{at_base}{mark(r)}"

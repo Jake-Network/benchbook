@@ -200,7 +200,11 @@ def _recorded_before_the_type_marker(rerun: Any, piece: str, sha: str, sig: str)
     # (e) review of work order 6: several parts, one of them grouped by its type; status missed what the brief saw
     (["unit:a::t:OperationalError +40 more, all OperationalError #4567abcd; "
       "integ:b::u:ConnectionError +3 more #0123abcd"] * 3, True),
-], ids=["shared-by-3", "shared-by-2", "assertion", "hashes-differ", "several-parts"])
+    # (f) external review of PR #78: the part without `, all` is the same, but a grouped part's hash differs on each
+    # piece: the signatures are not shared, so the first type says nothing of the others
+    ([f"unit:a::t:ClientError +6 more #0123abcd; db:x::y:OperationalError +{n} more, all OperationalError #{h}"
+      for n, h in ((40, "4567abcd"), (41, "89abcdef"), (42, "fedcba98"))], False),
+], ids=["shared-by-3", "shared-by-2", "assertion", "hashes-differ", "several-parts", "one-part-differs"])
 def test_one_old_signature_many_pieces_share_is_environment_suspected(db_url: str, project: str, tmp_path: Path,
                                                                       sigs: list[str], suspected: bool) -> None:
     """Work order 6, W1: 15 pieces failed one media test's set with ClientError while the object storage was down, as

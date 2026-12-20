@@ -141,18 +141,12 @@ def status_params(conn: Any, project: str) -> dict[str, Any]:
     GROUP_PIECES pieces or more, environment suspected (group_key, environment_suspected). A re-run that failed with
     one of them is counted apart from a mismatch (usage check 2026-12-19 §1.8: 26 mismatches, many of them an
     outage's, showed as red)."""
-    from ..packs.code.brief import GROUP_PIECES, environment_suspected, group_key
+    from ..packs.code.brief import environment_suspected, group_key, suspected_signatures
 
-    pieces: dict[str, set[str]] = {}
-    signatures: dict[str, set[str]] = {}
-    for r in conn.execute(DISCARDED_SIGNATURES, (project,)):
-        key = group_key(r["signature"])
-        pieces.setdefault(key, set()).add(str(r["piece"]))
-        signatures.setdefault(key, set()).add(r["signature"])
-    # shared_exact: a part group_key keeps whole is the same text, hash included, on every piece of the group
-    keys = {k for k, names in pieces.items() if len(names) >= GROUP_PIECES and environment_suspected(
-        k, shared_exact=True)}
-    suspected = {s for k in keys for s in signatures[k]}
+    suspected = suspected_signatures((str(r["piece"]), r["signature"])
+                                     for r in conn.execute(DISCARDED_SIGNATURES, (project,)))
+    # a retry that failed with another count of the same typed error leaves no discarded claim: its group is enough
+    keys = {k for s in suspected if environment_suspected(k := group_key(s))}
     suspected.update(r["signature"] for r in conn.execute(REFUTING_SIGNATURES, (project,))
                      if group_key(r["signature"]) in keys)
     return {"project": project, "suspected": sorted(suspected)}

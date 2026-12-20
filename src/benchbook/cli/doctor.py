@@ -555,7 +555,7 @@ def check_service_probe(url: str, root: Path) -> Check | None:
     from psycopg.rows import dict_row
 
     from ..checks.proposals import compose_services
-    from ..packs.code.brief import GROUP_PIECES, environment_suspected, group_key
+    from ..packs.code.brief import suspected_signatures
 
     cfg = config.load(root)
     if not cfg.project or not cfg.checks or cfg.path is None:
@@ -565,14 +565,10 @@ def check_service_probe(url: str, root: Path) -> Check | None:
         return None
     with psycopg.connect(url, connect_timeout=10, row_factory=dict_row) as c:
         rows = c.execute(_RECENT_FAILURES, (cfg.project, SERVICE_DAYS)).fetchall()
-    pieces: dict[str, set[str]] = {}
-    for r in rows:
-        pieces.setdefault(group_key(r["signature"]), set()).add(r["piece"])
-    shared = [(k, len(v)) for k, v in pieces.items()
-              if len(v) >= GROUP_PIECES and environment_suspected(k, shared_exact=True)]
-    if not shared:
+    suspected = suspected_signatures((r["piece"], r["signature"]) for r in rows)
+    if not suspected:
         return None
-    n = max(x[1] for x in shared)
+    n = len({r["piece"] for r in rows if r["signature"] in suspected})
     compose = compose_services(cfg.path.parent.parent)
     if compose is not None and compose.services:
         line = " && ".join([*([prepare] if prepare else []), *map(compose.probe, compose.services)])
