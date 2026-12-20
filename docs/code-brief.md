@@ -20,7 +20,9 @@ database and writer.
 `benchbook serve` (http://127.0.0.1:7466) shows the same piece counts and open findings, then each piece with its
 latest report and the latest re-run of that report's commit (check verify or the hook's re-run; the implementer's own
 run in a clean checkout, marked as such, when there is none; never a run with uncommitted changes, which tested
-something else): pass, fail or error, checks passed, and the failure signature. Failed re-runs come first (`rerun failed` in red, then `fail at their base too` and `environment suspected` in yellow). A check
+something else): pass, fail or error, checks passed, and the failure signature. Failed re-runs come first (`rerun failed` in red, then `fail at their base too` and `environment suspected` in yellow,
+their cards too). The statusline names the same counts: `benchbook: verified 3/8, 1 rerun failed, 4 environment
+suspected, open findings 2`, each left out at 0, as in `status`. A check
 run is pass, fail or error on every page of a code project's viewer, never an experiment's outcome, and the viewer
 has no lineage, knob or GPU-time pages for it.
 

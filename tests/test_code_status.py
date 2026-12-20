@@ -100,7 +100,7 @@ def test_status_counts_undecided_pieces_merged_into_head_apart(db_url: str, proj
     status = json.loads(cli(repo, "--json", "status"))["pieces"]
     assert (status["rerun_undecided"], status["rerun_undecided_merged"]) == (3, 1)  # HEAD itself is the work
     assert status["reported_only"] == 1 and "reported_only_merged" not in status  # never re-run: maybe a stuck spool
-    assert "3 re-run not decided (1 merged into HEAD), 1 reported only, " in cli(repo, "status")
+    assert "3 re-run not decided (1 merged into HEAD), 1 reported only\n" in cli(repo, "status")
 def test_status_reads_every_count_from_one_snapshot(db_url: str, project: str, tmp_path: Path,
                                                     monkeypatch: pytest.MonkeyPatch) -> None:
     """Review of PR #75 (P3): a background re-run recorded between the state counts and the merged count gave
@@ -152,6 +152,12 @@ def test_a_mismatch_with_a_failure_many_pieces_share_is_counted_apart(db_url: st
     status = json.loads(cli(repo, "--json", "status"))["pieces"]
     assert (status["rerun_mismatch"], status["rerun_environment"]) == (1, 3)
     assert "1 rerun failed, 3 environment suspected (benchbook check reverify)" in cli(repo, "status")
+    # external review of PR #78 (P3): the statusline counted them in the total only
+    spool = spooler._spool_dir()
+    spool.mkdir(parents=True, exist_ok=True)
+    code_status.refresh_cache(spool, project)
+    assert code_status.read_cache(project) == ("benchbook: verified 0/4, 1 rerun failed, 3 environment suspected, "
+                                               "open findings 0")
     states = {r["piece"]: r["label"] for r in code_status.pieces(lg)}
     assert states == {"own": "rerun failed", "p1": "environment suspected", "p2": "environment suspected",
                       "p3": "environment suspected"}
@@ -222,6 +228,7 @@ def test_one_old_signature_many_pieces_share_is_environment_suspected(db_url: st
     status = json.loads(cli(repo, "--json", "status"))["pieces"]
     n = len(sigs)
     assert (status["rerun_mismatch"], status["rerun_environment"]) == ((0, n) if suspected else (n, 0))
+    assert ("rerun failed" in cli(repo, "status")) == (not suspected)  # a count of 0 is left out (review of PR #78)
     grouped = [x for x in compile_brief(lg, None, 4000, log=False).splitlines() if "same failure on" in x]
     assert any("environment suspected" in x for x in grouped) == suspected
 

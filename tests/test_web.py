@@ -85,6 +85,7 @@ def test_code_project_overview_shows_pieces_as_status_does(db_url: str) -> None:
         filtered = client.get("/experiments?outcome=improved").text
     for label, n in (("verified", 1), ("re-run not decided", 0), ("reported only", 1), ("rerun failed", 1),
                      ("fail at their base too", 0), ("environment suspected", 0)):
+        assert f'<div class="card"><div class="k">{label}</div>' in page or label == "rerun failed"
         assert f'<div class="k">{label}</div><div class="v">{n}</div>' in page
     for experiment_only in ("improved", "GPU", "replication", "best-so-far", "Lineage", "Knobs"):
         assert experiment_only not in page

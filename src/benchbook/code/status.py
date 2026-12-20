@@ -251,14 +251,20 @@ def render(s: dict[str, Any]) -> str:
     return "\n".join([
         f"{s['project']}: {s['goal']}",
         f"pieces    {p['verified']} verified, {p['rerun_undecided']} re-run not decided"
-        f"{_merged(p, 'rerun_undecided')}, {p['reported_only']} reported only, "
-        f"{p['rerun_mismatch']} rerun failed"
-        + (f", {n} fail at their base too" if (n := p["rerun_base"]) else "")
-        + (f", {n} environment suspected (benchbook check reverify)" if (n := p["rerun_environment"]) else ""),
+        f"{_merged(p, 'rerun_undecided')}, {p['reported_only']} reported only"
+        + "".join(f", {x}" for x in causes(p)),
         f"findings  {s['open_findings']} open out-of-scope",
         f"spool     {spool['pending']} pending, {spool['dead']} dead, {spool['stuck']} overdue",
         f"hooks     {s['hook_failures_24h']} failure line(s) in the last 24h",
     ])
+
+
+def causes(counts: dict[str, Any], hint: bool = True) -> list[str]:
+    """The failed re-runs by cause, as status, the statusline and the viewer name them; a count of 0 is left out."""
+    return [f"{n} {label}" for key, label in (
+        ("rerun_mismatch", "rerun failed"), ("rerun_base", "fail at their base too"),
+        ("rerun_environment", "environment suspected" + (" (benchbook check reverify)" if hint else "")))
+        if (n := counts.get(key))]
 
 
 def _merged(p: dict[str, Any], state: str) -> str:
@@ -315,7 +321,9 @@ def refresh_cache(spool: Path, project: str) -> None:
         verified = current["verified"]
         total = verified + current["rerun_undecided"] + current["reported_only"] + current["rerun_mismatch"] \
             + current["rerun_environment"] + current["rerun_base"]
-        line = f"benchbook: verified {verified}/{total}, open findings {current['open_findings']}\n"
+        line = (f"benchbook: verified {verified}/{total}, "
+                + "".join(f"{x}, " for x in causes(current, hint=False))
+                + f"open findings {current['open_findings']}\n")
         path = _cache_path(spool, project)
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         temp: Path | None = None

@@ -9,9 +9,9 @@
     <div class="muted">DONE reported, never re-run</div></div>
   <div class="card{{ ' bad' if counts.rerun_mismatch }}"><div class="k">rerun failed</div><div class="v">{{ counts.rerun_mismatch }}</div>
     <div class="muted">a re-run failed or disagreed with the report</div></div>
-  <div class="card"><div class="k">fail at their base too</div><div class="v">{{ counts.rerun_base }}</div>
+  <div class="card{{ ' warn' if counts.rerun_base }}"><div class="k">fail at their base too</div><div class="v">{{ counts.rerun_base }}</div>
     <div class="muted">failed the same way at the base a lead recorded: fix the piece below first</div></div>
-  <div class="card"><div class="k">environment suspected</div><div class="v">{{ counts.rerun_environment }}</div>
+  <div class="card{{ ' warn' if counts.rerun_environment }}"><div class="k">environment suspected</div><div class="v">{{ counts.rerun_environment }}</div>
     <div class="muted">failed the way 3 or more pieces did: fix the environment, then benchbook check reverify</div></div>
   <div class="card"><div class="k">open findings</div><div class="v">{{ findings }}</div>
     <div class="muted">out-of-scope, not decided</div></div>

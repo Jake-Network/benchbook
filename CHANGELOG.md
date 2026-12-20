@@ -31,8 +31,8 @@
   in the repository's compose file is running (profile services on a line of their own), and `benchbook doctor` warns
   when 3 or more pieces failed one environment suspected failure in the last 7 days and `prepare` checks no service.
 - `benchbook status` says what each failed re-run is: `N rerun failed, N fail at their base too, N environment
-  suspected (benchbook check reverify)`, leaving out counts of 0; the viewer's cards and piece states use the same
-  names, with only `rerun failed` in red. The brief's line of a failure environment suspected ends `→ benchbook check
+  suspected (benchbook check reverify)`, leaving out counts of 0; the statusline, the viewer's cards and piece states
+  use the same names, with only `rerun failed` in red. The brief's line of a failure environment suspected ends `→ benchbook check
   reverify`. The `--json` keys are unchanged (`rerun_mismatch`, `rerun_environment`, and the new `rerun_base`).
 
 ## 0.4.0 - 2026-12-19
