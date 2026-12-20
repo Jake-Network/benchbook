@@ -4,7 +4,8 @@ benchbook is a Postgres ledger for agent swarms: subagents write their results t
 and the lead reads them back as a budgeted brief and by SQL (DECISIONS.md, "Positioning"). Its experiment mode records
 experiments and claims (`src/benchbook/packs/core`, `src/benchbook/packs/ml-research`); its code mode records check
 runs and completions and re-runs a reported "done" before it counts (`src/benchbook/packs/code`). README.md explains
-the product, docs/ how each part works, DECISIONS.md why, CHANGELOG.md what changed.
+the product, docs/ how each part works, DECISIONS.md why. CHANGELOG.md is release notes for users; new work does not
+need it.
 
 ## Checks
 
@@ -43,8 +44,10 @@ the product, docs/ how each part works, DECISIONS.md why, CHANGELOG.md what chan
 ## Changes
 
 - One commit per item. Stage explicit paths, never `git add -A` or `git add .`.
-- A behavior change gets one line in CHANGELOG.md under `## Unreleased`, in its area's `###` group. The section
-  describes the release as it will ship: when a later change replaces an earlier line, rewrite that line.
+- A behavior change gets one line in CHANGELOG.md under `## Unreleased`, in its area's `###` group: what a user sees
+  change, in one or two lines. How it works goes to docs/, how it got there to the commit message. Read only that
+  section (`sed -n '1,/^## [0-9]/p' CHANGELOG.md`). The section describes the release as it will ship: when a later
+  change replaces an earlier line, rewrite that line.
 - A changed rule or default updates its entry in DECISIONS.md, which is grouped by topic and states current
   decisions with their reasons: rewrite the entry in place rather than appending a dated section. An entry is the rule
   and why in a few sentences; how it works belongs in docs/, how it got there in the commit message.
