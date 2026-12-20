@@ -2,9 +2,8 @@
 
 benchbook is a Postgres ledger for agent swarms. Workers write what they did (experiments, check runs, completions,
 findings) to the ledger the moment it ends and hand back record ids. The lead reads the ledger, not the workers'
-messages: a brief within a token budget, one record by id, anything else by read-only SQL. So the lead's context
-holds conclusions and ids, and a swarm can grow without filling it. Your runtime runs the agents and carries their
-messages; benchbook keeps the record.
+messages: a brief within a token budget, one record by id, anything else by read-only SQL. Your runtime runs the
+agents; benchbook keeps the record.
 
 ## How the ledger works
 
@@ -17,16 +16,12 @@ messages; benchbook keeps the record.
    └──► decide: supported / refuted / verified (non-LLM oracle + evidence only)
 ```
 
-- **Nothing lost.** Every check run and every evaluation is a row the moment it ends. A hook captures any subagent
-  output that cites no record, so even an agent that ignores the rules leaves a note.
-- **Nothing repeated.** A failed approach is listed in the brief with its failure signature. For experiments, the
-  same config + code + seed is refused, and a different seed counts as a replicate.
-- **Checked before it is built on.** Agents propose claims. The lead, a hook or a person verifies them with a
-  non-LLM oracle and evidence ids: a clean re-run for code, replicated seeds that still beat the baseline for
-  experiments.
+Every check run and evaluation is a row the moment it ends; a hook captures subagent output that cites no record.
+Failed approaches reach the brief with their failure signature. Agents propose claims; the lead, a hook or a person
+verifies them with a non-LLM oracle and evidence ids.
 
-Triggers keep the records append-only, so an agent "cleaning up test data" cannot rewrite history. That protects
-against mistakes, not against a hostile agent holding the owner's URL: see [Honest limits](#honest-limits).
+Triggers keep the records append-only. That protects against mistakes, not against a hostile agent holding the
+owner's URL ([Honest limits](#honest-limits)).
 
 Without Claude Code, the CLI and the [Python SDK](sdk.md) do the same:
 
@@ -39,28 +34,24 @@ benchbook brief
 
 ## Two modes, one ledger
 
-A project's pack decides which mode it is in. Both write the same records (below).
+A project's pack decides its mode. Both write the same records.
 
 **Experiment swarms** (packs `core` and `ml-research`; `benchbook init --metric ...`). An attempt is an experiment:
-a config, a code_ref and a seed, with its metrics. A duplicate config, code and seed is refused, another seed is a
-replicate, and a result is `verified` once replicated runs by other agents still beat the baseline
-([Claim lifecycle](#claim-lifecycle)). [autoresearch](autoresearch.md) runs on the `ml-research` pack.
+a config, a code_ref and a seed, with its metrics. A result is `verified` once replicated runs by other agents still
+beat the baseline ([Claim lifecycle](#claim-lifecycle)). [autoresearch](autoresearch.md) uses `ml-research`.
 
-**Coding swarms** (pack `code`; `benchbook init` without `--metric`). The work is split into pieces, and an
-attempt is a commit of a piece judged by the declared checks ([code.md](code.md)):
+**Coding swarms** (pack `code`; `benchbook init` without `--metric`). The work is split into pieces; an attempt is a
+commit of a piece judged by the declared checks ([code.md](code.md)). Code work maps onto the same records:
 
 | in coding work | record |
 |---|---|
-| a piece | a task: a worker intent tagged `intent`, `piece` and `piece:<name>`, whose spec holds the paths it occupies |
-| a check run (`check verify`, `check run`) | an experiment: config `{"piece", "checks"}`, code_ref the commit, metrics `checks_passed` and `checks_total`; the piece is the partition |
-| a re-run of a commit already checked | an experiment too: the code pack's `dedup_mode` is `notify`, so it is stored and names the first run |
-| a worker's `DONE <sha>` | a `completion` claim `<piece> is complete at <sha12>`, tagged `piece:` and `commit:`, in the implementer's name (under a token, in the verifier's name with the implementer in `payload.reported_by`) |
-| verifying it | a decision `verified`, oracle `rerun`, under the pack's `all_pass` rule |
-| the checks pinned for a project or piece | a `note` claim tagged `checks-pin` |
-| a discarded approach | an `observation` claim tagged `discarded` and `piece:<piece>`, with the failure signature |
-| an out-of-scope finding | an `observation` claim tagged `out-of-scope` |
+| a piece | a task tagged `intent`, `piece` and `piece:<name>`; its spec holds the paths it occupies |
+| a check run | an experiment: config `{"piece", "checks"}`, code_ref the commit, metrics `checks_passed`, `checks_total`; the piece is the partition |
+| a worker's `DONE <sha>` | a `completion` claim `<piece> is complete at <sha12>`, tagged `piece:` and `commit:` |
+| verifying it | a decision `verified`, oracle `rerun`, rule `all_pass` |
+| pinned checks | a `note` claim tagged `checks-pin` |
+| a discarded approach / an out-of-scope finding | an `observation` claim tagged `discarded` / `out-of-scope` |
 | a subagent report that cites no record | a `note` claim tagged `auto-captured` |
-| the verifier | the automatic re-run without a token: `rerun@<host>` (orchestrator), and its hooks write as `hook` (harness); under a token, the token's agent; a manual `check verify`: `--agent`/`BENCHBOOK_AGENT`, else `verifier@<host>` |
 
 ## Records
 
@@ -70,8 +61,8 @@ attempt is a commit of a piece judged by the declared checks ([code.md](code.md)
 | agent | a contributor: worker, orchestrator, human or harness | registered on first use |
 | task | a unit of work, held by one agent at a time through a lease | lead creates, worker claims |
 | experiment | what was tried (config, code_ref, seed) and what happened (metrics, outcome, notes), failures included | workers, scripts |
-| claim | a statement that can be supported or refuted; the pack sets its kinds: `hypothesis`, `observation`, `conclusion`, `note` (`core`), plus `result` and `calibration` (`ml-research`); `completion`, `observation`, `note` (`code`) | anyone proposes |
-| link | a relation between records: supports, refutes, derived_from, depends_on, supersedes, replicates, cites | anyone |
+| claim | a statement that can be supported or refuted; kinds come from the pack: `hypothesis`, `observation`, `conclusion`, `note` (`core`), plus `result`, `calibration` (`ml-research`); `completion`, `observation`, `note` (`code`) | anyone proposes |
+| link | supports, refutes, derived_from, depends_on, supersedes, replicates, cites | anyone |
 | decision | a status change of a claim, or the invalidation of an experiment, with oracle and evidence | lead or human only |
 | source | external evidence: a URL, file or paper page | anyone |
 
@@ -87,155 +78,106 @@ proposed ──► supported ──► verified ──► superseded / retracted
    └──► superseded / retracted
 ```
 
-`verified` requires an oracle that is not an LLM (`metric`, `rerun`, `pytest`, `lean`, `human`) and at least one
-evidence id. The `rerun` oracle compares successful runs of the original configuration and code. It needs
-at least three distinct seeds and a rerun by a different agent. Projects can configure the minimum number of
-seeds and authors (`rerun_min_seeds`, `rerun_min_authors`). For an improvement claim, both the mean of all
-evidence and the mean of runs by agents other than the originating author must beat the baseline by epsilon.
-The baseline is, first to last: the runs the lead names when it decides (`baseline_ids`, CLI `decide --baseline
-e:…,e:…`; the baseline is their mean), numeric `payload.baseline`, or by default the best earlier configuration in the same
-partition. The default counts only runs recorded before the original, and prefers an established result: the best
-mean of a configuration with `rerun_min_seeds` distinct seeds (the mean of its per-seed means, so a seed run more
-than once counts once and a run without a seed is left out), the same bar the claim must clear to be verified.
-Only when no configuration has that many seeds yet is it the best single run (`baseline_n: 1`). A better single
-run it left out is kept as `set_aside` and shown, so a weak replicated configuration cannot hide a strong
-unreplicated one unnoticed. Name the runs when the claim says what it beats ("better than the HyDE first stage"):
-the default compares with the best other configuration, which may not be the one the claim is about. `baseline_ids` must be valid successful runs of one other configuration in the original's partition. An empty list is refused rather than read as left out. The
-decision keeps them with `baseline_n` and, for the reader only, `paired` (the seeds both ran: how many, the mean
-difference, and on how many the claim's runs were better), and `benchbook get` and the viewer show what a verified
-claim was compared with. A claim that states a reproduced value sets `payload.measurement: true` and supplies a numeric
-`payload.mean` that matches the evidence mean. Result claims also have to match the evidence mean.
-Decisions store the values checked in `oracle_detail.rerun_check`. `llm_judge` can support a claim.
+`verified` requires a non-LLM oracle (`metric`, `rerun`, `pytest`, `lean`, `human`) and at least one evidence id.
+`llm_judge` can only support a claim.
 
-This is the default `rerun` rule (`[verify] rule = "replication"` in pack.toml). The code pack declares
-`rule = "all_pass"` instead: a completion is verified by passing, clean re-runs of its piece at its commit by
-agents other than its implementer, and a commit that weakened a test or changed `[checks]` needs a person; one that
-only adds tests does not ([code.md](code.md#verified-completion)).
+The default `rerun` rule (`[verify] rule = "replication"` in pack.toml) needs successful runs of the original
+configuration and code with at least three distinct seeds and a run by another agent (`rerun_min_seeds`,
+`rerun_min_authors`). For an improvement claim, the mean of all evidence and the mean of the other agents' runs must
+both beat the baseline by epsilon. The baseline is the runs the lead names (`decide --baseline e:…,e:…`, one other
+configuration in the same partition; name them when the claim says what it beats), else a numeric
+`payload.baseline`, else the best earlier configuration in the partition with enough seeds (or the best single run
+when none has). A claim stating a reproduced value sets `payload.measurement: true` and a `payload.mean` that must
+match the evidence mean. `benchbook get` and the viewer show what a verified claim was compared with.
 
-An experiment's only status change is `invalidated`: an evaluator bug or exploit was found, or the run's environment
-spoiled the measurement (the machine slept, a usage limit, a network error), which is decided with oracle
-`environment` so the cause stays on record; that oracle only invalidates experiments. Invalidated experiments are
-excluded from best, outcome calculation, "already tried", and recent brief activity; the same config, code_ref and
-seed can be measured again ([below](#duplicates-and-replicates)). Claims that rely entirely on invalidated evidence
-are flagged `evidence_invalidated`, and so is a claim verified by rerun when any run its baseline came from
-(`rerun_check.baseline_runs`) is invalidated. A lead or human decides whether to change the claim status.
+The code pack uses `rule = "all_pass"`: a completion is verified by passing, clean re-runs of its piece at its commit
+by agents other than its implementer ([code.md](code.md#verified-completion)).
+
+An experiment's only status change is `invalidated` (an evaluator bug, or oracle `environment` for a spoiled
+measurement). Invalidated runs leave best, outcomes, "already tried" and the brief, and can be measured again
+([below](#duplicates-and-replicates)). Claims resting on them are flagged `evidence_invalidated` for a lead to decide.
 
 ## Outcomes
 
-The server computes each experiment's outcome when it is recorded, against the baseline of its scope: the best
-verified improvement ([Observed and verified results](#observed-and-verified-results)), or the best valid run while
-nothing in the scope is verified. `settings set outcome_baseline best` compares with the best valid run always.
-Outcomes: `improved` (beyond `improve_epsilon`), `no_change`, `worse`, `failed` (run_status not ok) or
-`unscored` (no primary metric). Authors cannot set it.
+The server sets each experiment's outcome when it is recorded, against its scope's baseline: the best verified
+improvement ([Observed and verified results](#observed-and-verified-results)), or the best valid run while nothing is
+verified (`settings set outcome_baseline best` always uses the best valid run). Outcomes: `improved` (beyond
+`improve_epsilon`), `no_change`, `worse`, `failed` (run_status not ok) or `unscored` (no primary metric). Authors
+cannot set it.
 
 ## Partitions
 
-A project can keep results apart by a config key. Set `partition_key` to that key (`benchbook init --partition-key
-split`, or later `benchbook settings set partition_key split --as lead`) and record each run's partition in its
-config, for example `{"retriever": "bm25", "split": "holdout"}`. Then the best value, outcomes, the leaderboard,
-duplicate checks and rerun baselines are computed per partition: a holdout run is compared with the best holdout
-run, not with the best dev result. Without it, every run competes with every other, and holdout runs, which usually
-score lower, are recorded as `worse`. `settings.partitions.<value>.epsilon` sets a partition's own improve
-epsilon. Changing `partition_key` in a project that already has experiments re-splits the views at once; the
-outcomes already recorded keep the value they were computed with, and `settings set` says so.
+To keep results apart by a config key, set `partition_key` (`benchbook init --partition-key split`, or
+`benchbook settings set partition_key split --as lead`) and record the key in each config, for example
+`{"retriever": "bm25", "split": "holdout"}`. Best values, outcomes, the leaderboard, duplicate checks and rerun
+baselines are then computed per partition, so a holdout run is compared with holdout runs only.
+`settings.partitions.<value>.epsilon` sets a partition's own epsilon. Changing `partition_key` later re-splits the
+views; outcomes already recorded keep their value.
 
 ## Observed and verified results
 
-`benchbook status` (and the viewer and `benchbook demo`) reads every scope (a partition, or the
-whole project without `partition_key`) in one snapshot and puts two numbers side by side:
+`benchbook status` (and the viewer and `benchbook demo`) shows two numbers per scope (a partition, or the whole
+project):
 
-- **Best observed**: the best finite value of one valid successful run. One run can be lucky.
-- **Best verified improvement**: among claims whose current status is `verified` by oracle `rerun`, whose evidence
-  runs and baseline runs are all still valid, and that beat a baseline (claims with `payload.measurement` do not), the
-  best evidence mean the decision stored (`rerun_check.mean`), with its independent mean (`rerun_mean`, the original
-  author's runs left out), the baseline and epsilon it was compared with, and the decision. Ties go to the earlier
-  decision. A verified claim left out of this ranking is listed with the reason (an evidence or baseline run invalidated after
-  the decision, a decision from a release that stored no check). A claim verified by another oracle (a person's
-  `human`, say) is not ranked as an improvement either, and the summary says so when it covers the best run.
+- **Best observed**: the best value of one valid successful run. One run can be lucky.
+- **Best verified improvement**: the best evidence mean among claims `verified` by oracle `rerun` that beat a
+  baseline and whose evidence and baseline runs are still valid, with its independent mean, baseline, epsilon and
+  decision. Verified claims left out of this ranking are listed with the reason.
 
-When the best observed run is not the verified one, the summary says what the ledger records about its
-configuration: the latest decision and its rationale (a rerun the lead refused is usually decided `inconclusive`
-with the refusal as rationale), a claim not decided yet, or no claim at all, with its seeds and authors against the
-rerun rule. It does not guess a reason the ledger does not hold. It also gives the value the next run in the scope is
-compared with: the best verified improvement's evidence mean, or the best single run while nothing is verified
-([Outcomes](#outcomes)).
-Runs are counted as total = ok + failed; invalidated runs are counted within those, and refused duplicates, never
-stored, apart. Select runs with a missing or null partition using `--partition '(none)'`. A literal partition value
-of `(none)` is selected with `--partition '\(none)'`. Prefix any partition value beginning with a backslash with
-one more backslash. An unknown selector returns an error. The JSON status lists the available selectors.
+When they differ, the summary says what the ledger records about the best observed configuration (its latest
+decision, an undecided claim, or no claim) and the value the next run is compared with ([Outcomes](#outcomes)).
+
+Select runs without a partition with `--partition '(none)'`; a literal value `(none)` is `--partition '\(none)'`
+(a value starting with a backslash gets one more). The JSON status lists the selectors.
 
 ## Duplicates and replicates
 
-`dedup_key = sha256(canonical config without ignored keys + code_ref)`. The same key with the same seed and an ok
-run is refused and points to the original (`duplicate_of`). The same key with another seed is a replicate: it is
-stored and aggregated in `v_tried`. Failed runs can be retried. `check_tried` before running counts as a
-"repeat-check match" when it finds something; it also reports invalidated runs of the same key. In every mode, an ok
-run with the key and seed of an invalidated original is stored as its repeat (`duplicate_of` the original), so a
-run spoiled by its environment is measured again with the same seed; in refuse mode only while no valid repeat of
-that original exists. After fixing an evaluator, change `code_ref` instead. `v_tried.summary_outcome` of a
-config with two or more seeds compares its mean with the best mean of the other configs in its partition, so
-one lucky seed does not keep it labelled `improved`; briefs mark a single-seed improvement as unreplicated.
-Ignored keys may be nested: `optimizer.log_every`. Seed `NULL` and seed `-1` are different runs. A deterministic
-configuration (BM25 has no randomness) still replicates: runs with other seeds by other agents meet the rerun rule
-and show that the value does not depend on who ran it.
+`dedup_key = sha256(canonical config without ignored keys + code_ref)`. Ignored keys may be nested
+(`optimizer.log_every`). The same key and seed with an ok run is a duplicate; the same key with another seed is a
+replicate, aggregated in `v_tried`. Failed runs can be retried. Seed `NULL` and seed `-1` are different runs. Call
+`check_tried` before running; it also reports invalidated runs of the key. After fixing an evaluator, change
+`code_ref`.
 
-Whether an exact duplicate is refused is the pack's choice: `dedup_mode` in its `pack.toml`.
+Whether a duplicate is refused is the pack's choice, `dedup_mode` in its `pack.toml`:
 
 | `dedup_mode` | an ok run with a key and seed that already have an ok run | `record_experiment` returns | `dedup_hits` |
 |---|---|---|---|
 | `"refuse"` (default; `core`, `ml-research`) | not stored; the CLI exits 2 (stored as a repeat when the earlier run was invalidated) | `id` null, `duplicate_of` the earlier valid run | `rejected` |
 | `"notify"` | stored, with `experiments.duplicate_of` set | a new `id`, `duplicate_of` the first run, and a `notice` sentence | `notified` |
 
-Notify is for packs where running the same thing again is the point, such as a verifier re-running the checks of
-the commit an implementer reported. Every repeat names the first run of its key and seed, not the previous repeat.
-A repeat is an ordinary valid run: it counts in `v_tried` (`attempts` and `ok_runs`; `seeds` does not grow), can be
-the best of its partition, and never becomes a second `v_partition_best` candidate. A repeat of an invalidated run is
-stored in both modes (`dedup_hits` `notified`); refuse mode stores one valid repeat at a time. The CLI prints the
-notice on stderr (in the JSON with `--json`) and exits 0. The database keeps refusing a second ok row for a key and
-seed unless the row declares the original it repeats.
+Notify suits packs where repeating is the point, such as a verifier re-running an implementer's checks. A repeat
+counts as an ordinary valid run; the CLI prints the notice on stderr and exits 0. Briefs mark a single-seed
+improvement as unreplicated.
 
-Claims are deduplicated by their normalised statement; a duplicate's evidence is attached to the existing claim,
-so independent agents reaching the same conclusion add up.
+Claims are deduplicated by their normalised statement; a duplicate's evidence is attached to the existing claim.
 
 ## Briefs
 
-A brief is a deterministic markdown digest within a token budget (default 2,000): goal and best, your task,
-verified claims, supported-but-unverified claims, what was already tried near your task (with failures first),
-findings other agents proposed under your task's tags that nobody has judged yet (observations, notes),
-open questions, and what changed since your last brief. Every item carries an id; details are one `benchbook_get`
-away. No LLM is involved.
+A brief is a deterministic markdown digest within a token budget (default 2,000): goal and best, your task, verified
+claims, supported-but-unverified claims, what was already tried near your task (failures first), unjudged findings
+under your task's tags, open questions, and what changed since your last brief. Every item carries an id; details are
+one `benchbook_get` away. No LLM is involved.
 
 ## Principles
 
-1. **Append-only.** Knowledge records are never updated or deleted; a trigger refuses it. Changes are new rows
-   linked with `supersedes`.
-2. **One writer for decisions.** Workers add evidence; only the orchestrator or a human changes status.
-3. **Validated on write.** Configs, metrics and claim payloads are checked against JSON Schemas; errors list each
-   bad path so an agent can fix and resend.
-4. **Only oracles verify.** See above.
-5. **Failures are records, not context.** Negative results are always stored but shown only where relevant.
-6. **Conclusions and ids in context.** Every read is budgeted; details on request.
-7. **Zero setup.** Embedded Postgres locally; a URL for teams.
-8. **Under your orchestrator.** Your runtime runs and routes agents; benchbook records what they did.
-9. **Beside your tracing.** Traces stay in your observability tool; experiments keep a `trace_ref` to them.
-10. **One place for logic.** CLI, MCP server, viewer and hooks are thin layers over the Python SDK.
+- **Append-only.** Records are never updated or deleted; a change is a new row linked with `supersedes`.
+- **One writer for decisions.** Workers add evidence; only the orchestrator or a human changes status.
+- **Validated on write.** Configs, metrics and claim payloads are checked against JSON Schemas; errors list each bad
+  path.
+- **Zero setup.** Embedded Postgres locally; a URL for teams. Traces stay in your observability tool (`trace_ref`).
+- **One place for logic.** CLI, MCP server, viewer and hooks are thin layers over the Python SDK.
 
 ## Honest limits
 
-By default identity is self-declared. An MCP caller names itself with the `agent` argument and a CLI caller with
-`BENCHBOOK_AGENT`/`--agent`, and an unknown name is registered with the role it asks for, so a malicious agent
-could claim to be the lead, or make up several names to look like independent replicators. A CLI write without a
-name is refused; a person deciding by hand passes `--as human`.
+By default identity is self-declared (`agent` in MCP, `BENCHBOOK_AGENT`/`--agent` in the CLI), so a malicious agent
+could claim to be the lead or invent names to look like independent replicators. A CLI write without a name is
+refused; a person deciding by hand passes `--as human`.
 
-What the database enforces for every connection: append-only tables (UPDATE, DELETE and TRUNCATE are refused by
-triggers), fixed agent roles (an agent row cannot be re-roled or deleted), and the decision-role check. The owner can
-disable triggers (`ALTER TABLE ... DISABLE TRIGGER`), so while agents connect as the owner, as every agent on a
-shared owner URL does, these hold against mistakes, not against an agent that sets out to break them.
+The database enforces append-only tables, fixed agent roles and the decision-role check for every connection, but the
+owner can disable triggers. So while agents share the owner URL, these hold against mistakes, not deliberate attacks.
 
-A team can bind every write to its agent: machines get the `benchbook_writer` login and each agent a token, and the
-database accepts a row only under the token's agent and lead-only actions only from an orchestrator or human token.
-A token holder can still record false results under its own name. Setup and threat model:
-[Several machines](multi-machine.md#per-agent-tokens).
+A team can bind every write to its agent with the `benchbook_writer` login and per-agent tokens; a token holder can
+still record false results under its own name. See [Several machines](multi-machine.md#per-agent-tokens).
 
 `benchbook_sql` reads only the per-project views, as a read-only role ([schema.md](schema.md#views)). There is no
 row-level security: a writer reads every project of its database.
