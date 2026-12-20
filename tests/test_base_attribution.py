@@ -111,6 +111,83 @@ def test_the_base_runs_of_the_test_count_are_reused(stacked: tuple[Path, dict[st
     assert sum("unit" in c for c in calls) == 1, calls
 
 
+def _stop_at_the_base(monkeypatch: pytest.MonkeyPatch) -> None:
+    """SIGTERM while the base comparison runs (and nothing else runs at the base in these pieces)."""
+    import signal
+
+    from benchbook.checks import baseline as base_module
+    from benchbook.core.runner import Interrupted
+
+    monkeypatch.setattr(base_module, "baseline", lambda *a, **k: ({}, Interrupted(signal.SIGTERM)))
+
+
+@pytest.mark.parametrize("retry", [False, True], ids=["check-verify", "automatic-retry"])
+def test_an_interrupted_base_comparison_keeps_the_finished_run(stacked: tuple[Path, dict[str, str]], lead: Ledger,
+                                                               monkeypatch: pytest.MonkeyPatch, retry: bool) -> None:
+    """External review of PR #78 (P2): SIGTERM during the base comparison, which is shown only, recorded the finished
+    failing run as run_status error with no refutes link; on the retry path the finished retry was not recorded."""
+    from benchbook.core.runner import Interrupted
+
+    repo, shas = stacked
+    record_piece_base(lead, "upper", "lower", shas["lower"])
+    claim = lead.as_agent("impl").propose_claim("completion", "upper done", payload={
+        "piece": "upper", "commit": shas["upper"]}, tags=["piece:upper", f"commit:{shas['upper']}"])
+    _stop_at_the_base(monkeypatch)
+    with pytest.raises(Interrupted) as stopped:
+        checks.verify(lead, "upper", shas["upper"], repo=repo, claim=str(claim.id), retry=retry)
+    assert "only the comparison with the base was interrupted" in "\n".join(stopped.value.__notes__)
+    runs = lead.sql_internal("SELECT e.id, e.run_status, e.metrics FROM benchbook.experiments e WHERE e.project_id = %s"
+                             " ORDER BY e.created_at", (lead.project_id,))
+    assert [r["run_status"] for r in runs] == ["ok"] * (2 if retry else 1)
+    assert "base_attribution" not in runs[-1]["metrics"]
+    refutes = lead.sql_internal("SELECT src_id FROM benchbook.links WHERE project_id = %s AND relation = 'refutes'"
+                                " AND dst_id = %s", (lead.project_id, claim.id))
+    assert runs[-1]["id"] in {r["src_id"] for r in refutes}
+
+
+def test_t03s_base_run_is_reused(stacked: tuple[Path, dict[str, str]], lead: Ledger,
+                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    """External review of PR #78 (P2): with the implementer's own pass on record, T03 ran the failing check at the
+    base, and the base comparison ran it there again."""
+    from benchbook.checks import baseline as base_module
+    from benchbook.config import load
+
+    repo, shas = stacked
+    record_piece_base(lead, "own", "main", git(repo, "rev-parse", "main"))
+    lead.as_agent("impl").record_experiment(
+        {"piece": "own", "checks": ["unit"]},
+        {"checks_passed": 1, "checks_total": 1, "checks": {"unit": "ok"}, "checks_declared": ["unit"],
+         "failure_signature": None, "via": "check-run", "worktree_dirty": False,
+         "check_definitions": {"unit": load(repo).checks["unit"].definition}}, code_ref=shas["own"])
+    calls: list[list[str]] = []
+    real = base_module.baseline
+
+    def counting(repo_: Path, b: object, specs: list[object], env: object = None) -> object:
+        calls.append([s.name for s in specs])  # type: ignore[attr-defined]
+        return real(repo_, b, specs, env)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(base_module, "baseline", counting)
+    v, _ = checks.verify(lead, "own", shas["own"], repo=repo, reported_by="impl")
+    assert v.environment is None and v.base_attribution is not None
+    assert v.base_attribution["checks"] == {"unit": "passes_at_base"}
+    assert calls == [["unit"]], calls
+
+
+def test_a_base_that_cannot_be_prepared_is_tried_once(stacked: tuple[Path, dict[str, str]], lead: Ledger,
+                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    from benchbook.checks.baseline import BaseRuns
+    from benchbook.checks.declarations import read_base
+
+    repo, shas = stacked
+    calls = []
+    monkeypatch.setattr("benchbook.checks.baseline.baseline", lambda *a: calls.append(a) or ({}, None))
+    b = read_base(repo, "lower", shas["upper"], lambda: None, "cli", "lower")
+    runs = BaseRuns()
+    for _ in range(2):
+        assert runs.get(repo, b, [b.checks["unit"]], None) == ({}, None)
+    assert len(calls) == 1 and runs.unprepared
+
+
 def test_a_passing_run_runs_nothing_at_the_base(stacked: tuple[Path, dict[str, str]], lead: Ledger,
                                                 monkeypatch: pytest.MonkeyPatch) -> None:
     repo, shas = stacked

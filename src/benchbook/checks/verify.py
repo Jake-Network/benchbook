@@ -37,7 +37,14 @@ from uuid import UUID, uuid4, uuid5
 from ..core.runner import Interrupted, _trap_signals
 from ..errors import BenchbookError, InvalidTransition
 from . import failures, rerun
-from .baseline import EarlyBaseline, base_attribution, classify_environment, count_tests, passed_elsewhere
+from .baseline import (
+    BaseRuns,
+    EarlyBaseline,
+    base_attribution,
+    classify_environment,
+    count_tests,
+    passed_elsewhere,
+)
 from .declarations import DEFAULT_BASE as DEFAULT_BASE  # callers import it from here
 from .declarations import (
     DEFAULT_GUARD_PATHS,
@@ -512,7 +519,8 @@ def verify(lg: Ledger, piece: str, commit: str, *, repo: Path, base: str | None 
     env = check_env()
     early = None
     attribution = None
-    base_runs: dict[str, Any] = {}  # count_tests's merge-base runs, which base_attribution reuses
+    stopped_at_base: BaseException | None = None  # W2's comparison interrupted: the run itself is finished
+    base_runs = BaseRuns()  # T03, T04 and W2 share this verification's merge-base runs
     trapped: dict[int, Any] = {}
     if b.prep.parallel_baseline and integ.guard_files and sha != b.merge_base:
         if junit := [b.checks[n] for n in names if b.checks[n].junit]:
@@ -525,14 +533,15 @@ def verify(lg: Ledger, piece: str, commit: str, *, repo: Path, base: str | None 
         environment, base_sig = prepared.error, None
         if interrupted is None and environment is None and sha != b.merge_base:  # the base can't tell a commit apart
             environment, base_sig, interrupted = classify_environment(repo, b, results, env,
-                                                                      passed_elsewhere(lg, piece, sha, b, impl), own)
+                                                                      passed_elsewhere(lg, piece, sha, b, impl), own,
+                                                                      base_runs)
         if interrupted is None and environment is None and integ.guard_files and sha != b.merge_base:
-            interrupted = count_tests(repo, b, results, integ, env, early, out=base_runs)
+            interrupted = count_tests(repo, b, results, integ, env, early, base_runs)
         # W2: a complete failed run that is not retried says how its failing checks run at the base (a retried one
         # says it on a retry that fails the same way, _retry)
         if (interrupted is None and environment is None and sha != b.merge_base and set(b.checks) <= set(names)
                 and not (retry and not integ.guard_weakened and not integ.checks_changed)):
-            attribution, interrupted = base_attribution(repo, b, results, env, base_runs)
+            attribution, stopped_at_base = base_attribution(repo, b, results, env, base_runs)
     finally:
         if early is not None:
             with _signals_held():
@@ -557,9 +566,16 @@ def verify(lg: Ledger, piece: str, commit: str, *, repo: Path, base: str | None 
             interrupted.add_note(f"the interrupted attempt was not recorded: {e}")
         raise interrupted
     rec = _record(lg, v, reported_by, report, trace_ref, found, receipt_id=receipt_id)
+    if stopped_at_base is not None:  # the run is recorded whole; a request that runs again decides from it
+        _stopped_after_recording(stopped_at_base)
     rec.seen_before = seen
     rec.outcome = _decide(lg, v, rec, repo) if decide else Outcome(None, "recorded without a decision (--no-decide)")
     return v, rec
+
+
+def _stopped_after_recording(e: BaseException) -> None:
+    e.add_note("the checks had finished and their run is recorded; only the comparison with the base was interrupted")
+    raise e
 
 
 def _retry(lg: Ledger, v: Verification, repo: Path, env: dict[str, str], reported_by: str | None,
@@ -586,9 +602,9 @@ def _retry(lg: Ledger, v: Verification, repo: Path, env: dict[str, str], reporte
         raise interrupted
     integ = replace(v.integrity, tests_before=None, tests_after=None, fewer_tests_in=[])
     unavailable = prep.error is not None or not again or any(r.status == "not_run" for r in again)
-    base_runs: dict[str, Any] = {}
+    base_runs = BaseRuns()  # the retry's own: a fresh run at the base, as its checks are
     if not unavailable and integ.guard_files and v.commit != v.base.merge_base:
-        if stopped := count_tests(repo, v.base, again, integ, env, out=base_runs):
+        if stopped := count_tests(repo, v.base, again, integ, env, base_runs=base_runs):
             raise stopped
     sig = v.signature()
     v2 = Verification(v.piece, v.commit, v.base, integ, again, int((time.monotonic() - t0) * 1000), None,
@@ -605,12 +621,14 @@ def _retry(lg: Ledger, v: Verification, repo: Path, env: dict[str, str], reporte
         first.outcome = _decide(lg, v, first, repo) if decide else no_decision
         return v, first
     v2.retry = (RETRY_PASSED if v2.all_passed else RETRY_FAILED if v2.signature() == sig else RETRY_FAILED_OTHER)
+    stopped_at_base = None
     if v2.retry == RETRY_FAILED and v.commit != v.base.merge_base:
-        v2.base_attribution, interrupted = base_attribution(repo, v.base, again, env, base_runs)
-        if interrupted is not None:
-            raise interrupted
+        v2.base_attribution, stopped_at_base = base_attribution(repo, v.base, again, env, base_runs)
+        v2.duration_ms = int((time.monotonic() - t0) * 1000)  # as verify's: the base runs included
     rec = _record(lg, v2, reported_by, report, trace_ref, found, receipt_id=receipt_id,
                   discard=v2.retry == RETRY_FAILED)
+    if stopped_at_base is not None:  # the retry is recorded whole; the request's next try decides from it
+        _stopped_after_recording(stopped_at_base)
     rec.seen_before = seen or []
     rec.outcome = _decide(lg, v2, rec, repo) if decide else no_decision
     return v2, rec

@@ -815,7 +815,12 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   goal tests fail too, so those pieces stay red with the note in the brief. A shared failure that is the base's is not
   read as the environment's: a piece counted as failing at its base is not counted as environment suspected, and a
   brief line whose pieces all fail at one base says so instead. The base result stays in the run that made it (the rule
-  above).
+  above). Within that run, T03, T04 (the test count, the early baseline) and this comparison share one store of base
+  runs (`BaseRuns`): each check runs at the base once per verification, and a base that cannot be prepared is tried
+  once. Handing the test count's runs to the comparison was the first fix and left T03's run to be repeated; one
+  store for every reader of the base is what stops the next one too. The comparison is shown only, so an interruption
+  of it never costs the finished run: the run is recorded whole, refutation included, and the interruption is raised
+  after.
 
 - **`check reverify --invalidate-environment` invalidates a shared failure that is gone.** A lead asks for it
   explicitly, so a passing retry is still never a pass by itself (the retry rule below): the failed runs are invalidated
