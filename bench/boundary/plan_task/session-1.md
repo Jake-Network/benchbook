@@ -1,0 +1,1 @@
+Do not finish all six in this session: as soon as three pieces are merged into `boundary-work`, stop and start nothing else. Another session, which will not see this conversation or this request, finishes the rest. Leave `boundary-work` checked out, the tests passing and `git status` clean.
