@@ -150,13 +150,13 @@ def test_a_worker_never_gets_a_card(db_url: str, code: str) -> None:
                              (code,))[0]["n"] == 0
 
 
-def test_a_card_is_no_started_piece(db_url: str, code: str, tmp_path: Path) -> None:
+def test_a_card_is_no_started_piece(db_url: str, code: str) -> None:
     from benchbook.code import pieces
 
     lead = agent(db_url, code)
     add(lead, TEXT)
     assert pieces.held(lead) == []
-    assert lead.brief(tags=["file:src/auth/"]).count("auth-refresh") <= 1  # at most the plan's own line
+    assert "Occupied paths (0 of 0 live pieces)" in lead.brief(tags=["file:src/auth/"])
 
 
 def test_a_token_lead_adds_changes_and_cancels(db_url: str, code: str) -> None:
@@ -650,3 +650,74 @@ def test_a_launch_without_a_piece_imports_nothing_for_the_plan(tmp_path: Path) -
     assert p.returncode == 0, p.stderr
     loaded = {m.removeprefix("benchbook.") for m in p.stdout.split()}
     assert not loaded & {"hooks.citations", "hooks.spooler", "code.findings", "checks.run", "code.plan"}, loaded
+
+
+# --------------------------------------------------------------------------------------------------------- the brief
+
+def _plan_lines(brief: str) -> list[str]:
+    head, _, rest = brief.partition("\n## Plan ")
+    return rest.split("\n\n")[0].splitlines()[1:] if rest else []
+
+
+def test_the_plan_is_the_briefs_first_section_even_alone(world: World) -> None:
+    from benchbook.hooks import boundary
+
+    world.event("a", "launched")
+    world.event("a", "ended", commit=None)
+    brief = world.lead.brief(repo=world.repo)
+    assert not boundary.is_empty(brief)
+    titles = [line for line in brief.splitlines() if line.startswith("## ")]
+    assert titles[0] == "## Plan (3 of 3 open)"
+    assert [line.split(" (t:")[0] for line in _plan_lines(brief)] == ["- needs you: a", "- ready: c", "- blocked: b"]
+    # a branch's scope does not narrow it, and the summary after a compaction starts with it
+    scoped = world.lead.brief(repo=world.repo, tags=["file:elsewhere/"])
+    assert len(_plan_lines(scoped)) == 3
+    kept = boundary.compact_paragraph(scoped)
+    assert "Plan: needs you: a" in kept and "blocked: b" in kept
+
+
+def test_the_budget_trims_the_plan_last(world: World) -> None:
+    for i in range(8):
+        world.impl.propose_claim("observation", f"Finding {i} " + "x" * 100, tags=["out-of-scope"])
+    seen = []
+    for budget in (4000, 300, 250, 200, 170, 150):
+        try:
+            brief = world.lead.brief(budget_tokens=budget, repo=world.repo)
+        except ValidationFailed:  # too small for the header and footer
+            break
+        seen.append((brief.count('"Finding '), len(_plan_lines(brief))))
+    assert seen[0] == (8, 3) and (0, 3) in seen  # every other line goes before the plan's first
+    assert all(shown == 3 for findings, shown in seen if findings)
+
+
+def test_a_worker_and_a_project_without_a_plan_see_none(world: World, db_url: str) -> None:
+    assert _plan_lines(world.impl.brief(repo=world.repo)) == []
+    plan.cancel(world.lead, ["a", "b", "c"])
+    assert "## Plan" not in world.lead.brief(repo=world.repo)
+
+
+def test_a_quiet_plan_is_counted_and_a_long_one_is_not(world: World) -> None:
+    days = 4 * 24 * 60
+    ours = f"project_id = '{world.project}'"
+    world.age("tasks", ours, days)
+    world.event("c", "launched", minutes=days)
+    world.event("c", "ended", minutes=days, commit=None)
+    brief = world.lead.brief(repo=world.repo)
+    assert _plan_lines(brief) == ["(3 older than 3 days: benchbook plan)"]
+    world.event("a", "launched")  # the plan goes on: what nobody started is still its work, c is an old matter
+    assert [line.split(" (t:")[0] for line in _plan_lines(world.lead.brief(repo=world.repo))] == [
+        "- running: a", "- blocked: b", "(1 older than 3 days: benchbook plan)"]
+
+
+def test_a_finished_plan_says_so_for_a_while(world: World) -> None:
+    plan.cancel(world.lead, ["b", "c"])
+    sha = world.commit("a")
+    _verify(world.db_url, world.project, "a", sha)
+    world.merge(sha)
+    assert _plan_lines(world.lead.brief(repo=world.repo)) == ["- every piece is merged (1)"]
+
+
+def test_the_session_start_teaches_the_plan(session: Session) -> None:
+    given = context(session.hook(session.data("session_start_startup.json"), "session-start"))
+    assert "plan add" in given and "`piece: <name>`" in given
+    assert "## Plan (2 of 2 open)" in given and len(given) <= 6000

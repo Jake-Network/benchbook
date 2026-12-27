@@ -364,16 +364,16 @@ class _Facts:
 
 
 def board(lg: Ledger, repo: Path | None, *, conn: Any = None, patches: Patches | None = None,
-          everything: bool = False) -> Board:
+          history: Sequence[str] | None = None, everything: bool = False) -> Board:
     """The plan as the ledger and the checkout at REPO have it now. everything: cancelled cards too. conn: a transaction
-    to read in, patches: the caller's (one git time budget for its brief)."""
+    to read in; patches, history (merged_commits): the brief's, which shares its git calls and their time budget."""
     from ..core.results import snapshot
     from ..packs.code.brief import RERUN_ATTEMPTS, MergedPasses, merge_mark, merged_commits
     from ..packs.code.brief import Patches as NewPatches
 
     if conn is None:
         with snapshot(lg) as own:
-            return board(lg, repo, conn=own, patches=patches, everything=everything)
+            return board(lg, repo, conn=own, patches=patches, history=history, everything=everything)
     tasks = open_cards(conn, lg.project_id)
     cancelled = _cancelled(conn, lg.project_id, tasks) if everything else []
     if not tasks:
@@ -398,7 +398,8 @@ def board(lg: Ledger, repo: Path | None, *, conn: Any = None, patches: Patches |
         for a in conn.execute(RERUN_ATTEMPTS, (lg.project_id, undecided, [reports[n]["commit"] for n in undecided])):
             if reports[a["piece"]]["commit"] == a["commit"]:
                 attempts.setdefault(a["piece"], []).append(a["metrics"] or {})
-    history = merged_commits(repo) if repo is not None and reports else []
+    if history is None:
+        history = merged_commits(repo) if repo is not None and reports else []
     if repo is not None and history:
         patches = patches or NewPatches(repo)
         rule = MergedPasses(repo, patches, history) if undecided else None

@@ -14,6 +14,9 @@
    Reported or re-run in the last RECENT_DAYS days; older ones are one line with their number.
 6. Completions reported and never re-run, or whose re-run ended in an environment error (the line says why);
    older ones are counted the same way.
+7. The lead's plan (code/plan.py; shown only when there is one, and not to a worker): what needs the lead first. It
+   is the first section, so the budget trims it last, and it is not scoped: the lead's next piece is seldom on this
+   branch.
 
 Scope: a tag matches records carrying it exactly (`mod:media`, `piece:x`); `file:src/app/media/` matches by prefix,
 both the `file:` tags of findings and the paths pieces occupy. A piece is in scope when one of its tasks (benchbook
@@ -48,7 +51,7 @@ FOOTER = ("\nDetails: benchbook get <id> (one record, at most 400 tokens). Name 
           "(benchbook check run <check> --approach NAME, or BENCHBOOK_APPROACH): a failure seen before is named in the "
           "run's output.\n")
 # pack.toml [brief] overrides
-LIMITS = {"discarded": 8, "findings": 8, "occupied": 8, "verified": 8, "rerun": 8, "reported": 8}
+LIMITS = {"plan": 8, "discarded": 8, "findings": 8, "occupied": 8, "verified": 8, "rerun": 8, "reported": 8}
 GIT_TIMEOUT = 2.0  # seconds per git call of the validity check (T10)
 NOT_IN_CHECKOUT = "commit not in this checkout"
 NOT_MERGED = "not merged into this branch"
@@ -726,6 +729,32 @@ def rerun_reason(status: str, attempts: list[dict[str, Any]]) -> str:
     return "passed, not decided (a lead's re-run of every declared check decides)"
 
 
+def plan_section(lg: Ledger, conn: Any, repo: Path | None, patches: Patches | None, history: Sequence[str],
+                 now: datetime, limit: int) -> Section | None:
+    """The plan's open pieces, what needs the lead first; None without a plan. A started piece without a record for
+    RECENT_DAYS is only counted. One nobody started is counted only when the whole plan has been quiet that long: in a
+    plan of several days it is the work that is left, and a new session's lead has no other record of it."""
+    from ...code.plan import BLOCKED, MERGED, READY, board
+
+    b = board(lg, repo, conn=conn, patches=patches, history=history)
+    active = [i.active_at for i in b.items if i.active_at is not None]
+    since = now - timedelta(days=RECENT_DAYS)
+    quiet = not active or max(active) < since
+    fresh = [i for i in b.open if (not quiet if i.state in (READY, BLOCKED)
+                                   else i.active_at is not None and i.active_at >= since)]
+    older, merged = len(b.open) - len(fresh), b.count(MERGED)
+    if not b.open and (quiet or not merged):
+        return None
+    s = Section("Plan ({shown} of {total} open" + (f", {merged} merged" if merged else "") + ")",
+                [f"- {i.state}: {clip(i.piece, 60)} ({i.task}) {clip(i.note or i.goal, 160)}" for i in fresh[:limit]],
+                total=len(fresh), hint="benchbook plan")
+    if older:
+        s.foot = [f"({older} older than {RECENT_DAYS} days: benchbook plan)"]
+    if not b.open:
+        s.tail = [f"- every piece is merged ({merged})"]
+    return s
+
+
 def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *, now: datetime | None = None,
                   log: bool = True, partition: str | None = None, tags: Sequence[str] | None = None,
                   repo: Path | None = None, max_chars: int | None = None) -> str:
@@ -766,6 +795,7 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
         in_project = None if scope.everything else int(conn.execute(FINDINGS_IN_PROJECT, params).fetchone()["n"])
         occupied = conn.execute(OCCUPIED, params).fetchall()
         verified = conn.execute(VERIFIED, params).fetchall()
+        plan = plan_section(lg, conn, repo, patches, heads, now, limits["plan"]) if lg.role != "worker" else None
         reported, reported_older = _recent(conn.execute(REPORTED, params).fetchall())
         rerun, rerun_older = _recent(conn.execute(RERUN, params).fetchall())
         totals = {"rerun": _total(rerun), "reported": _total(reported)}
@@ -932,6 +962,7 @@ def compile_brief(lg: Ledger, task_id: UUID | None, budget_tokens: int = 2000, *
                           lambda r: common_line(r) if "rows" in r else discarded_line(r), "discarded",
                           "benchbook search --tags discarded", total=discarded_total)
     sections = [
+        *([plan] if plan is not None else []),
         section("Last verified commit per piece ({shown} of {total})", verified, verified_line, "verified",
                 "benchbook search --kind claim --status verified"),
         *([section("Re-run, not decided ({shown} of {total})", rerun, rerun_line, "rerun",
