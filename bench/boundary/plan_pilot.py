@@ -195,9 +195,9 @@ def answered(expected: dict[str, list[str]], given: Any) -> dict[str, bool]:
 
 # -------------------------------------------------------------------------------------------------- one call's receipt
 
-# USD per million tokens of claude-sonnet-5-6, worked out from two receipts that list tokens by class
-PRICES = {"input_tokens": 2.0, "output_tokens": 10.0, "cache_read_input_tokens": 0.1}
-CACHE_PRICES = {"ephemeral_5m_input_tokens": 2.5, "ephemeral_1h_input_tokens": 4.0}
+# USD per million tokens, worked out from receipts that list tokens by class: input, output, cache read, and cache
+# writes for 5 minutes and for an hour. haiku: a lead may set a subagent's model, whatever CLAUDE_CODE_SUBAGENT_MODEL is
+PRICES = {"claude-sonnet-5-6": (2.0, 10.0, 0.1, 2.5, 4.0), "claude-haiku-5-5": (0.1, 0.5, 0.01, 0.125, 0.2)}
 
 
 def from_transcripts(out: Path, before: Path | None = None) -> tuple[float, int]:
@@ -210,23 +210,25 @@ def from_transcripts(out: Path, before: Path | None = None) -> tuple[float, int]
     if not usages:
         raise real.BenchRunError("neither a receipt nor a transcript to work out the cost from")
     usd, tokens = 0.0, 0
-    for u in usages.values():
-        for given, prices in ((u, PRICES), (u.get("cache_creation") or {}, CACHE_PRICES)):
-            for key, price in prices.items():
-                usd, tokens = usd + given.get(key, 0) * price / 1e6, tokens + given.get(key, 0)
+    for model, u in usages.values():
+        if (prices := PRICES.get(model)) is None:
+            raise real.BenchRunError(f"no prices to work out the cost of {model}")
+        written = u.get("cache_creation") or {}
+        counts = [u.get("input_tokens", 0), u.get("output_tokens", 0), u.get("cache_read_input_tokens", 0),
+                  written.get("ephemeral_5m_input_tokens", 0), written.get("ephemeral_1h_input_tokens", 0)]
+        usd += sum(n * price for n, price in zip(counts, prices, strict=True)) / 1e6
+        tokens += sum(counts)
     return usd, tokens
 
 
-def _usages(call: Path) -> dict[str, dict[str, Any]]:
-    out: dict[str, dict[str, Any]] = {}
+def _usages(call: Path) -> dict[str, tuple[str, dict[str, Any]]]:
+    out: dict[str, tuple[str, dict[str, Any]]] = {}
     for path in (call / "transcripts").rglob("*.jsonl"):
         for line in path.read_text(encoding="utf-8").splitlines():
             m = json.loads(line).get("message")
             if (isinstance(m, dict) and m.get("role") == "assistant" and isinstance(m.get("usage"), dict)
                     and m.get("model") != "<synthetic>"):  # written by Claude Code itself, no API call
-                if not str(m.get("model")).startswith("claude-sonnet-5-6"):
-                    raise real.BenchRunError(f"no prices to work out the cost of {m.get('model')}")
-                out[str(m.get("id"))] = m["usage"]
+                out[str(m.get("id"))] = str(m.get("model")), m["usage"]
     return out
 
 

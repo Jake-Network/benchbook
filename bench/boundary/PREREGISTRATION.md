@@ -379,3 +379,8 @@ any rerun before paying for it.
   benchbook's `config.toml`, so its lead spent calls on a benchbook project that was not there; on this task C goes
   without the file. The cost of a cut session is worked out from the usage of each message in its transcripts, at prices
   that reproduce two receipts exactly; the message under way at the cut is missing from it, in both arms.
+- **2026-12-27, the harder task, after its second try.** It stopped in C's session 1 too (USD 0.17, kept and not
+  counted): the lead launched its subagents with `model: haiku`, which `CLAUDE_CODE_SUBAGENT_MODEL` does not override,
+  and the runner had no price for them. The prompts of both arms now also say not to set a subagent's model (git tree
+  723762fb41e59860f557dceec3fd3d97e7499283). A run in which another model still appears is kept, counted, and named
+  with its models in the report.

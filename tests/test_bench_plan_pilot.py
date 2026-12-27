@@ -120,6 +120,10 @@ def test_the_cost_of_a_cut_session_is_worked_out_from_its_transcripts(tmp_path: 
         (tmp_path / call / "transcripts" / "subagents" / "agent-a.jsonl").write_text(text)
     usd, tokens = pilot.from_transcripts(tmp_path / "session-2", tmp_path / "state-1")
     assert usd == pytest.approx(0.0531392) and tokens == 6 + 224 + 8162 + 6078 + 8719
+    text = message("m1", "claude-haiku-5-5", input_tokens=10, output_tokens=330, cache_read_input_tokens=66853,
+                   cache_creation={"ephemeral_5m_input_tokens": 13672, "ephemeral_1h_input_tokens": 9673})
+    (tmp_path / "state-1" / "transcripts" / "subagents" / "agent-a.jsonl").write_text(text)
+    assert pilot.from_transcripts(tmp_path / "state-1")[0] == pytest.approx(0.00447813)
 
 
 def test_a_piece_begun_without_its_prerequisite_is_out_of_order_however_it_is_merged(repo: Path) -> None:
