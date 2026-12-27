@@ -390,7 +390,8 @@ def lead_guide(data: dict[str, Any], w: Where, harness: str = "claude-code") -> 
         "indented below, all the request asks of that piece (signatures, formats, error cases): a later session has "
         "only the card, `benchbook plan show NAME`. `benchbook plan` then says which can start, which failed and "
         "which to merge; nobody updates it by hand.",
-        "- Put the line `piece: <name>` in the prompt of the subagent you give a piece to: it ties the two together.",
+        "- Put the line `piece: <name>` in the prompt of the subagent you give a piece to: it ties the two together. "
+        "Use that name for its branch, `piece start` and `piece base` too.",
         f"- Ask each to end its report with `DONE <full commit sha>`{found}.",
         f"- Merge a piece after its verdict line (`benchbook: <piece> <sha>: re-run passed ...`){waits}.",
         "- Write down what you learn yourself: `benchbook --agent lead discard <piece> --approach NAME --why \"...\"` "

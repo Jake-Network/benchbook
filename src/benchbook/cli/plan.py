@@ -50,7 +50,7 @@ def add() -> None:
 
     if sys.stdin.isatty():
         die(f"plan add reads the pieces from stdin; {plan.FORMAT}")
-    done = plan.add(ledger(), plan.parse(sys.stdin.read()))
+    done = plan.add(ledger(), plan.parse(sys.stdin.read()), _repo())
     emit({"ok": True, "pieces": [vars(a) for a in done]},
          "\n".join(f"{a.change:<9}  {a.piece}  {a.task}" for a in done))
 

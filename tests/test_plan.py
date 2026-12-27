@@ -73,11 +73,22 @@ def test_parse_reads_goal_paths_order_and_conditions() -> None:
     ("a: goal | after: b | after: c", "after is given twice"),
     ("a: paths: x", "no goal"),
     ("a: " + "x" * 301, "over 300 characters"),
+    ("a: | after: b", "no goal"),
+    ("a: goal | after b", "is not a field"),
+    ("a: goal | path: x.py", "is not a field"),
+    ("a: goal | paths: x.py | after b", "is not a field"),
 ])
 def test_parse_refuses(text: str, problem: str) -> None:
     with pytest.raises(ValidationFailed) as e:
         plan.parse(text)
     assert problem in str(e.value)
+
+
+@pytest.mark.parametrize("line", ["a: goal| after: b", "a: goal |After: b", "a: goal | AFTER : b"])
+def test_a_slip_in_a_field_does_not_lose_the_order(line: str) -> None:
+    """Review of the plan: each of these was a card without `after`, listed as ready."""
+    [card] = plan.parse(line)
+    assert (card.goal, card.after) == ("goal", ["b"])
 
 
 def test_parse_reports_every_problem_at_once() -> None:
@@ -374,6 +385,82 @@ def test_a_cherry_pick_counts_as_merged(world: World) -> None:
     git(world.repo, "commit", "-q", "--allow-empty", "-m", "moved on")
     git(world.repo, "cherry-pick", sha)
     assert world.see("a") == ("merged", "")
+
+
+def test_a_squash_counts_as_merged_while_its_files_are_the_same(world: World) -> None:
+    """Review of the plan: a squash of two commits has neither of them nor their patches."""
+    git(world.repo, "checkout", "-qb", "two", "main")
+    for n in ("1", "2"):
+        (world.repo / "a.py").write_text(n)
+        git(world.repo, "add", "-A")
+        git(world.repo, "commit", "-qm", n)
+    sha = git(world.repo, "rev-parse", "HEAD")
+    git(world.repo, "checkout", "-q", "main")
+    git(world.repo, "commit", "-q", "--allow-empty", "-m", "moved on")
+    _verify(world.db_url, world.project, "a", sha)
+    assert world.see("a")[0] == "to merge"
+    git(world.repo, "merge", "-q", "--squash", "two")
+    git(world.repo, "commit", "-qm", "a (#1)")
+    assert world.see("a") == ("merged", "") and world.see("b") == ("ready", "")
+
+
+@pytest.mark.parametrize("ended", [None, "f" * 40])
+def test_what_the_lead_verifies_itself_replaces_a_subagents_end(world: World, ended: str | None) -> None:
+    """Review of the plan: the subagent ended without DONE, or named a commit that is not there, and the lead verified
+    the right one by hand. The piece stayed with the lead for good, merged or not."""
+    sha = world.commit("a")
+    world.event("a", "launched", minutes=5)
+    world.event("a", "ended", minutes=2, commit=ended)
+    assert world.see("a")[0] == ("checking" if ended else "needs you")
+    _verify(world.db_url, world.project, "a", sha)
+    assert world.see("a") == ("to merge", f"verified at {sha[:7]}")
+    world.merge(sha)
+    assert world.see("a") == ("merged", "")
+    world.event("a", "launched", "s2")
+    assert world.see("a") == ("running", "0m, attempt 2")
+
+
+@pytest.mark.parametrize("event", ["launching", "launched"])
+def test_what_the_lead_does_itself_ends_a_start_without_an_end(world: World, event: str) -> None:
+    """Review of the plan: a refused Agent call, or a stopped subagent, ran on for two hours in a merged piece."""
+    sha = world.commit("a")
+    world.event("a", event, minutes=25, call="toolu_1")
+    assert world.see("a")[0] == "running"
+    _verify(world.db_url, world.project, "a", sha)
+    assert world.see("a") == ("to merge", f"verified at {sha[:7]}")
+    world.merge(sha)
+    assert world.see("a") == ("merged", "")
+
+
+def test_a_late_re_run_of_the_last_try_does_not_stand_for_the_next(world: World) -> None:
+    sha = world.commit("a")
+    world.event("a", "launched", minutes=9)
+    world.event("a", "ended", minutes=8, commit=sha[:12])
+    world.event("a", "launched", "s2", minutes=5)
+    _verify(world.db_url, world.project, "a", sha)  # the first try's, recorded after the second had started
+    assert world.see("a") == ("running", "5m, attempt 2")
+    world.event("a", "ended", "s2", minutes=1, commit=None)
+    assert world.see("a") == ("needs you", "subagent ended without DONE, attempt 2")
+
+
+@pytest.mark.parametrize("merged", [False, True])
+def test_new_work_under_a_finished_name_is_refused(world: World, merged: bool) -> None:
+    """Review of the plan: the new card took the old one's verdict, and the new work was gone from the plan."""
+    sha = world.commit("a")
+    _verify(world.db_url, world.project, "a", sha)
+    if merged:
+        world.merge(sha)
+    said = "already merged" if merged else f"already verified at {sha[:7]}"
+    for text in ("a: goal of a, and refunds", "a: goal of a\n  refunds too"):
+        with pytest.raises(ValidationFailed, match=f"a: {said}.*another name"):
+            plan.add(world.lead, plan.parse("new: goal\n" + text), world.repo)
+    assert names(world.lead) == ["a", "b", "c"]
+    assert plan.show(world.lead, "a")["goal"] == "goal of a"
+    assert [x.change for x in plan.add(world.lead, plan.parse("a: goal of a | paths: a.py"), world.repo)] == ["changed"]
+    plan.cancel(world.lead, ["b", "a"])
+    with pytest.raises(ValidationFailed, match="another name"):  # nor by way of a cancel
+        plan.add(world.lead, plan.parse("a: something else"), world.repo)
+    assert [x.change for x in plan.add(world.lead, plan.parse("a: goal of a"), world.repo)] == ["added"]
 
 
 def test_a_follow_up_of_a_merged_piece_shows_again(world: World) -> None:

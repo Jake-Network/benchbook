@@ -84,7 +84,8 @@ after its next tool result. A completion that needs human review says so in the 
 - With several pieces, the lead writes them down once with `benchbook plan add` before the first launch;
   `benchbook plan` then says which can start, need it or can be merged ([The lead's plan](code-plan.md)).
 - Before launching each worker, the lead runs `benchbook piece start <branch> --paths ...` for it. That occupies the
-  paths and turns the completion gate on for the branch ([Path occupancy](code-pieces.md#path-occupancy)). Tell each
+  paths and turns the completion gate on for the branch ([Path occupancy](code-pieces.md#path-occupancy)). With a
+  plan, give the branch the planned piece's name: bases and pinned checks are looked up by it. Tell each
   worker its branch, and to end its report with `DONE <full sha>`.
 - Each `DONE` queues one re-run; re-runs run one at a time and verdicts arrive one per re-run. Merge the first pieces
   without waiting for every verdict (`[verify] parallel_baseline` shortens re-runs that need a merge-base run, see

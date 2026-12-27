@@ -31,6 +31,8 @@ benchbook --agent lead plan cancel sum-column -m "not needed"
 - **`paths` are a note to the reader.** They occupy nothing; [`piece start`](code-pieces.md#path-occupancy) does.
 - **Changing a piece** is `plan add` with the same name: one that differs is replaced, one that does not is left
   alone. Nothing is written when any line is refused.
+- **A finished name is not used again.** What happened to a piece is found by its name, so a new goal or new
+  requirements for a verified or merged piece are refused: give that work another name.
 - **`cancel`** refuses a piece that another one still comes after.
 
 Only an orchestrator or a human writes the plan; every role can read it.
@@ -41,6 +43,10 @@ The lead puts the line `piece: <name>` in the subagent's prompt. In Claude Code 
 subagent is launched, ends and is resumed ([claude-code.md](claude-code.md#the-boundary-hooks)), and its report counts
 for that piece whatever its branch is called, unless the commit's `Benchbook-Piece` trailer or the report's own
 `piece:` line names another. The prompt itself is not stored.
+
+**One name for everything.** A recorded base (`piece base`, `piece start --base`) and pinned checks (`piece start
+--check`, `check pin`) are looked up by the piece's name, and the re-run of a planned piece's report goes by the plan's
+name. Use that name in those commands too, and for the branch when you use `piece start`.
 
 Without the line the piece is never `running`, but its report still counts when it names the piece or its branch has
 the piece's name. The other harnesses record no starts, so the same holds there.
@@ -64,12 +70,14 @@ blocked    invoice     t:e8d2465c  after tax-rules, discounts
 | `checking` | its commit is reported and the re-run has no result yet |
 | `ready` | nothing it comes after is missing |
 | `blocked` | a piece it comes after is neither verified nor merged |
-| `merged` | HEAD has its reported commit (or its patches, after a cherry-pick) and nothing is left to decide |
+| `merged` | HEAD has its reported commit, its patches (a cherry-pick) or its files as they were (a squash), and nothing is left to decide |
 | `cancelled` | the lead took it out |
 
 - **A piece can start once what it comes after is verified,** merged or not. While one is not merged the note says
   `merge <name> first, or branch from it`.
 - **Merges are read from the checkout the command runs in.** Outside one, the first line says that merges are not known.
+- **What the lead does itself** counts: `check verify <piece> <commit>` of a commit no subagent reported replaces a
+  subagent that ended without `DONE`, gave a wrong sha, was stopped or was never allowed to start.
 - **A second launch** is counted in the note (`attempt 2`).
 - **A session that was cut off** leaves its subagents without an end. The next session sees `started 12m ago in another
   session` and what to do about it. In a terminal, which has no session id, the session that launched last counts as the
@@ -87,4 +95,7 @@ blocked    invoice     t:e8d2465c  after tax-rules, discounts
 ## Limits
 
 - A project has one plan. Two leads in one project share it.
+- A squash is recognised while the piece's files are as it left them, and a cherry-pick or squash with changes of its
+  own is not. Such a piece reads `to merge` although it is in. Take it out with `plan cancel`, after adding the pieces
+  that come after it again without it.
 - A card is a task tagged `plan`; `next_task` never hands one to a worker.

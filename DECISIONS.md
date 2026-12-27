@@ -342,7 +342,10 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   the rules `status` and the brief use, so the three cannot disagree. A state the lead keeps by hand is one more thing
   a cut session leaves wrong.
 - **A piece is found by its name, and a changed card is replaced:** a task's title and spec do not change, and what
-  happened to the piece stays with the name.
+  happened to the piece stays with the name. New work under a finished name is therefore refused: it would count as done.
+- **The lead's own verification comes before a subagent's record.** Hooks do not see a refused call or a stopped
+  subagent, so a commit the lead verified itself since then decides the piece. One rule (`by_hand`) does this for every
+  state: an exception for one of them left the others stuck.
 - **A start is recorded before the subagent runs** (PreToolUse), since a foreground subagent's PostToolUse comes only at
   its end and a session cut off before that left no trace of it.
 - **`after` waits for a verification or a merge,** not for a report: work built on an unchecked piece is what the re-run
