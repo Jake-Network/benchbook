@@ -508,10 +508,27 @@ class Session:
 def session(db_url: str, code: str, env: Path, capsys: pytest.CaptureFixture[str],  # noqa: F811
             monkeypatch: pytest.MonkeyPatch) -> Session:
     monkeypatch.setattr(spooler, "start_processor", lambda *args: None)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s-plan")
     repo = make_repo(env / "repo", CONFIG.replace('project = "ignored"', f'project = "{code}"'))
     lead = agent(db_url, code)
     add(lead, "media-upload: goal\nnext: goal | after: media-upload")
     return Session(lead, repo, env, capsys, monkeypatch)
+
+
+def test_a_subagent_of_a_session_that_is_gone_is_not_waited_for(session: Session) -> None:
+    session.launch("piece: media-upload\nImplement it.")
+    session.settle()
+    assert session.see("media-upload")[0] == "running"
+    session.monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s-next")  # the first was cut off: nothing recorded an end
+    state, note = session.see("media-upload")
+    assert state == "needs you" and note.startswith("started 0m ago in another session")
+    assert session.see("next") == ("blocked", "after media-upload")
+    session.launch("piece: media-upload\nImplement it.", session_id="s-next",
+                   tool_response={"status": "async_launched", "agentId": "b" * 17})
+    session.settle()
+    assert session.see("media-upload") == ("running", "0m, attempt 2")
+    session.monkeypatch.delenv("CLAUDE_CODE_SESSION_ID")  # a person's terminal: whose it is does not matter
+    assert session.see("media-upload")[0] == "running"
 
 
 def test_a_background_subagent_runs_and_ends(session: Session) -> None:
@@ -519,7 +536,7 @@ def test_a_background_subagent_runs_and_ends(session: Session) -> None:
     session.launch(prompt)
     [entry] = session.queued()
     assert entry["event"] == plan_events.EVENT and "secret" not in json.dumps(entry)
-    assert entry["data"] == {"kind": "launched", "piece": "media-upload", "agent": AGENT}
+    assert entry["data"] == {"kind": "launched", "piece": "media-upload", "agent": AGENT, "session": "s-plan"}
     session.settle()
     assert session.see("media-upload") == ("running", "0m")
     session.wrote(prompt)
@@ -645,7 +662,7 @@ def test_a_finding_is_the_launched_pieces(session: Session) -> None:
 
 
 def test_a_launch_without_a_piece_imports_nothing_for_the_plan(tmp_path: Path) -> None:
-    """Every Agent call pays for the hook. The 50 ms test times it; this one holds on a loaded machine too."""
+    """Every Agent call pays for the hook. Most have no piece."""
     data = json.dumps(fixture("post_tool_use_agent_async.json", tmp_path))
     script = ("import io, sys\nfrom benchbook.hooks import boundary\n"
               f"sys.stdin = io.StringIO({data!r})\nboundary.main('agent-result')\n"

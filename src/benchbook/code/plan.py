@@ -18,6 +18,7 @@ and MergedPasses). Those rules are called, not copied: status, the brief and the
 piece."""
 from __future__ import annotations
 
+import os
 import re
 import textwrap
 from collections.abc import Callable, Iterable, Sequence
@@ -33,7 +34,7 @@ import psycopg
 from ..core import globs
 from ..core.ids import short
 from ..errors import BenchbookError, ValidationFailed
-from ..hooks.plan_events import ENDED, LAUNCHED, RESUMED  # task_events of a card; detail: agent, and commit (ended)
+from ..hooks.plan_events import ENDED, LAUNCHED, RESUMED  # events of a card; detail: agent, session, commit (ended)
 from .pieces import PIECE_LEASE, check_name
 from .status import PIECE_STATES, status_params
 
@@ -237,8 +238,10 @@ def record_event(data: dict[str, Any], project: str, receipt: UUID) -> str:
         if conn.execute("SELECT 1 FROM benchbook.task_events e JOIN benchbook.tasks t ON t.id = e.task_id"
                         " WHERE t.project_id = %s AND e.detail ->> 'receipt' = %s", (project, str(receipt))).fetchone():
             return "skipped:already recorded"  # the entry was not removed after it was recorded
+        session = data.get("session")
         lg._event(conn, card.id, kind, {"agent": agent, "receipt": str(receipt),
-                                        **({"commit": commit} if kind == ENDED else {})})
+                                        **({"commit": commit} if kind == ENDED else {}),
+                                        **({"session": session} if isinstance(session, str) else {})})
     return f"recorded:{kind}"
 
 
@@ -337,6 +340,7 @@ class _Facts:
     """What the ledger has about one piece."""
 
     events: list[tuple[str, str, str | None, datetime]] = field(default_factory=list)  # event, agent, commit, when
+    sessions: dict[str, str] = field(default_factory=dict)  # agent: the session that launched or last resumed it
     report: dict[str, Any] | None = None
     commits: list[str] = field(default_factory=list)
 
@@ -392,6 +396,8 @@ def board(lg: Ledger, repo: Path | None, *, conn: Any = None, patches: Patches |
     for r in conn.execute(EVENTS, params):
         d = r["detail"]
         facts[r["piece"]].events.append((r["event"], str(d.get("agent")), d.get("commit"), r["created_at"]))
+        if d.get("session"):
+            facts[r["piece"]].sessions[str(d.get("agent"))] = str(d["session"])
     for r in conn.execute(REPORTS, params):
         facts[r["piece"]].report = r
     for r in conn.execute(REPORTED_COMMITS, params):
@@ -444,7 +450,11 @@ def _state(f: _Facts, now: datetime, merged: bool, attempts: list[dict[str, Any]
     from ..packs.code.brief import clip, rerun_reason
 
     alive = f.running
-    if alive and now - alive[-1][1] < OVERDUE:
+    # A session that was cut off took its subagents with it and left no end. The next one cannot tell that from a
+    # session still open beside it, so it is told whose the subagent is instead of being left to wait for it.
+    here = os.environ.get("CLAUDE_CODE_SESSION_ID")  # in the hooks' environment and the Bash tool's (2.1.358)
+    elsewhere = bool(alive and here and f.sessions.get(alive[-1][0], here) != here)
+    if alive and not elsewhere and now - alive[-1][1] < OVERDUE:
         return RUNNING, _for(now - alive[-1][1])
     if f.unreported:
         waited = now - f.ends[-1][1]
@@ -454,6 +464,9 @@ def _state(f: _Facts, now: datetime, merged: bool, attempts: list[dict[str, Any]
     if merged:
         return MERGED, ""
     if alive and alive[-1][0] == f.subagents[-1]:
+        if elsewhere:
+            return NEEDS_YOU, (f"started {_for(now - alive[-1][1])} ago in another session. If that is gone: launch it "
+                               "again, or benchbook check verify a commit it left (git worktree list)")
         return NEEDS_YOU, f"subagent has not ended for {_for(now - alive[-1][1])}"
     if f.ends and not f.ends[-1][0]:
         return NEEDS_YOU, "subagent ended without DONE"

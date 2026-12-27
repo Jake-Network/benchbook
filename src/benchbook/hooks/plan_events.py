@@ -110,7 +110,7 @@ def record(data: dict[str, Any]) -> None:
         if kind == LAUNCHED and (marker := _marker(data.get("session_id"), agent)) is not None:
             marker.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             session_notes.write_note(marker, piece)
-        entry: dict[str, Any] = {"kind": kind, "piece": piece, "agent": agent}
+        entry: dict[str, Any] = {"kind": kind, "piece": piece, "agent": agent, "session": data.get("session_id")}
         if kind == ENDED:
             from ..checks.verify_requests import reported_ref  # what the re-run reads: `DONE`, `commit:` or one sha
 
