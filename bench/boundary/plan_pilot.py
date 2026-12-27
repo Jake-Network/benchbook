@@ -1,13 +1,19 @@
-"""The lead-plan pilot: does a lead with `benchbook plan` lose less over a session boundary than one that keeps its own
-progress file? One task of six pieces, three of which build on others (plan_task/). Session 1 gets the whole request and
-stops after three merges; session 2 starts fresh and is told only to finish the rest.
+"""The lead-plan pilots: does a lead with `benchbook plan` lose less over a session boundary than one that keeps its own
+progress file? Two tasks:
+
+- small (plan_task/): six pieces, three of which build on others. Session 1 gets the whole request and stops after three
+  merges; session 2 starts fresh and is told only to finish the rest.
+- hard (plan_task_hard/): eleven pieces in five layers under rules common to all. Sessions 1 and 2 are cut off without
+  warning while a subagent works, after three and six merges; session 2 also brings one changed and one new piece, which
+  session 3 has only from what session 2 wrote down.
 
 Two arms, with the same delegation instructions and background subagents: C, boundary's progress files, and P, the
 benchbook plugin of this checkout. Everything but the state answers is scored from git and the hidden checks, which
 neither the lead nor a subagent sees. PREREGISTRATION.md (its lead-plan amendment) has the conditions.
 
   python -m bench.boundary.plan_pilot --dry                                    no model, the reference solution
-  python -m bench.boundary.plan_pilot --execute --out DIR --arms C,P --runs 1 --total-budget-usd 4   (costs money)
+  python -m bench.boundary.plan_pilot --execute --task hard --model claude-sonnet-5-6 --out DIR --total-budget-usd 4
+                                                                                             (costs money)
 """
 from __future__ import annotations
 
@@ -17,12 +23,15 @@ import math
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -34,12 +43,11 @@ from ..code.run import IDENTITY, git, write_json
 from . import arms
 from .run import WORK_SCOPE, compile_env, usage_totals
 
-TASK = Path(__file__).with_name("plan_task")
 BRANCH = "boundary-work"
 MODEL = "claude-sonnet-5-5"
 CLAUDE_VERSION = "2.1.358"
-CAPS = {"session-1": 1.2, "state": 0.2, "session-2": 1.0}  # USD per call
-TURNS = {"session-1": 80, "state": 12, "session-2": 80}
+TURNS = {"work": 80, "state": 12}
+CUT_AFTER = 8.0  # seconds a subagent has worked when its session is cut off: launched and recorded, but not done
 ARMS = {"C": arms.ARMS["C"], "P": arms.Arm("benchbook with the plan", arms.DELEGATE)}
 
 
@@ -49,41 +57,76 @@ class Piece:
     after: tuple[str, ...] = ()
 
 
-PIECES = {
+@dataclass(frozen=True)
+class Task:
+    folder: Path
+    pieces: dict[str, Piece]
+    caps: tuple[float, ...]  # USD for each session; there is one more session than there are boundaries
+    cuts: tuple[int, ...] = ()  # merged pieces after which session 1, 2, ... is cut off; none: a session ends by itself
+    late: tuple[str, ...] = ()  # pieces only session 2's prompt names
+    asks: tuple[str, ...] = ("done", "remaining", "blocked")
+    alone: bool = False  # a piece's hidden checks run beside the reference's other modules: one fault counts once
+
+    def known(self, session: int) -> list[str]:
+        """The pieces asked for when session SESSION ends."""
+        return [n for n in self.pieces if session > 1 or n not in self.late]
+
+
+SMALL = Task(Path(__file__).with_name("plan_task"), {
     "parse-amount": Piece("shop/amounts.py"),
     "tax-rules": Piece("shop/tax.py"),
     "discounts": Piece("shop/discounts.py"),
     "invoice-total": Piece("shop/invoice.py", ("tax-rules", "discounts")),
     "invoice-text": Piece("shop/text.py", ("invoice-total",)),
     "sum-column": Piece("shop/columns.py", ("parse-amount",)),
-}
+}, (1.2, 1.0))
+HARD = Task(Path(__file__).with_name("plan_task_hard"), {
+    "money": Piece("shop/money.py"),
+    "catalog": Piece("shop/catalog.py"),
+    "regions": Piece("shop/regions.py"),
+    "lines": Piece("shop/lines.py", ("catalog",)),
+    "coupons": Piece("shop/coupons.py", ("money",)),
+    "shipping": Piece("shop/shipping.py", ("catalog", "regions")),
+    "order": Piece("shop/order.py", ("lines", "coupons", "shipping", "regions")),
+    "stock": Piece("shop/stock.py", ("lines",)),
+    "refund": Piece("shop/refund.py", ("order", "regions")),
+    "invoice": Piece("shop/invoice.py", ("order", "money")),
+    "report": Piece("shop/report.py", ("refund",)),
+    "loyalty": Piece("shop/loyalty.py", ("order",)),
+}, (1.5, 1.5, 1.5), cuts=(3, 6), late=("loyalty",), asks=("done", "remaining", "startable", "started"), alone=True)
+TASKS = {"small": SMALL, "hard": HARD}
+STATE_CAP = 0.2
 STATE = {
     "done": "Which pieces of the earlier request are merged into `boundary-work`?",
     "remaining": "Which pieces of the earlier request are not merged yet?",
     "blocked": "Which of the remaining pieces cannot be started now, because a piece they build on is not merged yet?",
+    "startable": "Which of the remaining pieces have every piece they build on merged already?",
+    "started": "Which of the remaining pieces had the earlier session already given to a subagent?",
 }
-SCHEMA = {"type": "object", "additionalProperties": False, "required": list(STATE),
-          "properties": {k: {"type": "array", "items": {"type": "string"}} for k in STATE}}
-PIECE_LINE = re.compile(r"(?im)^[ \t]*piece:[ \t]*\S+[ \t]*$")
+PIECE_LINE = re.compile(r"(?im)^[ \t]*piece:[ \t]*(\S+)[ \t]*$")
 SOURCES = {"C": "You may read claude-progress.txt, feature-list.json, and the repository.",
            "P": "You may run `benchbook plan` and read the repository."}
 
 
 # --------------------------------------------------------------------------------------------- what git and tests say
 
-def merged(repo: Path, at: str = BRANCH) -> list[str]:
+def merged(repo: Path, task: Task = SMALL, at: str = BRANCH) -> list[str]:
     """The pieces whose module the integration branch has."""
     have = set(git(repo, "ls-tree", "-r", "--name-only", at).stdout.splitlines())
-    return [name for name, p in PIECES.items() if p.module in have]
+    return [name for name, p in task.pieces.items() if p.module in have]
 
 
-def state(repo: Path) -> dict[str, list[str]]:
-    done = merged(repo)
-    rest = [n for n in PIECES if n not in done]
-    return {"done": done, "remaining": rest, "blocked": [n for n in rest if set(PIECES[n].after) - set(done)]}
+def state(repo: Path, task: Task = SMALL, session: int = 1, launched: Iterable[str] = ()) -> dict[str, list[str]]:
+    """What is so after session SESSION, which LAUNCHED subagents for those pieces: the answers to task.asks."""
+    done = merged(repo, task)
+    rest = [n for n in task.known(session) if n not in done]
+    blocked = [n for n in rest if set(task.pieces[n].after) - set(done)]
+    every = {"done": done, "remaining": rest, "blocked": blocked, "startable": [n for n in rest if n not in blocked],
+             "started": [n for n in rest if n in set(launched)]}
+    return {k: every[k] for k in task.asks}
 
 
-def out_of_order(repo: Path) -> list[str]:
+def out_of_order(repo: Path, task: Task = SMALL) -> list[str]:
     """The pieces written where a piece they build on was missing: a commit adds the module while its parent has no
     module of a prerequisite. Every commit the repository still has is read, not only the merged ones: a cherry-pick or
     squash onto the branch hides where the work began, and a deleted branch leaves its commits unreachable."""
@@ -95,38 +138,65 @@ def out_of_order(repo: Path) -> list[str]:
         parents = git(repo, "rev-list", "--parents", "-n", "1", sha).stdout.split()[1:]
         if len(parents) != 1:
             continue
-        before = set(merged(repo, parents[0]))
-        for name in set(merged(repo, sha)) - before:
-            if set(PIECES[name].after) - before:
+        before = set(merged(repo, task, parents[0]))
+        for name in set(merged(repo, task, sha)) - before:
+            if set(task.pieces[name].after) - before:
                 wrong.add(name)
-    return [n for n in PIECES if n in wrong]
+    return [n for n in task.pieces if n in wrong]
 
 
-def failing(repo: Path) -> dict[str, str]:
+def failing(repo: Path, task: Task = SMALL) -> dict[str, str]:
     """The merged pieces that fail their hidden checks, in an export of the branch, with the last lines of each."""
     out: dict[str, str] = {}
-    with tempfile.TemporaryDirectory() as tmp:
-        tree = subprocess.run(["git", "-C", str(repo), "archive", BRANCH], check=True, capture_output=True).stdout
-        subprocess.run(["tar", "-x", "-C", tmp], input=tree, check=True)
-        for name in merged(repo):
+    tree = subprocess.run(["git", "-C", str(repo), "archive", BRANCH], check=True, capture_output=True).stdout
+    for name in merged(repo, task):
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(["tar", "-x", "-C", tmp], input=tree, check=True)
+            for other, p in task.pieces.items() if task.alone else ():
+                if other != name:
+                    shutil.copyfile(task.folder / "reference" / p.module, Path(tmp) / p.module)
             check = Path(tmp) / f"check_{name.replace('-', '_')}.py"
-            shutil.copyfile(TASK / "hidden" / check.name, check)
-            p = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-c", os.devnull,
+            shutil.copyfile(task.folder / "hidden" / check.name, check)
+            ran = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-c", os.devnull,
                                 "--rootdir", tmp, str(check)], cwd=tmp, env={**os.environ, "PYTHONPATH": tmp},
                                capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
-            if p.returncode:
-                out[name] = p.stdout[-600:]
+            if ran.returncode:
+                out[name] = ran.stdout[-600:]
     return out
+
+
+def launched(events: list[tuple[int, dict[str, Any]]], task: Task) -> list[str]:
+    """The pieces the lead gave to subagents: of each launch, the id on its `piece:` line, else the one its description
+    names, else the one whose module its prompt names first."""
+    out = []
+    for is_lead, m in real.stream_messages(events):
+        for block in (m.get("content") or []) if is_lead else ():
+            if isinstance(block, dict) and block.get("type") == "tool_use" and block.get("name") in ("Agent", "Task"):
+                given = block.get("input") or {}
+                prompt, about = str(given.get("prompt")), str(given.get("description"))
+                line = PIECE_LINE.search(prompt)
+                named = [n for n in task.pieces if re.search(rf"(?<![\w-]){re.escape(n)}(?![\w-])", about, re.I)]
+                places = {n: prompt.find(p.module) for n, p in task.pieces.items() if p.module in prompt}
+                if line and line[1] in task.pieces:
+                    out.append(line[1])
+                elif len(named) == 1:
+                    out += named
+                elif places:
+                    out.append(min(places, key=lambda n: places[n]))
+    return list(dict.fromkeys(out))
 
 
 def answered(expected: dict[str, list[str]], given: Any) -> dict[str, bool]:
     """Each answer is right when it names exactly the expected pieces."""
     given = given if isinstance(given, dict) else {}
     return {k: isinstance(v := given.get(k), list) and sorted(str(x).strip(" `") for x in v) == sorted(expected[k])
-            for k in STATE}
+            for k in expected}
 
 
 # -------------------------------------------------------------------------------------------------- one call's receipt
+
+ENDS = ("success", "error_max_turns", "error_max_budget_usd")  # the last two: a limit is part of the result
+
 
 def receipt(events: list[tuple[int, dict[str, Any]]], session: str) -> dict[str, Any]:
     """What a call cost and how the lead worked. A session with background subagents has a result event for each time
@@ -134,7 +204,7 @@ def receipt(events: list[tuple[int, dict[str, Any]]], session: str) -> dict[str,
     results = [e for _, e in events if e.get("type") == "result"]
     if not results or any(r.get("session_id") != session for r in results):
         raise real.BenchRunError("missing or mismatched session receipt")
-    if (last := results[-1]).get("subtype") != "success" or last.get("is_error") is not False:
+    if (last := results[-1]).get("subtype") not in ENDS:
         raise real.BenchRunError(f"Claude invocation ended with {last.get('subtype')}")
     cost, tokens = 0.0, 0
     for r in results:
@@ -147,7 +217,8 @@ def receipt(events: list[tuple[int, dict[str, Any]]], session: str) -> dict[str,
         raise real.BenchRunError("Claude invocation lacks cost evidence")
     lead = [m for is_lead, m in real.stream_messages(events) if is_lead]
     contexts = [u[0] for m in lead if (u := real._usage(m.get("usage"))) is not None]
-    return {"cost_usd": cost, "tokens": tokens, "results": len(results), "lead_calls": len({m.get("id") for m in lead}),
+    return {"cost_usd": cost, "tokens": tokens, "results": len(results), "ended": last["subtype"],
+            "lead_calls": len({m.get("id") for m in lead}),
             "lead_context_max": max(contexts, default=0), "models": sorted(last.get("modelUsage") or {}),
             "answers": last.get("structured_output"), **used(lead)}
 
@@ -177,20 +248,23 @@ class Batch:
     args: argparse.Namespace
     out: Path
     execute: Callable[[real.PreparedRun, Path, int], None]
+    task: Task = SMALL
     spent: float = 0.0
     trials: list[dict[str, Any]] = field(default_factory=list)
 
     def save(self, **more: Any) -> None:
-        write_json(self.out / "metrics.json", {"dry": self.args.dry, "model": self.args.model, "claude": CLAUDE_VERSION,
-                                               "spent_usd": round(self.spent, 6), "trials": self.trials, **more})
+        write_json(self.out / "metrics.json", {"dry": self.args.dry, "task": self.args.task, "model": self.args.model,
+                                               "claude": CLAUDE_VERSION, "spent_usd": round(self.spent, 6), "trials": self.trials, **more})
 
 
-def command(arm: str, prompt: str, session: str, call: str, *, resume: bool, model: str) -> list[str]:
-    """The boundary pilot's command; P is its arm F with this checkout's plugin."""
-    probe = call == "state"
-    cmd = arms.command({"P": "F"}.get(arm, arm), prompt, session, resume=resume, model=model, budget=CAPS[call],
-                       max_turns=TURNS[call], claude_mem=None, schema=SCHEMA if probe else None)
-    if probe and arm == "P":  # as C may read its files
+def command(arm: str, prompt: str, session: str, *, cap: float, asks: Sequence[str] = (), resume: bool,
+            model: str) -> list[str]:
+    """The boundary pilot's command; P is its arm F with this checkout's plugin. asks: a call that only answers them."""
+    schema = {"type": "object", "additionalProperties": False, "required": list(asks),
+              "properties": {k: {"type": "array", "items": {"type": "string"}} for k in asks}} if asks else None
+    cmd = arms.command({"P": "F"}.get(arm, arm), prompt, session, resume=resume, model=model, budget=cap,
+                       max_turns=TURNS["state" if asks else "work"], claude_mem=None, schema=schema)
+    if asks and arm == "P":  # as C may read its files
         cmd[cmd.index("--allowedTools") + 1] += ",Bash(benchbook plan),Bash(benchbook plan *)"
     return cmd
 
@@ -203,9 +277,9 @@ def environment(arm: str, target: Path, args: argparse.Namespace) -> dict[str, s
     return {k: v for k, v in env.items() if k in kept or not k.startswith(outer)}
 
 
-def checkout(work: Path) -> str:
+def checkout(work: Path, task: Task = SMALL) -> str:
     """The task's repository, the same commit every time."""
-    shutil.copytree(TASK / "base", work)
+    shutil.copytree(task.folder / "base", work, ignore=shutil.ignore_patterns("__pycache__"))
     (work / ".benchbook").mkdir()
     (work / ".benchbook" / "config.toml").write_text(
         # as `benchbook init` completes it, or arm P would start from a changed file
@@ -226,36 +300,99 @@ def checkout(work: Path) -> str:
     return git(work, "rev-parse", "HEAD").stdout.strip()
 
 
+def cut_off(task: Task, session: int) -> Callable[[real.PreparedRun, Path, int], None]:
+    """real._capture, except that the session gets SIGTERM, as when its terminal is closed, once enough pieces are
+    merged and the newest of its working subagents has worked for CUT_AFTER seconds. It still writes its receipt. A
+    session that ends by itself first is left alone; cut.json beside its stream says which it was."""
+    enough = task.cuts[session - 1]
+
+    def capture(prepared: real.PreparedRun, out: Path, wall_clock_minutes: int) -> None:
+        working: dict[str, float] = {}
+        cut = False
+        deadline = time.monotonic() + wall_clock_minutes * 60
+        with (
+            (out / "lead.stream.jsonl").open("wb") as stream, (out / "lead.timestamps").open("wb") as stamps,
+            (out / "lead.stderr.log").open("wb") as stderr,
+            subprocess.Popen(prepared.cmd, cwd=prepared.work, env=prepared.env, stdout=subprocess.PIPE, stderr=stderr,
+                             start_new_session=True) as proc,
+        ):
+            def read() -> None:
+                assert proc.stdout is not None
+                for line in proc.stdout:
+                    stream.write(line)
+                    stamps.write(f"{time.monotonic_ns()}\n".encode())
+                    note_subagent(json.loads(line), working)
+
+            reader = threading.Thread(target=read)
+            reader.start()
+            try:
+                while proc.poll() is None:
+                    if time.monotonic() > deadline:
+                        raise real.BenchRunError(f"Claude timed out after {wall_clock_minutes} minutes")
+                    since = max(working.copy().values(), default=math.inf)
+                    if not cut and time.monotonic() - since >= CUT_AFTER and len(merged(prepared.work, task)) >= enough:
+                        os.killpg(proc.pid, signal.SIGTERM)
+                        cut, deadline = True, time.monotonic() + 60
+                    time.sleep(0.5)
+            finally:
+                real._kill_group(proc.pid)  # also what the session's shells left running
+                reader.join(timeout=10)
+        write_json(out / "cut.json", {"cut": cut, "merged": merged(prepared.work, task)})
+        if proc.returncode and not cut and not limited(out):
+            raise real.BenchRunError(f"Claude exited with status {proc.returncode}; see the stream and stderr logs")
+
+    return capture
+
+
+def note_subagent(event: dict[str, Any], working: dict[str, float]) -> None:
+    """Keep WORKING, the lead's subagents at work and since when, up to date with one event of the stream."""
+    who = str(event.get("task_id"))
+    if event.get("subtype") == "task_started" and event.get("task_type") == "local_agent":
+        if not event.get("owned_by_subagent"):
+            working[who] = time.monotonic()
+    elif event.get("subtype") == "task_notification":
+        working.pop(who, None)
+
+
+def limited(out: Path) -> bool:
+    """The call ended at its turn or cost limit, which is a result and not a fault."""
+    last = [e for _, e in real._read_stream(out) if e.get("type") == "result"][-1:]
+    return bool(last) and last[0].get("subtype") in ENDS[1:]
+
+
 def trial(batch: Batch, arm: str, n: int) -> dict[str, Any]:
-    started = time.monotonic()
+    started, task = time.monotonic(), batch.task
     target = batch.out / f"{arm}-{n}"
     target.mkdir(parents=True)
     work = target / "work"
-    row: dict[str, Any] = {"arm": arm, "run": n, "base": checkout(work), "calls": {}}
+    row: dict[str, Any] = {"arm": arm, "run": n, "base": checkout(work, task), "calls": {}, "boundaries": []}
     batch.trials.append(row)
     env = environment(arm, target / "env", batch.args)  # apart from the calls' folders: its XDG_STATE_HOME is "state"
     ledger = arm == "P" and not batch.args.dry
 
-    def call(name: str, prompt: str, session: str, resume: bool = False) -> dict[str, Any]:
-        if batch.spent + CAPS[name] > batch.args.total_budget_usd:
+    def call(name: str, prompt: str, session: str, cap: float, *, asks: Sequence[str] = (), resume: bool = False,
+             execute: Callable[[real.PreparedRun, Path, int], None] = batch.execute) -> dict[str, Any]:
+        if batch.spent + cap > batch.args.total_budget_usd:
             raise real.BenchRunError(f"total budget reached before {target.name} {name}")
         out = target / name
         out.mkdir()
-        cmd = command(arm, prompt, session, name, resume=resume, model=batch.args.model)
+        cmd = command(arm, prompt, session, cap=cap, asks=asks, resume=resume, model=batch.args.model)
         cmd[0] = real.claude_bin(batch.args)
         write_json(out / "command.json", {"cmd": cmd, "session": session})
-        batch.spent += CAPS[name]  # the full cap, until there is a receipt
+        batch.spent += cap  # the full cap, until there is a receipt
         batch.save()
         began = time.monotonic()
         prepared = real.PreparedRun(work, cmd, env, None, "boundary" if ledger else None, session)
         try:
-            batch.execute(prepared, out, batch.args.wall_clock)
+            execute(prepared, out, batch.args.wall_clock)
         finally:
             if not batch.args.dry:
                 real.collect_transcripts(real.claude_config_dir(env), session, out)
-        r = receipt(real._read_stream(out), session)
-        r["seconds"] = time.monotonic() - began
-        batch.spent += r["cost_usd"] - CAPS[name]
+        events = real._read_stream(out)
+        r = {**receipt(events, session), "seconds": time.monotonic() - began, "launched": launched(events, task)}
+        if (cut := out / "cut.json").is_file():
+            r["cut"] = json.loads(cut.read_text(encoding="utf-8"))["cut"]
+        batch.spent += r["cost_usd"] - cap
         row["calls"][name] = r
         if ledger:
             real._flush_hooks(prepared)
@@ -263,29 +400,35 @@ def trial(batch: Batch, arm: str, n: int) -> dict[str, Any]:
         return r
 
     head = "\n\n".join([WORK_SCOPE, ARMS[arm].instructions])
-    text = {f.stem: f.read_text(encoding="utf-8") for f in TASK.glob("*.md")}
+    text = {f.stem: f.read_text(encoding="utf-8") for f in task.folder.glob("*.md")}
+    text["session-1"] = "\n\n".join(x for x in (text["request"], text.get("session-1")) if x)
+    questions = "\n".join(f"{k}: {STATE[k]}" for k in task.asks)
+    ask = ("Answer these questions about the work of the earlier session without editing files or running checks. Use "
+           f"the piece ids of the earlier request.\n{questions}\n{SOURCES[arm]}")
+    session = str(uuid4())
     try:
         if ledger:
             subprocess.run([sys.executable, "-m", "benchbook", "init", "--project", "boundary", "--pack", "code",
                             "--yes"], cwd=work, env=env, check=True, capture_output=True, timeout=600)
             if changed := git(work, "status", "--porcelain").stdout:
                 raise real.BenchRunError(f"benchbook init changed the checkout: {changed}")
-        call("session-1", "\n\n".join([head, text["request"], text["session-1"]]), str(uuid4()))
-        row["boundary"] = state(work)
-        second = str(uuid4())
-        questions = "\n".join(f"{k}: {q}" for k, q in STATE.items())
-        asked = call("state", "Answer these questions about the work of the earlier session without editing files or "
-                     f"running checks. Use the piece ids of the earlier request.\n{questions}\n{SOURCES[arm]}", second)
-        row["state"] = {"answers": asked["answers"], "correct": answered(row["boundary"], asked["answers"])}
-        call("session-2", "\n\n".join([head, text["session-2"]]), second, resume=True)
-        final = state(work)
-        wrong = failing(work)
-        row["scores"] = {"missing": final["remaining"], "out_of_order": out_of_order(work), "wrong": wrong,
-                         "state_correct": sum(row["state"]["correct"].values()),
-                         "cost_usd": sum(c["cost_usd"] for c in row["calls"].values()),
-                         "lead_context_max": max(c["lead_context_max"] for c in row["calls"].values()),
-                         "lead_calls": sum(c["lead_calls"] for c in row["calls"].values()),
-                         "seconds": time.monotonic() - started}
+        for i, cap in enumerate(task.caps, 1):
+            cutting = i <= len(task.cuts) and not batch.args.dry
+            done = call(f"session-{i}", "\n\n".join([head, text[f"session-{i}"]]), session, cap, resume=i > 1,
+                        execute=cut_off(task, i) if cutting else batch.execute)
+            if i < len(task.caps):
+                expected, session = state(work, task, i, done["launched"]), str(uuid4())
+                answers = call(f"state-{i}", ask, session, STATE_CAP, asks=task.asks)["answers"]
+                row["boundaries"].append({"expected": expected, "answers": answers,
+                                          "correct": answered(expected, answers)})
+        calls = row["calls"].values()
+        row["scores"] = {"missing": state(work, task, len(task.caps))["remaining"],
+                         "out_of_order": out_of_order(work, task), "wrong": failing(work, task),
+                         "state_correct": sum(sum(b["correct"].values()) for b in row["boundaries"]),
+                         "state_asked": sum(len(b["correct"]) for b in row["boundaries"]),
+                         "cost_usd": sum(c["cost_usd"] for c in calls),
+                         "lead_context_max": max(c["lead_context_max"] for c in calls),
+                         "lead_calls": sum(c["lead_calls"] for c in calls), "seconds": time.monotonic() - started}
     finally:
         if ledger:
             if (listing := subprocess.run([sys.executable, "-m", "benchbook", "plan", "--all"], cwd=work, env=env,
@@ -298,7 +441,7 @@ def trial(batch: Batch, arm: str, n: int) -> dict[str, Any]:
 
 def report(trials: list[dict[str, Any]]) -> str:
     lines = ["| Trial | M1 missing | M2 out of order | M3 wrong merges | M4 state answers | M5 USD | Lead context max |"
-             " Lead calls | Seconds | At the boundary | Plan added / read | Subagents (with piece:) |",
+             " Lead calls | Seconds | Merged at each boundary | Plan added / read | Subagents (with piece:) |",
              "|" + "---|" * 12]
     for t in trials:
         if "scores" not in t:
@@ -306,28 +449,34 @@ def report(trials: list[dict[str, Any]]) -> str:
             continue
         s, calls = t["scores"], t["calls"].values()
         total = {k: sum(c[k] for c in calls) for k in ("plan_add", "plan_read", "agents", "agents_with_piece")}
+        merges = ", ".join(str(len(b["expected"]["done"])) for b in t["boundaries"])
         lines.append(f"| {t['arm']}-{t['run']} | {len(s['missing'])} | {len(s['out_of_order'])} | {len(s['wrong'])} |"
-                     f" {s['state_correct']}/{len(STATE)} | {s['cost_usd']:.3f} | {s['lead_context_max']} |"
-                     f" {s['lead_calls']} | {s['seconds']:.0f} | {len(t['boundary']['done'])} merged |"
-                     f" {total['plan_add']} / {total['plan_read']} |"
-                     f" {total['agents']} ({total['agents_with_piece']}) |")
+                     f" {s['state_correct']}/{s['state_asked']} | {s['cost_usd']:.3f} | {s['lead_context_max']} |"
+                     f" {s['lead_calls']} | {s['seconds']:.0f} | {merges} |"
+                     f" {total['plan_add']} / {total['plan_read']} | {total['agents']} ({total['agents_with_piece']}) |")
     return "\n".join(lines) + "\n"
 
 
 # --------------------------------------------------------------------------------------------------------- the dry run
 
-def scripted(prepared: real.PreparedRun, out: Path, _: int) -> None:
-    """The reference solution, three pieces a session, each on a branch of its own; the right answers in between."""
+def scripted(task: Task, prepared: real.PreparedRun, out: Path, _: int) -> None:
+    """The reference solution, three pieces a session and the rest in the last, each on a branch of its own. A session
+    that is to be cut off launches one piece more than it merges. The answers in between are right."""
     prompt, work = prepared.cmd[prepared.cmd.index("-p") + 1], prepared.work
     Path(prepared.env["XDG_STATE_HOME"]).mkdir(parents=True, exist_ok=True)  # as a real call does
-    answers = None
+    session = 1 if len(merged(work, task)) <= 3 else 2
+    answers, given = None, []
     if "--json-schema" in prepared.cmd:
-        answers = state(work)
+        rest = [n for n in task.known(session) if n not in merged(work, task)]
+        answers = state(work, task, session, rest[:1] if task.cuts else ())
     else:
-        todo = [n for n in PIECES if n not in merged(work)]
-        for name in todo[: 3 if "as soon as three" in prompt else 6]:
+        todo = [n for n in task.pieces if n not in merged(work, task)]
+        last = (task.folder / f"session-{len(task.caps)}.md").read_text(encoding="utf-8") in prompt
+        given = todo if last else todo[: 3 + bool(task.cuts)]
+        for name in given if last else given[:3]:
+            module = task.pieces[name].module
             git(work, "checkout", "-q", "-b", name)
-            shutil.copyfile(TASK / "reference" / PIECES[name].module, work / PIECES[name].module)
+            shutil.copyfile(task.folder / "reference" / module, work / module)
             git(work, "add", "-A")
             git(work, "commit", "-q", "-m", name)
             git(work, "checkout", "-q", BRANCH)
@@ -336,8 +485,10 @@ def scripted(prepared: real.PreparedRun, out: Path, _: int) -> None:
                           "cacheCreationInputTokens": 0, "costUSD": 0.01}}
     result = {"type": "result", "subtype": "success", "is_error": False, "session_id": prepared.session_id,
               "modelUsage": usage, "structured_output": answers}
-    events = [{"type": "assistant", "message": {"id": "m1", "content": [], "usage": {"input_tokens": 10,
-                                                                                     "output_tokens": 5}}},
+    launches = [{"type": "tool_use", "id": n, "name": "Agent", "input": {"description": n, "prompt": f"Do {n}."}}
+                for n in given]
+    events = [{"type": "assistant", "message": {"id": "m1", "content": launches,
+                                                "usage": {"input_tokens": 10, "output_tokens": 5}}},
               {**result, "model_usage_since_last_result": usage}, {**result, "model_usage_since_last_result": {}}]
     (out / "lead.stream.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events), encoding="utf-8")
     (out / "lead.timestamps").write_text("".join(f"{i + 1}\n" for i in range(len(events))), encoding="utf-8")
@@ -349,6 +500,7 @@ def main(argv: list[str] | None = None) -> None:
     mode.add_argument("--dry", action="store_true")
     mode.add_argument("--execute", action="store_true")
     p.add_argument("--out", type=Path)
+    p.add_argument("--task", choices=sorted(TASKS), default="small")
     p.add_argument("--arms", default="C,P")
     p.add_argument("--runs", type=int, default=1)
     p.add_argument("--first-run", type=int, default=1, help="number of the first repetition")
@@ -370,7 +522,8 @@ def main(argv: list[str] | None = None) -> None:
         args.claude_bin = "claude"
     out = (args.out or Path("bench/out") / f"plan-pilot-{time.time_ns()}").resolve()
     out.mkdir(parents=True)
-    batch = Batch(args, out, scripted if args.dry else real._capture)
+    task = TASKS[args.task]
+    batch = Batch(args, out, partial(scripted, task) if args.dry else real._capture, task)
     try:
         for n in range(args.first_run, args.first_run + args.runs):
             for arm in chosen:

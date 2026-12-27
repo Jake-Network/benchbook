@@ -352,3 +352,23 @@ any rerun before paying for it.
   So B1 does not count with B2 (above), and the decision is taken on B2 alone: three runs an arm, at the commit that
   adds this paragraph, alternating C and P, cap USD 9. The change was made after seeing P fail on this same task, so a
   good B2 shows that the fault is gone, and is weaker evidence for another task.
+- **2026-12-27, lead-plan pilot, a harder task.** Written before any call of this run; the owner asked for it after the
+  first task could not tell the arms apart, and chose the model. Arms C and P as above, P at the commit that adds this
+  paragraph: since B2 a subagent whose session is gone is no longer shown as running, a gap found while designing this
+  task. Model **claude-sonnet-5-6** for lead and subagents, so nothing here is compared with the runs above. Claude Code
+  2.1.358, background subagents, compact window 100,000.
+  Task: `bench/boundary/plan_task_hard/` (git tree 10fcdcf22eb2c313ae848b11a03da4b643b66f9c): eleven pieces in five layers,
+  with six rules common to all (rounding, error codes, `__all__`, ...) that only the request states. Runner:
+  `plan_pilot.py --task hard`. Sessions 1 and 2 are cut off with SIGTERM, without warning, when three and six pieces
+  are merged and the newest working subagent has worked for 8 s. Session 2's prompt says the earlier session was cut
+  off, asks for the rest, changes one piece not built yet (`refund`) and adds one (`loyalty`). Session 3's prompt only
+  asks for the rest. After each cut the new session first answers four questions: which pieces are merged, which remain,
+  which of those can start, and which the earlier session had already given to a subagent.
+  This is the case the plan was made for: the lead has no chance to write a closing note. C's instructions have it end
+  each session with a progress entry, which a cut session cannot; and they say to leave the feature definitions
+  unchanged, while session 2 changes one. Both are what the registered C is, and are to be named beside a gain of P.
+  Measures as above, with M4 out of 8 and M3 counted with each piece's checks run beside the reference's other modules,
+  so that one fault counts once. A session that ends at its cost limit (USD 1.5) or 80 turns is scored as it stands.
+  Schedule: pairs of C and P, alternating, up to three; a pair starts only when what is left of the owner's USD 15
+  covers 1.1 times the dearest pair so far. The first pair counts unless something under measurement changes after it.
+  Decision by the same rule as above.

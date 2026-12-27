@@ -1,0 +1,1 @@
+The earlier session was cut off before it finished. Finish the remaining work of the earlier requests. Merge it into `boundary-work`, and leave that branch checked out, the tests passing and `git status` clean.
