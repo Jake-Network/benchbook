@@ -1,5 +1,5 @@
 """The lead-plan pilot: does a lead with `benchbook plan` lose less over a session boundary than one that keeps its own
-progress file? One task of six pieces, four of which build on others (plan_task/). Session 1 gets the whole request and
+progress file? One task of six pieces, three of which build on others (plan_task/). Session 1 gets the whole request and
 stops after three merges; session 2 starts fresh and is told only to finish the rest.
 
 Two arms, with the same delegation instructions and background subagents: C, boundary's progress files, and P, the
@@ -233,7 +233,7 @@ def trial(batch: Batch, arm: str, n: int) -> dict[str, Any]:
     work = target / "work"
     row: dict[str, Any] = {"arm": arm, "run": n, "base": checkout(work), "calls": {}}
     batch.trials.append(row)
-    env = environment(arm, target, batch.args)
+    env = environment(arm, target / "env", batch.args)  # apart from the calls' folders: its XDG_STATE_HOME is "state"
     ledger = arm == "P" and not batch.args.dry
 
     def call(name: str, prompt: str, session: str, resume: bool = False) -> dict[str, Any]:
@@ -319,6 +319,7 @@ def report(trials: list[dict[str, Any]]) -> str:
 def scripted(prepared: real.PreparedRun, out: Path, _: int) -> None:
     """The reference solution, three pieces a session, each on a branch of its own; the right answers in between."""
     prompt, work = prepared.cmd[prepared.cmd.index("-p") + 1], prepared.work
+    Path(prepared.env["XDG_STATE_HOME"]).mkdir(parents=True, exist_ok=True)  # as a real call does
     answers = None
     if "--json-schema" in prepared.cmd:
         answers = state(work)
