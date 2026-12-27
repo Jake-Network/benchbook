@@ -132,8 +132,13 @@ def targets(lg: Ledger, states: Sequence[str] | None = None, pieces: Sequence[st
     if states is not None and (bad := [s for s in states if s not in STATES]):
         raise BenchbookError(f"--state: {', '.join(bad)} is not one of {', '.join(STATES)}")
     rows = status_pieces(lg, _ALL)
+    was = {r["piece"] for r in rows}
     if planned := last_tries(lg):  # the plan judges a piece at its last try's commit, not at its newest report's
-        rows = [r for r in rows if r["piece"] not in planned] + status_pieces(lg, _ALL, planned)
+        rows = [r for r in rows if r["piece"] not in planned] + status_pieces(
+            lg, _ALL, {name: commit for name, commit in planned.items() if commit})
+        if waiting := [p for p in pieces if p in planned and planned[p] is None and p in was]:
+            raise BenchbookError(f"--piece: the last try of {', '.join(waiting)} has nothing to re-run "
+                                 "(benchbook plan says what it waits for)")
     with lg._conn() as conn:
         suspected = set(status_params(conn, lg.project_id)["suspected"])
     refuted = {(r["piece"], r["commit"]): r["signature"] for r in lg.sql_internal(_REFUTED_BY, (lg.project_id,))}

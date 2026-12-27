@@ -351,13 +351,21 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   stopped subagent. Taking the newest report and adding exceptions by time came first, and each review found another
   order of events in which an earlier try's result stood for a later one: a late verdict, a retraction, an old session's
   subagent. With the commit chosen before any verdict is read, the order results come in does not matter.
-- **Events are ordered by the ledger, and by the hooks' clock only within a session.** A spool entry that is tried again
-  is recorded after later ones, so each says when its hook ran, and how long it waited when that was long. That time is
-  made to go forward within a session, but another session or the ledger may have another clock: sorting everything by
-  it put a cut session's subagent after the one that replaced it.
+- **What work was begun for, and what the lead chose, are recorded when they happen.** A subagent's start and the start
+  of the lead's `check verify` are events of the card, so their place among its changes says which requirements they
+  were for. Choosing the commit first was not enough while both were still inferred afterwards: from a run's end, which
+  comes after a change made while it ran, and from a link of the lead's run, which any worker can make to any report.
+- **Events are ordered by the ledger, and by the hooks' clock within a machine.** A spool entry is recorded after what
+  happened while it waited, so each says when its hook ran, by one clock that all sessions and commands of the machine
+  share and that only goes forward. A clock for each session came first and could not tell a start from a change made in
+  another session. Two machines' clocks do not compare: sorting everything by them put a cut session's subagent after the
+  one that replaced it. Between them only an entry that waited over two minutes is moved.
 - **What the plan tells the lead to run must move the piece.** The plan reads reports, so a lead's `check verify` of
   a planned piece links its run to one without being told whose, and `check reverify` takes the commit the plan judges.
   Another role's run stays beside the reports: CI's or a subagent's is not the lead's word.
+- **What a hook puts aside belongs to its project and writer.** A session can go on in another project or with another
+  token, and the spool is of the ledger and writer, so an open call and a report put aside carry both and no other hook
+  takes them.
 - **A report that cannot say its piece waits for the call that can.** SubagentStop may come before the transcript is
   written; re-running it under its branch's name first and correcting that later gave one report two pieces.
 - **A start is recorded before the subagent runs** (PreToolUse), since a foreground subagent's PostToolUse comes only at

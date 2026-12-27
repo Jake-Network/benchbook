@@ -51,6 +51,9 @@ RELATIONS = ("supports", "refutes", "derived_from", "depends_on", "supersedes", 
 ORACLES = ("metric", "rerun", "pytest", "lean", "human", "llm_judge", "none", "environment")
 NON_LLM_ORACLES = ("metric", "rerun", "pytest", "lean", "human")
 CARD_TAG = "plan-card"  # a piece of the lead's plan (code/plan.py), which alone makes, changes and cancels them
+# The one test for a card, for a query with the tasks as t. A task may have the tag from before it was reserved.
+IS_CARD = f"('{CARD_TAG}' = ANY(t.tags) AND t.max_attempts = 0 AND jsonb_typeof(t.spec -> 'piece') = 'string')"
+UNREPORTED = "unreported"  # the reporter of a commit a lead verified though no one had given it as done
 _CARD_ONLY = f"{CARD_TAG} marks the pieces of the lead's plan (benchbook plan add)"
 CLAIM_STATUSES = ("supported", "refuted", "inconclusive", "verified", "superseded", "retracted")
 # §6.1: transitions the SDK accepts without force=True
@@ -576,14 +579,17 @@ class Ledger:
                               "without task_id")
 
     def _event(self, conn: psycopg.Connection[Any], task_id: UUID, event: str, detail: dict[str, Any],
-               agent: str | None = None) -> None:
+               agent: str | None = None) -> int:
+        """Returns the event's id."""
         # clock_timestamp(), not the transaction's start: a claim can wait for the task locks, and a takeover's time
         # (LeaseLost) is when it happened.
-        conn.execute(
+        row = conn.execute(
             "INSERT INTO benchbook.task_events(project_id,task_id,event,agent_id,detail,created_at)"
-            " VALUES (%s,%s,%s,%s,%s,clock_timestamp())",
+            " VALUES (%s,%s,%s,%s,%s,clock_timestamp()) RETURNING id",
             (self.project_id, task_id, event, agent if agent is not None else self.agent, Jsonb(detail)),
-        )
+        ).fetchone()
+        assert row is not None
+        return int(row["id"])
 
     def lease_default(self) -> int:
         """settings.lease_seconds (default 900): the lease a claim gets when the caller names none."""
@@ -901,8 +907,8 @@ class Ledger:
         tid = self._rid(task_id, "task")
         assert tid is not None
         with self._intent_transaction() as conn:
-            card = conn.execute("SELECT spec ->> 'piece' AS piece FROM benchbook.tasks WHERE project_id=%s AND id=%s"
-                                " AND %s = ANY(tags)", (self.project_id, tid, CARD_TAG)).fetchone()
+            card = conn.execute("SELECT t.spec ->> 'piece' AS piece FROM benchbook.tasks t WHERE t.project_id=%s"
+                                f" AND t.id=%s AND {IS_CARD}", (self.project_id, tid)).fetchone()
             if card is not None:  # a piece that comes after it would wait for good
                 raise BenchbookError(f"{short('task', tid)} is a piece of the plan: benchbook plan cancel "
                                      f"{card['piece']}")

@@ -35,8 +35,9 @@ benchbook --agent lead plan cancel sum-column -m "not needed"
   requirements are refused for a piece that was ever verified or merged, also while a follow-up of it runs: give that
   work another name.
 - **A result counts for the requirements it was begun under.** When the goal or the requirements change while a
-  subagent works or its re-run waits, what it reports reads `needs you` and opens no later piece. Launch the piece
-  again, or verify the commit yourself if it does what the card asks now. A change of `paths` or `after` keeps it.
+  subagent works, its re-run waits or your own `check verify` runs, the result reads `needs you` and opens no later
+  piece, merged or not. Launch the piece again, or verify the commit (again) if it does what the card asks now. A change
+  of `paths` or `after` keeps it.
 - **`cancel`** refuses a piece that another one still comes after. `benchbook task cancel` refuses every piece of the
   plan and names this command.
 
@@ -59,7 +60,9 @@ the piece's name. The other harnesses record no starts, so the same holds there.
 ## The states
 
 A piece's state is that of its last try: the commit the subagent launched or resumed last gave as done, or one the lead
-verified itself since. The verdict of an earlier try, however late it comes, does not stand for a later one.
+verified itself since. The verdict of an earlier try, however late it comes, does not stand for a later one. When an
+earlier subagent is still at work, the note says `an earlier subagent has not ended`. `commit` in the JSON is the commit
+the state is about.
 
 ```
 plan: 4 open, 1 needs you, 2 merged
@@ -87,7 +90,9 @@ blocked    invoice     t:e8d2465c  after tax-rules, discounts
 - **What the lead verifies itself** counts: `benchbook --agent lead check verify <piece> <commit>` replaces a subagent
   that ended without `DONE`, gave a wrong sha, was stopped or was never allowed to start. It can also go back to an
   earlier try's commit. For a planned piece the run goes to the piece's report of that commit, or to a new one; it needs
-  no `--reported-by`. `check reverify` re-runs the last try's commit.
+  no `--reported-by`. The choice counts from the moment the command starts and lasts while its run stands: once that run
+  is invalidated, the last try speaks again. A run with `--no-decide` or `--checks` is no choice, nor is a link to
+  someone's report. `check reverify` re-runs the last try's commit, and says so when that has nothing to re-run.
 - **A call that was refused** reads `running` until the lead's next prompt, then the piece is what it was before.
 - **A second launch** is counted in the note (`attempt 2`).
 - **A session that was cut off** leaves its subagents without an end. The next session sees `started 12m ago in another
@@ -105,6 +110,8 @@ blocked    invoice     t:e8d2465c  after tax-rules, discounts
 
 ## Limits
 
+- When the plan changes on one machine and subagents are launched on another, a launch that was recorded within two
+  minutes after the change counts as made after it. On one machine the order is exact.
 - A project has one plan. Two leads in one project share it.
 - A squash is recognised while the piece's files are as it left them, and a cherry-pick or squash with changes of its
   own is not. Such a piece reads `to merge` although it is in. Take it out with `plan cancel`, after adding the pieces

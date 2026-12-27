@@ -267,6 +267,14 @@ class World:
         self.rerun.link(r.experiment_id, "supports" if ok else "refutes", c)
         return c
 
+    def word(self, sha: str, claim: Any, ok: bool = True) -> Any:
+        """The lead's own check verify of a commit that is reported, as it records one."""
+        begun = plan.begin(self.lead, "a", sha, True)
+        run = self.lead.record_experiment({"piece": "a", "checks": ["unit"]}, {"checks_passed": int(ok),
+                                          "checks_total": 1}, code_ref=sha, trace_ref=begun)
+        self.lead.link(run.id, "supports" if ok else "refutes", claim)
+        return run.id
+
     def see(self, piece: str, repo: bool = True) -> tuple[str, str]:
         b = plan.board(self.lead, self.repo if repo else None)
         i = next(i for i in b.items if i.piece == piece)
@@ -426,7 +434,9 @@ def test_what_the_lead_does_itself_ends_a_start_without_an_end(world: World, eve
     sha = world.commit("a")
     world.event("a", event, minutes=25, call="toolu_1")
     assert world.see("a")[0] == "running"
-    _verify(world.db_url, world.project, "a", sha)
+    claim = _verify(world.db_url, world.project, "a", sha)
+    assert world.see("a")[0] == "running"  # someone else's report and re-run
+    world.word(sha, claim)
     assert world.see("a") == ("to merge", f"verified at {sha[:7]}")
     world.merge(sha)
     assert world.see("a") == ("merged", "")
@@ -500,8 +510,7 @@ def test_a_result_of_before_the_card_changed_is_not_the_new_works(world: World, 
     assert world.see("b") == ("blocked", "after a")
     world.merge(sha)
     assert world.see("a")[0] == state and world.see("b")[0] == "blocked"
-    own = attempt(world.lead, "a", status="ok", sha=sha)  # the lead checks it against the card as it is now
-    world.lead.link(own.experiment_id, "supports", claim)
+    world.word(sha, claim)  # the lead checks it against the card as it is now
     assert world.see("a") == ("merged", "") and world.see("b") == ("ready", "")
 
 
@@ -549,16 +558,16 @@ def test_work_whose_verdict_was_taken_back_is_not_finished(world: World) -> None
 
 
 @pytest.mark.parametrize("behind", [60, -60])
-def test_the_hooks_clock_need_not_agree_with_the_ledgers(world: World, behind: int) -> None:
-    """Order across sessions, and against a change of the card, is the ledger's; a clock a minute off changed it."""
+def test_the_clocks_of_two_machines_need_not_agree(world: World, behind: int) -> None:
+    """Between them, and a third that changed the card, the order is the ledger's; a clock a minute off changed it."""
     import time
 
     at = time.time_ns() - behind * 10**9
     add(world.lead, "a: another goal")
     sha = world.commit("a")
-    world.event("a", "launched", "lost", session="before", at=at + 100 * 10**9)  # its clock was ahead
-    world.event("a", "launched", "s2", session="now", at=at)
-    world.event("a", "ended", "s2", session="now", at=at + 1, commit=sha)
+    world.event("a", "launched", "lost", session="before", clock="one", at=at + 100 * 10**9)
+    world.event("a", "launched", "s2", session="now", clock="two", at=at)
+    world.event("a", "ended", "s2", session="now", clock="two", at=at + 1, commit=sha)
     _verify(world.db_url, world.project, "a", sha)
     assert world.see("a") == ("to merge", f"verified at {sha[:7]}")
 
@@ -582,7 +591,7 @@ def test_a_reverify_is_of_the_last_try_and_no_choice_of_the_leads(world: World) 
 
 
 def _check(world: World, commit: str, *, who: str = "lead", role: str = "orchestrator", ok: bool = True,
-           **options: Any) -> Any:
+           name: str = "a", **options: Any) -> Any:
     """check verify through its function, with one declared check that passes or whose [verify] prepare fails."""
     from benchbook.checks import verify
 
@@ -596,7 +605,7 @@ def _check(world: World, commit: str, *, who: str = "lead", role: str = "orchest
     git(world.repo, "merge", "-q", "-m", "with checks", "main")
     sha = git(world.repo, "rev-parse", "HEAD")
     git(world.repo, "checkout", "-q", "main")
-    return sha, verify.verify(agent(world.db_url, world.project, who, role), "a", sha, repo=world.repo, base="main",
+    return sha, verify.verify(agent(world.db_url, world.project, who, role), name, sha, repo=world.repo, base="main",
                               **options)
 
 
@@ -651,8 +660,7 @@ def test_an_end_recorded_after_an_outage_keeps_its_time(world: World) -> None:
     _verify(world.db_url, world.project, "a", sha)  # by the lead, after the end that is not recorded yet
     [claim] = world.lead.sql_internal("SELECT id FROM benchbook.claims WHERE project_id = %s AND kind = 'completion'",
                                       (world.project,))
-    own = attempt(world.lead, "a", status="ok", sha=sha)
-    world.lead.link(own.experiment_id, "supports", claim["id"])
+    world.word(sha, claim["id"])
     world.event("a", "ended", commit=None, session="s", at=1, late=10 * 60 * 10**9)
     assert world.see("a") == ("to merge", f"verified at {sha[:7]}")
 
@@ -719,8 +727,7 @@ def test_a_late_verdict_of_an_earlier_try_does_not_replace_the_last_ones(world: 
     assert world.see("b") == ("blocked", "after a")
     [claim] = world.lead.sql_internal("SELECT id FROM benchbook.claims WHERE project_id = %s"
                                       " AND payload ->> 'commit' = %s", (world.project, first))
-    own = attempt(world.lead, "a", status="ok", sha=first)  # unless the lead goes back to it
-    world.lead.link(own.experiment_id, "supports", claim["id"])
+    world.word(first, claim["id"])  # unless the lead goes back to it
     assert world.see("a") == ("to merge", f"verified at {first[:7]}")
 
 
@@ -865,6 +872,201 @@ def test_an_empty_plan_says_how_to_start_one(db_url: str, code: str) -> None:
     assert plan.render(plan.board(agent(db_url, code), None)).startswith("plan: empty (benchbook plan add")
 
 
+# The second external review of PR #85.
+
+def _again(world: World, sha: str, *, who: str = "lead", role: str = "orchestrator", name: str = "a",
+           **options: Any) -> Any:
+    """check verify of a commit _check made, which declares its checks."""
+    from benchbook.checks import verify
+
+    return verify.verify(agent(world.db_url, world.project, who, role), name, sha, repo=world.repo, base="main",
+                         **options)[1]
+
+
+def _decided(world: World, target: Any, status: str) -> None:
+    agent(world.db_url, world.project, "human", "human").decide(target, status, "human", "wrong")
+
+
+@pytest.mark.parametrize("tried", [True, False])
+def test_a_change_during_the_leads_verification_is_not_what_it_verified(world: World, monkeypatch: pytest.MonkeyPatch,
+                                                                       tried: bool) -> None:
+    """1: the card changed while the checks ran, and the run counted for what it asks now."""
+    from benchbook.checks import rerun
+
+    if tried:
+        world.event("a", "launched")
+        world.event("a", "ended", commit=None)
+    real = rerun.run_checks
+
+    def changed(*args: Any, **more: Any) -> Any:
+        assert add(world.lead, "a: something different") == ["changed"]
+        return real(*args, **more)
+
+    with monkeypatch.context() as m:
+        m.setattr(rerun, "run_checks", changed)
+        sha, _ = _check(world, world.commit("a"))
+    state, note = world.see("a")
+    assert state == "needs you" and "before the card changed" in note and world.see("b") == ("blocked", "after a")
+    world.merge(sha)
+    assert world.see("a")[0] == "needs you" and world.see("b") == ("blocked", "after a")
+    _again(world, sha)
+    assert world.see("a") == ("merged", "") and world.see("b") == ("ready", "")
+
+
+def test_a_merge_of_what_was_begun_before_the_change_opens_nothing(world: World) -> None:
+    """2: the report was made after the change, so its merge counted, though its subagent had started before it."""
+    sha = world.commit("a")
+    world.event("a", "launched")
+    assert add(world.lead, "a: something different") == ["changed"]
+    assert (world.see("a")[0], world.see("b")[0]) == ("running", "blocked")
+    world.event("a", "ended", commit=sha)
+    _verify(world.db_url, world.project, "a", sha)
+    assert (world.see("a")[0], world.see("b")[0]) == ("needs you", "blocked")
+    world.merge(sha)
+    assert (world.see("a")[0], world.see("b")[0]) == ("needs you", "blocked")
+    world.event("a", "launched", "s2")
+    assert (world.see("a")[0], world.see("b")[0]) == ("running", "blocked")
+
+
+@pytest.mark.parametrize("run", ["no decision", "of the claim", "of another piece"])
+def test_a_link_does_not_make_the_leads_word(world: World, run: str) -> None:
+    """3: a worker linked a run the lead had recorded for something else to an earlier report, which then stood for
+    the piece."""
+    sha, (_, first) = _check(world, world.commit("a"))
+    assert world.see("a")[0] == "to merge"
+    if run == "of another piece":
+        other, (_, rec) = _check(world, world.commit("c"), name="c")
+        world.event("a", "launched", "s2")
+    else:
+        if run == "no decision":
+            rec = _again(world, sha, decide=False)
+            assert rec.claim_id is None
+        world.event("a", "launched", "s2")
+        if run == "of the claim":
+            rec = _again(world, sha, claim=str(first.claim_id), decide=False)
+    assert world.see("a")[0] == "running"
+    if run != "of the claim":
+        world.impl.link(rec.experiment_id, "supports", first.claim_id)
+    assert world.see("a") == ("running", "0m") and world.see("b") == ("blocked", "after a")
+
+
+def test_a_choice_goes_with_the_run_it_was_made_by(world: World) -> None:
+    """3: the lead went back to the first commit, then found that run invalid. The last try speaks again."""
+    first, _ = _check(world, world.commit("a"), who="ci", role="harness")
+    second = world.commit("a2")
+    for who, sha in (("s1", first), ("s2", second)):
+        world.event("a", "launched", who)
+        world.event("a", "ended", who, commit=sha)
+    _verify(world.db_url, world.project, "a", first)
+    world.ran("a", second, ok=False)
+    rec = _again(world, first)
+    assert world.see("a") == ("to merge", f"verified at {first[:7]}")
+    _decided(world, rec.experiment_id, "invalidated")
+    assert world.see("a")[1].startswith(f"re-run of {second[:7]} failed")
+
+
+def test_a_choice_stands_by_the_reverify_that_replaced_its_run(world: World) -> None:
+    """The lead chose the commit; that its run then met a broken environment does not take the choice back."""
+    sha = world.commit("a")
+    world.event("a", "launched")
+    world.event("a", "ended", commit=None)
+    claim = world.report("a", sha)
+    failed = world.word(sha, claim, ok=False)
+    assert world.see("a")[1].startswith(f"re-run of {sha[:7]}") or world.see("a")[1].startswith("re-runs of")
+    again = world.lead.record_experiment({"piece": "a", "checks": ["unit"]}, {"checks_passed": 1, "checks_total": 1},
+                                         code_ref=sha, trace_ref={"source": "reverify"})
+    world.lead.link(again.id, "supports", claim)
+    world.lead.decide(failed, "invalidated", "environment", "the database was down")
+    assert sha[:7] in world.see("a")[1] and "without DONE" not in world.see("a")[1]
+
+
+def test_a_change_during_someone_elses_verification(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """1: CI's run of before the change makes the report after it."""
+    from benchbook.checks import rerun
+
+    real = rerun.run_checks
+
+    def changed(*args: Any, **more: Any) -> Any:
+        add(world.lead, "a: something different")
+        return real(*args, **more)
+
+    monkeypatch.setattr(rerun, "run_checks", changed)
+    sha, (_, rec) = _check(world, world.commit("a"), who="ci", role="harness", reported_by="impl-a")
+    assert rec.claim_id is not None and world.see("a") == ("ready", "")
+    world.merge(sha)
+    assert world.see("b") == ("blocked", "after a")
+
+
+@pytest.mark.parametrize("retracted", [True, False])
+def test_a_reverify_does_not_take_an_earlier_commit(world: World, retracted: bool) -> None:
+    """5: while nothing of the last try can be re-run, reverify and the JSON named the first try's commit."""
+    from benchbook.checks import reverify
+
+    first, second = world.commit("a"), world.commit("a2")
+    world.event("a", "launched")
+    world.event("a", "ended", commit=first)
+    world.ran("a", first, ok=False)
+    assert [t.commit for t in reverify.targets(world.lead, ["rerun_mismatch"]).targets] == [first]
+    world.event("a", "launched", "s2")
+    world.event("a", "ended", "s2", commit=second)
+    if retracted:
+        _decided(world, world.report("a", second), "retracted")
+    assert world.see("a")[0] == ("needs you" if retracted else "checking")
+    assert plan.show(world.lead, "a", world.repo)["commit"] == second
+    assert reverify.targets(world.lead, ["rerun_mismatch"]).targets == []
+    with pytest.raises(BenchbookError, match="benchbook plan"):
+        reverify.targets(world.lead, pieces=["a"])
+
+
+@pytest.mark.parametrize("status", ["retracted", "superseded"])
+def test_a_verification_after_a_retraction_decides(world: World, status: str) -> None:
+    """6: the plan's own command reused the retracted claim, which nothing can decide any more."""
+    sha, (_, first) = _check(world, world.commit("a"))
+    if status == "retracted":
+        _decided(world, first.claim_id, status)
+        assert world.see("a")[1].startswith("its report was retracted")
+    else:
+        world.lead.decide(first.claim_id, status, "human", "x")
+    rec = _again(world, sha)
+    assert rec.claim_id != first.claim_id and rec.outcome.decision == "verified"
+    assert world.see("a") == ("to merge", f"verified at {sha[:7]}")
+
+
+def test_the_session_at_work_is_the_one_that_started_last(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """8: a terminal took the session whose start was recorded last, a retried one of a session that is gone."""
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    world.event("c", "launched", "n1", session="new", minutes=2)
+    world.event("a", "launched", "o1", session="old", late=10 * 60 * 10**9)
+    assert world.see("c") == ("running", "2m")
+    assert world.see("a")[0] == "needs you" and "another session" in world.see("a")[1]
+
+
+@pytest.mark.parametrize("done", [True, False])
+def test_the_last_try_speaks_while_an_earlier_one_works(world: World, done: bool) -> None:
+    """9: two subagents at work on one piece hid the last one's result until the first ended."""
+    sha = world.commit("a")
+    world.event("a", "launched", "s1")
+    world.event("a", "launched", "s2")
+    assert world.see("a") == ("running", "0m, attempt 2")
+    world.event("a", "ended", "s2", commit=sha if done else None)
+    if done:
+        _verify(world.db_url, world.project, "a", sha)
+    state, note = world.see("a")
+    assert note.endswith("an earlier subagent has not ended")
+    assert state == ("to merge" if done else "needs you") and world.see("b")[0] == ("ready" if done else "blocked")
+
+
+def test_a_task_that_only_has_the_cards_tag_is_cancelled_as_one(world: World) -> None:
+    """The tag was free before it was reserved; such a task was refused with `benchbook plan cancel None`."""
+    with world.lead._conn() as conn:
+        ids = [world.lead._create_task(conn, {"title": "Old", "tags": [plan.PLAN_TAG], "spec": spec})
+               for spec in ({}, {"piece": "a"})]
+    for i in ids:
+        assert world.lead.cancel_task(i, "not now").status == "cancelled"
+        assert "plan show" not in lookup.render(world.lead.get(str(i)))
+    assert names(world.lead) == ["a", "b", "c"]
+
+
 # ------------------------------------------------------------------------------------- starts and ends, from the hooks
 
 AGENT = "ae785e1382aca2ff8"  # the subagent of the background fixtures
@@ -974,7 +1176,7 @@ def test_a_background_subagent_runs_and_ends(session: Session) -> None:
     session.launch(prompt)
     [entry] = session.queued()
     assert entry["event"] == plan_events.EVENT and "secret" not in json.dumps(entry)
-    assert isinstance(entry["data"].pop("at"), int)
+    assert isinstance(entry["data"].pop("at"), int) and entry["data"].pop("clock")
     assert entry["data"] == {"kind": "launched", "piece": "media-upload", "agent": AGENT, "session": "s-plan",
                              "call": "toolu_01FxzGLp9zqU42GTDHvTeRU9"}
     session.settle()
@@ -1021,7 +1223,7 @@ def test_a_foreground_subagent_of_a_session_cut_off_was_started(session: Session
     prompt = "piece: media-upload\nImplement it."
     assert session.call(prompt) == ""
     [entry] = session.queued()
-    assert isinstance(entry["data"].pop("at"), int)
+    assert isinstance(entry["data"].pop("at"), int) and entry["data"].pop("clock")
     assert entry["data"] == {"kind": "launching", "piece": "media-upload", "agent": None, "session": "s-plan",
                              "call": "toolu_1"}
     session.settle()
@@ -1322,6 +1524,109 @@ def test_a_launch_without_a_piece_imports_nothing_for_the_plan(tmp_path: Path) -
     assert p.returncode == 0, p.stderr
     loaded = {m.removeprefix("benchbook.") for m in p.stdout.split()}
     assert not loaded & {"hooks.citations", "hooks.spooler", "code.findings", "checks.run", "code.plan"}, loaded
+
+
+# The second external review of PR #85.
+
+def test_a_start_another_session_changed_the_card_after(session: Session) -> None:
+    """1: the start waited in the spool while another session changed the card, and was read as one of after it."""
+    prompt = "piece: media-upload\nImplement it."
+    sha = piece(session.repo, "media-upload", {"impl.txt": "fixed\n"})
+    session.launch(prompt)
+    session.monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s-other")
+    assert add(session.lead, "media-upload: another goal") == ["changed"]
+    session.monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s-plan")
+    session.settle()
+    session.wrote(prompt)
+    session.stop(f"DONE {sha}")
+    session.settle()
+    state, note = session.see("media-upload")
+    assert state == "needs you" and "before the card changed" in note
+    assert session.see("next") == ("blocked", "after media-upload")
+
+
+@pytest.mark.parametrize("other", ["project", "ledger"])
+@pytest.mark.parametrize("by", ["prompt", "return"])
+def test_a_held_report_is_not_given_to_another_project(session: Session, monkeypatch: pytest.MonkeyPatch,
+                                                       tmp_path: Path, other: str, by: str) -> None:
+    """4: the session went on in another project or as another writer, which took what the first had put aside."""
+    sha = piece(session.repo, "branch-one", {"impl.txt": "fixed\n"})
+    prompt = "piece: media-upload\nImplement it."
+    session.call(prompt)
+    session.stop(f"DONE {sha}")
+    before = session.queued()
+    with monkeypatch.context() as m:
+        if other == "project":
+            m.setenv("BENCHBOOK_PROJECT", "another")
+        else:
+            m.setattr(spooler, "_spool_dir", lambda: tmp_path / "another")
+        if by == "prompt":
+            session.hook(session.data("user_prompt_submit.json"), "notes")
+            assert session.queued() == (before if other == "project" else [])
+        else:
+            session.call(prompt, "toolu_9")
+            data = session.data("post_tool_use_agent.json", tool_use_id="toolu_9")
+            data["tool_input"]["prompt"] = prompt  # without its agent's id: matched by what it says
+            data["tool_response"].pop("agentId", None)
+            data["tool_response"]["content"][0]["text"] = f"DONE {sha}"
+            session.hook(data)
+    now = [e for e in session.queued() if e["project"] == session.lead.project_id]
+    assert now == before
+    session.hook(session.data("user_prompt_submit.json"), "notes")
+    mine = [e for e in session.queued() if e["project"] == session.lead.project_id]
+    assert sorted(e["data"].get("kind", e["event"]) for e in mine) == ["launching", "unanswered", "verify-request"]
+
+
+def test_a_returned_calls_report_is_matched_as_the_re_run_reads_it(session: Session) -> None:
+    """7: without the agent's id the texts were compared as they came; one newline more made two reports of one."""
+    sha = piece(session.repo, "branch-one", {"impl.txt": "fixed\n"})
+    prompt = "piece: media-upload\nImplement it."
+    session.call(prompt)
+    session.stop(f"DONE {sha}\n")  # no transcript yet
+    data = session.data("post_tool_use_agent.json", tool_use_id="toolu_1")
+    data["tool_input"]["prompt"] = prompt
+    data["tool_response"].pop("agentId", None)
+    data["tool_response"]["content"][0]["text"] = f"DONE {sha}"
+    session.hook(data)
+    assert [e["data"]["piece"] for e in session.queued() if e["event"] == "verify-request"] == ["media-upload"]
+
+
+def test_an_end_the_spool_refused_is_recorded_by_the_return(session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    """7: the end left its mark before it was queued, so the return of the call did not record it again."""
+    prompt = "piece: media-upload\nImplement it."
+
+    def full(*args: Any, **more: Any) -> None:
+        raise OSError("No space left on device")
+
+    session.call(prompt)
+    session.wrote(prompt)
+    with monkeypatch.context() as m:
+        m.setattr(spooler, "_write_spool", full)
+        session.stop("I stopped.")
+    session.returned(prompt, "I stopped.")
+    session.settle()
+    assert session.see("media-upload") == ("needs you", "subagent ended without DONE")
+
+
+@pytest.mark.parametrize("by", ["prompt", "return"])
+def test_a_held_end_the_spool_refused_is_tried_again(session: Session, monkeypatch: pytest.MonkeyPatch,
+                                                     by: str) -> None:
+    prompt = "piece: media-upload\nImplement it."
+
+    def full(*args: Any, **more: Any) -> None:
+        raise OSError("No space left on device")
+
+    session.call(prompt)
+    session.stop("I stopped.")
+    session.wrote(prompt)
+    with monkeypatch.context() as m:
+        m.setattr(spooler, "_write_spool", full)
+        if by == "prompt":
+            session.hook(session.data("user_prompt_submit.json"), "notes")
+        else:
+            session.returned(prompt, "I stopped.")
+    session.hook(session.data("user_prompt_submit.json"), "notes")
+    assert [e["data"]["kind"] for e in session.queued()].count("ended") == 1
 
 
 # --------------------------------------------------------------------------------------------------------- the brief

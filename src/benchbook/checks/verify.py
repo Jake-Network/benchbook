@@ -96,7 +96,6 @@ class Report:
     mentions: list[str] = field(default_factory=list)
 
 
-UNREPORTED = "unreported"  # the reporter of a commit a lead verified though no one had given it as done
 
 
 @dataclass
@@ -444,18 +443,21 @@ def verify(lg: Ledger, piece: str, commit: str, *, repo: Path, base: str | None 
     repo = toplevel(repo)
     sha = resolve_commit(repo, commit)
     given = None
-    if claim is None and reported_by is None and not only and decide:
-        from ..code.plan import report_for
-        from ..core.ledger import DECIDERS
+    from ..code.plan import begin, report_for
+    from ..core.ledger import DECIDERS
 
-        if lg.role in DECIDERS:  # anyone else's run, CI's or a subagent's, is no word of the lead's
-            claim, reported_by = report_for(lg, piece, sha)  # the plan reads a piece's reports, not runs beside them
+    # Anyone else's run, CI's, a subagent's or the hook's (receipt_id), is no word of the lead's.
+    word = decide and not only and receipt_id is None and lg.role in DECIDERS
+    if word and claim is None and reported_by is None:
+        claim, reported_by = report_for(lg, piece, sha)  # the plan reads a piece's reports, not runs beside them
     if claim is not None:
         given = given_claim(lg, claim, piece, sha, reported_by)
         reported_by = given[1]
         if reported_by == lg.agent:
             raise BenchbookError(f"the verifier ({lg.agent}) cannot verify its own report: --claim "
                                  f"{claim} was reported by {reported_by}")
+    if begun := begin(lg, piece, sha, word):  # now: what the card asks may change while the checks run
+        trace_ref = {**(trace_ref or {}), **begun}
     impl = implementers_of(lg, piece, sha, reported_by)
     ran: list[Pin] = []  # the pin read_base took, judged below: a second lookup could find a pin made since
 
@@ -756,6 +758,8 @@ def _record(lg: Ledger, v: Verification, reported_by: str | None, report: Report
             receipt_id: UUID | None = None, discard: bool = True) -> Recorded:
     """Step 4. The claim is the implementer's (proposed, never decided here); the attempt and the link are the
     verifier's, so the ledger shows two different agents. given: a claim already checked by given_claim."""
+    from ..core.ledger import UNREPORTED
+
     claim: tuple[UUID, bool] | None = None
     if given is not None:
         claim = (given, True)
@@ -789,7 +793,8 @@ def statements(piece: str, commit: str, reporter: str) -> tuple[str, str]:
 # The completion claims of a piece and commit, oldest first: tagged with both and naming both in the payload, as
 # code/pr.py finds them. Whatever their statement: a report written in other words is the same report (the reporter
 # decides, in _completion_claim).
-_OWN_CLAIMS = ("SELECT c.id, c.author, c.payload, a.role AS author_role FROM benchbook.claims c"
+_OWN_CLAIMS = ("SELECT c.id, c.author, c.payload, a.role AS author_role, s.status FROM benchbook.claims c"
+               " JOIN benchbook.v_claim_status s ON s.project_id = c.project_id AND s.id = c.id"
                " LEFT JOIN benchbook.agents a ON a.project_id = c.project_id AND a.id = c.author"
                " WHERE c.project_id = %s AND c.kind = 'completion' AND c.tags @> %s"
                " AND c.payload ->> 'piece' = %s AND c.payload ->> 'commit' = %s"
@@ -832,7 +837,7 @@ def _completion_claim(lg: Ledger, v: Verification, reporter: str, report: Report
     would. When another claim holds the usual statement, the claim names the reporter in its statement; when that
     one is taken too, it gets the same statement under a hash nobody can know in advance."""
     from ..core.dedup import statement_hash
-    from ..core.ledger import reporter_of
+    from ..core.ledger import UNREPORTED, reporter_of
 
     payload: dict[str, Any] = {"piece": v.piece, "commit": v.commit,
                                "reported_checks": report.mentions if report else []}
@@ -853,6 +858,8 @@ def _completion_claim(lg: Ledger, v: Verification, reporter: str, report: Report
 
     def existing() -> UUID | None:
         for row in lg.sql_internal(_OWN_CLAIMS, (lg.project_id, tags[:2], v.piece, v.commit)):
+            if reporter == UNREPORTED and row["status"] in ("retracted", "superseded"):
+                continue  # nobody's report: a lead that verifies the commit again starts over
             by = (row["payload"] or {}).get("reported_by")
             if reporter_of(row["author"], row["author_role"], by) == reporter or (
                     row["author"] == proposer.agent and by == named):
