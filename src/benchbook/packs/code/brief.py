@@ -734,7 +734,7 @@ def plan_section(lg: Ledger, conn: Any, repo: Path | None, patches: Patches | No
     """The plan's open pieces, what needs the lead first; None without a plan. A started piece without a record for
     RECENT_DAYS is only counted. One nobody started is counted only when the whole plan has been quiet that long: in a
     plan of several days it is the work that is left, and a new session's lead has no other record of it."""
-    from ...code.plan import BLOCKED, MERGED, READY, board
+    from ...code.plan import BLOCKED, IN_FULL, MERGED, READY, board
 
     b = board(lg, repo, conn=conn, patches=patches, history=history)
     active = [i.active_at for i in b.items if i.active_at is not None]
@@ -748,8 +748,10 @@ def plan_section(lg: Ledger, conn: Any, repo: Path | None, patches: Patches | No
     s = Section("Plan ({shown} of {total} open" + (f", {merged} merged" if merged else "") + ")",
                 [f"- {i.state}: {clip(i.piece, 60)} ({i.task}) {clip(i.note or i.goal, 160)}" for i in fresh[:limit]],
                 total=len(fresh), hint="benchbook plan")
+    if any(i.state in (READY, BLOCKED) for i in fresh[:limit]):
+        s.foot = [IN_FULL]
     if older:
-        s.foot = [f"({older} older than {RECENT_DAYS} days: benchbook plan)"]
+        s.foot = [*s.foot, f"({older} older than {RECENT_DAYS} days: benchbook plan)"]
     if not b.open:
         s.tail = [f"- every piece is merged ({merged})"]
     return s

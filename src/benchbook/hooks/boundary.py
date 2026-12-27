@@ -379,9 +379,10 @@ def lead_guide(data: dict[str, Any], w: Where, harness: str = "claude-code") -> 
     return "\n".join([
         GUIDE_HEAD,
         "- With several pieces, write the plan once, before you launch any: `benchbook --agent lead plan add <<'EOF'` "
-        "with a line `name: goal | paths: src/a/* | after: other-name` for each (paths and after are optional) and its "
-        "completion conditions indented below. `benchbook plan` then says which can start, which failed and which to "
-        "merge; nobody updates it by hand.",
+        "with a line `name: goal | paths: src/a/* | after: other-name` for each (paths and after are optional) and, "
+        "indented below, all the request asks of that piece (signatures, formats, error cases): a later session has "
+        "only the card, `benchbook plan show NAME`. `benchbook plan` then says which can start, which failed and "
+        "which to merge; nobody updates it by hand.",
         "- Put the line `piece: <name>` in the prompt of the subagent you give a piece to: it ties the two together.",
         f"- Ask each to end its report with `DONE <full commit sha>`{found}.",
         f"- Merge a piece after its verdict line (`benchbook: <piece> <sha>: re-run passed ...`){waits}.",

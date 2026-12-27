@@ -13,6 +13,7 @@ import pytest
 
 from benchbook import Ledger
 from benchbook.code import plan
+from benchbook.core import lookup
 from benchbook.errors import BenchbookError, PermissionDenied, ValidationFailed
 from benchbook.hooks import plan_events, spooler
 from benchbook.packs import load_pack
@@ -194,6 +195,8 @@ def test_cli_adds_shows_and_cancels(db_url: str, code: str) -> None:
     assert rc == 0 and [p["change"] for p in out["pieces"]] == ["added"] * 3
     rc, out = cli(code, "plan", "show", "auth-refresh")
     assert rc == 0 and out["paths"] == ["src/auth/*", "src/token.py"] and "60 seconds" in out["detail"]
+    task = Ledger.open(project=code, agent="lead", role="orchestrator").get(out["task"])
+    assert "in full: benchbook plan show auth-refresh" in lookup.render(task)  # a card's id is what the listing shows
     rc, out = cli(code, "plan", "add", stdin="x: goal | after: nowhere")
     assert rc == 1 and out["problems"] == ["x: after nowhere, which is not in the plan"]
     rc, out = cli(code, "plan", "cancel", "auth-ui", "auth-refresh")
@@ -435,7 +438,8 @@ def test_the_listing(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     world.event("a", "ended", commit=None)
     text = plan.render(plan.board(world.lead, world.repo)).splitlines()
     assert text[0] == "plan: 3 open, 1 needs you"
-    assert [line.split("  ")[0].strip() for line in text[1:]] == ["needs you", "to merge", "blocked"]
+    assert [line.split("  ")[0].strip() for line in text[1:-1]] == ["needs you", "to merge", "blocked"]
+    assert text[-1] == plan.IN_FULL  # a lead that hands b on needs more than its goal
     world.merge(sha)
     plan.cancel(world.lead, ["b"], "not needed")
     b = plan.board(world.lead, world.repo, everything=True)
@@ -668,10 +672,11 @@ def test_the_plan_is_the_briefs_first_section_even_alone(world: World) -> None:
     assert not boundary.is_empty(brief)
     titles = [line for line in brief.splitlines() if line.startswith("## ")]
     assert titles[0] == "## Plan (3 of 3 open)"
-    assert [line.split(" (t:")[0] for line in _plan_lines(brief)] == ["- needs you: a", "- ready: c", "- blocked: b"]
+    assert [line.split(" (t:")[0] for line in _plan_lines(brief)] == ["- needs you: a", "- ready: c", "- blocked: b",
+                                                                          plan.IN_FULL]
     # a branch's scope does not narrow it, and the summary after a compaction starts with it
     scoped = world.lead.brief(repo=world.repo, tags=["file:elsewhere/"])
-    assert len(_plan_lines(scoped)) == 3
+    assert len(_plan_lines(scoped)) == 4
     kept = boundary.compact_paragraph(scoped)
     assert "Plan: needs you: a" in kept and "blocked: b" in kept
 
@@ -685,7 +690,7 @@ def test_the_budget_trims_the_plan_last(world: World) -> None:
             brief = world.lead.brief(budget_tokens=budget, repo=world.repo)
         except ValidationFailed:  # too small for the header and footer
             break
-        seen.append((brief.count('"Finding '), len(_plan_lines(brief))))
+        seen.append((brief.count('"Finding '), sum(line.startswith("- ") for line in _plan_lines(brief))))
     assert seen[0] == (8, 3) and (0, 3) in seen  # every other line goes before the plan's first
     assert all(shown == 3 for findings, shown in seen if findings)
 
@@ -706,7 +711,7 @@ def test_a_quiet_plan_is_counted_and_a_long_one_is_not(world: World) -> None:
     assert _plan_lines(brief) == ["(3 older than 3 days: benchbook plan)"]
     world.event("a", "launched")  # the plan goes on: what nobody started is still its work, c is an old matter
     assert [line.split(" (t:")[0] for line in _plan_lines(world.lead.brief(repo=world.repo))] == [
-        "- running: a", "- blocked: b", "(1 older than 3 days: benchbook plan)"]
+        "- running: a", "- blocked: b", plan.IN_FULL, "(1 older than 3 days: benchbook plan)"]
 
 
 def test_a_finished_plan_says_so_for_a_while(world: World) -> None:
@@ -720,6 +725,7 @@ def test_a_finished_plan_says_so_for_a_while(world: World) -> None:
 def test_the_session_start_teaches_the_plan(session: Session) -> None:
     given = context(session.hook(session.data("session_start_startup.json"), "session-start"))
     assert "plan add" in given and "`piece: <name>`" in given
+    assert "a later session has only the card" in given  # the first pilot's cards named the functions and no signature
     assert "## Plan (2 of 2 open)" in given and len(given) <= 6000
 
 

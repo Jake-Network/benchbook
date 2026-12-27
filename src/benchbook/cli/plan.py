@@ -43,7 +43,8 @@ def add() -> None:
     """Read pieces from stdin and put them in the plan (orchestrator or human).
 
     One piece a line: `name: goal | paths: src/auth/* | after: other-piece`. paths and after may be left out; lines
-    indented below it are its completion conditions. A piece already planned is replaced when it differs."""
+    indented below it are its requirements, in full: a later session has nothing else of the request. A piece already
+    planned is replaced when it differs."""
     from ..code import plan
     from .main import die, emit, ledger
 
@@ -56,7 +57,7 @@ def add() -> None:
 
 @plan_app.command("show")
 def show(piece: Annotated[str, typer.Argument(help="The piece's name")]) -> None:
-    """One piece of the plan with its completion conditions."""
+    """One piece of the plan with its requirements."""
     from ..code import plan
     from .main import emit, ledger
 

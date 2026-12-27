@@ -48,7 +48,7 @@ MAX_GOAL = 300
 MAX_DETAIL = 8000
 _HEAD = re.compile(r"(\S+?):\s+(.+)")
 _FIELD = re.compile(r"\s+\|\s*(?=(?:paths|after):)")
-FORMAT = "write each piece as `name: goal | paths: a/*, b.py | after: other`, its completion conditions indented below"
+FORMAT = "write each piece as `name: goal | paths: a/*, b.py | after: other`, its requirements in full indented below"
 
 
 @dataclass(frozen=True)
@@ -124,10 +124,10 @@ def _card(head: str, body: Sequence[str]) -> Card:
     if not goal or goal.startswith(("paths:", "after:")):
         problems.append(f"{piece}: no goal")
     if len(goal) > MAX_GOAL:
-        problems.append(f"{piece}: the goal is over {MAX_GOAL} characters; put the conditions on indented lines")
+        problems.append(f"{piece}: the goal is over {MAX_GOAL} characters; put the requirements on indented lines")
     detail = textwrap.dedent("\n".join(body)).strip()
     if len(detail) > MAX_DETAIL:
-        problems.append(f"{piece}: the completion conditions are over {MAX_DETAIL} characters")
+        problems.append(f"{piece}: the requirements are over {MAX_DETAIL} characters")
     paths = values.get("paths", [])
     problems += [f"{piece}: paths: {p}" for p in globs.invalid_patterns(paths, max_length=500)]
     if problems:
@@ -277,6 +277,7 @@ NEEDS_YOU, TO_MERGE, RUNNING, CHECKING = "needs you", "to merge", "running", "ch
 READY, BLOCKED = "ready", "blocked"
 MERGED, CANCELLED = "merged", "cancelled"
 STATES = (NEEDS_YOU, TO_MERGE, RUNNING, CHECKING, READY, BLOCKED, MERGED, CANCELLED)  # the order they are listed in
+IN_FULL = "(a piece's requirements: benchbook plan show NAME)"  # for the lead that is about to hand one on
 OVERDUE = timedelta(seconds=PIECE_LEASE)  # a subagent without an end for this long is the lead's to look at
 RERUN_WAIT = timedelta(minutes=30)  # a report without a re-run result for this long, too (an initial guess)
 
@@ -513,4 +514,7 @@ def render(b: Board, everything: bool = False) -> str:
     head = "plan: " + ", ".join(counts) + ("" if b.head_known else " (not in a checkout: merges are not known)")
     items = b.items if everything else b.open
     width = max((len(i.piece) for i in items), default=0)
-    return "\n".join([head, *(f"{i.state:<9}  {item_line(i, width)}" for i in items)])
+    lines = [head, *(f"{i.state:<9}  {item_line(i, width)}" for i in items)]
+    if any(i.state in (READY, BLOCKED) for i in items):
+        lines.append(IN_FULL)
+    return "\n".join(lines)

@@ -80,6 +80,8 @@ def render(got: dict[str, Any], limit: int = LIMIT_TOKENS, labels: dict[str, str
             body.append(f"config: {c}")
         if (m := _pairs(rec.get("metrics"), METRIC_KEYS, 120)):
             body.append(f"metrics: {m}")
+    if kind == "task" and "plan" in (rec.get("tags") or ()) and (piece := (rec.get("spec") or {}).get("piece")):
+        body.append(f"in full: benchbook plan show {piece}")
     if rec.get("tags"):
         body.append(f"tags: {_clip(', '.join(rec['tags']), 200)}")
 
