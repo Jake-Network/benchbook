@@ -37,7 +37,7 @@ LAUNCHING, LAUNCHED, RESUMED, ENDED, UNANSWERED = "launching", "launched", "resu
 FIRST_ROWS = 20  # of a transcript, within which its prompt is
 CLOCK = "plan-clock"  # the folder in the state directory with the machine's counter (now) and its lock
 LEFT = 5 * 60 * 10**9  # ns a report may be aside before another session takes it: its own call returns in seconds
-GIVEN_UP = 24 * 3600 * 10**9  # ns after which one that cannot be queued is dropped
+TRIES = 100  # after which one that cannot be queued is dropped; its age says nothing when the clock was wrong
 
 
 def prompt_piece(prompt: object) -> str | None:
@@ -318,10 +318,11 @@ def _queue_aside(notes: Path, aside: list[Path]) -> None:
                         done.append(step)
                     except Exception:  # noqa: BLE001
                         _failed(f"{path.name}: {step} not queued")
-            if len(done) == 2 or _age(kept) > GIVEN_UP:
+            tries = int(kept.get("tries") or 0) + 1
+            if len(done) == 2 or tries >= TRIES:
                 path.unlink(missing_ok=True)
-            elif done != (kept.get("done") or []):
-                session_notes.write_note(path, json.dumps({**kept, "done": done}))
+            else:
+                session_notes.write_note(path, json.dumps({**kept, "done": done, "tries": tries}))
 
 
 def _unanswered(project: str, data: dict[str, Any], path: Path) -> None:

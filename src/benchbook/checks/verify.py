@@ -793,7 +793,8 @@ def statements(piece: str, commit: str, reporter: str) -> tuple[str, str]:
 # The completion claims of a piece and commit, oldest first: tagged with both and naming both in the payload, as
 # code/pr.py finds them. Whatever their statement: a report written in other words is the same report (the reporter
 # decides, in _completion_claim).
-_OWN_CLAIMS = ("SELECT c.id, c.author, c.payload, a.role AS author_role, s.status FROM benchbook.claims c"
+_OWN_CLAIMS = ("SELECT c.id, c.author, c.payload, a.role AS author_role, s.status, s.evidence_invalidated"
+               " FROM benchbook.claims c"
                " JOIN benchbook.v_claim_status s ON s.project_id = c.project_id AND s.id = c.id"
                " LEFT JOIN benchbook.agents a ON a.project_id = c.project_id AND a.id = c.author"
                " WHERE c.project_id = %s AND c.kind = 'completion' AND c.tags @> %s"
@@ -835,7 +836,10 @@ def _completion_claim(lg: Ledger, v: Verification, reporter: str, report: Report
     client computes), so a claim is reused only when it is about this piece and commit (tags and payload) and records
     this reporter's report: ledger.reporter_of names the reporter, or the proposer wrote it exactly as this call
     would. When another claim holds the usual statement, the claim names the reporter in its statement; when that
-    one is taken too, it gets the same statement under a hash nobody can know in advance."""
+    one is taken too, it gets the same statement under a hash nobody can know in advance.
+
+    A lead's own claim (UNREPORTED) that nothing can decide any more is not used again: retracted, superseded, or
+    verified by a run that was invalidated since. Nobody reported the commit, so there is no report to keep closed."""
     from ..core.dedup import statement_hash
     from ..core.ledger import UNREPORTED, reporter_of
 
@@ -858,8 +862,9 @@ def _completion_claim(lg: Ledger, v: Verification, reporter: str, report: Report
 
     def existing() -> UUID | None:
         for row in lg.sql_internal(_OWN_CLAIMS, (lg.project_id, tags[:2], v.piece, v.commit)):
-            if reporter == UNREPORTED and row["status"] in ("retracted", "superseded"):
-                continue  # nobody's report: a lead that verifies the commit again starts over
+            if reporter == UNREPORTED and (row["status"] in ("retracted", "superseded")
+                                           or row["status"] == "verified" and row["evidence_invalidated"]):
+                continue  # nobody's report, and nothing decides it: a lead that verifies the commit again starts over
             by = (row["payload"] or {}).get("reported_by")
             if reporter_of(row["author"], row["author_role"], by) == reporter or (
                     row["author"] == proposer.agent and by == named):

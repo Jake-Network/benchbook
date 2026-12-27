@@ -1128,14 +1128,46 @@ def test_a_later_report_of_the_commit_the_lead_verified_too_early(world: World, 
     assert world.see("a") == ("to merge", f"verified at {sha[:7]}") and world.see("b")[0] == "ready"
 
 
-def test_a_choice_whose_run_met_a_broken_environment_can_be_reverified(world: World) -> None:
-    from benchbook.checks import reverify
+@pytest.mark.parametrize("oracle", ["environment", "human"])
+@pytest.mark.parametrize("reported", [True, False])
+def test_a_commit_whose_verification_was_invalidated_can_be_verified_again(world: World, oracle: str,
+                                                                          reported: bool) -> None:
+    """The report stayed verified by the invalid run, so a new one agreed with it and decided nothing."""
+    sha, (_, rec) = _check(world, world.commit("a"), reported_by="impl-a" if reported else None)
+    assert world.see("a")[0] == "to merge"
+    agent(world.db_url, world.project, "human", "human").decide(rec.experiment_id, "invalidated", oracle, "not valid")
+    assert world.see("a")[0] != "to merge" and world.see("b")[0] == "blocked"
+    _again(world, sha)
+    assert world.see("a") == ("to merge", f"verified at {sha[:7]}") and world.see("b")[0] == "ready"
 
+
+def test_a_second_end_of_an_earlier_subagent_is_not_the_last_try(world: World) -> None:
+    first, second = world.commit("a"), world.commit("a2")
+    world.event("a", "launched", "s1")
+    world.event("a", "ended", "s1", commit=None)
+    world.word(first, _verify(world.db_url, world.project, "a", first))
+    assert world.see("a")[0] == "to merge"
+    world.event("a", "launched", "s2")
+    world.event("a", "ended", "s1", commit=None)
+    assert world.see("a")[0] == "running"
+    world.event("a", "ended", "s2", commit=second)
+    world.event("a", "ended", "s1", commit=None)
+    assert world.see("a") == ("checking", f"re-run of {second[:7]}, 0m, attempt 2")
+
+
+def test_a_start_that_looks_late_stays_after_the_change_it_followed(world: World,
+                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    """The machine's time was behind when the hook ran, so the entry seemed to have waited for hours."""
+    from benchbook.hooks.plan_events import now
+
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    sha = world.commit("a")
     assert add(world.lead, "a: something different") == ["changed"]
-    sha, (_, rec) = _check(world, world.commit("a"))
-    world.lead.decide(rec.experiment_id, "invalidated", "environment", "the database was down")
-    assert world.see("a")[0] != "ready" and sha[:7] in world.see("a")[1]
-    assert [t.commit for t in reverify.targets(world.lead, pieces=["a"]).targets] == [sha]
+    world.event("a", "launched", session="s", late=4 * 3600 * 10**9, **now())
+    assert world.see("a") == ("running", "0m")
+    world.event("a", "ended", session="s", commit=sha, **now())
+    _verify(world.db_url, world.project, "a", sha)
+    assert world.see("a") == ("to merge", f"verified at {sha[:7]}")
 
 
 def test_a_choice_found_wrong_does_not_stand_by_a_reverify(world: World) -> None:
@@ -1691,6 +1723,24 @@ def test_a_clock_that_was_far_ahead_is_not_waited_for(session: Session, monkeypa
     with monkeypatch.context() as m:
         m.setattr(spooler, "_write_spool", lambda *a, **k: 1 / 0)
         session.hook(start, "session-start")  # a failed try is no reason to drop it
+    session.hook(start, "session-start")
+    assert [e["data"]["piece"] for e in session.queued() if e["event"] == "verify-request"] == ["branch-one"]
+
+
+def test_a_report_held_while_the_clock_was_behind_is_not_dropped(session: Session,
+                                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    import time
+
+    sha = piece(session.repo, "branch-one", {"impl.txt": "fixed\n"})
+    real = time.time_ns
+    with monkeypatch.context() as m:
+        m.setattr(time, "time_ns", lambda: real() - 2 * 86400 * 10**9)
+        session.call("piece: media-upload\nImplement it.")
+        session.stop(f"DONE {sha}")
+    start = session.data("session_start_startup.json", session_id="s-next")
+    with monkeypatch.context() as m:
+        m.setattr(spooler, "_write_spool", lambda *a, **k: 1 / 0)
+        session.hook(start, "session-start")
     session.hook(start, "session-start")
     assert [e["data"]["piece"] for e in session.queued() if e["event"] == "verify-request"] == ["branch-one"]
 

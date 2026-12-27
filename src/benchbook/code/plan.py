@@ -402,6 +402,7 @@ CREATED = "created"  # the event of every task; a card's says since when the pie
 VERIFYING = "verifying"  # the lead's own check verify of a commit has started (begin)
 LATE = 2 * 60 * 10**9  # ns an event may wait before it says so (`late`); less may be a clock that steps
 STARTS = (LAUNCHING, LAUNCHED, RESUMED)
+DIRECT = (CREATED, VERIFYING)  # written by a command itself, not through the spool
 CALL = "call:"  # stands before the id of an Agent call whose subagent is not known
 OVERDUE = timedelta(seconds=PIECE_LEASE)  # a subagent without an end for this long is the lead's to look at
 RERUN_WAIT = timedelta(minutes=30)  # a report without a re-run result for this long, too (an initial guess)
@@ -415,16 +416,21 @@ WHERE t.project_id = %(project)s AND {IS_CARD}
 ORDER BY e.id
 """
 # The VERIFYING events with a run that stands: a decider's, of the event's piece and commit, that judged the commit and
-# was not invalidated since. A run that was invalidated as the environment's fault says nothing against the commit: the
-# choice stays, for check reverify to run again.
+# was not invalidated since. One found to be only the environment's fault stands by the reverify that replaced it.
 WORDS = """
 SELECT e.trace_ref ->> 'verifying' AS event, e.config ->> 'piece' AS piece, e.code_ref AS commit
 FROM benchbook.experiments e JOIN benchbook.agents a ON a.project_id = e.project_id AND a.id = e.author
 WHERE e.project_id = %(project)s AND e.trace_ref ->> 'verifying' IS NOT NULL AND e.run_status = 'ok'
   AND e.config ->> 'piece' = ANY(%(names)s::text[]) AND a.role = ANY(%(leads)s::text[])
-  AND NOT EXISTS (
-    SELECT 1 FROM benchbook.decisions d WHERE d.project_id = e.project_id AND d.target_type = 'experiment'
-      AND d.target_id = e.id AND d.new_status = 'invalidated' AND d.oracle <> 'environment')
+  AND EXISTS (
+    SELECT 1 FROM benchbook.experiments_valid v
+    JOIN benchbook.agents b ON b.project_id = v.project_id AND b.id = v.author
+    WHERE v.project_id = e.project_id AND (v.id = e.id OR (
+      v.trace_ref ->> 'source' = 'reverify' AND v.created_at > e.created_at AND v.run_status = 'ok'
+      AND v.code_ref = e.code_ref AND v.config ->> 'piece' = e.config ->> 'piece'
+      AND b.role = ANY(%(leads)s::text[]) AND NOT EXISTS (
+        SELECT 1 FROM benchbook.decisions d WHERE d.project_id = e.project_id AND d.target_type = 'experiment'
+          AND d.target_id = e.id AND d.new_status = 'invalidated' AND d.oracle <> 'environment'))))
 """
 # Every report of the pieces, retracted ones too, with the check runs of its commit that are its evidence: whether the
 # hook's automatic re-run made them, when that one's subagent had started, and the card as it was when they began. A
@@ -548,6 +554,7 @@ class _Try:
     began: bool = True  # False when only its end was recorded: what it was begun for is not known from that
     end: datetime | None = None
     commit: str | None = None  # what it gave as done
+    gave: set[str] = field(default_factory=set)  # and gave before, when it ended more than once
 
 
 @dataclass(frozen=True)
@@ -589,7 +596,7 @@ class _Facts:
         current = self.changed_by is None
         own = {_who(r) for r in rows if r["event"] in (LAUNCHED, RESUMED)}
         open_: dict[str, _Try] = {}
-        met: dict[str, int] = {}  # where each subagent began last, as far as its events say
+        met: dict[str, _Try] = {}  # each subagent's newest
         for i, r in enumerate(rows):
             if r["event"] == CREATED:
                 current = current or r["id"] == self.changed_by
@@ -608,16 +615,16 @@ class _Facts:
                 who = ran.get(d.get("call"), who)
                 own.add(who)
             if r["event"] == ENDED:
-                t = open_.pop(who, None)
-                if t is None:
-                    t = _Try(who, d.get("session"), when, met.get(who, i), i, current, began=False)
+                open_.pop(who, None)
+                if (t := met.get(who)) is None:
+                    t = met[who] = _Try(who, d.get("session"), when, i, i, current, began=False)
                     (self.tries if who in own else self.unknown).append(t)
+                # ended once more though nothing said it went on: still the same try, and no newer than it was
                 t.end, t.commit, t.place = when, d.get("commit"), i
+                t.gave |= {t.commit} if t.commit else set()
             elif who not in open_ and (r["event"] == RESUMED or who not in met):
-                open_[who] = t = _Try(who, d.get("session"), when, i, i, current)
+                open_[who] = met[who] = t = _Try(who, d.get("session"), when, i, i, current)
                 self.tries.append(t)
-                met[who] = i
-            met.setdefault(who, i)
 
     @property
     def subagents(self) -> int:
@@ -627,7 +634,7 @@ class _Facts:
 
     def gave(self, commit: str) -> list[_Try]:
         """The subagents that gave this commit as done."""
-        return [t for t in (*self.tries, *self.unknown) if t.commit and commit.startswith(t.commit)]
+        return [t for t in (*self.tries, *self.unknown) if any(commit.startswith(c) for c in t.gave)]
 
     def is_current(self, r: _Report) -> bool:
         """Whether the work a report is of was begun for what the card asks now. The start of the subagent that gave it
@@ -673,27 +680,39 @@ class _Facts:
 def _in_order(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     """The events in the order they happened, each with `when`, by the ledger's clock.
 
-    The ledger's order is right except for a hook's entry that was recorded late: it waited in the spool while something
-    else was recorded, or was tried again after an outage. Two things tell that. The events of one machine are numbered
-    as they happen, whatever the session (`seq` of `clock`, plan_events.now), so an event happened no later than one
-    with a later number. And each says how long it waited, by its machine's time, when that was long (`late`), which is
-    all there is between two machines."""
-    place: dict[int, tuple[int, datetime]] = {}
+    What a command writes itself (DIRECT) is in the ledger when it happens and keeps its place. A hook's entry waits in
+    the spool while other things are recorded, or is tried again after an outage. Two things tell where it belongs. The
+    events of one machine are numbered as they happen, whatever the session (`seq` of `clock`, plan_events.now): it
+    comes after every command with a lower number and before every event with a higher one. And it says how long it
+    waited, by its machine's time, when that was long (`late`): all there is between two machines, and never more than
+    the numbers say, since that time can be wrong."""
+    # (the event it is at, whether before, at or after it, when)
+    places: dict[int, tuple[int, int, datetime]] = {}
     clocks: dict[str, list[dict[str, Any]]] = {}
     for r in rows:
-        place[r["id"]] = r["id"], r["created_at"]
+        places[r["id"]] = r["id"], 1, r["created_at"]
         if isinstance(late := r["detail"].get("late"), int):
             then = r["created_at"] - timedelta(microseconds=late // 1000)
-            place[r["id"]] = min((x["id"] for x in rows if x["created_at"] >= then), default=r["id"]), then
+            at = min((x["id"] for x in rows if x["created_at"] >= then), default=r["id"])
+            places[r["id"]] = at, int(at == r["id"]), then
         if isinstance(r["detail"].get("seq"), int) and r["detail"].get("clock"):
             clocks.setdefault(str(r["detail"]["clock"]), []).append(r)
     for own in clocks.values():
-        first: tuple[int, datetime] | None = None
-        for r in sorted(own, key=lambda r: r["detail"]["seq"], reverse=True):
-            place[r["id"]] = first = min(place[r["id"]], first or place[r["id"]])
-    rows = [{**r, "when": place[r["id"]][1]} for r in rows]
-    # one that was moved up comes before the event it was moved up to
-    return sorted(rows, key=lambda r: (place[r["id"]][0], r["id"] == place[r["id"]][0], r["detail"].get("seq") or 0))
+        own.sort(key=lambda r: r["detail"]["seq"])
+        after: tuple[int, int, datetime] | None = None
+        for r in own:
+            if r["event"] in DIRECT:
+                after = r["id"], 2, r["created_at"]
+            elif after is not None:
+                places[r["id"]] = max(places[r["id"]], after)
+        before: tuple[int, int, datetime] | None = None
+        for r in reversed(own):
+            if r["event"] in DIRECT:
+                before = r["id"], 0, r["created_at"]
+            else:
+                places[r["id"]] = before = min(places[r["id"]], before or places[r["id"]])
+    return sorted(({**r, "when": places[r["id"]][2]} for r in rows),
+                  key=lambda r: (*places[r["id"]][:2], r["detail"].get("seq") or 0, r["id"]))
 
 
 def _who(row: dict[str, Any]) -> str:
@@ -853,12 +872,14 @@ def chosen(lg: Ledger) -> dict[str, str | None]:
 
 def report_for(lg: Ledger, piece: str, commit: str) -> tuple[str | None, str | None]:
     """(claim, reporter) a lead's verification of COMMIT is evidence for when it names neither: a planned piece's report
-    of it that can be decided, else a new one (UNREPORTED). (None, None) for any other piece."""
+    of it that can be decided, else a new one (UNREPORTED). One verified by a run that was invalidated since cannot: a
+    new run agrees with it and decides nothing. (None, None) for any other piece."""
     with lg._conn() as conn:
         if piece not in open_cards(conn, lg.project_id):
             return None, None
         for r in reversed(_reports(conn, lg.project_id, [piece])):
             if (r.commit == commit and r.live and r.row["tagged"] and not r.row["superseded"]
+                    and not (r.row["status"] == "verified" and r.row["evidence_invalidated"])
                     and r.reporter != lg.agent):
                 return str(r.row["id"]), None
     return None, UNREPORTED
