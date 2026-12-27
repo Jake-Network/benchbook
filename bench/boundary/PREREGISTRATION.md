@@ -401,3 +401,7 @@ any rerun before paying for it.
   default model had no prices for a cut session; every run of it named its model. And `--total-budget-usd nan` was
   accepted; every run had a number. benchbook's plan itself has changed since (the state of a piece follows its last try), so a later run of
   arm P does not repeat these.
+- **2026-12-27, the lead-plan runner, after a second review.** Two more faults of `plan_pilot.py` are fixed, again without
+  a run: a refused Agent call counted as a started piece, which M4's expected answers use, and a session that an API
+  error ended (`subtype: success` with `is_error`) counted as finished. The kept streams of every run have neither: none
+  of their 187 Agent calls was refused and no session ended in an error, so no published number changes.

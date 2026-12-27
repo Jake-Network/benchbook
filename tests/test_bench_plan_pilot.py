@@ -82,6 +82,17 @@ def test_the_piece_of_a_launch() -> None:
     events = [(1, {"type": "assistant", "message": {"content": calls}})]
     assert pilot.launched(events, pilot.HARD) == ["order", "stock", "refund"]
 
+    def answer(i: int, error: bool) -> tuple[int, dict[str, object]]:
+        return 2, {"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": str(i), "is_error": error, "content": "..."}]}}
+
+    worked = (2, {"type": "assistant", "parent_tool_use_id": "2", "message": {"content": []}})
+    # the first was refused; the second started and failed
+    assert pilot.launched([*events, worked, answer(1, True), answer(2, True), answer(3, False)], pilot.HARD) == [
+        "stock", "refund"]
+    used = pilot.worked([*events, worked, answer(1, True), answer(2, True)])
+    assert (used["agents"], used["agents_with_piece"]) == (3, 0)
+
 
 @pytest.mark.parametrize("merges", [3, 2])
 def test_a_session_is_cut_off_while_a_subagent_works(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
@@ -223,6 +234,9 @@ def test_a_receipt_adds_up_the_results_and_the_plans_use() -> None:
     assert (r["plan_add"], r["plan_read"], r["agents"], r["agents_with_piece"]) == (1, 1, 2, 1)
     with pytest.raises(real.BenchRunError):
         pilot.receipt([(1, {**done, "subtype": "error_during_execution"})], "s")
+    with pytest.raises(real.BenchRunError, match="429"):  # an API error ends as a success
+        pilot.receipt([(1, {**done, "model_usage_since_last_result": usage(0.1), "is_error": True,
+                            "api_error_status": 429})], "s")
 
 
 def test_the_arms_differ_only_in_what_keeps_the_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

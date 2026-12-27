@@ -29,7 +29,7 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -167,13 +167,29 @@ def failing(repo: Path, task: Task = SMALL) -> dict[str, str]:
     return out
 
 
+def refused(events: list[tuple[int, dict[str, Any]]]) -> set[str]:
+    """The calls that started no subagent: answered with an error, or listed as denied, without a message of a
+    subagent's. One that failed at work has some."""
+    failed: set[str] = set()
+    ran = {str(e["parent_tool_use_id"]) for _, e in events if e.get("parent_tool_use_id")}
+    for _, e in events:
+        failed |= {str(d.get("tool_use_id")) for d in e.get("permission_denials") or ()}
+        message = e.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+        failed |= {str(b.get("tool_use_id")) for b in (content if isinstance(content, list) else ())
+                   if isinstance(b, dict) and b.get("type") == "tool_result" and b.get("is_error")}
+    return failed - ran
+
+
 def launched(events: list[tuple[int, dict[str, Any]]], task: Task) -> list[str]:
     """The pieces the lead gave to subagents: of each launch, the id on its `piece:` line, else the one its description
-    names, else the one whose module its prompt names first."""
+    names, else the one whose module its prompt names first. A refused call started nothing."""
     out = []
+    never = refused(events)
     for is_lead, m in real.stream_messages(events):
         for block in (m.get("content") or []) if is_lead else ():
-            if isinstance(block, dict) and block.get("type") == "tool_use" and block.get("name") in ("Agent", "Task"):
+            if (isinstance(block, dict) and block.get("type") == "tool_use" and block.get("name") in ("Agent", "Task")
+                    and block.get("id") not in never):
                 given = block.get("input") or {}
                 prompt, about = str(given.get("prompt")), str(given.get("description"))
                 line = PIECE_LINE.search(prompt)
@@ -249,6 +265,8 @@ def receipt(events: list[tuple[int, dict[str, Any]]], session: str,
         raise real.BenchRunError("missing or mismatched session receipt")
     if (last := results[-1]).get("subtype") not in ENDS:
         raise real.BenchRunError(f"Claude invocation ended with {last.get('subtype')}")
+    if last["subtype"] == "success" and last.get("is_error"):  # an API error: the lead did not end its work
+        raise real.BenchRunError(f"Claude invocation ended with an API error ({last.get('api_error_status')})")
     cost, tokens = 0.0, 0
     for r in results:
         if (rows := r.get("model_usage_since_last_result")) == {}:
@@ -268,11 +286,11 @@ def worked(events: list[tuple[int, dict[str, Any]]]) -> dict[str, Any]:
     lead = [m for is_lead, m in messages if is_lead]
     contexts = [u[0] for m in lead if (u := real._usage(m.get("usage"))) is not None]
     return {"lead_calls": len({m.get("id") for m in lead}), "lead_context_max": max(contexts, default=0),
-            "models": sorted({str(m["model"]) for _, m in messages if m.get("model")}), **used(lead)}
+            "models": sorted({str(m["model"]) for _, m in messages if m.get("model")}), **used(lead, refused(events))}
 
 
-def used(lead: list[dict[str, Any]]) -> dict[str, int]:
-    """How the lead used the plan, and how it launched subagents."""
+def used(lead: list[dict[str, Any]], never: Collection[str] = ()) -> dict[str, int]:
+    """How the lead used the plan, and how it launched subagents. never: calls that were refused."""
     n = {"plan_add": 0, "plan_read": 0, "agents": 0, "agents_with_piece": 0}
     seen = set()
     for m in lead:
@@ -281,7 +299,7 @@ def used(lead: list[dict[str, Any]]) -> dict[str, int]:
                 continue
             seen.add(block.get("id"))
             given = block.get("input") or {}
-            if block.get("name") in ("Agent", "Task"):
+            if block.get("name") in ("Agent", "Task") and block.get("id") not in never:
                 n["agents"] += 1
                 n["agents_with_piece"] += bool(PIECE_LINE.search(str(given.get("prompt"))))
             elif block.get("name") == "Bash" and re.search(r"benchbook\b.*\bplan\b", str(given.get("command"))):
