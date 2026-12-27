@@ -721,3 +721,70 @@ def test_the_session_start_teaches_the_plan(session: Session) -> None:
     given = context(session.hook(session.data("session_start_startup.json"), "session-start"))
     assert "plan add" in given and "`piece: <name>`" in given
     assert "## Plan (2 of 2 open)" in given and len(given) <= 6000
+
+
+# ------------------------------------------------------------------------------------------------- what can start now
+
+def test_a_verified_piece_announces_the_next_once(session: Session) -> None:
+    from benchbook.hooks import merge_gate
+
+    sha = piece(session.repo, "media-upload", {"impl.txt": "fixed\n"})
+    session.launch("piece: media-upload\nImplement it.")
+    session.wrote("piece: media-upload\nImplement it.")
+    session.stop(f"DONE {sha}")
+    session.settle()
+    gate = merge_gate.decide({"session_id": "s-plan", "cwd": str(session.repo), "tool_name": "Bash",
+                              "tool_input": {"command": "git merge --no-ff media-upload"}}, wait=1)
+    assert gate is not None and "permissionDecision" not in gate["hookSpecificOutput"]  # the verdict still reads clean
+    prompt = session.data("user_prompt_submit.json")
+    given = context(session.hook(prompt, "notes"), "UserPromptSubmit")
+    assert given.endswith("benchbook plan: now ready: next (merge media-upload first, or branch from it)")
+    session.stop(f"DONE {sha}")  # the same report again
+    session.settle()
+    assert "now ready" not in session.hook(prompt, "notes")
+
+
+def test_the_announcement_follows_the_verdict(session: Session) -> None:
+    sha = piece(session.repo, "media-upload", {"impl.txt": "fixed\n"})
+    session.wrote("piece: media-upload\nImplement it.")
+    session.stop(f"DONE {sha}")
+    session.settle()
+    given = context(session.hook(session.data("user_prompt_submit.json"), "notes"), "UserPromptSubmit")
+    assert given.index("re-run passed") < given.index("now ready: next")
+
+
+def test_merged_is_read_where_the_lead_merges(session: Session, tmp_path: Path) -> None:
+    """2.1.358: the SubagentStop of a subagent with its own worktree has that worktree as cwd."""
+    sha = piece(session.repo, "media-upload", {"impl.txt": "fixed\n"})
+    own = tmp_path / "agent-worktree"
+    git(session.repo, "worktree", "add", "-q", str(own), "media-upload")
+    session.wrote("piece: media-upload\nImplement it.")
+    session.stop(f"DONE {sha}", cwd=str(own))
+    session.settle()
+    given = context(session.hook(session.data("user_prompt_submit.json"), "notes"), "UserPromptSubmit")
+    assert "now ready: next (merge media-upload first" in given
+
+
+def test_nothing_is_announced_for_a_failure_or_a_piece_that_still_waits(session: Session) -> None:
+    add(session.lead, "other: goal\nnext: goal | after: media-upload, other")
+    sha = piece(session.repo, "media-upload", {"impl.txt": "fixed\n"})
+    bad = piece(session.repo, "other", {"impl.txt": "broken\n"})
+    for name, commit in (("media-upload", sha), ("other", bad)):
+        session.wrote(f"piece: {name}\nImplement it.")
+        session.stop(f"DONE {commit}")
+        session.settle()
+    given = context(session.hook(session.data("user_prompt_submit.json"), "notes"), "UserPromptSubmit")
+    assert "re-run passed" in given and "re-run failed" in given and "now ready" not in given
+
+
+def test_an_announcement_that_fails_keeps_the_verdict(session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(*args: Any) -> Any:
+        raise RuntimeError("injected")
+
+    monkeypatch.setattr(plan, "now_ready", broken)
+    sha = piece(session.repo, "media-upload", {"impl.txt": "fixed\n"})
+    session.wrote("piece: media-upload\nImplement it.")
+    session.stop(f"DONE {sha}")
+    session.settle()
+    given = context(session.hook(session.data("user_prompt_submit.json"), "notes"), "UserPromptSubmit")
+    assert "re-run passed" in given

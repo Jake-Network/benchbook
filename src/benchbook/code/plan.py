@@ -242,6 +242,13 @@ def record_event(data: dict[str, Any], project: str, receipt: UUID) -> str:
     return f"recorded:{kind}"
 
 
+def now_ready(lg: Ledger, piece: str, repo: Path | None) -> list[Item]:
+    """The planned pieces that can start and come after PIECE, which has just been verified."""
+    with lg._conn() as conn:
+        after = {name for name, t in open_cards(conn, lg.project_id).items() if piece in Card.of(t).after}
+    return [i for i in board(lg, repo).items if i.piece in after and i.state == READY] if after else []
+
+
 def show(lg: Ledger, piece: str, repo: Path | None = None) -> dict[str, Any]:
     """One card in full, with its state."""
     from ..core.results import snapshot

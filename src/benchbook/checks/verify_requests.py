@@ -367,4 +367,35 @@ def process(data: dict[str, Any], project: str, receipt: UUID, spool: Path) -> s
             return "recorded:verification"  # the request with the start gives the line
         if not (notes / name).exists() and not (notes / session_notes.DELIVERED / name).exists():
             session_notes.write_note(notes / name, line)
+    if oracle is not None and status == "verified":
+        _note_ready(lg, piece, Path(data["repo"]), notes)
     return "recorded:verification"
+
+
+def _note_ready(lg: Ledger, piece: str, repo: Path, notes: Path) -> None:
+    """Tell the lead which planned pieces PIECE's verification lets start, each once a session.
+
+    A note of its own: the merge gate reads the whole verdict note as one line (merge_gate._CLEAN_VERDICT), and a line
+    added to it would make a passed verdict read as not clean. Notes are delivered by file name, so this one's sorts
+    after verify-*. A failure is logged only: the verdict is recorded and must not be tried again for it."""
+    from ..code import plan
+
+    try:
+        for i in plan.now_ready(lg, piece, _main_worktree(repo)):
+            name = f"zz-plan-ready-{hashlib.sha256(i.piece.encode()).hexdigest()}.txt"
+            with spooler._lock(notes, blocking=True):
+                if not (notes / name).exists() and not (notes / session_notes.DELIVERED / name).exists():
+                    session_notes.write_note(notes / name, f"benchbook plan: now ready: {i.piece}"
+                                             + (f" ({i.note})" if i.note else ""))
+    except Exception:  # noqa: BLE001
+        import traceback
+
+        spooler.log("plan: ready pieces not announced: " + traceback.format_exc())
+
+
+def _main_worktree(repo: Path) -> Path:
+    """The repository's main worktree, where the lead most often merges. A report can come from its subagent's own
+    worktree, whose HEAD has the piece's commit whether or not the lead merged it."""
+    first = boundary_hooks._git(repo, "worktree", "list", "--porcelain").partition("\n")[0]
+    path = Path(first.removeprefix("worktree "))
+    return path if first.startswith("worktree ") and path.is_dir() else repo
