@@ -490,16 +490,22 @@ class Ledger:
         resolved_deps = [[self._rid(d, "task") for d in t.get("depends_on", [])] for t in tasks]
         with self._conn() as conn:
             for t, deps in zip(tasks, resolved_deps, strict=True):
-                r = conn.execute(
-                    "INSERT INTO benchbook.tasks(project_id,title,spec,tags,priority,depends_on,created_by,"
-                    "max_attempts)"
-                    " VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id",
-                    (self.project_id, t["title"].strip(), Jsonb(t.get("spec", {})), list(t.get("tags", [])),
-                     int(t.get("priority", 0)), deps, self.agent, int(t.get("max_attempts", 3))),
-                ).fetchone()
-                ids.append(r["id"])
-                self._event(conn, r["id"], "created", {"shared_keys": sorted(shared)} if shared else {})
+                ids.append(self._create_task(conn, t, deps, {"shared_keys": sorted(shared)} if shared else {}))
         return ids
+
+    def _create_task(self, conn: psycopg.Connection[Any], t: dict[str, Any], deps: Sequence[UUID | None] = (),
+                     detail: dict[str, Any] | None = None) -> UUID:
+        """Insert one open task, already validated, with its 'created' event."""
+        row = conn.execute(
+            "INSERT INTO benchbook.tasks(project_id,title,spec,tags,priority,depends_on,created_by,max_attempts)"
+            " VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id",
+            (self.project_id, t["title"].strip(), Jsonb(t.get("spec", {})), list(t.get("tags", [])),
+             int(t.get("priority", 0)), list(deps), self.agent, int(t.get("max_attempts", 3))),
+        ).fetchone()
+        assert row is not None
+        tid: UUID = row["id"]
+        self._event(conn, tid, "created", detail or {})
+        return tid
 
     def shared_gap(self, tasks: Sequence[dict[str, Any]]) -> str | None:
         """A warning when tasks about to be created without shared have none of the keys the last create_tasks call

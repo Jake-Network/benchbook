@@ -17,6 +17,7 @@ from .agent import agent_app
 from .check import check_app
 from .finding import finding_app
 from .piece import piece_app
+from .plan import plan_app
 from .pr import pr_app
 
 if TYPE_CHECKING:
@@ -39,6 +40,7 @@ app.add_typer(settings_app, name="settings")
 app.add_typer(agent_app, name="agent")
 app.add_typer(check_app, name="check")
 app.add_typer(piece_app, name="piece")
+app.add_typer(plan_app, name="plan")
 app.add_typer(finding_app, name="finding")
 app.add_typer(pr_app, name="pr")
 
