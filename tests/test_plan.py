@@ -544,6 +544,23 @@ def test_a_subagent_of_a_session_that_is_gone_is_not_waited_for(session: Session
     assert session.see("media-upload")[0] == "running"
 
 
+def test_a_terminal_does_not_count_a_subagent_an_earlier_session_left(session: Session) -> None:
+    """Seen in the pilot: every piece merged, and `benchbook plan` in a terminal called five of them running."""
+    prompt = "piece: media-upload\nImplement it."
+    session.launch(prompt)
+    session.launch(prompt, session_id="s-next", tool_response={"status": "async_launched", "agentId": "b" * 17})
+    sha = piece(session.repo, "media-upload", {"impl.txt": "fixed\n"})
+    session.wrote(prompt)
+    session.stop(f"DONE {sha}", session_id="s-next", agent_id="b" * 17)
+    session.settle()
+    for here in ("s-next", None):
+        if here is None:
+            session.monkeypatch.delenv("CLAUDE_CODE_SESSION_ID")
+        else:
+            session.monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", here)
+        assert session.see("media-upload") == ("to merge", f"verified at {sha[:7]}")
+
+
 def test_a_background_subagent_runs_and_ends(session: Session) -> None:
     prompt = "Implement the upload.\npiece: media-upload\nReport DONE <sha>. secret detail"
     session.launch(prompt)

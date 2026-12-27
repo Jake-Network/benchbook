@@ -416,9 +416,15 @@ def board(lg: Ledger, repo: Path | None, *, conn: Any = None, patches: Patches |
     cards = {name: Card.of(t) for name, t in tasks.items()}
     params = {**status_params(conn, lg.project_id), "names": list(tasks)}
     events: dict[str, list[dict[str, Any]]] = {name: [] for name in tasks}
+    latest: str | None = None
     for r in conn.execute(EVENTS, params):
         events[r["piece"]].append(r)
+        if r["event"] != ENDED and r["detail"].get("session"):
+            latest = str(r["detail"]["session"])
     facts = {name: _Facts.of(rows) for name, rows in events.items()}
+    # The session asking, in the hooks' environment and the Bash tool's (2.1.358). A person's terminal has none: there
+    # the one that last started a subagent is the one at work.
+    here = os.environ.get("CLAUDE_CODE_SESSION_ID") or latest
     for r in conn.execute(REPORTS, params):
         facts[r["piece"]].report = r
     for r in conn.execute(REPORTED_COMMITS, params):
@@ -454,7 +460,7 @@ def board(lg: Ledger, repo: Path | None, *, conn: Any = None, patches: Patches |
     items = []
     for name, task in tasks.items():
         f = facts[name]
-        state, note = _state(f, now, name in passed, attempts.get(name, []), partial(waiting, name))
+        state, note = _state(f, now, here, name in passed, attempts.get(name, []), partial(waiting, name))
         times = [task.created_at, *(at for *_, at in f.events), *([f.report["reported_at"]] if f.report else [])]
         tries = len(f.subagents)
         if tries > 1 and state in (NEEDS_YOU, RUNNING, CHECKING):
@@ -465,15 +471,14 @@ def board(lg: Ledger, repo: Path | None, *, conn: Any = None, patches: Patches |
     return Board(items + cancelled, bool(history) if reports else repo is not None)
 
 
-def _state(f: _Facts, now: datetime, merged: bool, attempts: list[dict[str, Any]],
+def _state(f: _Facts, now: datetime, here: str | None, merged: bool, attempts: list[dict[str, Any]],
            waiting: Callable[[], tuple[list[str], list[str]]]) -> tuple[str, str]:
-    """(state, note) of one piece: the first rule that holds."""
+    """(state, note) of one piece: the first rule that holds. here: the session at work."""
     from ..packs.code.brief import clip, rerun_reason
 
     alive = f.running
     # A session that was cut off took its subagents with it and left no end. The next one cannot tell that from a
     # session still open beside it, so it is told whose the subagent is instead of being left to wait for it.
-    here = os.environ.get("CLAUDE_CODE_SESSION_ID")  # in the hooks' environment and the Bash tool's (2.1.358)
     elsewhere = bool(alive and here and f.sessions.get(alive[-1][0], here) != here)
     if alive and not elsewhere and now - alive[-1][1] < OVERDUE:
         # its session may be asking (after a refusal), or the subagent itself through `plan show`
