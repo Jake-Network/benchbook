@@ -10,10 +10,9 @@ need its past releases.
 ## Checks
 
 - Run the tests for the files you touched: `uv run pytest -q tests/test_<area>.py`. Run the full suite once at the
-  end of a piece of work, in parallel (about 2 minutes on 12 workers, over 20 serially), then the 50 ms hook timing
-  tests alone, since the other workers' load slows them: `uv run pytest -q -n auto -k "not within_50ms"` and
-  `uv run pytest -q tests/test_hooks.py -k within_50ms`. Each test process (each xdist worker) has one throwaway
-  Postgres and each test gets a fresh project in it, so rows other tests wrote are still in the database.
+  end of a piece of work, in parallel (about 2 minutes on 12 workers, over 20 serially): `uv run pytest -q -n auto`.
+  Each test process (each xdist worker) has one throwaway Postgres and each test gets a fresh project in it, so rows
+  other tests wrote are still in the database.
 - Before a commit: `uv run ruff check src tests bench examples scripts`, `uv run mypy src/benchbook`,
   `uv run pytest -q tests/test_docs.py`.
 - A timing- or order-sensitive test that fails once in a full run: re-run it alone before calling it a regression.
@@ -22,13 +21,12 @@ need its past releases.
 
 - Layout: `core/` (ledger, models, brief, runner), `checks/` (declared checks, `check verify` by stage), `code/`
   (pieces, findings, PR evidence), `hooks/`, `cli/`; DECISIONS.md, "Package layout". Keep the `__init__.py` of
-  `checks/` and `hooks/` free of imports (the 50 ms budget below), and call a function that tests replace through its
+  `checks/` and `hooks/` free of imports (the import rule below), and call a function that tests replace through its
   module (`rerun.run_checks`, `spooler.start_processor`) so the replacement reaches every caller.
 - Hooks run on every tool call of someone else's session. They never write to stderr, exit 0, and outside a
-  benchbook project leave without touching the database. For a Bash call that is not a declared check,
-  `hook bash-result` returns within 50 ms, imports included (`tests/test_hooks.py`), so keep heavy imports off that
-  path. The one exception is the completion gate, `hook task-completed`, which exits 2 with a stderr message to keep
-  a task open.
+  benchbook project leave without touching the database. `hook bash-result` runs after every Bash call, so keep heavy
+  imports (the CLI, the database layer) off its path (`tests/test_hooks.py`). The one exception is the completion
+  gate, `hook task-completed`, which exits 2 with a stderr message to keep a task open.
 - The pre-rename names (`ASSAY_*`, `.assay`, `assay-worker`, the `assay_*` MCP tools in transcripts,
   `assay:auto-captured`) are read on purpose so data from before the rename keeps working; they are not leftovers. The
   `assay` command itself is gone.

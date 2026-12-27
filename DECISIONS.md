@@ -47,8 +47,8 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   and `web/`; at the top only entry points and what every layer uses.
 - **No modules at the old paths.** Before 1.0 the supported API is `from benchbook import Ledger`, the commands, the MCP
   tools and the documented `python -m` entries; shims would cost a second set of paths. Persisted names do not move.
-- **The `__init__.py` of `checks/` and `hooks/` import nothing.** `hook bash-result` loads from both within 50 ms,
-  imports included.
+- **The `__init__.py` of `checks/` and `hooks/` import nothing.** `hook bash-result` loads from both after every
+  Bash call and must not pull in the CLI or the database layer.
 - **A function that tests replace is called through its module** (`rerun.run_checks`, the spooler's functions), so
   replacing it reaches every caller. The Ledger class stays in one file: its methods share one connection and
   transaction discipline.
