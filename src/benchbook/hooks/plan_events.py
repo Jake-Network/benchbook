@@ -21,8 +21,8 @@ A refused or interrupted call has no hook of its own. The lead gets no new promp
 that the calls still noted were never answered (`unanswered`).
 
 The hook only queues; the spool's processor finds the card (plan.record_event), so no hook waits for the ledger. An
-entry that fails is tried again after later ones, so each says when its hook ran, by a clock all sessions of the machine
-share (`at` and `clock`, now): the plan goes by that."""
+entry that fails is tried again after later ones, so each says when its hook ran and its place in the
+order of the machine, which all sessions share (now): the plan goes by that."""
 from __future__ import annotations
 
 import json
@@ -35,10 +35,9 @@ from . import session_notes
 EVENT = "plan-event"
 LAUNCHING, LAUNCHED, RESUMED, ENDED, UNANSWERED = "launching", "launched", "resumed", "ended", "unanswered"
 FIRST_ROWS = 20  # of a transcript, within which its prompt is
-CLOCK = "plan-clock"  # the folder in the state directory with the machine's clock and its lock
+CLOCK = "plan-clock"  # the folder in the state directory with the machine's counter (now) and its lock
 LEFT = 5 * 60 * 10**9  # ns a report may be aside before another session takes it: its own call returns in seconds
 GIVEN_UP = 24 * 3600 * 10**9  # ns after which one that cannot be queued is dropped
-AHEAD = 5 * 60 * 10**9  # ns the clock may be ahead of the machine's: one that steps is, by about a minute (WSL2)
 
 
 def prompt_piece(prompt: object) -> str | None:
@@ -137,9 +136,9 @@ def _held(notes: Path, agent: str) -> Path:
 
 
 def now() -> dict[str, Any]:
-    """{"at", "clock"}: the time in ns, always later than the last one given on this machine, whatever the session (a
-    wall clock can step back), and the clock's own id: the times of two clocks do not compare. A machine whose time was
-    far ahead and was set right goes on with a new clock, or every later time would be that far ahead."""
+    """{"at", "clock", "seq"}: the time in ns, and the place among everything timed on this machine, whatever the
+    session. The order is by seq, since a wall clock can step back or be set right; at only says how long ago. clock is
+    the counter's id: the numbers of two do not compare."""
     import time
     from uuid import uuid4
 
@@ -151,14 +150,11 @@ def now() -> dict[str, Any]:
     with _lock(folder, blocking=True):
         try:
             clock, given = (folder / "last").read_text(encoding="utf-8").split()
-            last = int(given)
+            seq = int(given) + 1
         except (OSError, ValueError):
-            clock, last = uuid4().hex, 0
-        if last - time.time_ns() > AHEAD:
-            clock, last = uuid4().hex, 0
-        at = max(time.time_ns(), last + 1)
-        session_notes.write_note(folder / "last", f"{clock} {at}")
-    return {"at": at, "clock": clock}
+            clock, seq = uuid4().hex, 1
+        session_notes.write_note(folder / "last", f"{clock} {seq}")
+    return {"at": time.time_ns(), "clock": clock, "seq": seq}
 
 
 def _binding(data: dict[str, Any]) -> tuple[str, str] | None:
@@ -211,10 +207,14 @@ def _aside(path: Path) -> dict[str, Any] | None:
 
 
 def _age(kept: dict[str, Any]) -> int:
-    """How long ago a report was put aside, in ns. One of far in the future is of a time that was wrong: old."""
+    """How long ago a report was put aside, in ns; negative when the machine's time was ahead then."""
     import time
 
-    return abs(time.time_ns() - int(kept["at"]))
+    return time.time_ns() - int(kept["at"])
+
+
+def _stamp(kept: dict[str, Any]) -> dict[str, Any]:
+    return {key: kept.get(key) for key in ("at", "clock", "seq")}
 
 
 def _agent_aside(path: Path) -> str:
@@ -291,7 +291,7 @@ def release_left(data: dict[str, Any]) -> None:
             return
         for notes in folders:
             _queue_aside(notes, [p for p in _mine(notes, "held-*.json", binding)
-                                 if (kept := _aside(p)) is not None and _age(kept) > LEFT])
+                                 if (kept := _aside(p)) is not None and abs(_age(kept)) > LEFT])
     except Exception:  # noqa: BLE001
         _failed("reports a session left aside not queued")
 
@@ -309,7 +309,7 @@ def _queue_aside(notes: Path, aside: list[Path]) -> None:
         for path in aside if got else ():
             if (kept := _aside(path)) is None:
                 continue
-            stamp: dict[str, Any] = {"at": kept["at"], "clock": kept.get("clock")}
+            stamp = _stamp(kept)
             done = [*(kept.get("done") or [])]
             for step, queue in (("end", lambda d: _record(d, stamp)), ("re-run", enqueue)):  # noqa: B023 - called here
                 if step not in done:
@@ -380,7 +380,7 @@ def _record(data: dict[str, Any], stamp: dict[str, Any] | None = None) -> bool:
     entries = [entry]
     if _completed(data) and (agent is None or not _ended(notes, agent).exists()):  # nothing said whose end it was
         kept = _aside(returned) if returned is not None else None
-        entries = [{**entry, "kind": ENDED, **({"at": kept["at"], "clock": kept.get("clock")} if kept else now())},
+        entries = [{**entry, "kind": ENDED, **(_stamp(kept) if kept else now())},
                    entry]
     for e in entries:
         if "at" not in e:

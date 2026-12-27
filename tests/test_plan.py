@@ -1100,6 +1100,8 @@ def test_an_end_without_done_does_not_take_back_what_the_lead_verified(world: Wo
                                        code_ref=sha, trace_ref=begun)
     world.lead.link(run.id, "supports", claim)
     assert world.see("a")[1].startswith(f"re-run of {sha[:7]}")
+    world.event("a", "ended", commit=None)  # once more, though nothing said that it went on
+    assert world.see("a")[1].startswith(f"re-run of {sha[:7]}")
     world.event("a", "launched", "s2")
     assert world.see("a")[0] == "running"
 
@@ -1124,6 +1126,16 @@ def test_a_later_report_of_the_commit_the_lead_verified_too_early(world: World, 
     assert world.see("a")[0] == "needs you"
     _again(world, sha, who="ci", role="harness", reported_by="impl-a")  # reported again, against the card as it is
     assert world.see("a") == ("to merge", f"verified at {sha[:7]}") and world.see("b")[0] == "ready"
+
+
+def test_a_choice_whose_run_met_a_broken_environment_can_be_reverified(world: World) -> None:
+    from benchbook.checks import reverify
+
+    assert add(world.lead, "a: something different") == ["changed"]
+    sha, (_, rec) = _check(world, world.commit("a"))
+    world.lead.decide(rec.experiment_id, "invalidated", "environment", "the database was down")
+    assert world.see("a")[0] != "ready" and sha[:7] in world.see("a")[1]
+    assert [t.commit for t in reverify.targets(world.lead, pieces=["a"]).targets] == [sha]
 
 
 def test_a_choice_found_wrong_does_not_stand_by_a_reverify(world: World) -> None:
@@ -1260,7 +1272,7 @@ def test_a_background_subagent_runs_and_ends(session: Session) -> None:
     session.launch(prompt)
     [entry] = session.queued()
     assert entry["event"] == plan_events.EVENT and "secret" not in json.dumps(entry)
-    assert isinstance(entry["data"].pop("at"), int) and entry["data"].pop("clock")
+    assert isinstance(entry["data"].pop("at"), int) and entry["data"].pop("clock") and entry["data"].pop("seq")
     assert entry["data"] == {"kind": "launched", "piece": "media-upload", "agent": AGENT, "session": "s-plan",
                              "call": "toolu_01FxzGLp9zqU42GTDHvTeRU9"}
     session.settle()
@@ -1307,7 +1319,7 @@ def test_a_foreground_subagent_of_a_session_cut_off_was_started(session: Session
     prompt = "piece: media-upload\nImplement it."
     assert session.call(prompt) == ""
     [entry] = session.queued()
-    assert isinstance(entry["data"].pop("at"), int) and entry["data"].pop("clock")
+    assert isinstance(entry["data"].pop("at"), int) and entry["data"].pop("clock") and entry["data"].pop("seq")
     assert entry["data"] == {"kind": "launching", "piece": "media-upload", "agent": None, "session": "s-plan",
                              "call": "toolu_1"}
     session.settle()
@@ -1673,9 +1685,32 @@ def test_a_clock_that_was_far_ahead_is_not_waited_for(session: Session, monkeypa
         session.stop(f"DONE {sha}")
         ahead = plan_events.now()
     after = plan_events.now()
-    assert after["clock"] != ahead["clock"] and abs(after["at"] - real()) < 60 * 10**9
-    session.hook(session.data("session_start_startup.json", session_id="s-next"), "session-start")
+    assert (after["clock"], after["seq"]) == (ahead["clock"], ahead["seq"] + 1)
+    assert abs(after["at"] - real()) < 60 * 10**9
+    start = session.data("session_start_startup.json", session_id="s-next")
+    with monkeypatch.context() as m:
+        m.setattr(spooler, "_write_spool", lambda *a, **k: 1 / 0)
+        session.hook(start, "session-start")  # a failed try is no reason to drop it
+    session.hook(start, "session-start")
     assert [e["data"]["piece"] for e in session.queued() if e["event"] == "verify-request"] == ["branch-one"]
+
+
+def test_a_start_from_when_the_clock_was_ahead_keeps_its_place(session: Session,
+                                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    import time
+
+    prompt = "piece: media-upload\nImplement it."
+    sha = piece(session.repo, "media-upload", {"impl.txt": "fixed\n"})
+    real = time.time_ns
+    with monkeypatch.context() as m:
+        m.setattr(time, "time_ns", lambda: real() + 86400 * 10**9)
+        session.launch(prompt)
+    assert add(session.lead, "media-upload: another goal") == ["changed"]
+    session.settle()  # recorded after the change it came before
+    session.wrote(prompt)
+    session.stop(f"DONE {sha}")
+    session.settle()
+    assert session.see("media-upload")[0] == "needs you" and session.see("next")[0] == "blocked"
 
 
 def test_a_returned_calls_report_is_matched_as_the_re_run_reads_it(session: Session) -> None:

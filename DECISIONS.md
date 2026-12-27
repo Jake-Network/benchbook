@@ -355,10 +355,11 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   of the lead's `check verify` are events of the card, so their place among its changes says which requirements they
   were for. Choosing the commit first was not enough while both were still inferred afterwards: from a run's end, which
   comes after a change made while it ran, and from a link of the lead's run, which any worker can make to any report.
-- **Events are ordered by the ledger, and by the hooks' clock within a machine.** A spool entry is recorded after what
-  happened while it waited, so each says when its hook ran, by one clock that all sessions and commands of the machine
-  share and that only goes forward. A clock for each session came first and could not tell a start from a change made in
-  another session. Two machines' clocks do not compare: sorting everything by them put a cut session's subagent after the
+- **Events are ordered by the ledger, and by the machine's own count within one.** A spool entry is recorded after what
+  happened while it waited, so each has a number from a counter that all sessions and commands of the machine share. A
+  time for each session came first and could not tell a start from a change made in another session; one time for the
+  machine, kept from going back, stayed wrong for good once the clock had been far ahead. The time now only says how long
+  an entry waited. Two machines' clocks do not compare: sorting everything by them put a cut session's subagent after the
   one that replaced it. Between them only an entry that waited over two minutes is moved.
 - **What the plan tells the lead to run must move the piece.** The plan reads reports, so a lead's `check verify` of
   a planned piece links its run to one without being told whose, and `check reverify` takes the commit the plan judges.
