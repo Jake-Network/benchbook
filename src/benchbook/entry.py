@@ -11,7 +11,7 @@ import sys
 # hooks/checks.py: their exit code is the hook's answer
 CHECK_HOOK_EVENTS = ("bash-start", "bash-result", "task-completed")
 # hooks/boundary.py: they print context for the model (session start, compaction, notes at a prompt)
-BOUNDARY_HOOK_EVENTS = ("session-start", "pre-compact", "notes", "agent-result")
+BOUNDARY_HOOK_EVENTS = ("session-start", "pre-compact", "notes", "agent-start", "agent-result")
 HOOK_EVENTS = ("subagent-stop", "subagent-handback", *CHECK_HOOK_EVENTS, *BOUNDARY_HOOK_EVENTS)
 
 

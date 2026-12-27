@@ -488,6 +488,19 @@ class Session:
         data["tool_input"]["prompt"] = data["tool_response"]["prompt"] = prompt
         return self.hook(data)
 
+    def call(self, prompt: str, call: str = "toolu_1", **changes: Any) -> str:
+        """PreToolUse: the lead asks for a subagent."""
+        data = self.data("pre_tool_use_agent.json", tool_use_id=call, **changes)
+        data["tool_input"]["prompt"] = prompt
+        return self.hook(data, "agent-start")
+
+    def returned(self, prompt: str, report: str, call: str = "toolu_1") -> str:
+        """PostToolUse of a foreground subagent, after its SubagentStop."""
+        data = self.data("post_tool_use_agent.json", tool_use_id=call)
+        data["tool_input"]["prompt"], data["tool_response"]["agentId"] = prompt, AGENT
+        data["tool_response"]["content"][0]["text"] = report
+        return self.hook(data)
+
     def stop(self, report: str, **changes: Any) -> str:
         return self.hook(self.data("subagent_stop_background.json", last_assistant_message=report,
                                    agent_transcript_path=str(self.of_agent), **changes))
@@ -536,7 +549,8 @@ def test_a_background_subagent_runs_and_ends(session: Session) -> None:
     session.launch(prompt)
     [entry] = session.queued()
     assert entry["event"] == plan_events.EVENT and "secret" not in json.dumps(entry)
-    assert entry["data"] == {"kind": "launched", "piece": "media-upload", "agent": AGENT, "session": "s-plan"}
+    assert entry["data"] == {"kind": "launched", "piece": "media-upload", "agent": AGENT, "session": "s-plan",
+                             "call": "toolu_01FxzGLp9zqU42GTDHvTeRU9"}
     session.settle()
     assert session.see("media-upload") == ("running", "0m")
     session.wrote(prompt)
@@ -574,6 +588,52 @@ def test_a_foreground_subagent_ends_before_its_launch_is_known(session: Session)
     session.hook(data)
     session.settle()
     assert session.see("media-upload") == ("needs you", "subagent ended without DONE")
+
+
+def test_a_foreground_subagent_of_a_session_cut_off_was_started(session: Session) -> None:
+    """Seen in the pilot: only PostToolUse recorded a launch, and it never came, so the next session read `ready`."""
+    prompt = "piece: media-upload\nImplement it."
+    assert session.call(prompt) == ""
+    [entry] = session.queued()
+    assert entry["data"] == {"kind": "launching", "piece": "media-upload", "agent": None, "session": "s-plan",
+                             "call": "toolu_1"}
+    session.settle()
+    state, note = session.see("media-upload")
+    assert state == "running" and note.startswith("0m; launch it again if")
+    session.monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s-next")
+    assert session.see("media-upload")[0] == "needs you" and "another session" in session.see("media-upload")[1]
+    sha = piece(session.repo, "media-upload", {"impl.txt": "fixed\n"})
+    session.wrote(prompt)
+    session.stop(f"DONE {sha}")  # its end was still recorded: nothing is left to look at
+    session.settle()
+    assert session.see("media-upload") == ("to merge", f"verified at {sha[:7]}")
+
+
+def test_a_call_and_its_launch_are_one_attempt(session: Session) -> None:
+    prompt = "piece: media-upload\nImplement it."
+    session.call(prompt)
+    session.wrote(prompt)
+    session.stop("I stopped.")
+    session.returned(prompt, "I stopped.")
+    session.settle()
+    assert session.see("media-upload") == ("needs you", "subagent ended without DONE")
+    session.call(prompt, "toolu_2")
+    session.launch(prompt, tool_use_id="toolu_2", tool_response={"status": "async_launched", "agentId": "b" * 17})
+    session.settle()
+    assert session.see("media-upload") == ("running", "0m, attempt 2")
+
+
+def test_a_refused_call_does_not_hold_the_piece(session: Session) -> None:
+    prompt = "piece: media-upload\nImplement it."
+    session.call(prompt)  # refused: no hook says so
+    session.call(prompt, "toolu_2")
+    session.wrote(prompt)
+    session.stop("I stopped.")
+    session.returned(prompt, "I stopped.", "toolu_2")
+    session.settle()
+    assert session.see("media-upload") == ("needs you", "subagent ended without DONE")
+    session.call(prompt, "toolu_3", agent_id="a-worker", agent_type="general-purpose")  # a subagent's own
+    assert session.queued() == []
 
 
 @pytest.mark.parametrize("how", ["background", "foreground", "late transcript"])

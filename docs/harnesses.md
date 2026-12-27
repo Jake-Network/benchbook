@@ -70,6 +70,14 @@ undocumented `tool_response.agentId` because Claude Code 2.1.330 sent it (`post_
 to the `agent_id` in `subagent_stop_background.json`). The transcript is then
 `<transcript_path without .jsonl>/subagents/agent-<agentId>.jsonl`. Without the id, a PostToolUse and a SubagentStop of the same type and text count as one report.
 
+## Claude Code: when a planned piece's subagent starts
+
+A foreground `Agent` call has its PostToolUse only when the subagent has ended, so `benchbook hook agent-start` reads the
+call from PreToolUse. Claude Code hooks reference (https://code.claude.com/docs/en/hooks, read on 2026-12-27): PreToolUse
+receives "`tool_name`, `tool_input`, and `tool_use_id`", and the `Agent` tool's input has `prompt`. PostToolUse has the
+same `tool_use_id`, which pairs the two (2.1.358, `pre_tool_use_agent.json`). SubagentStart has the subagent's id but
+neither its prompt nor the call, so it is not used.
+
 ## Claude Code: a long worker report
 
 Claude Code hooks reference (https://code.claude.com/docs/en/hooks, read on 2026-12-01): SubagentStop receives

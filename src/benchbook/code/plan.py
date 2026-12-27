@@ -34,7 +34,9 @@ import psycopg
 from ..core import globs
 from ..core.ids import short
 from ..errors import BenchbookError, ValidationFailed
-from ..hooks.plan_events import ENDED, LAUNCHED, RESUMED  # events of a card; detail: agent, session, commit (ended)
+
+# events of a card; detail: agent (not launching), session, call (launching, launched), commit (ended)
+from ..hooks.plan_events import ENDED, LAUNCHED, LAUNCHING, RESUMED
 from .pieces import PIECE_LEASE, check_name
 from .status import PIECE_STATES, status_params
 
@@ -225,8 +227,9 @@ def record_event(data: dict[str, Any], project: str, receipt: UUID) -> str:
     from ..core.ledger import Ledger
     from ..hooks import spooler
 
-    kind, piece, agent, commit = data["kind"], data["piece"], data["agent"], data.get("commit")
-    if kind not in (LAUNCHED, RESUMED, ENDED) or not isinstance(piece, str) or not isinstance(agent, str):
+    kind, piece, agent, commit = data["kind"], data["piece"], data.get("agent"), data.get("commit")
+    who = data.get("call") if kind == LAUNCHING else agent
+    if kind not in (LAUNCHING, LAUNCHED, RESUMED, ENDED) or not isinstance(piece, str) or not isinstance(who, str):
         raise ValueError("invalid plan event")
     lg = Ledger.open(project=project, agent=config.default_agent("hook"), role="harness")
     if lg.token is not None:
@@ -238,10 +241,9 @@ def record_event(data: dict[str, Any], project: str, receipt: UUID) -> str:
         if conn.execute("SELECT 1 FROM benchbook.task_events e JOIN benchbook.tasks t ON t.id = e.task_id"
                         " WHERE t.project_id = %s AND e.detail ->> 'receipt' = %s", (project, str(receipt))).fetchone():
             return "skipped:already recorded"  # the entry was not removed after it was recorded
-        session = data.get("session")
-        lg._event(conn, card.id, kind, {"agent": agent, "receipt": str(receipt),
-                                        **({"commit": commit} if kind == ENDED else {}),
-                                        **({"session": session} if isinstance(session, str) else {})})
+        more = {key: data[key] for key in ("agent", "session", "call") if isinstance(data.get(key), str)}
+        lg._event(conn, card.id, kind, {"receipt": str(receipt), **more,
+                                        **({"commit": commit} if kind == ENDED else {})})
     return f"recorded:{kind}"
 
 
@@ -281,13 +283,14 @@ READY, BLOCKED = "ready", "blocked"
 MERGED, CANCELLED = "merged", "cancelled"
 STATES = (NEEDS_YOU, TO_MERGE, RUNNING, CHECKING, READY, BLOCKED, MERGED, CANCELLED)  # the order they are listed in
 IN_FULL = "(a piece's requirements: benchbook plan show NAME)"  # for the lead that is about to hand one on
+CALL = "call:"  # stands before the id of an Agent call whose subagent is not known
 OVERDUE = timedelta(seconds=PIECE_LEASE)  # a subagent without an end for this long is the lead's to look at
 RERUN_WAIT = timedelta(minutes=30)  # a report without a re-run result for this long, too (an initial guess)
 
 EVENTS = """
 SELECT t.spec ->> 'piece' AS piece, e.event, e.detail, e.created_at
 FROM benchbook.task_events e JOIN benchbook.tasks t ON t.id = e.task_id
-WHERE t.project_id = %(project)s AND 'plan' = ANY(t.tags) AND e.event IN ('launched', 'resumed', 'ended')
+WHERE t.project_id = %(project)s AND 'plan' = ANY(t.tags) AND e.event IN ('launching', 'launched', 'resumed', 'ended')
   AND t.spec ->> 'piece' = ANY(%(names)s::text[])
 ORDER BY e.id
 """
@@ -344,6 +347,26 @@ class _Facts:
     report: dict[str, Any] | None = None
     commits: list[str] = field(default_factory=list)
 
+    @classmethod
+    def of(cls, rows: Sequence[dict[str, Any]]) -> _Facts:
+        """rows: the piece's EVENTS. A call (`launching`) goes by its subagent's id once the launch has named it. One
+        that never was is a session cut off, or a call that was refused or interrupted: it stands for a subagent only
+        while nothing was started for the piece after it."""
+        ran = {d["call"]: str(d["agent"]) for r in rows if r["event"] == LAUNCHED and (d := r["detail"]).get("call")}
+        starts = [i for i, r in enumerate(rows) if r["event"] != ENDED]
+        f = cls()
+        for i, r in enumerate(rows):
+            d = r["detail"]
+            who = str(d.get("agent"))
+            if r["event"] == LAUNCHING:
+                if d["call"] not in ran and i != starts[-1]:
+                    continue
+                who = ran.get(d["call"], CALL + d["call"])
+            f.events.append((r["event"], who, d.get("commit"), r["created_at"]))
+            if d.get("session"):
+                f.sessions[who] = str(d["session"])
+        return f
+
     @property
     def subagents(self) -> list[str]:
         """The lead's own, in the order they were launched. A subagent's subagent may end with the piece's name in its
@@ -392,12 +415,10 @@ def board(lg: Ledger, repo: Path | None, *, conn: Any = None, patches: Patches |
         return Board(cancelled, repo is not None)
     cards = {name: Card.of(t) for name, t in tasks.items()}
     params = {**status_params(conn, lg.project_id), "names": list(tasks)}
-    facts = {name: _Facts() for name in tasks}
+    events: dict[str, list[dict[str, Any]]] = {name: [] for name in tasks}
     for r in conn.execute(EVENTS, params):
-        d = r["detail"]
-        facts[r["piece"]].events.append((r["event"], str(d.get("agent")), d.get("commit"), r["created_at"]))
-        if d.get("session"):
-            facts[r["piece"]].sessions[str(d.get("agent"))] = str(d["session"])
+        events[r["piece"]].append(r)
+    facts = {name: _Facts.of(rows) for name, rows in events.items()}
     for r in conn.execute(REPORTS, params):
         facts[r["piece"]].report = r
     for r in conn.execute(REPORTED_COMMITS, params):
@@ -455,7 +476,9 @@ def _state(f: _Facts, now: datetime, merged: bool, attempts: list[dict[str, Any]
     here = os.environ.get("CLAUDE_CODE_SESSION_ID")  # in the hooks' environment and the Bash tool's (2.1.358)
     elsewhere = bool(alive and here and f.sessions.get(alive[-1][0], here) != here)
     if alive and not elsewhere and now - alive[-1][1] < OVERDUE:
-        return RUNNING, _for(now - alive[-1][1])
+        # its session may be asking (after a refusal), or the subagent itself through `plan show`
+        open_call = "; launch it again if the Agent call was refused or interrupted"
+        return RUNNING, _for(now - alive[-1][1]) + (open_call if alive[-1][0].startswith(CALL) else "")
     if f.unreported:
         waited = now - f.ends[-1][1]
         if waited < RERUN_WAIT:
@@ -463,14 +486,16 @@ def _state(f: _Facts, now: datetime, merged: bool, attempts: list[dict[str, Any]
         return NEEDS_YOU, f"no re-run result of {f.unreported[:7]} for {_for(waited)} (benchbook status)"
     if merged:
         return MERGED, ""
-    if alive and alive[-1][0] == f.subagents[-1]:
+    r = f.report
+    # a commit the gone session's subagent left, reported since (by its hook, or by hand)
+    since = elsewhere and r is not None and r["reported_at"] > alive[-1][1]
+    if alive and alive[-1][0] == f.subagents[-1] and not since:
         if elsewhere:
             return NEEDS_YOU, (f"started {_for(now - alive[-1][1])} ago in another session. If that is gone: launch it "
                                "again, or benchbook check verify a commit it left (git worktree list)")
         return NEEDS_YOU, f"subagent has not ended for {_for(now - alive[-1][1])}"
-    if f.ends and not f.ends[-1][0]:
+    if f.ends and not f.ends[-1][0] and not since:
         return NEEDS_YOU, "subagent ended without DONE"
-    r = f.report
     if r is None:
         if f.ends:  # its commit was reported, and no report of it stands
             return NEEDS_YOU, "its report was retracted"

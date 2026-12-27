@@ -383,7 +383,7 @@ def test_installed_plugin_without_the_cherry_pick_gate(env: dict[str, Any], tmp_
     """Review: a 0.2.6 plugin gates git merge only; doctor says its cherry-picks are not held and how to update."""
     current = Path(__file__).parents[1] / "integrations" / "claude-code" / "hooks" / "hooks.json"
     hooks = json.loads(current.read_text())
-    gate = hooks["hooks"]["PreToolUse"][0]
+    [gate] = [e for e in hooks["hooks"]["PreToolUse"] if e["matcher"] == "Bash"]
     gate["hooks"] = [h for h in gate["hooks"] if h["if"] != "Bash(git cherry-pick *)"]
     install = tmp_path / "cache" / "benchbook" / "0.2.6"
     (install / "hooks").mkdir(parents=True)

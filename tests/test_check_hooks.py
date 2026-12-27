@@ -553,7 +553,9 @@ def test_plugin_and_manual_hooks_run_both_events() -> None:
         # PreToolUse runs for git merge and git cherry-pick only (the merge gate): a hook on every Bash call would
         # cost its start-up. The two commands differ (the second names the default harness) so that a harness that
         # deduplicates identical commands keeps both.
-        [gate] = h["PreToolUse"]
+        [start, gate] = h["PreToolUse"]
+        assert (start["matcher"], [x["command"] for x in start["hooks"]]) == (
+            "Agent|Task", ["benchbook hook agent-start"])
         assert gate["matcher"] == "Bash" and [(x["command"], x["if"]) for x in gate["hooks"]] == [
             ("benchbook hook bash-start", "Bash(git merge *)"),
             ("benchbook hook bash-start --harness claude-code", "Bash(git cherry-pick *)")]
@@ -571,7 +573,7 @@ def test_plugin_and_manual_hooks_run_both_events() -> None:
 # The plugin's files as of its version. Claude Code keeps an installed version's cached files, so a change under
 # integrations/claude-code/ reaches users only with a new version in plugin.json: change a file, and this fails until
 # the version is bumped and the pair updated (docs/claude-code.md, "Bump version").
-PLUGIN_RELEASE = ("0.2.13", "44c079cc6e29a0db62448e94b68f4d6aba18d4dd1829beef74a15a9a5e32a722")
+PLUGIN_RELEASE = ("0.2.14", "393d12e48faf4429c7cca1d28850b576a9b54ff78830102164b58c891f325ded")
 
 
 def test_the_plugin_version_moves_with_its_files() -> None:

@@ -16,6 +16,9 @@
   moved to `delivered/`. Only the lead gets them: a hook that fired inside a subagent (an `agent_id` in its input)
   leaves them for the lead's next hook.
 
+- `benchbook hook agent-start` (PreToolUse of Agent): queues the start of a planned piece's subagent (plan_events.py).
+  It prints nothing.
+
 A directory without a benchbook project leaves after reading config.toml, before the database layer is imported.
 Nothing reaches stderr and every path exits 0; failures go to hook.log.
 """
@@ -93,6 +96,10 @@ def main(event: str, harness: str | None = None) -> None:
             text = session_start(data, harness)
         elif event == "pre-compact":
             text = pre_compact(data)
+        elif event == "agent-start":
+            from . import plan_events
+
+            plan_events.record(data)
         elif event == "agent-result":
             from . import plan_events
 

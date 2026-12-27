@@ -1,0 +1,23 @@
+{
+  "session_id": "s-pre-tool-use-agent",
+  "transcript_path": "/home/user/.claude/projects/p/s-pre-tool-use-agent.jsonl",
+  "cwd": "{CWD}",
+  "prompt_id": "1de837e0-6d06-4ed4-a008-b1e1557b2cd0",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "model": "claude-haiku-5-5",
+  "context_window": {
+    "context_window_size": 1000000
+  },
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Agent",
+  "tool_input": {
+    "description": "Say hi",
+    "prompt": "piece: alpha\nSay hi.",
+    "subagent_type": "general-purpose",
+    "run_in_background": false
+  },
+  "tool_use_id": "toolu_01MLXd1wHn8KBw2h5MajUL2Q"
+}
