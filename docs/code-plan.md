@@ -91,8 +91,9 @@ blocked    invoice     t:e8d2465c  after tax-rules, discounts
   that ended without `DONE`, gave a wrong sha, was stopped or was never allowed to start. It can also go back to an
   earlier try's commit. For a planned piece the run goes to the piece's report of that commit, or to a new one; it needs
   no `--reported-by`. The choice counts from the moment the command starts and lasts while its run stands: once that run
-  is invalidated, the last try speaks again. A run with `--no-decide` or `--checks` is no choice, nor is a link to
-  someone's report. `check reverify` re-runs the last try's commit, and says so when that has nothing to re-run.
+  is invalidated, the last try speaks again, unless it was the environment's fault and `check reverify` replaced it. A
+  run with `--no-decide` or `--checks` is no choice, nor is a link to someone's report. `check reverify` re-runs the
+  last try's commit, and says so when that has nothing to re-run.
 - **A call that was refused** reads `running` until the lead's next prompt, then the piece is what it was before.
 - **A second launch** is counted in the note (`attempt 2`).
 - **A session that was cut off** leaves its subagents without an end. The next session sees `started 12m ago in another

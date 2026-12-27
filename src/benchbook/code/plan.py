@@ -413,7 +413,7 @@ WHERE t.project_id = %(project)s AND {IS_CARD}
 ORDER BY e.id
 """
 # The VERIFYING events with a run that stands: a decider's, of the event's piece and commit, that judged the commit and
-# was not invalidated since. One found to be the environment's fault stands by the reverify that replaced it.
+# was not invalidated since. One found to be only the environment's fault stands by the reverify that replaced it.
 WORDS = """
 SELECT e.trace_ref ->> 'verifying' AS event, e.config ->> 'piece' AS piece, e.code_ref AS commit
 FROM benchbook.experiments e JOIN benchbook.agents a ON a.project_id = e.project_id AND a.id = e.author
@@ -425,7 +425,9 @@ WHERE e.project_id = %(project)s AND e.trace_ref ->> 'verifying' IS NOT NULL AND
     WHERE v.project_id = e.project_id AND (v.id = e.id OR (
       v.trace_ref ->> 'source' = 'reverify' AND v.created_at > e.created_at AND v.run_status = 'ok'
       AND v.code_ref = e.code_ref AND v.config ->> 'piece' = e.config ->> 'piece'
-      AND b.role = ANY(%(leads)s::text[]))))
+      AND b.role = ANY(%(leads)s::text[]) AND NOT EXISTS (
+        SELECT 1 FROM benchbook.decisions d WHERE d.project_id = e.project_id AND d.target_type = 'experiment'
+          AND d.target_id = e.id AND d.new_status = 'invalidated' AND d.oracle <> 'environment'))))
 """
 # Every report of the pieces, retracted ones too, with the check runs of its commit that are its evidence: whether the
 # hook's automatic re-run made them, when that one's subagent had started, and the card as it was when they began. A
@@ -543,7 +545,8 @@ class _Try:
     who: str
     session: str | None
     start: datetime
-    place: int  # of its last event among the piece's (_in_order)
+    began_at: int  # its first event's place among the piece's (_in_order),
+    place: int  # and its last one's
     current: bool = True  # begun for what the card asks now
     began: bool = True  # False when only its end was recorded: what it was begun for is not known from that
     end: datetime | None = None
@@ -569,7 +572,6 @@ class _Facts:
     unknown: list[_Try] = field(default_factory=list)  # ends of subagents whose launch by the lead no hook saw
     seen: list[datetime] = field(default_factory=list)
     words: list[_Word] = field(default_factory=list)
-    asked: dict[str, bool] = field(default_factory=dict)  # commits the lead began to verify: whether for what it asks
     reports: list[_Report] = field(default_factory=list)
     changed: datetime | None = None  # when the card began to ask what it asks now,
     changed_by: int | None = None  # the event that says so (_changed),
@@ -598,7 +600,6 @@ class _Facts:
             d, who, when = r["detail"], _who(r), r["when"]
             if r["event"] == VERIFYING:
                 commit = str(d.get("commit"))
-                self.asked[commit] = current
                 if (str(r["id"]), commit) in standing:
                     self.words.append(_Word(commit, when, i, current))
                     self.seen.append(when)
@@ -612,11 +613,11 @@ class _Facts:
             if r["event"] == ENDED:
                 t = open_.pop(who, None)
                 if t is None:
-                    t = _Try(who, d.get("session"), when, i, current, began=False)
+                    t = _Try(who, d.get("session"), when, i, i, current, began=False)
                     (self.tries if who in own else self.unknown).append(t)
                 t.end, t.commit, t.place = when, d.get("commit"), i
             elif who not in open_ and (r["event"] == RESUMED or who not in met):
-                open_[who] = t = _Try(who, d.get("session"), when, i, current)
+                open_[who] = t = _Try(who, d.get("session"), when, i, i, current)
                 self.tries.append(t)
             met.add(who)
 
@@ -640,8 +641,8 @@ class _Facts:
             return True
         if given := self.gave(r.commit):
             return any(t.current and (t.began or later) for t in given)
-        if r.own:
-            return self.asked.get(r.commit, later)
+        if r.own:  # it stands for a verification, and none that stands is for what the card asks now
+            return False
         cards = {x["card"] for x in r.runs if x["card"]}
         return later and not (cards and cards <= self.before)
 
@@ -653,6 +654,11 @@ class _Facts:
             if w.place > after and (of := [r for r in self.reports if r.live and r.commit == w.commit]):
                 return w, of[-1]
         return None
+
+    def choice(self, w: _Word) -> _Choice:
+        """The lead's. One made before the card changed is made good by a report of the commit that is of after it."""
+        return _Choice(commit=w.commit, current=w.current or any(
+            r.live and self.is_current(r) for r in self.reports if r.commit == w.commit))
 
     def loose(self, since: datetime) -> _Report | None:
         """The newest report made after SINCE of a commit that no subagent the hooks saw gave as done."""
@@ -725,7 +731,7 @@ def _choose(f: _Facts, now: datetime, here: str | None) -> _Choice:
                                                               and r.commit != own[0].commit)]
         if every:
             return _reported(f, max(every, key=lambda r: r.made).commit, True, None, now)
-        return _Choice(commit=own[0].commit, current=own[0].current) if own is not None else _Choice()
+        return f.choice(own[0]) if own is not None else _Choice()
     last = f.tries[-1]
     choice = _of_last(f, last, elsewhere(last), working(last), now)
     return replace(choice, beside=any(working(t) for t in f.tries[:-1]))
@@ -733,14 +739,14 @@ def _choose(f: _Facts, now: datetime, here: str | None) -> _Choice:
 
 def _of_last(f: _Facts, last: _Try, elsewhere: bool, working: bool, now: datetime) -> _Choice:
     """What speaks for a piece whose last try is this one: whatever an earlier one does, still at work or not."""
-    own = f.word(last.place)
+    own = f.word(last.place if last.commit else last.began_at)  # an end without DONE says less than what the lead ran
     if own is None and working:
         # its session may be asking (after a refusal), or the subagent itself through `plan show`
         open_call = "; launch it again if the Agent call was refused or interrupted"
         return _Choice(RUNNING, _for(now - last.start) + (open_call if last.who.startswith(CALL) else ""))
     loose = f.loose(last.end or last.start)
     if own is not None and (loose is None or loose.commit == own[0].commit or own[0].when >= loose.made):
-        return _Choice(commit=own[0].commit, current=own[0].current)
+        return f.choice(own[0])
     if loose is not None:
         return _Choice(commit=loose.commit, current=f.is_current(loose))
     current = last.current

@@ -1056,6 +1056,90 @@ def test_the_last_try_speaks_while_an_earlier_one_works(world: World, done: bool
     assert state == ("to merge" if done else "needs you") and world.see("b")[0] == ("ready" if done else "blocked")
 
 
+# Our own review of those fixes.
+
+@pytest.mark.parametrize("how", ["running", "interrupted"])
+def test_a_verification_that_has_not_passed_opens_nothing(world: World, monkeypatch: pytest.MonkeyPatch,
+                                                          how: str) -> None:
+    from benchbook.checks import rerun
+
+    real, seen = rerun.run_checks, []
+
+    def changed(*args: Any, **more: Any) -> Any:
+        add(world.lead, "a: something different")
+        return real(*args, **more)
+
+    def looked(*args: Any, **more: Any) -> Any:
+        seen.append((world.see("a")[0], world.see("b")[0]))
+        if how == "interrupted":
+            raise BenchbookError("stopped")
+        return real(*args, **more)
+
+    with monkeypatch.context() as m:
+        m.setattr(rerun, "run_checks", changed)
+        sha, _ = _check(world, world.commit("a"))
+        world.merge(sha)
+        m.setattr(rerun, "run_checks", looked)
+        if how == "interrupted":
+            with pytest.raises(BenchbookError, match="stopped"):
+                _again(world, sha)
+            assert (world.see("a")[0], world.see("b")[0]) == ("needs you", "blocked")
+        else:
+            _again(world, sha)
+            assert (world.see("a")[0], world.see("b")[0]) == ("merged", "ready")
+    assert seen == [("needs you", "blocked")]
+
+
+def test_an_end_without_done_does_not_take_back_what_the_lead_verified(world: World) -> None:
+    sha = world.commit("a")
+    world.event("a", "launched")
+    claim = world.report("a", sha)
+    begun = plan.begin(world.lead, "a", sha, True)
+    world.event("a", "ended", commit=None)  # while the lead's checks run
+    run = world.lead.record_experiment({"piece": "a", "checks": ["unit"]}, {"checks_passed": 1, "checks_total": 1},
+                                       code_ref=sha, trace_ref=begun)
+    world.lead.link(run.id, "supports", claim)
+    assert world.see("a")[1].startswith(f"re-run of {sha[:7]}")
+    world.event("a", "launched", "s2")
+    assert world.see("a")[0] == "running"
+
+
+@pytest.mark.parametrize("tried", [True, False])
+def test_a_later_report_of_the_commit_the_lead_verified_too_early(world: World, monkeypatch: pytest.MonkeyPatch,
+                                                                 tried: bool) -> None:
+    from benchbook.checks import rerun
+
+    if tried:
+        world.event("a", "launched")
+        world.event("a", "ended", commit=None)
+    real = rerun.run_checks
+
+    def changed(*args: Any, **more: Any) -> Any:
+        add(world.lead, "a: something different")
+        return real(*args, **more)
+
+    with monkeypatch.context() as m:
+        m.setattr(rerun, "run_checks", changed)
+        sha, _ = _check(world, world.commit("a"))
+    assert world.see("a")[0] == "needs you"
+    _again(world, sha, who="ci", role="harness", reported_by="impl-a")  # reported again, against the card as it is
+    assert world.see("a") == ("to merge", f"verified at {sha[:7]}") and world.see("b")[0] == "ready"
+
+
+def test_a_choice_found_wrong_does_not_stand_by_a_reverify(world: World) -> None:
+    sha = world.commit("a")
+    world.event("a", "launched")
+    claim = world.report("a", sha)
+    world.event("a", "ended", commit=None)
+    chosen = world.word(sha, claim)
+    again = world.lead.record_experiment({"piece": "a", "checks": ["unit"]}, {"checks_passed": 1, "checks_total": 1},
+                                         code_ref=sha, trace_ref={"source": "reverify"})
+    world.lead.link(again.id, "supports", claim)
+    assert sha[:7] in world.see("a")[1]
+    _decided(world, chosen, "invalidated")
+    assert world.see("a") == ("needs you", "subagent ended without DONE")
+
+
 def test_a_task_that_only_has_the_cards_tag_is_cancelled_as_one(world: World) -> None:
     """The tag was free before it was reserved; such a task was refused with `benchbook plan cancel None`."""
     with world.lead._conn() as conn:
@@ -1575,6 +1659,23 @@ def test_a_held_report_is_not_given_to_another_project(session: Session, monkeyp
     session.hook(session.data("user_prompt_submit.json"), "notes")
     mine = [e for e in session.queued() if e["project"] == session.lead.project_id]
     assert sorted(e["data"].get("kind", e["event"]) for e in mine) == ["launching", "unanswered", "verify-request"]
+
+
+def test_a_clock_that_was_far_ahead_is_not_waited_for(session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The machine's clock was a day ahead when a hook ran, then set right."""
+    import time
+
+    sha = piece(session.repo, "branch-one", {"impl.txt": "fixed\n"})
+    real, day = time.time_ns, 86400 * 10**9
+    with monkeypatch.context() as m:
+        m.setattr(time, "time_ns", lambda: real() + day)
+        session.call("piece: media-upload\nImplement it.")
+        session.stop(f"DONE {sha}")
+        ahead = plan_events.now()
+    after = plan_events.now()
+    assert after["clock"] != ahead["clock"] and abs(after["at"] - real()) < 60 * 10**9
+    session.hook(session.data("session_start_startup.json", session_id="s-next"), "session-start")
+    assert [e["data"]["piece"] for e in session.queued() if e["event"] == "verify-request"] == ["branch-one"]
 
 
 def test_a_returned_calls_report_is_matched_as_the_re_run_reads_it(session: Session) -> None:

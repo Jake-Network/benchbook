@@ -38,6 +38,7 @@ FIRST_ROWS = 20  # of a transcript, within which its prompt is
 CLOCK = "plan-clock"  # the folder in the state directory with the machine's clock and its lock
 LEFT = 5 * 60 * 10**9  # ns a report may be aside before another session takes it: its own call returns in seconds
 GIVEN_UP = 24 * 3600 * 10**9  # ns after which one that cannot be queued is dropped
+AHEAD = 5 * 60 * 10**9  # ns the clock may be ahead of the machine's: one that steps is, by about a minute (WSL2)
 
 
 def prompt_piece(prompt: object) -> str | None:
@@ -137,7 +138,8 @@ def _held(notes: Path, agent: str) -> Path:
 
 def now() -> dict[str, Any]:
     """{"at", "clock"}: the time in ns, always later than the last one given on this machine, whatever the session (a
-    wall clock can step back), and the clock's own id: the times of two clocks do not compare."""
+    wall clock can step back), and the clock's own id: the times of two clocks do not compare. A machine whose time was
+    far ahead and was set right goes on with a new clock, or every later time would be that far ahead."""
     import time
     from uuid import uuid4
 
@@ -151,6 +153,8 @@ def now() -> dict[str, Any]:
             clock, given = (folder / "last").read_text(encoding="utf-8").split()
             last = int(given)
         except (OSError, ValueError):
+            clock, last = uuid4().hex, 0
+        if last - time.time_ns() > AHEAD:
             clock, last = uuid4().hex, 0
         at = max(time.time_ns(), last + 1)
         session_notes.write_note(folder / "last", f"{clock} {at}")
@@ -204,6 +208,13 @@ def _aside(path: Path) -> dict[str, Any] | None:
     """A report put aside, with when it came; None when it is gone or cannot be read."""
     kept = _read(path)
     return kept if kept is not None and isinstance(kept.get("data"), dict) and isinstance(kept.get("at"), int) else None
+
+
+def _age(kept: dict[str, Any]) -> int:
+    """How long ago a report was put aside, in ns. One of far in the future is of a time that was wrong: old."""
+    import time
+
+    return abs(time.time_ns() - int(kept["at"]))
 
 
 def _agent_aside(path: Path) -> str:
@@ -272,8 +283,6 @@ def release(data: dict[str, Any]) -> None:
 def release_left(data: dict[str, Any]) -> None:
     """Queue what sessions that are gone put aside: no hook of theirs will. Only this project's, for the ledger this
     session writes to."""
-    import time
-
     from .. import config
 
     try:
@@ -282,7 +291,7 @@ def release_left(data: dict[str, Any]) -> None:
             return
         for notes in folders:
             _queue_aside(notes, [p for p in _mine(notes, "held-*.json", binding)
-                                 if (kept := _aside(p)) is not None and time.time_ns() - kept["at"] > LEFT])
+                                 if (kept := _aside(p)) is not None and _age(kept) > LEFT])
     except Exception:  # noqa: BLE001
         _failed("reports a session left aside not queued")
 
@@ -293,8 +302,6 @@ def _queue_aside(notes: Path, aside: list[Path]) -> None:
     folder's."""
     if not aside:
         return
-    import time
-
     from ..checks.verify_requests import enqueue
     from .spooler import VERIFY, _lock
 
@@ -311,7 +318,7 @@ def _queue_aside(notes: Path, aside: list[Path]) -> None:
                         done.append(step)
                     except Exception:  # noqa: BLE001
                         _failed(f"{path.name}: {step} not queued")
-            if len(done) == 2 or time.time_ns() - kept["at"] > GIVEN_UP:
+            if len(done) == 2 or _age(kept) > GIVEN_UP:
                 path.unlink(missing_ok=True)
             elif done != (kept.get("done") or []):
                 session_notes.write_note(path, json.dumps({**kept, "done": done}))
