@@ -209,7 +209,7 @@ coverage"), not recorded. The agent then gets a one-time hint with the command t
 `set -o pipefail; benchbook --agent NAME check run <check> 2>&1 | tail -20`.
 
 A failed attempt gets a failure signature from the error text (docs/code-verify.md, "Failure signatures"); the output
-is never stored. A command that is not a declared check leaves nothing behind and the handler finishes within 50 ms.
+is never stored. A command that is not a declared check leaves nothing behind.
 
 ### `benchbook hook task-completed` (TaskCompleted)
 

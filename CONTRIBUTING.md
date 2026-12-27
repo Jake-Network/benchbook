@@ -16,8 +16,7 @@ No Docker or Postgres install is needed: tests start a throwaway embedded Postgr
 
 ```bash
 uv run pytest -q tests/test_<area>.py                    # the tests of what you touched
-uv run pytest -q -n auto -k "not within_50ms"           # the whole suite in parallel (a few minutes)
-uv run pytest -q tests/test_hooks.py -k within_50ms     # hook timing tests, alone (other workers slow them)
+uv run pytest -q -n auto                                # the whole suite in parallel (a few minutes)
 uv run ruff check src tests bench examples scripts
 uv run mypy src/benchbook
 ```
@@ -27,8 +26,8 @@ CI runs the same commands on Linux and macOS.
 ## Things that are easy to get wrong
 
 - **Hooks run inside other people's sessions.** They never write to stderr, always exit 0 (except the completion
-  gate, which exits 2 on purpose), and do nothing outside a benchbook project. `hook bash-result` must return within
-  50 ms for a command that is not a declared check, imports included, so keep heavy imports off that path.
+  gate, which exits 2 on purpose), and do nothing outside a benchbook project. `hook bash-result` runs after
+  every Bash call, so keep heavy imports (the CLI, the database layer) off its path.
 - **Schema changes** are a new Alembic revision in `src/benchbook/db/alembic/versions/` that runs one plain SQL file
   in `src/benchbook/db/alembic/sql/`. Migrations are forward-only; do not edit one that is already on main.
 - **Old names** (`ASSAY_*`, `.assay`, `assay_*` MCP tools) are still read on purpose so data from before the rename

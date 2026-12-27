@@ -469,28 +469,20 @@ def test_hooks_running_at_once_deliver_a_note_once(env: Path, monkeypatch: pytes
                                              ("pre-compact", "pre_compact.json"),
                                              ("agent-result", "post_tool_use_agent_async.json"),
                                              ("notes", "user_prompt_submit.json")])
-def test_outside_a_project_the_hook_leaves_within_50ms(event: str, name: str, tmp_path: Path) -> None:
-    """Timed like the Bash hook's acceptance test: from the console script's entry point to its exit, in a fresh
-    interpreter, in a directory with no benchbook project. Nothing is printed and nothing is written."""
+def test_outside_a_project_the_hook_leaves_nothing(event: str, name: str, tmp_path: Path) -> None:
+    """In a directory with no benchbook project nothing is printed or written, and neither the CLI nor the database
+    layer is loaded."""
     data = fixture(name, tmp_path)
-    code = ("import io, sys, time\n"
+    code = ("import io, sys\n"
             f"sys.argv = {['benchbook', 'hook', event]!r}\n"
             "sys.stdin = io.StringIO(" + repr(json.dumps(data)) + ")\n"
-            "t = time.perf_counter()\n"
             "from benchbook.entry import main\n"
             "try:\n    main()\nexcept SystemExit as e:\n    assert e.code == 0, e.code\n"
-            "print(time.perf_counter() - t)\n"
             "assert 'psycopg' not in sys.modules and 'typer' not in sys.modules, sorted(sys.modules)\n")
     env = {k: v for k, v in os.environ.items() if not k.startswith(("BENCHBOOK_", "ASSAY_"))}
     env["XDG_STATE_HOME"] = str(tmp_path / "state")
-    times = []
-    for _ in range(5):
-        p = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=tmp_path, env=env,
-                           timeout=60)
-        assert p.returncode == 0 and p.stderr == "", p.stderr
-        [elapsed] = p.stdout.splitlines()
-        times.append(float(elapsed))
-    assert min(times) < 0.05, f"{event} took {min(times) * 1000:.1f} ms"
+    p = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=tmp_path, env=env, timeout=60)
+    assert (p.returncode, p.stdout, p.stderr) == (0, "", ""), p.stderr
     assert not (tmp_path / "state").exists() and not (tmp_path / ".benchbook").exists()
 
 

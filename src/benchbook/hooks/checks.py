@@ -3,8 +3,8 @@
 `benchbook hook bash-result` (PostToolUse and PostToolUseFailure on Bash; `--harness codex|cursor|gemini` reads those
 harnesses' shell-result events instead, harnesses.py): when a Bash command is one of the checks
 declared in .benchbook/config.toml, queue the run for the ledger as an attempt. It reads config.toml and nothing
-else, imports no database module and writes only on a match, so every other Bash call costs a TOML read (the
-budget is 50 ms, tests/test_hooks.py). The attempt carries a rough signature: the exit code from the error's
+else, imports no database module and writes only on a match, so every other Bash call costs a TOML read.
+The attempt carries a rough signature: the exit code from the error's
 "Exit code N" first line and a hash of the normalised last line. The output itself is never kept.
 
 `benchbook hook task-completed` (TaskCompleted): when the piece's HEAD has no passing run of every declared check,
