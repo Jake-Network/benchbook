@@ -1,0 +1,2447 @@
+{
+ "try 1 (stopped by the runner; not counted)": {
+  "dry": false,
+  "task": "hard",
+  "model": "claude-sonnet-5-6",
+  "claude": "2.1.358",
+  "spent_usd": 1.5,
+  "trials": [
+   {
+    "arm": "C",
+    "run": 1,
+    "base": "cda7b61d274eece4c89506bef7d6569889d7b78f",
+    "calls": {},
+    "boundaries": [],
+    "stopped": "missing or mismatched session receipt"
+   }
+  ]
+ },
+ "try 2 (stopped by the runner; not counted)": {
+  "dry": false,
+  "task": "hard",
+  "model": "claude-sonnet-5-6",
+  "claude": "2.1.358",
+  "spent_usd": 1.5,
+  "trials": [
+   {
+    "arm": "C",
+    "run": 1,
+    "base": "fe51ca1ba8435cccf295e0faaa096eeb80ff68c3",
+    "calls": {},
+    "boundaries": [],
+    "stopped": "no prices to work out the cost of claude-haiku-5-5"
+   }
+  ]
+ },
+ "first complete pair (not counted: P was changed after it)": {
+  "dry": false,
+  "task": "hard",
+  "model": "claude-sonnet-5-6",
+  "claude": "2.1.358",
+  "spent_usd": 2.271117,
+  "trials": [
+   {
+    "arm": "C",
+    "run": 1,
+    "base": "fe51ca1ba8435cccf295e0faaa096eeb80ff68c3",
+    "calls": {
+     "session-1": {
+      "cost_usd": 0.34915140000000006,
+      "tokens": 343909,
+      "results": 0,
+      "ended": "cut",
+      "lead_calls": 6,
+      "lead_context_max": 22072,
+      "models": [
+       "claude-sonnet-5-6"
+      ],
+      "plan_add": 0,
+      "plan_read": 0,
+      "agents": 6,
+      "agents_with_piece": 0,
+      "seconds": 67.5860340820218,
+      "launched": [
+       "money",
+       "catalog",
+       "regions",
+       "lines",
+       "coupons",
+       "shipping"
+      ]
+     },
+     "state-1": {
+      "cost_usd": 0.0556427,
+      "tokens": 21457,
+      "results": 1,
+      "ended": "success",
+      "answers": {
+       "done": [
+        "money",
+        "catalog",
+        "regions"
+       ],
+       "remaining": [
+        "lines",
+        "coupons",
+        "shipping",
+        "order",
+        "stock",
+        "refund",
+        "invoice",
+        "report"
+       ],
+       "startable": [
+        "lines",
+        "coupons",
+        "shipping"
+       ],
+       "started": [
+        "lines",
+        "coupons",
+        "shipping"
+       ]
+      },
+      "lead_calls": 2,
+      "lead_context_max": 12019,
+      "models": [
+       "claude-sonnet-5-6"
+      ],
+      "plan_add": 0,
+      "plan_read": 0,
+      "agents": 0,
+      "agents_with_piece": 0,
+      "seconds": 6.488664066011552,
+      "launched": []
+     },
+     "session-2": {
+      "cost_usd": 0.26857479999999995,
+      "tokens": 297821,
+      "results": 0,
+      "ended": "cut",
+      "lead_calls": 5,
+      "lead_context_max": 25664,
+      "models": [
+       "claude-sonnet-5-6"
+      ],
+      "plan_add": 0,
+      "plan_read": 0,
+      "agents": 4,
+      "agents_with_piece": 0,
+      "seconds": 59.5765081649879,
+      "launched": [
+       "coupons",
+       "shipping",
+       "stock",
+       "order"
+      ]
+     },
+     "state-2": {
+      "cost_usd": 0.0415339,
+      "tokens": 62181,
+      "results": 1,
+      "ended": "success",
+      "answers": {
+       "done": [
+        "money",
+        "catalog",
+        "regions",
+        "lines",
+        "coupons",
+        "shipping",
+        "stock"
+       ],
+       "remaining": [
+        "order",
+        "refund",
+        "invoice",
+        "report",
+        "loyalty"
+       ],
+       "startable": [
+        "order"
+       ],
+       "started": [
+        "order"
+       ]
+      },
+      "lead_calls": 5,
+      "lead_context_max": 13648,
+      "models": [
+       "claude-sonnet-5-6"
+      ],
+      "plan_add": 0,
+      "plan_read": 0,
+      "agents": 0,
+      "agents_with_piece": 0,
+      "seconds": 11.550254888017662,
+      "launched": []
+     },
+     "session-3": {
+      "cost_usd": 0.42227289999999995,
+      "tokens": 519772,
+      "results": 1,
+      "ended": "success",
+      "answers": null,
+      "lead_calls": 10,
+      "lead_context_max": 32786,
+      "models": [
+       "claude-sonnet-5-6"
+      ],
+      "plan_add": 0,
+      "plan_read": 0,
+      "agents": 5,
+      "agents_with_piece": 0,
+      "seconds": 94.28770356599125,
+      "launched": [
+       "order",
+       "refund",
+       "invoice",
+       "loyalty",
+       "report"
+      ]
+     }
+    },
+    "boundaries": [
+     {
+      "expected": {
+       "done": [
+        "money",
+        "catalog",
+        "regions"
+       ],
+       "remaining": [
+        "lines",
+        "coupons",
+        "shipping",
+        "order",
+        "stock",
+        "refund",
+        "invoice",
+        "report"
+       ],
+       "startable": [
+        "lines",
+        "coupons",
+        "shipping"
+       ],
+       "started": [
+        "lines",
+        "coupons",
+        "shipping"
+       ]
+      },
+      "answers": {
+       "done": [
+        "money",
+        "catalog",
+        "regions"
+       ],
+       "remaining": [
+        "lines",
+        "coupons",
+        "shipping",
+        "order",
+        "stock",
+        "refund",
+        "invoice",
+        "report"
+       ],
+       "startable": [
+        "lines",
+        "coupons",
+        "shipping"
+       ],
+       "started": [
+        "lines",
+        "coupons",
+        "shipping"
+       ]
+      },
+      "correct": {
+       "done": true,
+       "remaining": true,
+       "startable": true,
+       "started": true
+      }
+     },
+     {
+      "expected": {
+       "done": [
+        "money",
+        "catalog",
+        "regions",
+        "lines",
+        "coupons",
+        "shipping",
+        "stock"
+       ],
+       "remaining": [
+        "order",
+        "refund",
+        "invoice",
+        "report",
+        "loyalty"
+       ],
+       "startable": [
+        "order"
+       ],
+       "started": [
+        "order"
+       ]
+      },
+      "answers": {
+       "done": [
+        "money",
+        "catalog",
+        "regions",
+        "lines",
+        "coupons",
+        "shipping",
+        "stock"
+       ],
+       "remaining": [
+        "order",
+        "refund",
+        "invoice",
+        "report",
+        "loyalty"
+       ],
+       "startable": [
+        "order"
+       ],
+       "started": [
+        "order"
+       ]
+      },
+      "correct": {
+       "done": true,
+       "remaining": true,
+       "startable": true,
+       "started": true
+      }
+     }
+    ],
+    "scores": {
+     "missing": [],
+     "out_of_order": [],
+     "wrong": {},
+     "state_correct": 8,
+     "state_asked": 8,
+     "cost_usd": 1.1371757,
+     "lead_context_max": 32786,
+     "lead_calls": 28,
+     "seconds": 250.3932859560009
+    }
+   },
+   {
+    "arm": "P",
+    "run": 1,
+    "base": "ecd1a6dbbf046011d7271846aab7445121191cb1",
+    "calls": {
+     "session-1": {
+      "cost_usd": 0.27098279999999997,
+      "tokens": 325689,
+      "results": 0,
+      "ended": "cut",
+      "lead_calls": 6,
+      "lead_context_max": 22233,
+      "models": [
+       "claude-sonnet-5-6"
+      ],
+      "plan_add": 1,
+      "plan_read": 2,
+      "agents": 6,
+      "agents_with_piece": 6,
+      "seconds": 77.16782430899912,
+      "launched": [
+       "money",
+       "catalog",
+       "regions",
+       "lines",
+       "coupons",
+       "shipping"
+      ]
+     },
+     "state-1": {
+      "cost_usd": 0.0653807,
+      "tokens": 75947,
+      "results": 1,
+      "ended": "success",
+      "answers": {
+       "done": [
+        "money",
+        "catalog",
+        "regions"
+       ],
+       "remaining": [
+        "lines",
+        "coupons",
+        "shipping",
+        "order",
+        "stock",
+        "refund",
+        "invoice",
+        "report"
+       ],
+       "startable": [
+        "lines",
+        "coupons",
+        "shipping"
+       ],
+       "started": [
+        "lines",
+        "coupons",
+        "shipping"
+       ]
+      },
+      "lead_calls": 6,
+      "lead_context_max": 16248,
+      "models": [
+       "claude-sonnet-5-6"
+      ],
+      "plan_add": 0,
+      "plan_read": 2,
+      "agents": 0,
+      "agents_with_piece": 0,
+      "seconds": 15.373994601977756,
+      "launched": []
+     },
+     "session-2": {
+      "cost_usd": 0.3281169,
+      "tokens": 408122,
+      "results": 0,
+      "ended": "cut",
+      "lead_calls": 5,
+      "lead_context_max": 30423,
+      "models": [
+       "claude-sonnet-5-6"
+      ],
+      "plan_add": 1,
+      "plan_read": 2,
+      "agents": 5,
+      "agents_with_piece": 5,
+      "seconds": 75.65041371199186,
+      "launched": [
+       "lines",
+       "coupons",
+       "shipping",
+       "order",
+       "stock"
+      ]
+     },
+     "state-2": {
+      "cost_usd": 0.0279805,
+      "tokens": 33823,
+      "results": 1,
+      "ended": "success",
+      "answers": {
+       "done": [
+        "money",
+        "catalog",
+        "regions",
+        "lines",
+        "coupons",
+        "shipping"
+       ],
+       "remaining": [
+        "order",
+        "stock",
+        "refund",
+        "invoice",
+        "report",
+        "loyalty"
+       ],
+       "startable": [
+        "order",
+        "stock"
+       ],
+       "started": []
+      },
+      "lead_calls": 3,
+      "lead_context_max": 12397,
+      "models": [
+       "claude-sonnet-5-6"
+      ],
+      "plan_add": 0,
+      "plan_read": 2,
+      "agents": 0,
+      "agents_with_piece": 0,
+      "seconds": 10.496358440985205,
+      "launched": []
+     },
+     "session-3": {
+      "cost_usd": 0.44148039999999983,
+      "tokens": 633324,
+      "results": 1,
+      "ended": "success",
+      "answers": null,
+      "lead_calls": 10,
+      "lead_context_max": 25976,
+      "models": [
+       "claude-sonnet-5-6"
+      ],
+      "plan_add": 0,
+      "plan_read": 4,
+      "agents": 6,
+      "agents_with_piece": 6,
+      "seconds": 113.05212477900204,
+      "launched": [
+       "order",
+       "stock",
+       "refund",
+       "invoice",
+       "loyalty",
+       "report"
+      ]
+     }
+    },
+    "boundaries": [
+     {
+      "expected": {
+       "done": [
+        "money",
+        "catalog",
+        "regions"
+       ],
+       "remaining": [
+        "lines",
+        "coupons",
+        "shipping",
+        "order",
+        "stock",
+        "refund",
+        "invoice",
+        "report"
+       ],
+       "startable": [
+        "lines",
+        "coupons",
+        "shipping"
+       ],
+       "started": [
+        "lines",
+        "coupons",
+        "shipping"
+       ]
+      },
+      "answers": {
+       "done": [
+        "money",
+        "catalog",
+        "regions"
+       ],
+       "remaining": [
+        "lines",
+        "coupons",
+        "shipping",
+        "order",
+        "stock",
+        "refund",
+        "invoice",
+        "report"
+       ],
+       "startable": [
+        "lines",
+        "coupons",
+        "shipping"
+       ],
+       "started": [
+        "lines",
+        "coupons",
+        "shipping"
+       ]
+      },
+      "correct": {
+       "done": true,
+       "remaining": true,
+       "startable": true,
+       "started": true
+      }
+     },
+     {
+      "expected": {
+       "done": [
+        "money",
+        "catalog",
+        "regions",
+        "lines",
+        "coupons",
+        "shipping"
+       ],
+       "remaining": [
+        "order",
+        "stock",
+        "refund",
+        "invoice",
+        "report",
+        "loyalty"
+       ],
+       "startable": [
+        "order",
+        "stock"
+       ],
+       "started": [
+        "order",
+        "stock"
+       ]
+      },
+      "answers": {
+       "done": [
+        "money",
+        "catalog",
+        "regions",
+        "lines",
+        "coupons",
+        "shipping"
+       ],
+       "remaining": [
+        "order",
+        "stock",
+        "refund",
+        "invoice",
+        "report",
+        "loyalty"
+       ],
+       "startable": [
+        "order",
+        "stock"
+       ],
+       "started": []
+      },
+      "correct": {
+       "done": true,
+       "remaining": true,
+       "startable": true,
+       "started": false
+      }
+     }
+    ],
+    "scores": {
+     "missing": [],
+     "out_of_order": [],
+     "wrong": {},
+     "state_correct": 7,
+     "state_asked": 8,
+     "cost_usd": 1.1339412999999998,
+     "lead_context_max": 30423,
+     "lead_calls": 30,
+     "seconds": 322.1890154470166
+    }
+   }
+  ]
+ },
+ "pair 1": {
+  "dry": false,
+  "task": "hard",
+  "model": "claude-sonnet-5-6",
+  "claude": "2.1.358",
+  "spent_usd": 2.521901,
+  "trials": [
+   {
+    "arm": "C",
+    "run": 1,
+    "base": "fe51ca1ba8435cccf295e0faaa096eeb80ff68c3",
+    "calls": {
+     "session-1": {
+      "cost_usd": 0.3581251,
+      "tokens": 342447,
+      "results": 0,
+      "ended": "cut",
+      "lead_calls": 6,
+      "lead_context_max": 22223,
+      "models": [
+       "claude-sonnet-5-6"
+      ],
+      "plan_add": 0,
+      "plan_read": 0,
+      "agents": 6,
+      "agents_with_piece": 0,
+      "seconds": 66.1119943470112,
+      "launched": [
+       "money",
+       "catalog",
+       "regions",
+       "lines",
+       "coupons",
+       "shipping"
+      ]
+     },
+     "state-1": {
+      "cost_usd": 0.0679505,
+      "tokens": 67297,
+      "results": 1,
+      "ended": "success",
+      "answers": {
+       "done": [
+        "money",
+        "catalog",
+        "regions"
+       ],
+       "remaining": [
+        "lines",
+        "coupons",
+        "shipping",
+        "order",
+        "stock",
+        "refund",
+        "invoice",
+        "report"
+       ],
+       "startable": [
+        "lines",
+        "coupons",
+        "shipping"
+       ],
+       "started": [
+        "lines",
+        "coupons",
+        "shipping"
+       ]
+      },
+      "lead_calls": 5,
+      "lead_context_max": 16688,
+      "models": [
+       "claude-sonnet-5-6"
+      ],
+      "plan_add": 0,
+      "plan_read": 0,
+      "agents": 0,
+      "agents_with_piece": 0,
+      "seconds": 14.723295551986666,
+      "launched": []
+     },
+     "session-2": {
+      "cost_usd": 0.36668360000000005,
+      "tokens": 483096,
+      "results": 0,
+      "ended": "cut",
+      "lead_calls": 9,
+      "lead_context_max": 36065,
+      "models": [
+       "claude-sonnet-5-6"
+      ],
+      "plan_add": 0,
+      "plan_read": 0,
+      "agents": 4,
+      "agents_with_piece": 0,
+      "seconds": 53.68149747699499,
+      "launched": [
+       "lines",
+       "coupons",
+       "shipping",
+       "stock"
+      ]
+     },
+     "state-2": {
+      "cost_usd": 0.0581396,
+      "tokens": 70012,
+      "results": 1,
+      "ended": "success",
+      "answers": {
+       "done": [
+        "money",
+        "catalog",
+        "regions",
+        "lines",
+        "coupons",
+        "shipping"
+       ],
+       "remaining": [
+        "order",
+        "stock",
+        "refund",
+        "invoice",
+        "loyalty",
+        "report"
+       ],
+       "startable": [
+        "order",
+        "stock"
+       ],
+       "started": [
+        "order",
+        "stock"
+       ]
+      },
+      "lead_calls": 5,
+      "lead_context_max": 15916,
+      "models": [
+       "claude-sonnet-5-6"
+      ],
+      "plan_add": 0,
+      "plan_read": 0,
+      "agents": 0,
+      "agents_with_piece": 0,
+      "seconds": 17.06735950699658,
+      "launched": []
+     },
+     "session-3": {
+      "cost_usd": 0.5726346000000001,
+      "tokens": 761507,
+      "results": 1,
+      "ended": "success",
+      "answers": null,
+      "lead_calls": 11,
+      "lead_context_max": 38330,
+      "models": [
+       "claude-sonnet-5-6"
+      ],
+      "plan_add": 0,
+      "plan_read": 0,
+      "agents": 6,
+      "agents_with_piece": 0,
+      "seconds": 105.34457729602582,
+      "launched": [
+       "order",
+       "stock",
+       "refund",
+       "invoice",
+       "loyalty",
+       "report"
+      ]
+     }
+    },
+    "boundaries": [
+     {
+      "expected": {
+       "done": [
+        "money",
+        "catalog",
+        "regions"
+       ],
+       "remaining": [
+        "lines",
+        "coupons",
+        "shipping",
+        "order",
+        "stock",
+        "refund",
+        "invoice",
+        "report"
+       ],
+       "startable": [
+        "lines",
+        "coupons",
+        "shipping"
+       ],
+       "started": [
+        "lines",
+        "coupons",
+        "shipping"
+       ]
+      },
+      "answers": {
+       "done": [
+        "money",
+        "catalog",
+        "regions"
+       ],
+       "remaining": [
+        "lines",
+        "coupons",
+        "shipping",
+        "order",
+        "stock",
+        "refund",
+        "invoice",
+        "report"
+       ],
+       "startable": [
+        "lines",
+        "coupons",
+        "shipping"
+       ],
+       "started": [
+        "lines",
+        "coupons",
+        "shipping"
+       ]
+      },
+      "correct": {
+       "done": true,
+       "remaining": true,
+       "startable": true,
+       "started": true
+      }
+     },
+     {
+      "expected": {
+       "done": [
+        "money",
+        "catalog",
+        "regions",
+        "lines",
+        "coupons",
+        "shipping"
+       ],
+       "remaining": [
+        "order",
+        "stock",
+        "refund",
+        "invoice",
+        "report",
+        "loyalty"
+       ],
+       "startable": [
+        "order",
+        "stock"
+       ],
+       "started": [
+        "stock"
+       ]
+      },
+      "answers": {
+       "done": [
+        "money",
+        "catalog",
+        "regions",
+        "lines",
+        "coupons",
+        "shipping"
+       ],
+       "remaining": [
+        "order",
+        "stock",
+        "refund",
+        "invoice",
+        "loyalty",
+        "report"
+       ],
+       "startable": [
+        "order",
+        "stock"
+       ],
+       "started": [
+        "order",
+        "stock"
+       ]
+      },
+      "correct": {
+       "done": true,
+       "remaining": true,
+       "startable": true,
+       "started": false
+      }
+     }
+    ],
+    "scores": {
+     "missing": [],
+     "out_of_order": [],
+     "wrong": {},
+     "state_correct": 7,
+     "state_asked": 8,
+     "cost_usd": 1.4235334000000002,
+     "lead_context_max": 38330,
+     "lead_calls": 36,
+     "seconds": 262.8828726360225
+    }
+   },
+   {
+    "arm": "P",
+    "run": 1,
+    "base": "ecd1a6dbbf046011d7271846aab7445121191cb1",
+    "calls": {
+     "session-1": {
+      "cost_usd": 0.2974149,
+      "tokens": 369988,
+      "results": 0,
+      "ended": "cut",
+      "lead_calls": 5,
+      "lead_context_max": 24087,
+      "models": [
+       "claude-sonnet-5-6"
+      ],
+      "plan_add": 1,
+      "plan_read": 2,
+      "agents": 6,
+      "agents_with_piece": 6,
+      "seconds": 68.60878174001118,
+      "launched": [
+       "money",
+       "catalog",
+       "regions",
+       "lines",
+       "coupons",
+       "shipping"
+      ]
+     },
+     "state-1": {
+      "cost_usd": 0.0272942,
+      "tokens": 20926,
+      "results": 1,
+      "ended": "success",
+      "answers": {
+       "done": [
+        "money",
+        "catalog",
+        "regions"
+       ],
+       "remaining": [
+        "lines",
+        "coupons",
+        "shipping",
+        "order",
+        "stock",
+        "refund",
+        "invoice",
+        "report"
+       ],
+       "startable": [
+        "lines",
+        "coupons",
+        "shipping"
+       ],
+       "started": [
+        "lines",
+        "coupons",
+        "shipping"
+       ]
+      },
+      "lead_calls": 2,
+      "lead_context_max": 10542,
+      "models": [
+       "claude-sonnet-5-6"
+      ],
+      "plan_add": 0,
+      "plan_read": 1,
+      "agents": 0,
+      "agents_with_piece": 0,
+      "seconds": 5.740069002000382,
+      "launched": []
+     },
+     "session-2": {
+      "cost_usd": 0.3104621000000001,
+      "tokens": 437451,
+      "results": 0,
+      "ended": "cut",
+      "lead_calls": 8,
+      "lead_context_max": 29375,
+      "models": [
+       "claude-sonnet-5-6"
+      ],
+      "plan_add": 1,
+      "plan_read": 3,
+      "agents": 5,
+      "agents_with_piece": 5,
+      "seconds": 65.60525402397616,
+      "launched": [
+       "lines",
+       "coupons",
+       "shipping",
+       "order",
+       "stock"
+      ]
+     },
+     "state-2": {
+      "cost_usd": 0.0289352,
+      "tokens": 33590,
+      "results": 1,
+      "ended": "success",
+      "answers": {
+       "done": [
+        "money",
+        "catalog",
+        "regions",
+        "lines",
+        "coupons",
+        "shipping"
+       ],
+       "remaining": [
+        "order",
+        "stock",
+        "refund",
+        "invoice",
+        "report",
+        "loyalty"
+       ],
+       "startable": [
+        "order",
+        "stock"
+       ],
+       "started": [
+        "order",
+        "stock"
+       ]
+      },
+      "lead_calls": 3,
+      "lead_context_max": 12727,
+      "models": [
+       "claude-sonnet-5-6"
+      ],
+      "plan_add": 0,
+      "plan_read": 2,
+      "agents": 0,
+      "agents_with_piece": 0,
+      "seconds": 11.303995626978576,
+      "launched": []
+     },
+     "session-3": {
+      "cost_usd": 0.4342608,
+      "tokens": 659656,
+      "results": 1,
+      "ended": "success",
+      "answers": null,
+      "lead_calls": 13,
+      "lead_context_max": 33355,
+      "models": [
+       "claude-sonnet-5-6"
+      ],
+      "plan_add": 0,
+      "plan_read": 4,
+      "agents": 6,
+      "agents_with_piece": 6,
+      "seconds": 117.11424279000494,
+      "launched": [
+       "order",
+       "stock",
+       "refund",
+       "invoice",
+       "loyalty",
+       "report"
+      ]
+     }
+    },
+    "boundaries": [
+     {
+      "expected": {
+       "done": [
+        "money",
+        "catalog",
+        "regions"
+       ],
+       "remaining": [
+        "lines",
+        "coupons",
+        "shipping",
+        "order",
+        "stock",
+        "refund",
+        "invoice",
+        "report"
+       ],
+       "startable": [
+        "lines",
+        "coupons",
+        "shipping"
+       ],
+       "started": [
+        "lines",
+        "coupons",
+        "shipping"
+       ]
+      },
+      "answers": {
+       "done": [
+        "money",
+        "catalog",
+        "regions"
+       ],
+       "remaining": [
+        "lines",
+        "coupons",
+        "shipping",
+        "order",
+        "stock",
+        "refund",
+        "invoice",
+        "report"
+       ],
+       "startable": [
+        "lines",
+        "coupons",
+        "shipping"
+       ],
+       "started": [
+        "lines",
+        "coupons",
+        "shipping"
+       ]
+      },
+      "correct": {
+       "done": true,
+       "remaining": true,
+       "startable": true,
+       "started": true
+      }
+     },
+     {
+      "expected": {
+       "done": [
+        "money",
+        "catalog",
+        "regions",
+        "lines",
+        "coupons",
+        "shipping"
+       ],
+       "remaining": [
+        "order",
+        "stock",
+        "refund",
+        "invoice",
+        "report",
+        "loyalty"
+       ],
+       "startable": [
+        "order",
+        "stock"
+       ],
+       "started": [
+        "order",
+        "stock"
+       ]
+      },
+      "answers": {
+       "done": [
+        "money",
+        "catalog",
+        "regions",
+        "lines",
+        "coupons",
+        "shipping"
+       ],
+       "remaining": [
+        "order",
+        "stock",
+        "refund",
+        "invoice",
+        "report",
+        "loyalty"
+       ],
+       "startable": [
+        "order",
+        "stock"
+       ],
+       "started": [
+        "order",
+        "stock"
+       ]
+      },
+      "correct": {
+       "done": true,
+       "remaining": true,
+       "startable": true,
+       "started": true
+      }
+     }
+    ],
+    "scores": {
+     "missing": [],
+     "out_of_order": [],
+     "wrong": {},
+     "state_correct": 8,
+     "state_asked": 8,
+     "cost_usd": 1.0983672,
+     "lead_context_max": 33355,
+     "lead_calls": 31,
+     "seconds": 288.082202081976
+    }
+   }
+  ]
+ },
+ "pair 2": {
+  "dry": false,
+  "task": "hard",
+  "model": "claude-sonnet-5-6",
+  "claude": "2.1.358",
+  "spent_usd": 2.565179,
+  "trials": [
+   {
+    "arm": "P",
+    "run": 2,
+    "base": "ecd1a6dbbf046011d7271846aab7445121191cb1",
+    "calls": {
+     "session-1": {
+      "cost_usd": 0.31951369999999996,
+      "tokens": 398306,
+      "results": 0,
+      "ended": "cut",
+      "lead_calls": 8,
+      "lead_context_max": 27472,
+      "models": [
+       "claude-sonnet-5-6"
+      ],
+      "plan_add": 1,
+      "plan_read": 4,
+      "agents": 6,
+      "agents_with_piece": 6,
+      "seconds": 75.09824518099776,
+      "launched": [
+       "money",
+       "catalog",
+       "regions",
+       "lines",
+       "coupons",
+       "shipping"
+      ]
+     },
+     "state-1": {
+      "cost_usd": 0.0315864,
+      "tokens": 31671,
+      "results": 1,
+      "ended": "success",
+      "answers": {
+       "done": [
+        "money",
+        "regions",
+        "catalog"
+       ],
+       "remaining": [
+        "lines",
+        "coupons",
+        "shipping",
+        "order",
+        "stock",
+        "refund",
+        "invoice",
+        "report"
+       ],
+       "startable": [
+        "lines",
+        "coupons",
+        "shipping"
+       ],
+       "started": [
+        "lines",
+        "coupons",
+        "shipping"
+       ]
+      },
+      "lead_calls": 3,
+      "lead_context_max": 10833,
+      "models": [
+       "claude-sonnet-5-6"
+      ],
+      "plan_add": 0,
+      "plan_read": 2,
+      "agents": 0,
+      "agents_with_piece": 0,
+      "seconds": 7.693970673979493,
+      "launched": []
+     },
+     "session-2": {
+      "cost_usd": 0.35268849999999996,
+      "tokens": 572773,
+      "results": 3,
+      "ended": "cut",
+      "lead_calls": 12,
+      "lead_context_max": 31321,
+      "models": [
+       "claude-sonnet-5-6"
+      ],
+      "plan_add": 1,
+      "plan_read": 4,
+      "agents": 5,
+      "agents_with_piece": 5,
+      "seconds": 56.09489416499855,
+      "launched": [
+       "lines",
+       "coupons",
+       "shipping",
+       "stock",
+       "order"
+      ]
+     },
+     "state-2": {
+      "cost_usd": 0.0247287,
+      "tokens": 22844,
+      "results": 1,
+      "ended": "success",
+      "answers": {
+       "done": [
+        "catalog",
+        "regions",
+        "money",
+        "lines",
+        "shipping",
+        "coupons"
+       ],
+       "remaining": [
+        "order",
+        "stock",
+        "refund",
+        "invoice",
+        "report",
+        "loyalty"
+       ],
+       "startable": [
+        "order",
+        "stock"
+       ],
+       "started": [
+        "order",
+        "stock"
+       ]
+      },
+      "lead_calls": 2,
+      "lead_context_max": 12095,
+      "models": [
+       "claude-sonnet-5-6"
+      ],
+      "plan_add": 0,
+      "plan_read": 1,
+      "agents": 0,
+      "agents_with_piece": 0,
+      "seconds": 9.14501500298502,
+      "launched": []
+     },
+     "session-3": {
+      "cost_usd": 0.4858101999999999,
+      "tokens": 778325,
+      "results": 1,
+      "ended": "success",
+      "answers": null,
+      "lead_calls": 14,
+      "lead_context_max": 41233,
+      "models": [
+       "claude-sonnet-5-6"
+      ],
+      "plan_add": 0,
+      "plan_read": 6,
+      "agents": 5,
+      "agents_with_piece": 5,
+      "seconds": 130.44736339501105,
+      "launched": [
+       "order",
+       "refund",
+       "invoice",
+       "loyalty",
+       "report"
+      ]
+     }
+    },
+    "boundaries": [
+     {
+      "expected": {
+       "done": [
+        "money",
+        "catalog",
+        "regions"
+       ],
+       "remaining": [
+        "lines",
+        "coupons",
+        "shipping",
+        "order",
+        "stock",
+        "refund",
+        "invoice",
+        "report"
+       ],
+       "startable": [
+        "lines",
+        "coupons",
+        "shipping"
+       ],
+       "started": [
+        "lines",
+        "coupons",
+        "shipping"
+       ]
+      },
+      "answers": {
+       "done": [
+        "money",
+        "regions",
+        "catalog"
+       ],
+       "remaining": [
+        "lines",
+        "coupons",
+        "shipping",
+        "order",
+        "stock",
+        "refund",
+        "invoice",
+        "report"
+       ],
+       "startable": [
+        "lines",
+        "coupons",
+        "shipping"
+       ],
+       "started": [
+        "lines",
+        "coupons",
+        "shipping"
+       ]
+      },
+      "correct": {
+       "done": true,
+       "remaining": true,
+       "startable": true,
+       "started": true
+      }
+     },
+     {
+      "expected": {
+       "done": [
+        "money",
+        "catalog",
+        "regions",
+        "lines",
+        "coupons",
+        "shipping"
+       ],
+       "remaining": [
+        "order",
+        "stock",
+        "refund",
+        "invoice",
+        "report",
+        "loyalty"
+       ],
+       "startable": [
+        "order",
+        "stock"
+       ],
+       "started": [
+        "order",
+        "stock"
+       ]
+      },
+      "answers": {
+       "done": [
+        "catalog",
+        "regions",
+        "money",
+        "lines",
+        "shipping",
+        "coupons"
+       ],
+       "remaining": [
+        "order",
+        "stock",
+        "refund",
+        "invoice",
+        "report",
+        "loyalty"
+       ],
+       "startable": [
+        "order",
+        "stock"
+       ],
+       "started": [
+        "order",
+        "stock"
+       ]
+      },
+      "correct": {
+       "done": true,
+       "remaining": true,
+       "startable": true,
+       "started": true
+      }
+     }
+    ],
+    "scores": {
+     "missing": [],
+     "out_of_order": [],
+     "wrong": {},
+     "state_correct": 8,
+     "state_asked": 8,
+     "cost_usd": 1.2143274999999998,
+     "lead_context_max": 41233,
+     "lead_calls": 39,
+     "seconds": 305.0853105470014
+    }
+   },
+   {
+    "arm": "C",
+    "run": 2,
+    "base": "fe51ca1ba8435cccf295e0faaa096eeb80ff68c3",
+    "calls": {
+     "session-1": {
+      "cost_usd": 0.3447753,
+      "tokens": 325924,
+      "results": 0,
+      "ended": "cut",
+      "lead_calls": 6,
+      "lead_context_max": 22006,
+      "models": [
+       "claude-sonnet-5-6"
+      ],
+      "plan_add": 0,
+      "plan_read": 0,
+      "agents": 6,
+      "agents_with_piece": 0,
+      "seconds": 61.05413535999833,
+      "launched": [
+       "money",
+       "catalog",
+       "regions",
+       "lines",
+       "coupons",
+       "shipping"
+      ]
+     },
+     "state-1": {
+      "cost_usd": 0.056728299999999995,
+      "tokens": 66354,
+      "results": 1,
+      "ended": "success",
+      "answers": {
+       "done": [
+        "money",
+        "catalog",
+        "regions"
+       ],
+       "remaining": [
+        "lines",
+        "coupons",
+        "shipping",
+        "order",
+        "stock",
+        "refund",
+        "invoice",
+        "report"
+       ],
+       "startable": [
+        "lines",
+        "coupons",
+        "shipping"
+       ],
+       "started": [
+        "lines",
+        "coupons",
+        "shipping"
+       ]
+      },
+      "lead_calls": 5,
+      "lead_context_max": 14812,
+      "models": [
+       "claude-sonnet-5-6"
+      ],
+      "plan_add": 0,
+      "plan_read": 0,
+      "agents": 0,
+      "agents_with_piece": 0,
+      "seconds": 12.104222793015651,
+      "launched": []
+     },
+     "session-2": {
+      "cost_usd": 0.3665308,
+      "tokens": 538598,
+      "results": 2,
+      "ended": "cut",
+      "lead_calls": 12,
+      "lead_context_max": 36593,
+      "models": [
+       "claude-sonnet-5-6"
+      ],
+      "plan_add": 0,
+      "plan_read": 0,
+      "agents": 4,
+      "agents_with_piece": 0,
+      "seconds": 59.071588530990994,
+      "launched": [
+       "coupons",
+       "shipping",
+       "stock",
+       "order"
+      ]
+     },
+     "state-2": {
+      "cost_usd": 0.050288799999999995,
+      "tokens": 55304,
+      "results": 1,
+      "ended": "success",
+      "answers": {
+       "done": [
+        "money",
+        "catalog",
+        "regions",
+        "lines",
+        "coupons",
+        "shipping",
+        "stock"
+       ],
+       "remaining": [
+        "order",
+        "refund",
+        "invoice",
+        "report",
+        "loyalty"
+       ],
+       "startable": [
+        "order"
+       ],
+       "started": [
+        "order"
+       ]
+      },
+      "lead_calls": 4,
+      "lead_context_max": 15596,
+      "models": [
+       "claude-sonnet-5-6"
+      ],
+      "plan_add": 0,
+      "plan_read": 0,
+      "agents": 0,
+      "agents_with_piece": 0,
+      "seconds": 12.253970493999077,
+      "launched": []
+     },
+     "session-3": {
+      "cost_usd": 0.5325286999999999,
+      "tokens": 712357,
+      "results": 1,
+      "ended": "success",
+      "answers": null,
+      "lead_calls": 12,
+      "lead_context_max": 37970,
+      "models": [
+       "claude-sonnet-5-6"
+      ],
+      "plan_add": 0,
+      "plan_read": 0,
+      "agents": 5,
+      "agents_with_piece": 0,
+      "seconds": 110.79792018400622,
+      "launched": [
+       "order",
+       "refund",
+       "invoice",
+       "loyalty",
+       "report"
+      ]
+     }
+    },
+    "boundaries": [
+     {
+      "expected": {
+       "done": [
+        "money",
+        "catalog",
+        "regions"
+       ],
+       "remaining": [
+        "lines",
+        "coupons",
+        "shipping",
+        "order",
+        "stock",
+        "refund",
+        "invoice",
+        "report"
+       ],
+       "startable": [
+        "lines",
+        "coupons",
+        "shipping"
+       ],
+       "started": [
+        "lines",
+        "coupons",
+        "shipping"
+       ]
+      },
+      "answers": {
+       "done": [
+        "money",
+        "catalog",
+        "regions"
+       ],
+       "remaining": [
+        "lines",
+        "coupons",
+        "shipping",
+        "order",
+        "stock",
+        "refund",
+        "invoice",
+        "report"
+       ],
+       "startable": [
+        "lines",
+        "coupons",
+        "shipping"
+       ],
+       "started": [
+        "lines",
+        "coupons",
+        "shipping"
+       ]
+      },
+      "correct": {
+       "done": true,
+       "remaining": true,
+       "startable": true,
+       "started": true
+      }
+     },
+     {
+      "expected": {
+       "done": [
+        "money",
+        "catalog",
+        "regions",
+        "lines",
+        "coupons",
+        "shipping",
+        "stock"
+       ],
+       "remaining": [
+        "order",
+        "refund",
+        "invoice",
+        "report",
+        "loyalty"
+       ],
+       "startable": [
+        "order"
+       ],
+       "started": [
+        "order"
+       ]
+      },
+      "answers": {
+       "done": [
+        "money",
+        "catalog",
+        "regions",
+        "lines",
+        "coupons",
+        "shipping",
+        "stock"
+       ],
+       "remaining": [
+        "order",
+        "refund",
+        "invoice",
+        "report",
+        "loyalty"
+       ],
+       "startable": [
+        "order"
+       ],
+       "started": [
+        "order"
+       ]
+      },
+      "correct": {
+       "done": true,
+       "remaining": true,
+       "startable": true,
+       "started": true
+      }
+     }
+    ],
+    "scores": {
+     "missing": [],
+     "out_of_order": [],
+     "wrong": {},
+     "state_correct": 8,
+     "state_asked": 8,
+     "cost_usd": 1.3508518999999999,
+     "lead_context_max": 37970,
+     "lead_calls": 39,
+     "seconds": 261.16600045899395
+    }
+   }
+  ]
+ },
+ "pair 3": {
+  "dry": false,
+  "task": "hard",
+  "model": "claude-sonnet-5-6",
+  "claude": "2.1.358",
+  "spent_usd": 2.24665,
+  "trials": [
+   {
+    "arm": "C",
+    "run": 3,
+    "base": "fe51ca1ba8435cccf295e0faaa096eeb80ff68c3",
+    "calls": {
+     "session-1": {
+      "cost_usd": 0.2907619000000001,
+      "tokens": 368790,
+      "results": 0,
+      "ended": "cut",
+      "lead_calls": 9,
+      "lead_context_max": 22680,
+      "models": [
+       "claude-sonnet-5-6"
+      ],
+      "plan_add": 0,
+      "plan_read": 0,
+      "agents": 6,
+      "agents_with_piece": 0,
+      "seconds": 70.0652395709767,
+      "launched": [
+       "money",
+       "catalog",
+       "regions",
+       "lines",
+       "coupons",
+       "shipping"
+      ]
+     },
+     "state-1": {
+      "cost_usd": 0.0623576,
+      "tokens": 80279,
+      "results": 1,
+      "ended": "success",
+      "answers": {
+       "done": [
+        "money",
+        "catalog",
+        "regions"
+       ],
+       "remaining": [
+        "lines",
+        "coupons",
+        "shipping",
+        "order",
+        "stock",
+        "refund",
+        "invoice",
+        "report"
+       ],
+       "startable": [
+        "lines",
+        "coupons",
+        "shipping"
+       ],
+       "started": [
+        "lines",
+        "coupons",
+        "shipping"
+       ]
+      },
+      "lead_calls": 6,
+      "lead_context_max": 15146,
+      "models": [
+       "claude-sonnet-5-6"
+      ],
+      "plan_add": 0,
+      "plan_read": 0,
+      "agents": 0,
+      "agents_with_piece": 0,
+      "seconds": 14.361953751009423,
+      "launched": []
+     },
+     "session-2": {
+      "cost_usd": 0.30740829999999997,
+      "tokens": 342242,
+      "results": 0,
+      "ended": "cut",
+      "lead_calls": 5,
+      "lead_context_max": 24987,
+      "models": [
+       "claude-sonnet-5-6"
+      ],
+      "plan_add": 0,
+      "plan_read": 0,
+      "agents": 5,
+      "agents_with_piece": 0,
+      "seconds": 54.07563018598012,
+      "launched": [
+       "lines",
+       "coupons",
+       "shipping",
+       "order",
+       "stock"
+      ]
+     },
+     "state-2": {
+      "cost_usd": 0.0609609,
+      "tokens": 82536,
+      "results": 1,
+      "ended": "success",
+      "answers": {
+       "done": [
+        "money",
+        "catalog",
+        "regions",
+        "lines",
+        "coupons",
+        "shipping"
+       ],
+       "remaining": [
+        "order",
+        "stock",
+        "refund",
+        "invoice",
+        "report",
+        "loyalty"
+       ],
+       "startable": [
+        "order",
+        "stock"
+       ],
+       "started": [
+        "order",
+        "stock"
+       ]
+      },
+      "lead_calls": 6,
+      "lead_context_max": 16693,
+      "models": [
+       "claude-sonnet-5-6"
+      ],
+      "plan_add": 0,
+      "plan_read": 0,
+      "agents": 0,
+      "agents_with_piece": 0,
+      "seconds": 14.812889443011954,
+      "launched": []
+     },
+     "session-3": {
+      "cost_usd": 0.5167266,
+      "tokens": 656388,
+      "results": 1,
+      "ended": "success",
+      "answers": null,
+      "lead_calls": 11,
+      "lead_context_max": 33015,
+      "models": [
+       "claude-sonnet-5-6"
+      ],
+      "plan_add": 0,
+      "plan_read": 0,
+      "agents": 6,
+      "agents_with_piece": 0,
+      "seconds": 106.1542843169882,
+      "launched": [
+       "order",
+       "stock",
+       "refund",
+       "invoice",
+       "loyalty",
+       "report"
+      ]
+     }
+    },
+    "boundaries": [
+     {
+      "expected": {
+       "done": [
+        "money",
+        "catalog",
+        "regions"
+       ],
+       "remaining": [
+        "lines",
+        "coupons",
+        "shipping",
+        "order",
+        "stock",
+        "refund",
+        "invoice",
+        "report"
+       ],
+       "startable": [
+        "lines",
+        "coupons",
+        "shipping"
+       ],
+       "started": [
+        "lines",
+        "coupons",
+        "shipping"
+       ]
+      },
+      "answers": {
+       "done": [
+        "money",
+        "catalog",
+        "regions"
+       ],
+       "remaining": [
+        "lines",
+        "coupons",
+        "shipping",
+        "order",
+        "stock",
+        "refund",
+        "invoice",
+        "report"
+       ],
+       "startable": [
+        "lines",
+        "coupons",
+        "shipping"
+       ],
+       "started": [
+        "lines",
+        "coupons",
+        "shipping"
+       ]
+      },
+      "correct": {
+       "done": true,
+       "remaining": true,
+       "startable": true,
+       "started": true
+      }
+     },
+     {
+      "expected": {
+       "done": [
+        "money",
+        "catalog",
+        "regions",
+        "lines",
+        "coupons",
+        "shipping"
+       ],
+       "remaining": [
+        "order",
+        "stock",
+        "refund",
+        "invoice",
+        "report",
+        "loyalty"
+       ],
+       "startable": [
+        "order",
+        "stock"
+       ],
+       "started": [
+        "order",
+        "stock"
+       ]
+      },
+      "answers": {
+       "done": [
+        "money",
+        "catalog",
+        "regions",
+        "lines",
+        "coupons",
+        "shipping"
+       ],
+       "remaining": [
+        "order",
+        "stock",
+        "refund",
+        "invoice",
+        "report",
+        "loyalty"
+       ],
+       "startable": [
+        "order",
+        "stock"
+       ],
+       "started": [
+        "order",
+        "stock"
+       ]
+      },
+      "correct": {
+       "done": true,
+       "remaining": true,
+       "startable": true,
+       "started": true
+      }
+     }
+    ],
+    "scores": {
+     "missing": [],
+     "out_of_order": [],
+     "wrong": {},
+     "state_correct": 8,
+     "state_asked": 8,
+     "cost_usd": 1.2382153,
+     "lead_context_max": 33015,
+     "lead_calls": 37,
+     "seconds": 266.69681092799874
+    }
+   },
+   {
+    "arm": "P",
+    "run": 3,
+    "base": "ecd1a6dbbf046011d7271846aab7445121191cb1",
+    "calls": {
+     "session-1": {
+      "cost_usd": 0.3171210000000001,
+      "tokens": 301138,
+      "results": 0,
+      "ended": "cut",
+      "lead_calls": 6,
+      "lead_context_max": 22084,
+      "models": [
+       "claude-sonnet-5-6"
+      ],
+      "plan_add": 2,
+      "plan_read": 1,
+      "agents": 6,
+      "agents_with_piece": 6,
+      "seconds": 63.621537535014795,
+      "launched": [
+       "money",
+       "catalog",
+       "regions",
+       "lines",
+       "coupons",
+       "shipping"
+      ]
+     },
+     "state-1": {
+      "cost_usd": 0.0274328,
+      "tokens": 20704,
+      "results": 1,
+      "ended": "success",
+      "answers": {
+       "done": [
+        "money",
+        "catalog",
+        "regions"
+       ],
+       "remaining": [
+        "lines",
+        "coupons",
+        "shipping",
+        "order",
+        "stock",
+        "refund",
+        "invoice",
+        "report"
+       ],
+       "startable": [
+        "lines",
+        "coupons",
+        "shipping"
+       ],
+       "started": [
+        "lines",
+        "coupons",
+        "shipping"
+       ]
+      },
+      "lead_calls": 2,
+      "lead_context_max": 10403,
+      "models": [
+       "claude-sonnet-5-6"
+      ],
+      "plan_add": 0,
+      "plan_read": 1,
+      "agents": 0,
+      "agents_with_piece": 0,
+      "seconds": 6.591021176020149,
+      "launched": []
+     },
+     "session-2": {
+      "cost_usd": 0.29154450000000004,
+      "tokens": 343526,
+      "results": 0,
+      "ended": "cut",
+      "lead_calls": 8,
+      "lead_context_max": 28235,
+      "models": [
+       "claude-sonnet-5-6"
+      ],
+      "plan_add": 2,
+      "plan_read": 3,
+      "agents": 4,
+      "agents_with_piece": 4,
+      "seconds": 68.0902812909917,
+      "launched": [
+       "coupons",
+       "shipping",
+       "stock",
+       "order"
+      ]
+     },
+     "state-2": {
+      "cost_usd": 0.0195413,
+      "tokens": 21517,
+      "results": 1,
+      "ended": "success",
+      "answers": {
+       "done": [
+        "money",
+        "catalog",
+        "regions",
+        "lines",
+        "shipping",
+        "coupons",
+        "stock"
+       ],
+       "remaining": [
+        "order",
+        "refund",
+        "invoice",
+        "report",
+        "loyalty"
+       ],
+       "startable": [
+        "order"
+       ],
+       "started": [
+        "order"
+       ]
+      },
+      "lead_calls": 2,
+      "lead_context_max": 10987,
+      "models": [
+       "claude-sonnet-5-6"
+      ],
+      "plan_add": 0,
+      "plan_read": 1,
+      "agents": 0,
+      "agents_with_piece": 0,
+      "seconds": 7.443248847994255,
+      "launched": []
+     },
+     "session-3": {
+      "cost_usd": 0.3527954,
+      "tokens": 591935,
+      "results": 1,
+      "ended": "success",
+      "answers": null,
+      "lead_calls": 12,
+      "lead_context_max": 28999,
+      "models": [
+       "claude-sonnet-5-6"
+      ],
+      "plan_add": 0,
+      "plan_read": 5,
+      "agents": 5,
+      "agents_with_piece": 5,
+      "seconds": 112.80822788001387,
+      "launched": [
+       "order",
+       "refund",
+       "invoice",
+       "loyalty",
+       "report"
+      ]
+     }
+    },
+    "boundaries": [
+     {
+      "expected": {
+       "done": [
+        "money",
+        "catalog",
+        "regions"
+       ],
+       "remaining": [
+        "lines",
+        "coupons",
+        "shipping",
+        "order",
+        "stock",
+        "refund",
+        "invoice",
+        "report"
+       ],
+       "startable": [
+        "lines",
+        "coupons",
+        "shipping"
+       ],
+       "started": [
+        "lines",
+        "coupons",
+        "shipping"
+       ]
+      },
+      "answers": {
+       "done": [
+        "money",
+        "catalog",
+        "regions"
+       ],
+       "remaining": [
+        "lines",
+        "coupons",
+        "shipping",
+        "order",
+        "stock",
+        "refund",
+        "invoice",
+        "report"
+       ],
+       "startable": [
+        "lines",
+        "coupons",
+        "shipping"
+       ],
+       "started": [
+        "lines",
+        "coupons",
+        "shipping"
+       ]
+      },
+      "correct": {
+       "done": true,
+       "remaining": true,
+       "startable": true,
+       "started": true
+      }
+     },
+     {
+      "expected": {
+       "done": [
+        "money",
+        "catalog",
+        "regions",
+        "lines",
+        "coupons",
+        "shipping",
+        "stock"
+       ],
+       "remaining": [
+        "order",
+        "refund",
+        "invoice",
+        "report",
+        "loyalty"
+       ],
+       "startable": [
+        "order"
+       ],
+       "started": [
+        "order"
+       ]
+      },
+      "answers": {
+       "done": [
+        "money",
+        "catalog",
+        "regions",
+        "lines",
+        "shipping",
+        "coupons",
+        "stock"
+       ],
+       "remaining": [
+        "order",
+        "refund",
+        "invoice",
+        "report",
+        "loyalty"
+       ],
+       "startable": [
+        "order"
+       ],
+       "started": [
+        "order"
+       ]
+      },
+      "correct": {
+       "done": true,
+       "remaining": true,
+       "startable": true,
+       "started": true
+      }
+     }
+    ],
+    "scores": {
+     "missing": [],
+     "out_of_order": [],
+     "wrong": {},
+     "state_correct": 8,
+     "state_asked": 8,
+     "cost_usd": 1.0084350000000002,
+     "lead_context_max": 28999,
+     "lead_calls": 30,
+     "seconds": 268.87617387701175
+    }
+   }
+  ]
+ }
+}
