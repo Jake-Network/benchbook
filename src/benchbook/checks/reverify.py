@@ -125,12 +125,20 @@ def targets(lg: Ledger, states: Sequence[str] | None = None, pieces: Sequence[st
     """The pieces to re-run: PIECES named, in any state; else those in STATES as benchbook status shows them; else
     (the default) the environment suspected ones, with those whose newest refutation is environment suspected though a
     reverify's passing run since made them a mismatch, and those an earlier reverify left undecided."""
+    from ..code.plan import chosen as last_tries
     from ..code.status import pieces as status_pieces
     from ..code.status import status_params
 
     if states is not None and (bad := [s for s in states if s not in STATES]):
         raise BenchbookError(f"--state: {', '.join(bad)} is not one of {', '.join(STATES)}")
     rows = status_pieces(lg, _ALL)
+    was = {r["piece"] for r in rows}
+    if planned := last_tries(lg):  # the plan judges a piece at its last try's commit, not at its newest report's
+        rows = [r for r in rows if r["piece"] not in planned] + status_pieces(
+            lg, _ALL, {name: commit for name, commit in planned.items() if commit})
+        if waiting := [p for p in pieces if p in planned and planned[p] is None and p in was]:
+            raise BenchbookError(f"--piece: the last try of {', '.join(waiting)} has nothing to re-run "
+                                 "(benchbook plan says what it waits for)")
     with lg._conn() as conn:
         suspected = set(status_params(conn, lg.project_id)["suspected"])
     refuted = {(r["piece"], r["commit"]): r["signature"] for r in lg.sql_internal(_REFUTED_BY, (lg.project_id,))}
@@ -160,6 +168,7 @@ def targets(lg: Ledger, states: Sequence[str] | None = None, pieces: Sequence[st
 def run(lg: Ledger, repo: Path, chosen: Sequence[Target], *, invalidate: bool = False) -> Iterator[Result]:
     """Phase one: re-run each target's commit, recorded without a decision; stop after a piece whose [verify] prepare
     failed."""
+    from ..code.plan import report_for
     from ..core.ledger import DECIDERS
     from .verify import verify
 
@@ -167,8 +176,13 @@ def run(lg: Ledger, repo: Path, chosen: Sequence[Target], *, invalidate: bool = 
         raise PermissionDenied(f"--invalidate-environment invalidates runs and decides: agent '{lg.agent}' has role "
                                f"{lg.role}; only orchestrator or human may (benchbook --agent lead check reverify)")
     for t in chosen:
+        claim: str | None = str(t.completion)
+        reporter = None
+        if lg.role in DECIDERS and lg.claim_status(t.completion) == "superseded":  # by an earlier try's late verdict
+            claim, reporter = report_for(lg, t.piece, t.commit)  # one that can still be decided
         try:
-            v, rec = verify(lg, t.piece, t.commit, repo=repo, claim=str(t.completion), decide=False)
+            v, rec = verify(lg, t.piece, t.commit, repo=repo, claim=claim, reported_by=reporter, decide=False,
+                            trace_ref={"source": "reverify"})
         except BenchbookError as refused:  # this piece only: its commit is gone, the runner reported it, ...
             yield Result(t, None, None, error=str(refused))
             continue

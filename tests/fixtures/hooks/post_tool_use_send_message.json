@@ -1,0 +1,34 @@
+{
+  "session_id": "s-post-tool-use-send-message",
+  "transcript_path": "/home/user/.claude/projects/p/s-post-tool-use-send-message.jsonl",
+  "cwd": "{CWD}",
+  "prompt_id": "3477a33f-2d24-4208-8825-54060c35bcdc",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "model": "claude-haiku-5-5",
+  "context_window": {
+    "context_window_size": 1000000
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "SendMessage",
+  "tool_input": {
+    "to": "aef124acd27568ae9",
+    "summary": "Now reply with exactly: DONE 0123456789abcdef0123456789abcdef01234567",
+    "message": "Now reply with exactly: DONE 0123456789abcdef0123456789abcdef01234567"
+  },
+  "tool_response": {
+    "success": true,
+    "message": "Resuming agent aef124a",
+    "resumedAgentId": "aef124acd27568ae9",
+    "revivedAgentId": "aef124acd27568ae9",
+    "pin": {
+      "id": "aef124acd27568ae9",
+      "name": "aef124acd27568ae9",
+      "ref": "f01ad3"
+    }
+  },
+  "tool_use_id": "toolu_01SENDMESSAGE",
+  "duration_ms": 20
+}

@@ -7,8 +7,8 @@ Over many pieces that gives the **false completion rate**: the share of reported
 re-run failed. Implementers' instructions do not change; the lead adds one line to its integration step.
 
 The code pack's pages: this one (setting up, the lead's line, what verifies a completion, the numbers),
-[re-runs and what they record](code-verify.md), [pieces and path occupancy](code-pieces.md),
-[the brief and record coverage](code-brief.md), [out-of-scope findings](code-findings.md) and
+[re-runs and what they record](code-verify.md), [the lead's plan](code-plan.md),
+[pieces and path occupancy](code-pieces.md), [the brief and record coverage](code-brief.md), [out-of-scope findings](code-findings.md) and
 [CI evidence](code-ci.md).
 
 ## Set up
@@ -74,15 +74,18 @@ guard is `tests/**`, `**/conftest.py` and `.benchbook/config.toml`.
 
 With the Claude Code hook plugin, a coding agent reports its commit with a final `DONE <sha>` line, a
 `commit: <sha>` or `커밋: <sha>` line, or a single unambiguous full SHA. The piece comes from the commit's
-`Benchbook-Piece:` trailer, the report's `piece:` line, or a unique local branch at that commit, in that order. An
-`approach: <name>` line names the approach the re-run's attempt records. The processor runs the declared checks in
-a clean worktree and sends the result to the lead after its next tool result. A completion that needs human review
-says so in the note.
+`Benchbook-Piece:` trailer, the report's `piece:` line, the `piece:` line of the prompt the subagent was launched
+with, or a unique local branch at that commit, in that order. An `approach: <name>` line names the approach the
+re-run's attempt records. The processor runs the declared checks in a clean worktree and sends the result to the lead
+after its next tool result. A completion that needs human review says so in the note.
 
 ### In a swarm
 
+- With several pieces, the lead writes them down once with `benchbook plan add` before the first launch;
+  `benchbook plan` then says which can start, need it or can be merged ([The lead's plan](code-plan.md)).
 - Before launching each worker, the lead runs `benchbook piece start <branch> --paths ...` for it. That occupies the
-  paths and turns the completion gate on for the branch ([Path occupancy](code-pieces.md#path-occupancy)). Tell each
+  paths and turns the completion gate on for the branch ([Path occupancy](code-pieces.md#path-occupancy)). With a
+  plan, give the branch the planned piece's name: bases and pinned checks are looked up by it. Tell each
   worker its branch, and to end its report with `DONE <full sha>`.
 - Each `DONE` queues one re-run; re-runs run one at a time and verdicts arrive one per re-run. Merge the first pieces
   without waiting for every verdict (`[verify] parallel_baseline` shortens re-runs that need a merge-base run, see

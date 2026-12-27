@@ -120,6 +120,7 @@ notes one line in `${CLAUDE_PLUGIN_DATA}/missing-cli` and exits 0.
 | PreCompact | `pre-compact` | 10 s |
 | UserPromptSubmit | `notes` | 5 s |
 | PreToolUse (Bash, `if: "Bash(git merge *)"` and `if: "Bash(git cherry-pick *)"`) | `bash-start`, the merge gate | 45 s |
+| PreToolUse (`Agent\|Task`) | `agent-start` | 5 s |
 | PostToolUse and PostToolUseFailure (Bash) | `bash-result` | 5 s |
 | PostToolUse (`Agent\|Task`) | `agent-result` | 5 s |
 | PostToolUse (`SubagentHandback`) | `subagent-handback` | 5 s |
@@ -247,6 +248,7 @@ The same startup brief and pending notes are available on Codex, Cursor, Gemini 
 | `benchbook hook session-start` | SessionStart (every source) | the brief for this branch (`brief --here`) as `additionalContext`; nothing when it is empty |
 | `benchbook hook pre-compact` | PreCompact | one paragraph of at most 1,000 characters, "Keep these ids and statuses verbatim in the summary: ...", on stdout |
 | `benchbook hook notes` | UserPromptSubmit; PostToolUse of every tool but Bash, Agent and Task | re-run outcomes queued for this session, once, to the lead only |
+| `benchbook hook agent-start` | PreToolUse (Agent or Task) | nothing; queues the start of a [planned piece](code-plan.md)'s subagent. `agent-result` queues its launch and its end, `notes` its resume (SendMessage). A subagent that ends before its transcript is written, while a planned piece's call is open, is queued when that call returns, at the lead's next prompt, or by `session-start` when its session is gone. `notes` also queues at a prompt that a call was never answered. Each of these is of the project and the ledger's writer it began under; a session that went on in another leaves it alone |
 | `benchbook hook agent-result` | PostToolUse (Agent or Task), SubagentStop | queues a re-run when a report names its commit and piece, and says so once |
 
 - **STATE.md.** Each brief is also written to `.benchbook/STATE.md` for harnesses without hooks and for people.

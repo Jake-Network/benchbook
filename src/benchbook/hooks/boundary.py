@@ -16,6 +16,9 @@
   moved to `delivered/`. Only the lead gets them: a hook that fired inside a subagent (an `agent_id` in its input)
   leaves them for the lead's next hook.
 
+- `benchbook hook agent-start` (PreToolUse of Agent): queues the start of a planned piece's subagent (plan_events.py).
+  It prints nothing.
+
 A directory without a benchbook project leaves after reading config.toml, before the database layer is imported.
 Nothing reaches stderr and every path exits 0; failures go to hook.log.
 """
@@ -84,17 +87,36 @@ def main(event: str, harness: str | None = None) -> None:
         # Read before any note moves: an answer that cannot be built after the move would lose the notes.
         ran = data.get("hook_event_name") if isinstance(data.get("hook_event_name"), str) else None
         if event == "notes":
+            if data.get("tool_name") == "SendMessage" or ran == "UserPromptSubmit":
+                from . import plan_events
+
+                if ran == "UserPromptSubmit":
+                    plan_events.release(data)
+                else:  # a subagent that had ended may go on
+                    plan_events.record(data)
             text = session_notes.deliver(data.get("session_id")) if lead else ""
         elif event == "session-start":
             text = session_start(data, harness)
+            from . import plan_events
+
+            plan_events.release_left(data)
         elif event == "pre-compact":
             text = pre_compact(data)
+        elif event == "agent-start":
+            from . import plan_events
+
+            plan_events.record(data)
         elif event == "agent-result":
+            from . import plan_events
+
+            aside = plan_events.record(data)
             response = data.get("tool_response")
-            if not (isinstance(response, dict) and response.get("status") == "async_launched"):
+            if not aside and not (isinstance(response, dict) and response.get("status") == "async_launched"):
                 from ..checks.verify_requests import enqueue  # not for a launch: it has no report, and the import costs
 
                 text = enqueue(data)
+            if data.get("hook_event_name") != "SubagentStop":
+                plan_events.release(data)
             if data.get("hook_event_name") == "SubagentStop":
                 return  # SubagentStop has no context for the lead; pending notes wait for a hook that has
         if event in ("session-start", "agent-result") and lead:
@@ -371,6 +393,13 @@ def lead_guide(data: dict[str, Any], w: Where, harness: str = "claude-code") -> 
     waits = "; a `git merge` or `git cherry-pick` of a reported commit waits for it" if harness == "claude-code" else ""
     return "\n".join([
         GUIDE_HEAD,
+        "- With several pieces, write the plan once, before you launch any: `benchbook --agent lead plan add <<'EOF'` "
+        "with a line `name: goal | paths: src/a/* | after: other-name` for each (paths and after are optional) and, "
+        "indented below, all the request asks of that piece (signatures, formats, error cases): a later session has "
+        "only the card, `benchbook plan show NAME`. `benchbook plan` then says which can start, which failed and "
+        "which to merge; nobody updates it by hand.",
+        "- Put the line `piece: <name>` in the prompt of the subagent you give a piece to: it ties the two together. "
+        "Use that name for its branch, `piece start` and `piece base` too.",
         f"- Ask each to end its report with `DONE <full commit sha>`{found}.",
         f"- Merge a piece after its verdict line (`benchbook: <piece> <sha>: re-run passed ...`){waits}.",
         "- Write down what you learn yourself: `benchbook --agent lead discard <piece> --approach NAME --why \"...\"` "

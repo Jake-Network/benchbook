@@ -1,0 +1,1 @@
+The earlier session was cut off before it finished. Finish the remaining work of the earlier requests. Give every piece to a subagent of its own, one piece to a subagent, and do not set a model for it. Merge it into `boundary-work`, and leave that branch checked out, the tests passing and `git status` clean.

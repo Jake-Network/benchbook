@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Code pack: the lead's plan
+
+- `benchbook plan add` writes down the pieces a lead will hand to subagents, with what each comes after and its
+  requirements; `benchbook plan` then says which can start, are running, need the lead or can be merged, also in a new
+  session after one that was cut off. The brief opens with it, and a verification says which pieces it lets start.
+- With `piece: <name>` in a subagent's prompt, its report counts for that piece when neither the commit nor the report
+  names one. The hook plugin is 0.2.14: update it to have the starts of planned pieces recorded.
+- A lead's `check verify` of a planned piece counts for it without `--reported-by`, for the requirements the piece had
+  when it started. `check reverify` re-runs the commit the plan judges, and refuses a piece whose last try has none.
+
 ## 0.5.0 - 2026-12-20
 
 ### Project

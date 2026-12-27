@@ -50,6 +50,11 @@ RUN_STATUSES = ("ok", "error", "timeout", "invalid")
 RELATIONS = ("supports", "refutes", "derived_from", "depends_on", "supersedes", "replicates", "cites")
 ORACLES = ("metric", "rerun", "pytest", "lean", "human", "llm_judge", "none", "environment")
 NON_LLM_ORACLES = ("metric", "rerun", "pytest", "lean", "human")
+CARD_TAG = "plan-card"  # a piece of the lead's plan (code/plan.py), which alone makes, changes and cancels them
+# The one test for a card, for a query with the tasks as t. A task may have the tag from before it was reserved.
+IS_CARD = f"('{CARD_TAG}' = ANY(t.tags) AND t.max_attempts = 0 AND jsonb_typeof(t.spec -> 'piece') = 'string')"
+UNREPORTED = "unreported"  # the reporter of a commit a lead verified though no one had given it as done
+_CARD_ONLY = f"{CARD_TAG} marks the pieces of the lead's plan (benchbook plan add)"
 CLAIM_STATUSES = ("supported", "refuted", "inconclusive", "verified", "superseded", "retracted")
 # §6.1: transitions the SDK accepts without force=True
 TRANSITIONS: dict[str, set[str]] = {
@@ -484,22 +489,30 @@ class Ledger:
             tags = t.get("tags", [])
             if not isinstance(tags, list) or not all(isinstance(x, str) for x in tags):
                 problems.append(f"tasks[{i}].tags: must be a list of strings")
+            elif CARD_TAG in tags:
+                problems.append(f"tasks[{i}].tags: {_CARD_ONLY}")
         if problems:
             raise ValidationFailed(problems)
         ids: list[UUID] = []
         resolved_deps = [[self._rid(d, "task") for d in t.get("depends_on", [])] for t in tasks]
         with self._conn() as conn:
             for t, deps in zip(tasks, resolved_deps, strict=True):
-                r = conn.execute(
-                    "INSERT INTO benchbook.tasks(project_id,title,spec,tags,priority,depends_on,created_by,"
-                    "max_attempts)"
-                    " VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id",
-                    (self.project_id, t["title"].strip(), Jsonb(t.get("spec", {})), list(t.get("tags", [])),
-                     int(t.get("priority", 0)), deps, self.agent, int(t.get("max_attempts", 3))),
-                ).fetchone()
-                ids.append(r["id"])
-                self._event(conn, r["id"], "created", {"shared_keys": sorted(shared)} if shared else {})
+                ids.append(self._create_task(conn, t, deps, {"shared_keys": sorted(shared)} if shared else {}))
         return ids
+
+    def _create_task(self, conn: psycopg.Connection[Any], t: dict[str, Any], deps: Sequence[UUID | None] = (),
+                     detail: dict[str, Any] | None = None) -> UUID:
+        """Insert one open task, already validated, with its 'created' event."""
+        row = conn.execute(
+            "INSERT INTO benchbook.tasks(project_id,title,spec,tags,priority,depends_on,created_by,max_attempts)"
+            " VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id",
+            (self.project_id, t["title"].strip(), Jsonb(t.get("spec", {})), list(t.get("tags", [])),
+             int(t.get("priority", 0)), list(deps), self.agent, int(t.get("max_attempts", 3))),
+        ).fetchone()
+        assert row is not None
+        tid: UUID = row["id"]
+        self._event(conn, tid, "created", detail or {})
+        return tid
 
     def shared_gap(self, tasks: Sequence[dict[str, Any]]) -> str | None:
         """A warning when tasks about to be created without shared have none of the keys the last create_tasks call
@@ -566,14 +579,17 @@ class Ledger:
                               "without task_id")
 
     def _event(self, conn: psycopg.Connection[Any], task_id: UUID, event: str, detail: dict[str, Any],
-               agent: str | None = None) -> None:
+               agent: str | None = None) -> int:
+        """Returns the event's id."""
         # clock_timestamp(), not the transaction's start: a claim can wait for the task locks, and a takeover's time
         # (LeaseLost) is when it happened.
-        conn.execute(
+        row = conn.execute(
             "INSERT INTO benchbook.task_events(project_id,task_id,event,agent_id,detail,created_at)"
-            " VALUES (%s,%s,%s,%s,%s,clock_timestamp())",
+            " VALUES (%s,%s,%s,%s,%s,clock_timestamp()) RETURNING id",
             (self.project_id, task_id, event, agent if agent is not None else self.agent, Jsonb(detail)),
-        )
+        ).fetchone()
+        assert row is not None
+        return int(row["id"])
 
     def lease_default(self) -> int:
         """settings.lease_seconds (default 900): the lease a claim gets when the caller names none."""
@@ -700,6 +716,8 @@ class Ledger:
         if lease_seconds <= 0:
             raise BenchbookError("lease_seconds must be positive")
         tg = list(dict.fromkeys(["intent", *(tags or [])]))
+        if CARD_TAG in tg:
+            raise ValidationFailed([f"tags: {_CARD_ONLY}"])
         self._check_exclusive(conn, spec, exclusive, None)
         self._check_paths(conn, spec, exclusive_paths, None)
         row = conn.execute(
@@ -889,9 +907,14 @@ class Ledger:
         tid = self._rid(task_id, "task")
         assert tid is not None
         with self._intent_transaction() as conn:
+            card = conn.execute("SELECT t.spec ->> 'piece' AS piece FROM benchbook.tasks t WHERE t.project_id=%s"
+                                f" AND t.id=%s AND {IS_CARD}", (self.project_id, tid)).fetchone()
+            if card is not None:  # a piece that comes after it would wait for good
+                raise BenchbookError(f"{short('task', tid)} is a piece of the plan: benchbook plan cancel "
+                                     f"{card['piece']}")
             return self._cancel_task(conn, tid, reason)
 
-    def _cancel_task(self, conn: psycopg.Connection[Any], task_id: UUID, reason: str) -> Task:
+    def _cancel_task(self, conn: psycopg.Connection[Any], task_id: UUID, reason: str, **detail: Any) -> Task:
         self._require_decider()
         row = conn.execute(
             "UPDATE benchbook.tasks SET status='cancelled', lease_expires_at=NULL, updated_at=clock_timestamp()"
@@ -900,7 +923,7 @@ class Ledger:
         ).fetchone()
         if row is None:
             raise BenchbookError(f"{short('task', task_id)} is not open or claimed")
-        self._event(conn, task_id, "cancelled", {"reason": reason})
+        self._event(conn, task_id, "cancelled", {"reason": reason, **detail})
         return Task(**row)
 
     def get_task(self, task_id: str | UUID) -> Task:

@@ -334,6 +334,49 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   strings kept admitting cases: a spelling cannot tell which repository a file is in.
 - **A report's findings take the piece its commit names,** as the re-run does.
 
+### The lead's plan
+
+- **A card is a task tagged `plan-card`,** with no attempts so that `next_task` never hands it out, and without the
+  `piece` tags, which mean a piece someone started. It needs no table, status or migration (docs/code-plan.md). The tag
+  is reserved and only the plan cancels a card: a plain word is a tag others use for tasks of their own, and a card
+  cancelled as a task left the ones after it waiting for good.
+- **A card's state is worked out, never set.** It comes from the subagents' starts and ends, the re-runs and HEAD, by
+  the rules `status` and the brief use, so the three cannot disagree. A state the lead keeps by hand is one more thing
+  a cut session leaves wrong.
+- **A piece is found by its name, and a changed card is replaced:** a task's title and spec do not change, and what
+  happened to the piece stays with the name. New work under a finished name is therefore refused: it would count as
+  done. What was begun before the goal or requirements changed does not count for the new ones either.
+- **First which commit speaks for a piece, then its verdict** (`_choose`, then `status`'s rules at that commit): the one
+  its last subagent gave as done, or one the lead verified itself since, because hooks do not see a refused call or a
+  stopped subagent. Taking the newest report and adding exceptions by time came first, and each review found another
+  order of events in which an earlier try's result stood for a later one: a late verdict, a retraction, an old session's
+  subagent. With the commit chosen before any verdict is read, the order results come in does not matter.
+- **What work was begun for, and what the lead chose, are recorded when they happen.** A subagent's start and the start
+  of the lead's `check verify` are events of the card, so their place among its changes says which requirements they
+  were for. Choosing the commit first was not enough while both were still inferred afterwards: from a run's end, which
+  comes after a change made while it ran, and from a link of the lead's run, which any worker can make to any report.
+- **Events are ordered by the ledger, and by the machine's own count within one.** A spool entry is recorded after what
+  happened while it waited, so each has a number from a counter that all sessions and commands of the machine share. What
+  a command writes itself is in the ledger at once and stays where it is; only hooks' entries move between those. A time
+  for each session came first and could not tell a start from a change made in another session; one time for the machine,
+  kept from going back, stayed wrong for good once the clock had been far ahead. The time now only says how long an entry
+  waited. Two machines' clocks do not compare: sorting everything by them put a cut session's subagent after the
+  one that replaced it. Between them only an entry that waited over two minutes is moved.
+- **What the plan tells the lead to run must move the piece.** The plan reads reports, so a lead's `check verify` of
+  a planned piece links its run to one without being told whose, and `check reverify` takes the commit the plan judges.
+  Another role's run stays beside the reports: CI's or a subagent's is not the lead's word.
+- **What a hook puts aside belongs to its project and writer.** A session can go on in another project or with another
+  token, and the spool is of the ledger and writer, so an open call and a report put aside carry both and no other hook
+  takes them.
+- **A report that cannot say its piece waits for the call that can.** SubagentStop may come before the transcript is
+  written; re-running it under its branch's name first and correcting that later gave one report two pieces.
+- **A start is recorded before the subagent runs** (PreToolUse), since a foreground subagent's PostToolUse comes only at
+  its end and a session cut off before that left no trace of it.
+- **`after` waits for a verification or a merge,** not for a report: work built on an unchecked piece is what the re-run
+  exists to prevent.
+- **Shipped for its cost, not for fewer mistakes.** Against progress files the leads made as few mistakes with the plan
+  as without it and spent less in both pilots (docs/results.md, "Coding work"), so the README claims no gain.
+
 ### The implementer's own runs
 
 - **check run records through the spool, never inline:** ledger imports do not fit its time budget, and a database

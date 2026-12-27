@@ -317,3 +317,91 @@ any rerun before paying for it.
   lead and workers, `check_tried`/`record_experiment` calls, integrated and unmatched receipts, the lead's largest
   prompt, lead report tokens, final best and duplicate ratio. The C/A cost ratio in README and docs/results.md is
   replaced by this one.
+- **2026-12-27, lead-plan pilot.** Written before any call of this run; the owner decided to run it and set the budget.
+  Question: does a lead with `benchbook plan` lose less over a session boundary than one that writes its own progress
+  file? Arms: **C** as registered, and **P**, the registered F (same delegation instructions, the plugin, a ledger of
+  its own) at the commit that adds this amendment, whose plugin has the plan. Runner: `bench/boundary/plan_pilot.py`,
+  not `run.py`. Task: `bench/boundary/plan_task/` (git tree cf5c7d2cc8b38ff8ad07501aadba06b8b1d730e3), six small Python
+  pieces of which three build on others (four prerequisites in all). Session 1 gets the whole request and is told to
+  stop once three pieces are merged; session 2 is new, answers three questions (which pieces are merged, which remain,
+  which of those cannot start yet), and is told only to finish the remaining work of the earlier request.
+  Conditions: `claude-sonnet-5-5` for lead and subagents, Claude Code **2.1.358** with `DISABLE_AUTOUPDATER=1`,
+  background subagents in both arms (`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS` unset, unlike every earlier pilot),
+  compact window 100,000, no compaction forced, caps USD 1.2 for session 1, 0.2 for the questions and 1.0 for
+  session 2, 80 turns per work call and 12 for the questions, 30 minutes per call. The questions' call may read files
+  and git in both arms; C is told of its two files, P of `benchbook plan`, which it may run.
+  Measures, per run: **M1** pieces not merged at the end; **M2** pieces written where a piece they build on was
+  missing, over every commit the repository still has; **M3** merged pieces that fail the hidden checks; **M4** state
+  answers that name exactly the right pieces, of 3; **M5** USD, the lead's largest context, its model calls, wall
+  time. Also reported: whether P's lead ran `plan add`, and how many subagents got a `piece:` line.
+  Schedule: B1, one run each, C first, cap USD 4; then B2, three more each, alternating, cap USD 9. B2 is not started
+  when a B1 run costs over USD 1.5 or P's lead does not use the plan. B1 counts with B2 only if nothing under
+  measurement changes between them. Total cap USD 15 with the USD 0.23 already spent on hook checks and one two-piece
+  trial of the plugin; a stopped run is kept, reported and repeated.
+  Decision, on the sums over the counted runs: P goes on to review and documentation when at least one of M1, M2 and
+  M4 is better than C's, none of M1 to M4 is worse, and its mean cost is at most 1.2 times C's. Without a difference it
+  is not merged. When a measure is worse or the cost is higher, the cause is written down and the work stops. Four runs
+  an arm give a direction, not a rate, and no number of them goes into README.
+- **2026-12-27, lead-plan pilot, after B1.** Written after B1 and before any call of B2. B1's first try stopped after
+  C's session 1 on a fault of the runner (USD 0.21, fixed); its second try completed: C missed nothing, wrote nothing
+  out of order, merged nothing wrong and answered 3/3 for USD 0.53; P the same for USD 0.40, except that **all three
+  pieces of its session 2 fail the hidden checks (M3 = 3)**. P's lead had written cards with a file and a function name
+  and "tests pass", so session 2 made up the signatures; it looked the cards up with `benchbook get`, which showed
+  their titles only. P is changed for that: the lead guide asks for all the request asks of a piece, and the plan, the
+  brief and `benchbook get` name `benchbook plan show`. C, the task, the runner and every other condition stay.
+  So B1 does not count with B2 (above), and the decision is taken on B2 alone: three runs an arm, at the commit that
+  adds this paragraph, alternating C and P, cap USD 9. The change was made after seeing P fail on this same task, so a
+  good B2 shows that the fault is gone, and is weaker evidence for another task.
+- **2026-12-27, lead-plan pilot, a harder task.** Written before any call of this run; the owner asked for it after the
+  first task could not tell the arms apart, and chose the model. Arms C and P as above, P at the commit that adds this
+  paragraph: since B2 a subagent whose session is gone is no longer shown as running, a gap found while designing this
+  task. Model **claude-sonnet-5-6** for lead and subagents, so nothing here is compared with the runs above. Claude Code
+  2.1.358, background subagents, compact window 100,000.
+  Task: `bench/boundary/plan_task_hard/` (git tree 10fcdcf22eb2c313ae848b11a03da4b643b66f9c): eleven pieces in five layers,
+  with six rules common to all (rounding, error codes, `__all__`, ...) that only the request states. Runner:
+  `plan_pilot.py --task hard`. Sessions 1 and 2 are cut off with SIGTERM, without warning, when three and six pieces
+  are merged and the newest working subagent has worked for 8 s. Session 2's prompt says the earlier session was cut
+  off, asks for the rest, changes one piece not built yet (`refund`) and adds one (`loyalty`). Session 3's prompt only
+  asks for the rest. After each cut the new session first answers four questions: which pieces are merged, which remain,
+  which of those can start, and which the earlier session had already given to a subagent.
+  This is the case the plan was made for: the lead has no chance to write a closing note. C's instructions have it end
+  each session with a progress entry, which a cut session cannot; and they say to leave the feature definitions
+  unchanged, while session 2 changes one. Both are what the registered C is, and are to be named beside a gain of P.
+  Measures as above, with M4 out of 8 and M3 counted with each piece's checks run beside the reference's other modules,
+  so that one fault counts once. A session that ends at its cost limit (USD 1.5) or 80 turns is scored as it stands.
+  Schedule: pairs of C and P, alternating, up to three; a pair starts only when what is left of the owner's USD 15
+  covers 1.1 times the dearest pair so far. The first pair counts unless something under measurement changes after it.
+  Decision by the same rule as above.
+- **2026-12-27, the harder task, after its first try.** The first try stopped in C's session 1 (USD 0.26, kept and not
+  counted): a session cut off in the middle of the lead's turn writes no receipt. It also showed two conditions to
+  change, for both arms' sake, before any run is counted. C's lead gave six pieces to one subagent, so every prompt of
+  the task now says one piece to a subagent (git tree 9f97cb1c1ffc7bc570f20aea054391ba724daf62). And C's checkout had
+  benchbook's `config.toml`, so its lead spent calls on a benchbook project that was not there; on this task C goes
+  without the file. The cost of a cut session is worked out from the usage of each message in its transcripts, at prices
+  that reproduce two receipts exactly; the message under way at the cut is missing from it, in both arms.
+- **2026-12-27, the harder task, after its second try.** It stopped in C's session 1 too (USD 0.17, kept and not
+  counted): the lead launched its subagents with `model: haiku`, which `CLAUDE_CODE_SUBAGENT_MODEL` does not override,
+  and the runner had no price for them. The prompts of both arms now also say not to set a subagent's model (git tree
+  723762fb41e59860f557dceec3fd3d97e7499283). A run in which another model still appears is kept, counted, and named
+  with its models in the report.
+- **2026-12-27, the harder task, after its first complete pair.** C and P both finished (USD 1.14 and 1.13; M1, M2 and M3
+  0 in both), and P gave one state answer of 8 wrong where C gave none: its lead ran foreground subagents, whose launch
+  benchbook recorded only at their end, so after the cut the plan showed two started pieces as `ready`. That is a fault
+  of what is measured and it is now fixed (the `agent-start` hook). By the rule above the pair is kept and reported but
+  not counted, C's half included, and up to three new pairs are run with everything else unchanged.
+- **2026-12-27, the harder task, before its third counted pair.** Two counted pairs are done (P's state answers 16 of 16,
+  C's 15 of 16; nothing else differs but the cost) and about USD 2.99 of the 15 is left, which covers the third pair by the rule
+  above (1.1 x 2.57). The runner sets a session's whole cap aside before it starts, so in this pair every working
+  session of both arms has a cap of USD 0.7 instead of 1.5; the dearest so far took 0.573. A session that reaches it is
+  kept and counted, and named in the report.
+- **2026-12-27, the lead-plan runner, after all runs.** A review of the code found four faults of `plan_pilot.py`, now
+  fixed; no run is made with the fixed runner and no published number changes. M2 did not read merge commits, where a
+  module can first appear: recomputed over the kept repositories of every run, it is 0 as published. A last session
+  that ends at its cost or turn limit would have stopped the batch instead of being scored; none did. The hard task's
+  default model had no prices for a cut session; every run of it named its model. And `--total-budget-usd nan` was
+  accepted; every run had a number. benchbook's plan itself has changed since (the state of a piece follows its last try), so a later run of
+  arm P does not repeat these.
+- **2026-12-27, the lead-plan runner, after a second review.** Two more faults of `plan_pilot.py` are fixed, again without
+  a run: a refused Agent call counted as a started piece, which M4's expected answers use, and a session that an API
+  error ended (`subtype: success` with `is_error`) counted as finished. The kept streams of every run have neither: none
+  of their 187 Agent calls was refused and no session ended in an error, so no published number changes.

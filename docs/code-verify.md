@@ -173,7 +173,7 @@ benchbook --agent lead check reverify --state rerun_environment,rerun_mismatch,r
 benchbook --agent lead check reverify --piece media-upload --piece auth-refresh
 ```
 
-Each piece's latest reported commit is re-run as `check verify` runs it; one line per piece, then `reverify: 18
+Each piece's latest reported commit (of a [planned piece](code-plan.md), its last try's) is re-run as `check verify` runs it; one line per piece, then `reverify: 18
 pieces: 17 pass now, 1 still fails (1 with a test that passes at its base)`. A `[verify] prepare` that fails stops
 the command: the service is still down.
 

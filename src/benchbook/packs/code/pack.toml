@@ -33,6 +33,7 @@ max_bytes = 65536
 
 # Items per section of the brief before the budget trims it.
 [brief]
+plan = 8
 discarded = 8
 findings = 8
 occupied = 8

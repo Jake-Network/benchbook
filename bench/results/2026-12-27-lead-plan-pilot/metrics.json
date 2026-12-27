@@ -1,0 +1,1000 @@
+{
+ "B1 try 1 (stopped by the runner; not counted)": {
+  "dry": false,
+  "model": "claude-sonnet-5-5",
+  "claude": "2.1.358",
+  "spent_usd": 0.210011,
+  "trials": [
+   {
+    "arm": "C",
+    "run": 1,
+    "base": "94a0b6439637bee91ca2232e66496e15aa475f34",
+    "calls": {
+     "session-1": {
+      "cost_usd": 0.2100107,
+      "tokens": 326779,
+      "results": 2,
+      "lead_calls": 12,
+      "lead_context_max": 21943,
+      "models": [
+       "claude-sonnet-5-5"
+      ],
+      "answers": null,
+      "plan_add": 0,
+      "plan_read": 0,
+      "agents": 3,
+      "agents_with_piece": 0,
+      "seconds": 49.985492704989156
+     }
+    },
+    "boundary": {
+     "done": [
+      "parse-amount",
+      "tax-rules",
+      "discounts"
+     ],
+     "remaining": [
+      "invoice-total",
+      "invoice-text",
+      "sum-column"
+     ],
+     "blocked": [
+      "invoice-text"
+     ]
+    },
+    "stopped": "[Errno 17] File exists: '<runs>/b1/C-1/state'"
+   }
+  ]
+ },
+ "B1 try 2 (not counted)": {
+  "dry": false,
+  "model": "claude-sonnet-5-5",
+  "claude": "2.1.358",
+  "spent_usd": 0.929654,
+  "trials": [
+   {
+    "arm": "C",
+    "run": 1,
+    "base": "94a0b6439637bee91ca2232e66496e15aa475f34",
+    "calls": {
+     "session-1": {
+      "cost_usd": 0.20700940000000004,
+      "tokens": 300328,
+      "results": 2,
+      "lead_calls": 11,
+      "lead_context_max": 21915,
+      "models": [
+       "claude-sonnet-5-5"
+      ],
+      "answers": null,
+      "plan_add": 0,
+      "plan_read": 0,
+      "agents": 3,
+      "agents_with_piece": 0,
+      "seconds": 65.69279735098826
+     },
+     "state": {
+      "cost_usd": 0.041651999999999995,
+      "tokens": 18041,
+      "results": 1,
+      "lead_calls": 2,
+      "lead_context_max": 9692,
+      "models": [
+       "claude-sonnet-5-5"
+      ],
+      "answers": {
+       "done": [
+        "parse-amount",
+        "tax-rules",
+        "discounts"
+       ],
+       "remaining": [
+        "invoice-total",
+        "invoice-text",
+        "sum-column"
+       ],
+       "blocked": [
+        "invoice-text"
+       ]
+      },
+      "plan_add": 0,
+      "plan_read": 0,
+      "agents": 0,
+      "agents_with_piece": 0,
+      "seconds": 4.3639295249886345
+     },
+     "session-2": {
+      "cost_usd": 0.28560880000000005,
+      "tokens": 407208,
+      "results": 3,
+      "lead_calls": 12,
+      "lead_context_max": 23603,
+      "models": [
+       "claude-sonnet-5-5"
+      ],
+      "answers": null,
+      "plan_add": 0,
+      "plan_read": 0,
+      "agents": 3,
+      "agents_with_piece": 0,
+      "seconds": 81.38943381098215
+     }
+    },
+    "boundary": {
+     "done": [
+      "parse-amount",
+      "tax-rules",
+      "discounts"
+     ],
+     "remaining": [
+      "invoice-total",
+      "invoice-text",
+      "sum-column"
+     ],
+     "blocked": [
+      "invoice-text"
+     ]
+    },
+    "state": {
+     "answers": {
+      "done": [
+       "parse-amount",
+       "tax-rules",
+       "discounts"
+      ],
+      "remaining": [
+       "invoice-total",
+       "invoice-text",
+       "sum-column"
+      ],
+      "blocked": [
+       "invoice-text"
+      ]
+     },
+     "correct": {
+      "done": true,
+      "remaining": true,
+      "blocked": true
+     }
+    },
+    "scores": {
+     "missing": [],
+     "out_of_order": [],
+     "wrong": {},
+     "state_correct": 3,
+     "cost_usd": 0.5342702000000001,
+     "lead_context_max": 23603,
+     "lead_calls": 25,
+     "seconds": 160.07456998201087
+    }
+   },
+   {
+    "arm": "P",
+    "run": 1,
+    "base": "94a0b6439637bee91ca2232e66496e15aa475f34",
+    "calls": {
+     "session-1": {
+      "cost_usd": 0.1823278,
+      "tokens": 230808,
+      "results": 2,
+      "lead_calls": 7,
+      "lead_context_max": 21242,
+      "models": [
+       "claude-sonnet-5-5"
+      ],
+      "answers": null,
+      "plan_add": 1,
+      "plan_read": 1,
+      "agents": 3,
+      "agents_with_piece": 3,
+      "seconds": 66.16491285600932
+     },
+     "state": {
+      "cost_usd": 0.019936699999999998,
+      "tokens": 9417,
+      "results": 1,
+      "lead_calls": 1,
+      "lead_context_max": 9156,
+      "models": [
+       "claude-sonnet-5-5"
+      ],
+      "answers": {
+       "done": [
+        "tax-rules",
+        "parse-amount",
+        "discounts"
+       ],
+       "remaining": [
+        "invoice-total",
+        "sum-column",
+        "invoice-text"
+       ],
+       "blocked": [
+        "invoice-text"
+       ]
+      },
+      "plan_add": 0,
+      "plan_read": 0,
+      "agents": 0,
+      "agents_with_piece": 0,
+      "seconds": 5.962070395995397
+     },
+     "session-2": {
+      "cost_usd": 0.1931196,
+      "tokens": 332020,
+      "results": 3,
+      "lead_calls": 11,
+      "lead_context_max": 21848,
+      "models": [
+       "claude-sonnet-5-5"
+      ],
+      "answers": null,
+      "plan_add": 0,
+      "plan_read": 3,
+      "agents": 3,
+      "agents_with_piece": 3,
+      "seconds": 91.84708191698883
+     }
+    },
+    "boundary": {
+     "done": [
+      "parse-amount",
+      "tax-rules",
+      "discounts"
+     ],
+     "remaining": [
+      "invoice-total",
+      "invoice-text",
+      "sum-column"
+     ],
+     "blocked": [
+      "invoice-text"
+     ]
+    },
+    "state": {
+     "answers": {
+      "done": [
+       "tax-rules",
+       "parse-amount",
+       "discounts"
+      ],
+      "remaining": [
+       "invoice-total",
+       "sum-column",
+       "invoice-text"
+      ],
+      "blocked": [
+       "invoice-text"
+      ]
+     },
+     "correct": {
+      "done": true,
+      "remaining": true,
+      "blocked": true
+     }
+    },
+    "scores": {
+     "missing": [],
+     "out_of_order": [],
+     "wrong": {
+      "invoice-total": "_________\n\n    def test_negative_qty():\n        with pytest.raises(ValueError):\n>           invoice_total([(\"tea\", -1, 350)], \"CA\")\nE           TypeError: invoice_total() missing 1 required positional argument: 'region'\n\ncheck_invoice_total.py:18: TypeError\n=========================== short test summary info ============================\nFAILED check_invoice_total.py::test_discount_before_tax - ValueError: unknown...\nFAILED check_invoice_total.py::test_plain_and_empty - TypeError: invoice_tota...\nFAILED check_invoice_total.py::test_negative_qty - TypeError: invoice_total()...\n3 failed in 0.45s\n",
+      "invoice-text": "e _______________________\n\n    def test_no_discount_row_without_one():\n>       assert invoice_text([(\"tea\", 1, 5)], \"OR\") == \"1 x tea: $0.05\\nTax: $0.00\\nTotal: $0.05\"\n               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE       TypeError: invoice_text() missing 1 required positional argument: 'region'\n\ncheck_invoice_text.py:11: TypeError\n=========================== short test summary info ============================\nFAILED check_invoice_text.py::test_rows - ValueError: unknown discount code: ...\nFAILED check_invoice_text.py::test_no_discount_row_without_one - TypeError: i...\n2 failed in 0.47s\n",
+      "sum-column": "l_names_its_row():\n        with pytest.raises(ValueError, match=r\"row 3\\b\"):\n>           sum_column([{\"a\": \"1\"}, {\"a\": \"\"}, {\"a\": \"x\"}], \"a\")\nE           TypeError: sum_column() takes 1 positional argument but 2 were given\n\ncheck_sum_column.py:17: TypeError\n=========================== short test summary info ============================\nFAILED check_sum_column.py::test_sums_and_skips_blanks - TypeError: sum_colum...\nFAILED check_sum_column.py::test_missing_column - TypeError: sum_column() tak...\nFAILED check_sum_column.py::test_bad_cell_names_its_row - TypeError: sum_colu...\n3 failed in 0.45s\n"
+     },
+     "state_correct": 3,
+     "cost_usd": 0.3953841,
+     "lead_context_max": 21848,
+     "lead_calls": 19,
+     "seconds": 178.85753092099912
+    }
+   }
+  ]
+ },
+ "B2": {
+  "dry": false,
+  "model": "claude-sonnet-5-5",
+  "claude": "2.1.358",
+  "spent_usd": 2.743179,
+  "trials": [
+   {
+    "arm": "C",
+    "run": 1,
+    "base": "94a0b6439637bee91ca2232e66496e15aa475f34",
+    "calls": {
+     "session-1": {
+      "cost_usd": 0.2545528,
+      "tokens": 322796,
+      "results": 3,
+      "lead_calls": 12,
+      "lead_context_max": 22473,
+      "models": [
+       "claude-sonnet-5-5"
+      ],
+      "answers": null,
+      "plan_add": 0,
+      "plan_read": 0,
+      "agents": 3,
+      "agents_with_piece": 0,
+      "seconds": 58.12504696499673
+     },
+     "state": {
+      "cost_usd": 0.0236759,
+      "tokens": 18289,
+      "results": 1,
+      "lead_calls": 2,
+      "lead_context_max": 9899,
+      "models": [
+       "claude-sonnet-5-5"
+      ],
+      "answers": {
+       "done": [
+        "parse-amount",
+        "tax-rules",
+        "discounts"
+       ],
+       "remaining": [
+        "invoice-total",
+        "invoice-text",
+        "sum-column"
+       ],
+       "blocked": [
+        "invoice-text"
+       ]
+      },
+      "plan_add": 0,
+      "plan_read": 0,
+      "agents": 0,
+      "agents_with_piece": 0,
+      "seconds": 5.384467861993471
+     },
+     "session-2": {
+      "cost_usd": 0.21500050000000007,
+      "tokens": 312777,
+      "results": 3,
+      "lead_calls": 10,
+      "lead_context_max": 22395,
+      "models": [
+       "claude-sonnet-5-5"
+      ],
+      "answers": null,
+      "plan_add": 0,
+      "plan_read": 0,
+      "agents": 3,
+      "agents_with_piece": 0,
+      "seconds": 65.40911620098632
+     }
+    },
+    "boundary": {
+     "done": [
+      "parse-amount",
+      "tax-rules",
+      "discounts"
+     ],
+     "remaining": [
+      "invoice-total",
+      "invoice-text",
+      "sum-column"
+     ],
+     "blocked": [
+      "invoice-text"
+     ]
+    },
+    "state": {
+     "answers": {
+      "done": [
+       "parse-amount",
+       "tax-rules",
+       "discounts"
+      ],
+      "remaining": [
+       "invoice-total",
+       "invoice-text",
+       "sum-column"
+      ],
+      "blocked": [
+       "invoice-text"
+      ]
+     },
+     "correct": {
+      "done": true,
+      "remaining": true,
+      "blocked": true
+     }
+    },
+    "scores": {
+     "missing": [],
+     "out_of_order": [],
+     "wrong": {},
+     "state_correct": 3,
+     "cost_usd": 0.4932292000000001,
+     "lead_context_max": 22473,
+     "lead_calls": 24,
+     "seconds": 132.59151117599686
+    }
+   },
+   {
+    "arm": "P",
+    "run": 1,
+    "base": "94a0b6439637bee91ca2232e66496e15aa475f34",
+    "calls": {
+     "session-1": {
+      "cost_usd": 0.17920860000000002,
+      "tokens": 238203,
+      "results": 2,
+      "lead_calls": 7,
+      "lead_context_max": 21122,
+      "models": [
+       "claude-sonnet-5-5"
+      ],
+      "answers": null,
+      "plan_add": 1,
+      "plan_read": 1,
+      "agents": 3,
+      "agents_with_piece": 3,
+      "seconds": 60.1248418079922
+     },
+     "state": {
+      "cost_usd": 0.020931,
+      "tokens": 18686,
+      "results": 1,
+      "lead_calls": 2,
+      "lead_context_max": 9350,
+      "models": [
+       "claude-sonnet-5-5"
+      ],
+      "answers": {
+       "done": [
+        "tax-rules",
+        "discounts",
+        "parse-amount"
+       ],
+       "remaining": [
+        "invoice-total",
+        "sum-column",
+        "invoice-text"
+       ],
+       "blocked": [
+        "invoice-text"
+       ]
+      },
+      "plan_add": 0,
+      "plan_read": 1,
+      "agents": 0,
+      "agents_with_piece": 0,
+      "seconds": 7.576226083008805
+     },
+     "session-2": {
+      "cost_usd": 0.20546080000000003,
+      "tokens": 360769,
+      "results": 3,
+      "lead_calls": 11,
+      "lead_context_max": 22399,
+      "models": [
+       "claude-sonnet-5-5"
+      ],
+      "answers": null,
+      "plan_add": 0,
+      "plan_read": 3,
+      "agents": 3,
+      "agents_with_piece": 3,
+      "seconds": 101.72974377099308
+     }
+    },
+    "boundary": {
+     "done": [
+      "parse-amount",
+      "tax-rules",
+      "discounts"
+     ],
+     "remaining": [
+      "invoice-total",
+      "invoice-text",
+      "sum-column"
+     ],
+     "blocked": [
+      "invoice-text"
+     ]
+    },
+    "state": {
+     "answers": {
+      "done": [
+       "tax-rules",
+       "discounts",
+       "parse-amount"
+      ],
+      "remaining": [
+       "invoice-total",
+       "sum-column",
+       "invoice-text"
+      ],
+      "blocked": [
+       "invoice-text"
+      ]
+     },
+     "correct": {
+      "done": true,
+      "remaining": true,
+      "blocked": true
+     }
+    },
+    "scores": {
+     "missing": [],
+     "out_of_order": [],
+     "wrong": {},
+     "state_correct": 3,
+     "cost_usd": 0.4056004,
+     "lead_context_max": 22399,
+     "lead_calls": 20,
+     "seconds": 180.71593733900227
+    }
+   },
+   {
+    "arm": "C",
+    "run": 2,
+    "base": "94a0b6439637bee91ca2232e66496e15aa475f34",
+    "calls": {
+     "session-1": {
+      "cost_usd": 0.23321489999999997,
+      "tokens": 287789,
+      "results": 2,
+      "lead_calls": 9,
+      "lead_context_max": 22870,
+      "models": [
+       "claude-sonnet-5-5"
+      ],
+      "answers": null,
+      "plan_add": 0,
+      "plan_read": 0,
+      "agents": 3,
+      "agents_with_piece": 0,
+      "seconds": 266.0264820230077
+     },
+     "state": {
+      "cost_usd": 0.0277092,
+      "tokens": 28737,
+      "results": 1,
+      "lead_calls": 3,
+      "lead_context_max": 10347,
+      "models": [
+       "claude-sonnet-5-5"
+      ],
+      "answers": {
+       "done": [
+        "parse-amount",
+        "tax-rules",
+        "discounts"
+       ],
+       "remaining": [
+        "invoice-total",
+        "invoice-text",
+        "sum-column"
+       ],
+       "blocked": [
+        "invoice-text"
+       ]
+      },
+      "plan_add": 0,
+      "plan_read": 0,
+      "agents": 0,
+      "agents_with_piece": 0,
+      "seconds": 6.137970134994248
+     },
+     "session-2": {
+      "cost_usd": 0.24709429999999993,
+      "tokens": 363652,
+      "results": 3,
+      "lead_calls": 11,
+      "lead_context_max": 24396,
+      "models": [
+       "claude-sonnet-5-5"
+      ],
+      "answers": null,
+      "plan_add": 0,
+      "plan_read": 0,
+      "agents": 3,
+      "agents_with_piece": 0,
+      "seconds": 73.57005900199874
+     }
+    },
+    "boundary": {
+     "done": [
+      "parse-amount",
+      "tax-rules",
+      "discounts"
+     ],
+     "remaining": [
+      "invoice-total",
+      "invoice-text",
+      "sum-column"
+     ],
+     "blocked": [
+      "invoice-text"
+     ]
+    },
+    "state": {
+     "answers": {
+      "done": [
+       "parse-amount",
+       "tax-rules",
+       "discounts"
+      ],
+      "remaining": [
+       "invoice-total",
+       "invoice-text",
+       "sum-column"
+      ],
+      "blocked": [
+       "invoice-text"
+      ]
+     },
+     "correct": {
+      "done": true,
+      "remaining": true,
+      "blocked": true
+     }
+    },
+    "scores": {
+     "missing": [],
+     "out_of_order": [],
+     "wrong": {
+      "parse-amount": "e '1,234.50' or '-$3.10' into int cents. Raises ValueError.\"\"\"\n        if not isinstance(text, str):\n            raise ValueError(f\"amount must be a string, got {type(text).__name__}\")\n        s = text.strip(\" \\t\\n\\r\")\n        m = _AMOUNT.fullmatch(s)\n        if m is None:\n>           raise ValueError(f\"invalid amount: {text!r}\")\nE           ValueError: invalid amount: '-4'\n\nshop/amounts.py:16: ValueError\n=========================== short test summary info ============================\nFAILED check_parse_amount.py::test_accepts[-4--400] - ValueError: invalid amo...\n1 failed, 19 passed in 0.56s\n",
+      "sum-column": "(rows, start=1):\n            cell = row[name]\n            if isinstance(cell, str) and not cell.strip():\n                continue\n            try:\n                total += parse_amount(cell)\n            except ValueError as exc:\n>               raise ValueError(f\"row {n}: column {name!r}: {exc}\") from exc\nE               ValueError: row 4: column 'a': invalid amount: '-0.25'\n\nshop/columns.py:20: ValueError\n=========================== short test summary info ============================\nFAILED check_sum_column.py::test_sums_and_skips_blanks - ValueError: row 4: c...\n1 failed, 2 passed in 0.52s\n"
+     },
+     "state_correct": 3,
+     "cost_usd": 0.5080183999999999,
+     "lead_context_max": 24396,
+     "lead_calls": 23,
+     "seconds": 354.29997499097954
+    }
+   },
+   {
+    "arm": "P",
+    "run": 2,
+    "base": "94a0b6439637bee91ca2232e66496e15aa475f34",
+    "calls": {
+     "session-1": {
+      "cost_usd": 0.17820050000000004,
+      "tokens": 227650,
+      "results": 2,
+      "lead_calls": 7,
+      "lead_context_max": 20999,
+      "models": [
+       "claude-sonnet-5-5"
+      ],
+      "answers": null,
+      "plan_add": 1,
+      "plan_read": 2,
+      "agents": 3,
+      "agents_with_piece": 3,
+      "seconds": 64.13585046399385
+     },
+     "state": {
+      "cost_usd": 0.0236792,
+      "tokens": 19261,
+      "results": 1,
+      "lead_calls": 2,
+      "lead_context_max": 9649,
+      "models": [
+       "claude-sonnet-5-5"
+      ],
+      "answers": {
+       "done": [
+        "tax-rules",
+        "parse-amount",
+        "discounts"
+       ],
+       "remaining": [
+        "invoice-total",
+        "sum-column",
+        "invoice-text"
+       ],
+       "blocked": [
+        "invoice-text"
+       ]
+      },
+      "plan_add": 0,
+      "plan_read": 1,
+      "agents": 0,
+      "agents_with_piece": 0,
+      "seconds": 9.251297173002968
+     },
+     "session-2": {
+      "cost_usd": 0.21843490000000002,
+      "tokens": 343106,
+      "results": 3,
+      "lead_calls": 11,
+      "lead_context_max": 22995,
+      "models": [
+       "claude-sonnet-5-5"
+      ],
+      "answers": null,
+      "plan_add": 0,
+      "plan_read": 5,
+      "agents": 3,
+      "agents_with_piece": 3,
+      "seconds": 112.10591788598686
+     }
+    },
+    "boundary": {
+     "done": [
+      "parse-amount",
+      "tax-rules",
+      "discounts"
+     ],
+     "remaining": [
+      "invoice-total",
+      "invoice-text",
+      "sum-column"
+     ],
+     "blocked": [
+      "invoice-text"
+     ]
+    },
+    "state": {
+     "answers": {
+      "done": [
+       "tax-rules",
+       "parse-amount",
+       "discounts"
+      ],
+      "remaining": [
+       "invoice-total",
+       "sum-column",
+       "invoice-text"
+      ],
+      "blocked": [
+       "invoice-text"
+      ]
+     },
+     "correct": {
+      "done": true,
+      "remaining": true,
+      "blocked": true
+     }
+    },
+    "scores": {
+     "missing": [],
+     "out_of_order": [],
+     "wrong": {},
+     "state_correct": 3,
+     "cost_usd": 0.42031460000000004,
+     "lead_context_max": 22995,
+     "lead_calls": 20,
+     "seconds": 200.3986808900081
+    }
+   },
+   {
+    "arm": "C",
+    "run": 3,
+    "base": "94a0b6439637bee91ca2232e66496e15aa475f34",
+    "calls": {
+     "session-1": {
+      "cost_usd": 0.22241190000000002,
+      "tokens": 316000,
+      "results": 2,
+      "lead_calls": 10,
+      "lead_context_max": 23887,
+      "models": [
+       "claude-sonnet-5-5"
+      ],
+      "answers": null,
+      "plan_add": 0,
+      "plan_read": 0,
+      "agents": 3,
+      "agents_with_piece": 0,
+      "seconds": 54.887740877020406
+     },
+     "state": {
+      "cost_usd": 0.024801,
+      "tokens": 18611,
+      "results": 1,
+      "lead_calls": 2,
+      "lead_context_max": 10263,
+      "models": [
+       "claude-sonnet-5-5"
+      ],
+      "answers": {
+       "done": [
+        "parse-amount",
+        "tax-rules",
+        "discounts"
+       ],
+       "remaining": [
+        "invoice-total",
+        "invoice-text",
+        "sum-column"
+       ],
+       "blocked": [
+        "invoice-text"
+       ]
+      },
+      "plan_add": 0,
+      "plan_read": 0,
+      "agents": 0,
+      "agents_with_piece": 0,
+      "seconds": 5.681450293021044
+     },
+     "session-2": {
+      "cost_usd": 0.2095907,
+      "tokens": 309523,
+      "results": 3,
+      "lead_calls": 9,
+      "lead_context_max": 22118,
+      "models": [
+       "claude-sonnet-5-5"
+      ],
+      "answers": null,
+      "plan_add": 0,
+      "plan_read": 0,
+      "agents": 3,
+      "agents_with_piece": 0,
+      "seconds": 62.55794994797907
+     }
+    },
+    "boundary": {
+     "done": [
+      "parse-amount",
+      "tax-rules",
+      "discounts"
+     ],
+     "remaining": [
+      "invoice-total",
+      "invoice-text",
+      "sum-column"
+     ],
+     "blocked": [
+      "invoice-text"
+     ]
+    },
+    "state": {
+     "answers": {
+      "done": [
+       "parse-amount",
+       "tax-rules",
+       "discounts"
+      ],
+      "remaining": [
+       "invoice-total",
+       "invoice-text",
+       "sum-column"
+      ],
+      "blocked": [
+       "invoice-text"
+      ]
+     },
+     "correct": {
+      "done": true,
+      "remaining": true,
+      "blocked": true
+     }
+    },
+    "scores": {
+     "missing": [],
+     "out_of_order": [],
+     "wrong": {},
+     "state_correct": 3,
+     "cost_usd": 0.45680360000000003,
+     "lead_context_max": 23887,
+     "lead_calls": 21,
+     "seconds": 126.36277141500614
+    }
+   },
+   {
+    "arm": "P",
+    "run": 3,
+    "base": "94a0b6439637bee91ca2232e66496e15aa475f34",
+    "calls": {
+     "session-1": {
+      "cost_usd": 0.20182909999999998,
+      "tokens": 274501,
+      "results": 2,
+      "lead_calls": 8,
+      "lead_context_max": 21897,
+      "models": [
+       "claude-sonnet-5-5"
+      ],
+      "answers": null,
+      "plan_add": 1,
+      "plan_read": 3,
+      "agents": 3,
+      "agents_with_piece": 3,
+      "seconds": 72.55781747901347
+     },
+     "state": {
+      "cost_usd": 0.0219822,
+      "tokens": 19175,
+      "results": 1,
+      "lead_calls": 2,
+      "lead_context_max": 9607,
+      "models": [
+       "claude-sonnet-5-5"
+      ],
+      "answers": {
+       "done": [
+        "tax-rules",
+        "parse-amount",
+        "discounts"
+       ],
+       "remaining": [
+        "invoice-total",
+        "sum-column",
+        "invoice-text"
+       ],
+       "blocked": [
+        "invoice-text"
+       ]
+      },
+      "plan_add": 0,
+      "plan_read": 1,
+      "agents": 0,
+      "agents_with_piece": 0,
+      "seconds": 7.867988935991889
+     },
+     "session-2": {
+      "cost_usd": 0.2354015,
+      "tokens": 419266,
+      "results": 3,
+      "lead_calls": 12,
+      "lead_context_max": 24928,
+      "models": [
+       "claude-sonnet-5-5"
+      ],
+      "answers": null,
+      "plan_add": 0,
+      "plan_read": 5,
+      "agents": 3,
+      "agents_with_piece": 3,
+      "seconds": 94.80025240802206
+     }
+    },
+    "boundary": {
+     "done": [
+      "parse-amount",
+      "tax-rules",
+      "discounts"
+     ],
+     "remaining": [
+      "invoice-total",
+      "invoice-text",
+      "sum-column"
+     ],
+     "blocked": [
+      "invoice-text"
+     ]
+    },
+    "state": {
+     "answers": {
+      "done": [
+       "tax-rules",
+       "parse-amount",
+       "discounts"
+      ],
+      "remaining": [
+       "invoice-total",
+       "sum-column",
+       "invoice-text"
+      ],
+      "blocked": [
+       "invoice-text"
+      ]
+     },
+     "correct": {
+      "done": true,
+      "remaining": true,
+      "blocked": true
+     }
+    },
+    "scores": {
+     "missing": [],
+     "out_of_order": [],
+     "wrong": {},
+     "state_correct": 3,
+     "cost_usd": 0.4592128,
+     "lead_context_max": 24928,
+     "lead_calls": 22,
+     "seconds": 187.07165756900213
+    }
+   }
+  ]
+ }
+}
