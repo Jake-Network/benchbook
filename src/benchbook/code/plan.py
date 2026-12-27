@@ -9,13 +9,22 @@ and no status. Two choices keep it apart from other tasks:
 
 `after` holds names, not task ids: a prerequisite counts once it is verified or merged, not when a worker says done, and
 cards may name each other in any order. A changed card is cancelled and added again in one transaction, because a task's
-title and spec do not change (guard_task); what happened to a piece is found by its name, so nothing is lost."""
+title and spec do not change (guard_task); what happened to a piece is found by its name, so nothing is lost.
+
+A card's state is not stored. board() works it out from the subagents' starts and ends (task_events `launched` and
+`ended`, paired by subagent id: a wall clock that steps would pair them wrongly), the completions and their re-runs
+(status.PIECE_STATES, as `benchbook status` counts them) and whether HEAD has the commit (the code brief's merge_mark
+and MergedPasses). Those rules are called, not copied: status, the brief and the plan must not disagree about a
+piece."""
 from __future__ import annotations
 
 import re
 import textwrap
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from functools import partial
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import psycopg
@@ -23,11 +32,13 @@ import psycopg
 from ..core import globs
 from ..core.ids import short
 from ..errors import BenchbookError, ValidationFailed
-from .pieces import check_name
+from .pieces import PIECE_LEASE, check_name
+from .status import PIECE_STATES, status_params
 
 if TYPE_CHECKING:
     from ..core.ledger import Ledger
     from ..core.models import Task
+    from ..packs.code.brief import Patches
 
 PLAN_TAG = "plan"
 REPLACED = "replaced by plan add"
@@ -204,18 +215,251 @@ def cancel(lg: Ledger, names: Sequence[str], reason: str = "") -> list[Task]:
         return [lg._cancel_task(conn, current[n].id, reason or "cancelled in the plan") for n in names]
 
 
-def show(lg: Ledger, piece: str) -> dict[str, Any]:
+def show(lg: Ledger, piece: str, repo: Path | None = None) -> dict[str, Any]:
+    """One card in full, with its state."""
+    from ..core.results import snapshot
+
     _require_code(lg)
-    with lg._conn() as conn:
+    with snapshot(lg) as conn:
         task = open_cards(conn, lg.project_id).get(piece)
-    if task is None:
-        raise BenchbookError(f"{piece} is not in the plan (benchbook plan)")
+        if task is None:
+            raise BenchbookError(f"{piece} is not in the plan (benchbook plan)")
+        i = next(i for i in board(lg, repo, conn=conn).items if i.piece == piece)
     c = Card.of(task)
-    return {"piece": c.piece, "task": task.short_id, "goal": c.goal, "paths": c.paths, "after": c.after,
-            "detail": c.detail}
+    return {"piece": c.piece, "task": task.short_id, "goal": c.goal, "state": i.state, "note": i.note,
+            "attempts": i.attempts, "commit": i.commit, "paths": c.paths, "after": c.after, "detail": c.detail}
 
 
 def render_card(data: dict[str, Any]) -> str:
-    lines = [f"{data['piece']}  {data['task']}  {data['goal']}"]
+    lines = [f"{data['piece']}  {data['task']}  {data['goal']}",
+             f"state: {data['state']}" + (f" ({data['note']})" if data["note"] else "")]
     lines += [f"{key}: {', '.join(data[key])}" for key in ("paths", "after") if data[key]]
     return "\n".join(lines + ([textwrap.indent(data["detail"], "  ")] if data["detail"] else []))
+
+
+# ------------------------------------------------------------------------------------------ what became of the pieces
+
+NEEDS_YOU, TO_MERGE, RUNNING, CHECKING = "needs you", "to merge", "running", "checking"
+READY, BLOCKED = "ready", "blocked"
+MERGED, CANCELLED = "merged", "cancelled"
+STATES = (NEEDS_YOU, TO_MERGE, RUNNING, CHECKING, READY, BLOCKED, MERGED, CANCELLED)  # the order they are listed in
+OVERDUE = timedelta(seconds=PIECE_LEASE)  # a subagent without an end for this long is the lead's to look at
+RERUN_WAIT = timedelta(minutes=30)  # a report without a re-run result for this long, too (an initial guess)
+LAUNCHED, ENDED = "launched", "ended"  # task_events of a card; detail: agent (the subagent's id), commit (ended)
+
+EVENTS = """
+SELECT t.spec ->> 'piece' AS piece, e.event, e.detail, e.created_at
+FROM benchbook.task_events e JOIN benchbook.tasks t ON t.id = e.task_id
+WHERE t.project_id = %(project)s AND 'plan' = ANY(t.tags) AND e.event IN ('launched', 'ended')
+  AND t.spec ->> 'piece' = ANY(%(names)s::text[])
+ORDER BY e.id
+"""
+# Each piece at the commit and in the state benchbook status counts it.
+REPORTS = PIECE_STATES + """
+SELECT p.piece, p.state, l.commit, l.created_at AS reported_at, s.status, s.n_support, s.n_refute, f.metrics
+FROM pieces p JOIN latest l USING (piece) LEFT JOIN refuted f USING (piece)
+JOIN benchbook.v_claim_status s ON s.project_id = %(project)s AND s.id = l.id
+WHERE p.piece = ANY(%(names)s::text[])
+"""
+# Every commit reported for a piece, whatever became of the report: a `DONE` of one of them is no longer waiting for its
+# re-run to record it.
+REPORTED_COMMITS = """
+SELECT payload ->> 'piece' AS piece, array_agg(DISTINCT payload ->> 'commit') AS commits FROM benchbook.claims
+WHERE project_id = %(project)s AND kind = 'completion' AND payload ->> 'commit' IS NOT NULL
+  AND payload ->> 'piece' = ANY(%(names)s::text[])
+GROUP BY 1
+"""
+
+
+@dataclass
+class Item:
+    """One piece of the plan and what became of it."""
+
+    piece: str
+    task: str
+    goal: str
+    state: str
+    note: str = ""
+    attempts: int = 0
+    commit: str | None = None
+    active_at: datetime | None = None  # the newest record about it
+
+
+@dataclass
+class Board:
+    items: list[Item]  # in STATES order; merged and cancelled last
+    head_known: bool  # False outside a checkout: nothing can be called merged there
+
+    def count(self, state: str) -> int:
+        return sum(i.state == state for i in self.items)
+
+    @property
+    def open(self) -> list[Item]:
+        return [i for i in self.items if i.state not in (MERGED, CANCELLED)]
+
+
+@dataclass
+class _Facts:
+    """What the ledger has about one piece."""
+
+    launches: list[tuple[str, datetime]] = field(default_factory=list)
+    ends: list[tuple[str, str | None, datetime]] = field(default_factory=list)
+    report: dict[str, Any] | None = None
+    commits: list[str] = field(default_factory=list)
+
+    @property
+    def unreported(self) -> str | None:
+        """The commit the last subagent to end gave as done, while no completion of the piece names it: its re-run has
+        not recorded it yet, so the older report's result says nothing about it."""
+        ref = self.ends[-1][1] if self.ends else None
+        return ref if ref and not any(c.startswith(ref) for c in self.commits) else None
+
+
+def board(lg: Ledger, repo: Path | None, *, conn: Any = None, patches: Patches | None = None,
+          everything: bool = False) -> Board:
+    """The plan as the ledger and the checkout at REPO have it now. everything: cancelled cards too. conn: a transaction
+    to read in, patches: the caller's (one git time budget for its brief)."""
+    from ..core.results import snapshot
+    from ..packs.code.brief import RERUN_ATTEMPTS, MergedPasses, merge_mark, merged_commits
+    from ..packs.code.brief import Patches as NewPatches
+
+    if conn is None:
+        with snapshot(lg) as own:
+            return board(lg, repo, conn=own, patches=patches, everything=everything)
+    tasks = open_cards(conn, lg.project_id)
+    cancelled = _cancelled(conn, lg.project_id, tasks) if everything else []
+    if not tasks:
+        return Board(cancelled, repo is not None)
+    cards = {name: Card.of(t) for name, t in tasks.items()}
+    params = {**status_params(conn, lg.project_id), "names": list(tasks)}
+    facts = {name: _Facts() for name in tasks}
+    for r in conn.execute(EVENTS, params):
+        who = str(r["detail"].get("agent"))
+        if r["event"] == LAUNCHED:
+            facts[r["piece"]].launches.append((who, r["created_at"]))
+        else:
+            facts[r["piece"]].ends.append((who, r["detail"].get("commit"), r["created_at"]))
+    for r in conn.execute(REPORTS, params):
+        facts[r["piece"]].report = r
+    for r in conn.execute(REPORTED_COMMITS, params):
+        facts[r["piece"]].commits = r["commits"]
+    now: datetime = conn.execute("SELECT now() AS t").fetchone()["t"]
+
+    reports = {name: f.report for name, f in facts.items() if f.report is not None}
+    attempts: dict[str, list[dict[str, Any]]] = {}
+    in_head: set[str] = set()  # pieces whose reported commit HEAD has
+    passed: set[str] = set()  # of those, the ones with nothing left to decide
+    if undecided := [n for n, r in reports.items() if r["state"] == "rerun_undecided"]:
+        for a in conn.execute(RERUN_ATTEMPTS, (lg.project_id, undecided, [reports[n]["commit"] for n in undecided])):
+            if reports[a["piece"]]["commit"] == a["commit"]:
+                attempts.setdefault(a["piece"], []).append(a["metrics"] or {})
+    history = merged_commits(repo) if repo is not None and reports else []
+    if repo is not None and history:
+        patches = patches or NewPatches(repo)
+        rule = MergedPasses(repo, patches, history) if undecided else None
+        for name, r in reports.items():
+            if r["commit"] in history or merge_mark(repo, r["commit"], patches):
+                in_head.add(name)
+            if r["state"] == "verified" and name in in_head or rule is not None and rule(r, attempts.get(name, [])):
+                passed.add(name)
+
+    # What a later piece waits for: a merge without a verdict counts too, or a lead that merges first would block it.
+    met = in_head | {n for n, r in reports.items() if r["state"] == "verified"}
+
+    def waiting(name: str) -> tuple[list[str], list[str]]:
+        after = cards[name].after
+        return [a for a in after if a not in met], [a for a in after if a in met and a not in in_head]
+
+    items = []
+    for name, task in tasks.items():
+        f = facts[name]
+        state, note = _state(f, now, name in passed, attempts.get(name, []), partial(waiting, name))
+        times = [task.created_at, *(t for _, t in f.launches), *(t for _, _, t in f.ends),
+                 *([f.report["reported_at"]] if f.report else [])]
+        tries = len({who for who, _ in f.launches})
+        if tries > 1 and state in (NEEDS_YOU, RUNNING, CHECKING):
+            note += f", attempt {tries}"
+        items.append(Item(name, task.short_id, cards[name].goal, state, note, tries,
+                          f.report["commit"] if f.report else None, max(times)))
+    items.sort(key=lambda i: STATES.index(i.state))  # stable: within a state, the plan's order
+    return Board(items + cancelled, bool(history) if reports else repo is not None)
+
+
+def _state(f: _Facts, now: datetime, merged: bool, attempts: list[dict[str, Any]],
+           waiting: Callable[[], tuple[list[str], list[str]]]) -> tuple[str, str]:
+    """(state, note) of one piece: the first rule that holds."""
+    from ..packs.code.brief import clip, rerun_reason
+
+    ended = {who for who, _, _ in f.ends}
+    alive = [t for who, t in f.launches if who not in ended]
+    if alive and now - alive[-1] < OVERDUE:
+        return RUNNING, _for(now - alive[-1])
+    if f.unreported:
+        waited = now - f.ends[-1][2]
+        if waited < RERUN_WAIT:
+            return CHECKING, f"re-run of {f.unreported[:7]}, {_for(waited)}"
+        return NEEDS_YOU, f"no re-run result of {f.unreported[:7]} for {_for(waited)} (benchbook status)"
+    if merged:
+        return MERGED, ""
+    if f.launches and f.launches[-1][0] not in ended:
+        return NEEDS_YOU, f"subagent has not ended for {_for(now - f.launches[-1][1])}"
+    if f.ends and not f.ends[-1][1]:
+        return NEEDS_YOU, "subagent ended without DONE"
+    r = f.report
+    if r is None:
+        if f.ends:  # its commit was reported, and no report of it stands
+            return NEEDS_YOU, "its report was retracted"
+        missing, unmerged = waiting()
+        if missing:
+            return BLOCKED, "after " + ", ".join(missing)
+        return READY, f"merge {', '.join(unmerged)} first, or branch from it" if unmerged else ""
+    at = str(r["commit"])[:7]
+    if r["state"] == "verified":
+        return TO_MERGE, f"verified at {at}"
+    if r["state"] == "reported_only":
+        waited = now - r["reported_at"]
+        if waited < RERUN_WAIT:
+            return CHECKING, f"re-run of {at}, {_for(waited)}"
+        return NEEDS_YOU, f"no re-run result of {at} for {_for(waited)} (benchbook check verify)"
+    if r["state"] == "rerun_undecided":
+        return NEEDS_YOU, f"re-run of {at}: {rerun_reason(r['status'], attempts)}"
+    if r["state"] == "rerun_base":
+        return NEEDS_YOU, f"re-run of {at} fails at its base too"
+    if r["state"] == "rerun_environment":
+        return NEEDS_YOU, f"re-run of {at} failed, environment suspected (benchbook check reverify)"
+    signature = (r["metrics"] or {}).get("failure_signature")
+    if r["metrics"] is None:
+        return NEEDS_YOU, f"re-runs of {at} disagree"
+    return NEEDS_YOU, f"re-run of {at} failed" + (f" ({clip(signature, 100)})" if signature else "")
+
+
+def _for(d: timedelta) -> str:
+    minutes = max(0, int(d.total_seconds())) // 60
+    return f"{minutes}m" if minutes < 60 else f"{minutes // 60}h" if minutes < 2880 else f"{minutes // 1440}d"
+
+
+def _cancelled(conn: Any, project: str, tasks: dict[str, Task]) -> list[Item]:
+    """The cards a lead took out, not those a changed card replaced."""
+    rows = conn.execute(
+        "SELECT DISTINCT ON (t.spec ->> 'piece') t.spec ->> 'piece' AS piece, t.id, t.title,"
+        " e.detail ->> 'reason' AS why, e.created_at"
+        " FROM benchbook.tasks t JOIN benchbook.task_events e ON e.task_id = t.id AND e.event = 'cancelled'"
+        " WHERE t.project_id = %s AND 'plan' = ANY(t.tags) AND e.detail ->> 'reason' IS DISTINCT FROM %s"
+        " ORDER BY t.spec ->> 'piece', e.id DESC", (project, REPLACED)).fetchall()
+    return [Item(r["piece"], short("task", r["id"]), r["title"], CANCELLED, r["why"] or "", active_at=r["created_at"])
+            for r in rows if r["piece"] not in tasks]
+
+
+def item_line(i: Item, width: int = 0) -> str:
+    return f"{i.piece:<{width}}  {i.task}  {i.note or i.goal}".rstrip()
+
+
+def render(b: Board, everything: bool = False) -> str:
+    counts = [f"{len(b.open)} open", *([f"{n} need{'s' if n == 1 else ''} you"] if (n := b.count(NEEDS_YOU)) else []),
+              *(f"{n} {s}" for s in (MERGED, CANCELLED) if (n := b.count(s)))]
+    if not b.items:
+        return "plan: empty (benchbook plan add reads the pieces from stdin)"
+    head = "plan: " + ", ".join(counts) + ("" if b.head_known else " (not in a checkout: merges are not known)")
+    items = b.items if everything else b.open
+    width = max((len(i.piece) for i in items), default=0)
+    return "\n".join([head, *(f"{i.state:<9}  {item_line(i, width)}" for i in items)])

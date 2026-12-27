@@ -2,11 +2,40 @@
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 from typing import Annotated
 
 import typer
 
-plan_app = typer.Typer(no_args_is_help=True, help="The lead's plan: the pieces to hand out, and their order.")
+plan_app = typer.Typer(invoke_without_command=True,
+                       help="The lead's plan: which pieces can start, wait, need you, or can be merged.")
+
+
+@plan_app.callback()
+def board(
+    ctx: typer.Context,
+    everything: Annotated[bool, typer.Option("--all", help="Merged and cancelled pieces too")] = False,
+) -> None:
+    """The pieces of the plan and what became of each, from the ledger and this checkout's HEAD.
+
+    Nobody sets a state: a subagent's start and end, its report's re-run and the merge change it."""
+    if ctx.invoked_subcommand is not None:
+        return
+    from ..code import plan
+    from .main import emit, ledger
+
+    lg = ledger(read_only=True)
+    plan._require_code(lg)
+    b = plan.board(lg, _repo(), everything=everything)
+    items = b.items if everything else b.open
+    emit({"open": len(b.open), "needs_you": b.count(plan.NEEDS_YOU), "merged": b.count(plan.MERGED),
+          "head_known": b.head_known, "pieces": [vars(i) for i in items]}, plan.render(b, everything))
+
+
+def _repo() -> Path | None:
+    from ..checks.run import find_repo
+
+    return find_repo(Path.cwd())
 
 
 @plan_app.command("add")
@@ -31,7 +60,7 @@ def show(piece: Annotated[str, typer.Argument(help="The piece's name")]) -> None
     from ..code import plan
     from .main import emit, ledger
 
-    data = plan.show(ledger(read_only=True), piece)
+    data = plan.show(ledger(read_only=True), piece, _repo())
     emit(data, plan.render_card(data))
 
 

@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
+import psycopg
 import pytest
 
 from benchbook import Ledger
@@ -15,6 +16,7 @@ from benchbook.code import plan
 from benchbook.errors import BenchbookError, PermissionDenied, ValidationFailed
 from benchbook.packs import load_pack
 from tests.conftest import make_project
+from tests.test_code_brief import _verify, attempt, git
 from tests.writer import token_ledger
 
 TEXT = """auth-refresh: Renew tokens before they expire | paths: src/auth/*, src/token.py
@@ -194,3 +196,238 @@ def test_cli_adds_shows_and_cancels(db_url: str, code: str) -> None:
     assert rc == 1 and out["problems"] == ["x: after nowhere, which is not in the plan"]
     rc, out = cli(code, "plan", "cancel", "auth-ui", "auth-refresh")
     assert rc == 0 and len(out["cancelled"]) == 2
+
+
+# ---------------------------------------------------------------------------------------------- what became of a piece
+
+PLAN = "a: goal of a\nb: goal of b | after: a\nc: goal of c"
+FAILED = [["tests/test_expiry.py::test_expiry", "AssertionError"]]
+
+
+class World:
+    """A planned project with a checkout. Pieces' commits are made on branches, as subagents make them."""
+
+    def __init__(self, db_url: str, project: str, repo: Path) -> None:
+        self.db_url, self.project, self.repo = db_url, project, repo
+        self.lead = agent(db_url, project)
+        self.impl = agent(db_url, project, "impl-a", "worker")
+        self.rerun = agent(db_url, project, "verifier", "harness")
+        add(self.lead, PLAN)
+
+    def commit(self, name: str) -> str:
+        """A commit of its own on a branch of main."""
+        git(self.repo, "checkout", "-qb", f"work-{name}", "main")
+        (self.repo / f"{name}.py").write_text(name)
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", name)
+        sha = git(self.repo, "rev-parse", "HEAD")
+        git(self.repo, "checkout", "-q", "main")
+        return sha
+
+    def merge(self, sha: str) -> None:
+        git(self.repo, "merge", "-q", "--no-ff", "-m", "merge", sha)
+
+    def event(self, piece: str, event: str, who: str = "s1", minutes: int = 0, **detail: Any) -> None:
+        with self.lead._conn() as conn:
+            task = plan.open_cards(conn, self.project)[piece]
+            self.lead._event(conn, task.id, event, {"agent": who, **detail})
+        self.age("task_events", "id = (SELECT max(id) FROM benchbook.task_events)", minutes)
+
+    def age(self, table: str, where: str, minutes: int) -> None:
+        with psycopg.connect(self.db_url) as c:
+            c.execute(f"ALTER TABLE benchbook.{table} DISABLE TRIGGER USER")  # history is append-only
+            c.execute(f"UPDATE benchbook.{table} SET created_at = created_at - make_interval(mins => %s)"  # type: ignore[arg-type]
+                      f" WHERE {where}", (minutes,))
+            c.execute(f"ALTER TABLE benchbook.{table} ENABLE TRIGGER USER")
+
+    def report(self, piece: str, sha: str) -> Any:
+        return self.impl.propose_claim("completion", f"{piece} done at {sha}",
+                                       payload={"piece": piece, "commit": sha}).id
+
+    def ran(self, piece: str, sha: str, ok: bool = True) -> Any:
+        """A report and its re-run, which decides nothing."""
+        c = self.report(piece, sha)
+        r = attempt(self.rerun, piece, status="ok" if ok else "fail", sha=sha, failed=None if ok else FAILED)
+        self.rerun.link(r.experiment_id, "supports" if ok else "refutes", c)
+        return c
+
+    def see(self, piece: str, repo: bool = True) -> tuple[str, str]:
+        b = plan.board(self.lead, self.repo if repo else None)
+        i = next(i for i in b.items if i.piece == piece)
+        return i.state, i.note
+
+
+@pytest.fixture
+def world(db_url: str, code: str, tmp_path: Path) -> World:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    for k, v in (("user.email", "t@example.com"), ("user.name", "t"), ("commit.gpgsign", "false")):
+        git(repo, "config", k, v)
+    git(repo, "commit", "-q", "--allow-empty", "-m", "base")
+    return World(db_url, code, repo)
+
+
+def test_nothing_started_is_ready_or_blocked(world: World) -> None:
+    assert [world.see(p) for p in "abc"] == [("ready", ""), ("blocked", "after a"), ("ready", "")]
+
+
+def test_running_until_the_same_subagent_ends(world: World) -> None:
+    world.event("a", "launched", minutes=12)
+    assert world.see("a") == ("running", "12m")
+    world.event("a", "ended", "another", commit=None)  # paired by id, not by order
+    assert world.see("a") == ("running", "12m")
+    world.event("a", "ended", commit=None)
+    assert world.see("a") == ("needs you", "subagent ended without DONE")
+
+
+def test_an_end_recorded_before_its_start_still_ends_it(world: World) -> None:
+    """A foreground subagent's SubagentStop comes before the PostToolUse that names its launch."""
+    world.event("a", "ended", commit=None)
+    world.event("a", "launched")
+    assert world.see("a") == ("needs you", "subagent ended without DONE")
+
+
+def test_a_subagent_that_never_ends_needs_the_lead(world: World) -> None:
+    world.event("a", "launched", minutes=121)
+    assert world.see("a") == ("needs you", "subagent has not ended for 2h")
+    world.event("a", "launched", "s2")
+    assert world.see("a") == ("running", "0m, attempt 2")
+    world.event("a", "ended", "s2", commit=None)  # the first one, lost, is no longer what the lead waits for
+    assert world.see("a") == ("needs you", "subagent ended without DONE, attempt 2")
+
+
+def test_checking_until_the_re_run_reports(world: World) -> None:
+    sha = world.commit("a")
+    world.event("a", "launched", minutes=40)
+    world.event("a", "ended", commit=sha[:12])
+    assert world.see("a") == ("checking", f"re-run of {sha[:7]}, 0m")
+    world.report("a", sha)
+    assert world.see("a") == ("checking", f"re-run of {sha[:7]}, 0m")
+    world.age("claims", f"payload ->> 'commit' = '{sha}'", 31)
+    state, note = world.see("a")
+    assert state == "needs you" and note.startswith(f"no re-run result of {sha[:7]} for 31m")
+
+
+def test_a_re_run_that_never_reports_needs_the_lead(world: World) -> None:
+    world.event("a", "launched", minutes=50)
+    world.event("a", "ended", minutes=31, commit="a" * 40)
+    state, note = world.see("a")
+    assert state == "needs you" and note.startswith("no re-run result of aaaaaaa for 31m")
+
+
+def test_a_failed_re_run_needs_the_lead_until_the_next_try(world: World) -> None:
+    first, second = world.commit("a"), world.commit("a2")
+    world.event("a", "launched")
+    world.event("a", "ended", commit=first)
+    world.ran("a", first, ok=False)
+    state, note = world.see("a")
+    assert state == "needs you" and note.startswith(f"re-run of {first[:7]} failed (unit:") and "test_expiry" in note
+    world.event("a", "launched", "s2")
+    assert world.see("a") == ("running", "0m, attempt 2")
+    # the new commit's re-run is not in yet: the old failure is not the piece's state any more
+    world.event("a", "ended", "s2", commit=second)
+    assert world.see("a") == ("checking", f"re-run of {second[:7]}, 0m, attempt 2")
+
+
+def test_an_undecided_pass_needs_the_lead_and_a_merge_settles_it(world: World) -> None:
+    sha = world.commit("a")
+    world.ran("a", sha)
+    state, note = world.see("a")
+    assert state == "needs you" and "passed, not decided" in note
+    world.merge(sha)
+    assert world.see("a") == ("merged", "")
+
+
+def test_verified_is_to_merge_then_merged(world: World) -> None:
+    sha = world.commit("a")
+    _verify(world.db_url, world.project, "a", sha)
+    assert world.see("a") == ("to merge", f"verified at {sha[:7]}")
+    assert world.see("a", repo=False)[0] == "to merge"
+    world.merge(sha)
+    assert world.see("a") == ("merged", "")
+
+
+def test_a_cherry_pick_counts_as_merged(world: World) -> None:
+    sha = world.commit("a")
+    _verify(world.db_url, world.project, "a", sha)
+    git(world.repo, "commit", "-q", "--allow-empty", "-m", "moved on")
+    git(world.repo, "cherry-pick", sha)
+    assert world.see("a") == ("merged", "")
+
+
+def test_a_follow_up_of_a_merged_piece_shows_again(world: World) -> None:
+    sha, more = world.commit("a"), world.commit("a2")
+    _verify(world.db_url, world.project, "a", sha)
+    world.merge(sha)
+    world.event("a", "ended", commit=more)
+    assert world.see("a")[0] == "checking"
+
+
+def test_a_retracted_report_needs_the_lead(world: World) -> None:
+    sha = world.commit("a")
+    world.event("a", "ended", commit=sha)
+    agent(world.db_url, world.project, "human", "human").decide(world.report("a", sha), "retracted", "human", "wrong")
+    assert world.see("a") == ("needs you", "its report was retracted")
+
+
+def test_what_opens_a_later_piece(world: World) -> None:
+    """A prerequisite counts when verified or merged; one that is verified only is not in the checkout yet."""
+    sha = world.commit("a")
+    world.ran("a", sha, ok=False)
+    assert world.see("b") == ("blocked", "after a")
+    world.merge(sha)  # a lead that merges against the verdict must not block the rest of its plan
+    assert world.see("b") == ("ready", "") and world.see("a")[0] == "needs you"
+
+
+def test_a_verified_prerequisite_is_merged_first(world: World) -> None:
+    sha = world.commit("a")
+    _verify(world.db_url, world.project, "a", sha)
+    assert world.see("b") == ("ready", "merge a first, or branch from it")
+    world.merge(sha)
+    assert world.see("b") == ("ready", "")
+
+
+def test_a_changed_card_keeps_its_history(world: World) -> None:
+    world.event("a", "launched")
+    add(world.lead, "a: another goal")
+    assert world.see("a")[0] == "running"
+
+
+def test_the_plan_agrees_with_status(world: World) -> None:
+    from benchbook.code import status
+
+    shas = {p: world.commit(p) for p in "abc"}
+    _verify(world.db_url, world.project, "a", shas["a"])
+    world.ran("b", shas["b"], ok=False)
+    world.ran("c", shas["c"])
+    states = {r["piece"]: r["state"] for r in status.pieces(world.lead)}
+    assert states == {"a": "verified", "b": "rerun_mismatch", "c": "rerun_undecided"}
+    assert [world.see(p)[0] for p in "abc"] == ["to merge", "needs you", "needs you"]
+    world.merge(shas["c"])
+    assert status.merged_undecided(world.lead, world.repo) == {"rerun_undecided": 1}
+    assert world.see("c")[0] == "merged"
+
+
+def test_the_listing(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    sha = world.commit("c")
+    _verify(world.db_url, world.project, "c", sha)
+    world.event("a", "ended", commit=None)
+    text = plan.render(plan.board(world.lead, world.repo)).splitlines()
+    assert text[0] == "plan: 3 open, 1 needs you"
+    assert [line.split("  ")[0].strip() for line in text[1:]] == ["needs you", "to merge", "blocked"]
+    world.merge(sha)
+    plan.cancel(world.lead, ["b"], "not needed")
+    b = plan.board(world.lead, world.repo, everything=True)
+    assert plan.render(b).splitlines()[0] == "plan: 1 open, 1 needs you, 1 merged, 1 cancelled"
+    assert len(plan.render(b).splitlines()) == 2 and "not needed" in plan.render(b, everything=True)
+    assert "merges are not known" in plan.render(plan.board(world.lead, None))
+    monkeypatch.chdir(world.repo)
+    rc, out = cli(world.project, "plan")
+    assert rc == 0 and out["open"] == 1 and out["merged"] == 1 and out["pieces"][0]["state"] == "needs you"
+    rc, out = cli(world.project, "plan", "--all")
+    assert [p["state"] for p in out["pieces"]] == ["needs you", "merged", "cancelled"]
+
+
+def test_an_empty_plan_says_how_to_start_one(db_url: str, code: str) -> None:
+    assert plan.render(plan.board(agent(db_url, code), None)).startswith("plan: empty (benchbook plan add")
