@@ -135,6 +135,53 @@ def test_a_piece_begun_without_its_prerequisite_is_out_of_order_however_it_is_me
     assert pilot.out_of_order(repo) == ["sum-column"]
 
 
+def test_a_module_a_merge_adds_is_read_too(repo: Path) -> None:
+    """External review of PR #85: a module first written in a merge commit was in no commit that was read."""
+    git(repo, "merge", "-q", "--no-ff", "--no-commit", write(repo, "discounts", pilot.BRANCH))
+    module = pilot.SMALL.pieces["sum-column"].module
+    shutil.copyfile(pilot.SMALL.folder / "reference" / module, repo / module)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "merge and more")
+    assert pilot.out_of_order(repo) == ["sum-column"]
+
+
+@pytest.mark.parametrize("argv", [["--total-budget-usd", "nan"], ["--total-budget-usd", "inf"],
+                                  ["--total-budget-usd", "4", "--session-cap-usd", "nan"],
+                                  ["--total-budget-usd", "4", "--session-cap-usd", "0"],
+                                  ["--total-budget-usd", "4", "--task", "hard", "--model", "claude-sonnet-5-5"]])
+def test_what_cannot_be_paid_for_or_priced_is_refused_before_a_call(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, argv: list[str]) -> None:
+    monkeypatch.setattr(real, "pin_claude", lambda args: pytest.fail("went on to run"))
+    with pytest.raises(SystemExit) as e:
+        pilot.main(["--execute", "--out", str(tmp_path / "out"), *argv])
+    assert e.value.code == 2 and not (tmp_path / "out").exists()
+
+
+def test_each_task_has_a_model_whose_cut_sessions_can_be_priced(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ran = []
+    monkeypatch.setattr(real, "pin_claude", lambda args: None)
+    monkeypatch.setattr(pilot, "trial", lambda batch, arm, n: ran.append(batch.args.model))
+    for task in ("small", "hard"):
+        pilot.main(["--execute", "--task", task, "--arms", "C", "--total-budget-usd", "4", "--out",
+                    str(tmp_path / task)])
+    assert ran == ["claude-sonnet-5-5", "claude-sonnet-5-6"] and ran[1] in pilot.PRICES
+
+
+@pytest.mark.parametrize(("subtype", "kept"), [("error_max_budget_usd", True), ("error_max_turns", True),
+                                               ("error_during_execution", False)])
+def test_a_session_that_ends_at_its_limit_is_a_result(tmp_path: Path, subtype: str, kept: bool) -> None:
+    """The pre-registration scores it as it stands; the last session's exit status 1 stopped the batch."""
+    script = f"import json, sys\nprint(json.dumps({{'type': 'result', 'subtype': '{subtype}'}}))\nsys.exit(1)"
+    prepared = real.PreparedRun(tmp_path, [sys.executable, "-c", script], dict(os.environ), None, None, "s")
+    if kept:
+        pilot.capture(prepared, tmp_path, 1)
+        assert pilot.limited(tmp_path)
+    else:
+        with pytest.raises(real.BenchRunError):
+            pilot.capture(prepared, tmp_path, 1)
+
+
 def test_a_piece_begun_on_its_prerequisites_branch_is_in_order(repo: Path) -> None:
     write(repo, "parse-amount", pilot.BRANCH)
     git(repo, "merge", "-q", "--no-ff", "-m", "m", write(repo, "sum-column", "work-parse-amount"))

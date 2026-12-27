@@ -394,3 +394,10 @@ any rerun before paying for it.
   above (1.1 x 2.57). The runner sets a session's whole cap aside before it starts, so in this pair every working
   session of both arms has a cap of USD 0.7 instead of 1.5; the dearest so far took 0.573. A session that reaches it is
   kept and counted, and named in the report.
+- **2026-12-27, the lead-plan runner, after all runs.** A review of the code found four faults of `plan_pilot.py`, now
+  fixed; no run is made with the fixed runner and no published number changes. M2 did not read merge commits, where a
+  module can first appear: recomputed over the kept repositories of every run, it is 0 as published. A last session
+  that ends at its cost or turn limit would have stopped the batch instead of being scored; none did. The hard task's
+  default model had no prices for a cut session; every run of it named its model. And `--total-budget-usd nan` was
+  accepted; every run had a number. benchbook's plan itself has changed since (the state of a piece follows its last try), so a later run of
+  arm P does not repeat these.

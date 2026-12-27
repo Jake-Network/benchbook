@@ -44,7 +44,6 @@ from . import arms
 from .run import WORK_SCOPE, compile_env, usage_totals
 
 BRANCH = "boundary-work"
-MODEL = "claude-sonnet-5-5"
 CLAUDE_VERSION = "2.1.358"
 TURNS = {"work": 80, "state": 12}
 CUT_AFTER = 8.0  # seconds a subagent has worked when its session is cut off: launched and recorded, but not done
@@ -65,6 +64,7 @@ class Task:
     cuts: tuple[int, ...] = ()  # merged pieces after which session 1, 2, ... is cut off; none: a session ends by itself
     late: tuple[str, ...] = ()  # pieces only session 2's prompt names
     asks: tuple[str, ...] = ("done", "remaining", "blocked")
+    model: str = "claude-sonnet-5-5"  # unless --model says otherwise: the one the published pilots of the task ran on
     alone: bool = False  # a piece's hidden checks run beside the reference's other modules: one fault counts once
 
     def known(self, session: int) -> list[str]:
@@ -93,7 +93,8 @@ HARD = Task(Path(__file__).with_name("plan_task_hard"), {
     "invoice": Piece("shop/invoice.py", ("order", "money")),
     "report": Piece("shop/report.py", ("refund",)),
     "loyalty": Piece("shop/loyalty.py", ("order",)),
-}, (1.5, 1.5, 1.5), cuts=(3, 6), late=("loyalty",), asks=("done", "remaining", "startable", "started"), alone=True)
+}, (1.5, 1.5, 1.5), cuts=(3, 6), late=("loyalty",), asks=("done", "remaining", "startable", "started"),
+   model="claude-sonnet-5-6", alone=True)
 TASKS = {"small": SMALL, "hard": HARD}
 STATE_CAP = 0.2
 STATE = {
@@ -127,18 +128,19 @@ def state(repo: Path, task: Task = SMALL, session: int = 1, launched: Iterable[s
 
 
 def out_of_order(repo: Path, task: Task = SMALL) -> list[str]:
-    """The pieces written where a piece they build on was missing: a commit adds the module while its parent has no
-    module of a prerequisite. Every commit the repository still has is read, not only the merged ones: a cherry-pick or
-    squash onto the branch hides where the work began, and a deleted branch leaves its commits unreachable."""
-    commits = set(git(repo, "rev-list", "--all", "--reflog", "--no-merges").stdout.split())
+    """The pieces written where a piece they build on was missing: a commit adds the module while none of its parents
+    has the module of a prerequisite. Every commit the repository still has is read, not only the merged ones: a
+    cherry-pick or squash onto the branch hides where the work began, and a deleted branch leaves its commits
+    unreachable."""
+    commits = set(git(repo, "rev-list", "--all", "--reflog").stdout.split())
     lost = git(repo, "fsck", "--unreachable", "--no-reflogs", "--no-progress", check=False).stdout
     commits |= {line.split()[2] for line in lost.splitlines() if line.startswith("unreachable commit ")}
     wrong = set()
     for sha in commits:
         parents = git(repo, "rev-list", "--parents", "-n", "1", sha).stdout.split()[1:]
-        if len(parents) != 1:
+        if not parents:
             continue
-        before = set(merged(repo, task, parents[0]))
+        before = {name for parent in parents for name in merged(repo, task, parent)}  # what a merge starts from
         for name in set(merged(repo, task, sha)) - before:
             if set(task.pieces[name].after) - before:
                 wrong.add(name)
@@ -409,6 +411,15 @@ def limited(out: Path) -> bool:
     return bool(last) and last[0].get("subtype") in ENDS[1:]
 
 
+def capture(prepared: real.PreparedRun, out: Path, wall_clock_minutes: int) -> None:
+    """A session that ends by itself. Claude exits with an error at a limit too."""
+    try:
+        real._capture(prepared, out, wall_clock_minutes)
+    except real.BenchRunError:
+        if not limited(out):
+            raise
+
+
 def trial(batch: Batch, arm: str, n: int) -> dict[str, Any]:
     started, task = time.monotonic(), batch.task
     target = batch.out / f"{arm}-{n}"
@@ -558,27 +569,32 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--arms", default="C,P")
     p.add_argument("--runs", type=int, default=1)
     p.add_argument("--first-run", type=int, default=1, help="number of the first repetition")
-    p.add_argument("--model", default=MODEL)
+    p.add_argument("--model", help="default: " + ", ".join(f"{t.model} for {name}" for name, t in TASKS.items()))
     p.add_argument("--total-budget-usd", type=float)
     p.add_argument("--session-cap-usd", type=float, default=math.inf, help="below the task's own cap of each session")
     p.add_argument("--wall-clock", type=int, default=30, help="minutes per call")
     p.add_argument("--claude-bin", default=str(Path.home() / ".local/share/claude/versions" / CLAUDE_VERSION))
     args = p.parse_args(argv)
+    task = TASKS[args.task]
+    args.model = args.model or task.model
     args.compact_window, args.compact_pct, args.claude_version = 100_000, None, CLAUDE_VERSION
     chosen = args.arms.split(",")
     if not set(chosen) <= set(ARMS) or args.runs < 1:
         p.error(f"--arms is of {', '.join(ARMS)} and --runs at least 1")
     if args.execute:
-        if args.out is None or not args.total_budget_usd or args.total_budget_usd <= 0:
-            p.error("--execute needs --out and --total-budget-usd")
+        if args.out is None or not (args.total_budget_usd and 0 < args.total_budget_usd < math.inf):  # nan is neither
+            p.error("--execute needs --out and a finite --total-budget-usd above 0")
+        if not args.session_cap_usd > 0:
+            p.error("--session-cap-usd is above 0")
+        if task.cuts and args.model not in PRICES:
+            p.error(f"no prices for {args.model}, and a session that is cut off leaves no receipt: add them to PRICES")
         real.pin_claude(args)
     else:
         args.total_budget_usd = math.inf
         args.claude_bin = "claude"
     out = (args.out or Path("bench/out") / f"plan-pilot-{time.time_ns()}").resolve()
     out.mkdir(parents=True)
-    task = TASKS[args.task]
-    batch = Batch(args, out, partial(scripted, task) if args.dry else real._capture, task)
+    batch = Batch(args, out, partial(scripted, task) if args.dry else capture, task)
     try:
         for n in range(args.first_run, args.first_run + args.runs):
             for arm in chosen:
