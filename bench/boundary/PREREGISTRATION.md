@@ -384,3 +384,8 @@ any rerun before paying for it.
   and the runner had no price for them. The prompts of both arms now also say not to set a subagent's model (git tree
   723762fb41e59860f557dceec3fd3d97e7499283). A run in which another model still appears is kept, counted, and named
   with its models in the report.
+- **2026-12-27, the harder task, after its first complete pair.** C and P both finished (USD 1.14 and 1.13; M1, M2 and M3
+  0 in both), and P gave one state answer of 8 wrong where C gave none: its lead ran foreground subagents, whose launch
+  benchbook recorded only at their end, so after the cut the plan showed two started pieces as `ready`. That is a fault
+  of what is measured and it is now fixed (the `agent-start` hook). By the rule above the pair is kept and reported but
+  not counted, C's half included, and up to three new pairs are run with everything else unchanged.
