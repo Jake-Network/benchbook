@@ -505,6 +505,82 @@ def test_a_result_of_before_the_card_changed_is_not_the_new_works(world: World, 
     assert world.see("a") == ("merged", "") and world.see("b") == ("ready", "")
 
 
+# Our own review of those fixes.
+
+@pytest.mark.parametrize("how", ["cherry-pick", "squash"])
+@pytest.mark.parametrize("ended", [True, False])
+def test_a_follow_up_does_not_take_the_merged_work_back(world: World, how: str, ended: bool) -> None:
+    _verify(world.db_url, world.project, "a", sha := world.commit("a"))
+    (world.repo / "other.py").write_text("x")
+    git(world.repo, "add", "-A")
+    git(world.repo, "commit", "-qm", "other")
+    git(world.repo, *(["cherry-pick", sha] if how == "cherry-pick" else ["merge", "-q", "--squash", sha]))
+    if how == "squash":
+        git(world.repo, "commit", "-qm", "squash")
+    assert world.see("a")[0] == "merged" and world.see("b") == ("ready", "")
+    world.event("a", "launched")
+    if ended:
+        world.event("a", "ended", commit=None)
+    assert world.see("a")[0] == ("needs you" if ended else "running") and world.see("b") == ("ready", "")
+
+
+def test_a_merged_pass_stays_merged_when_its_report_is_superseded(world: World) -> None:
+    first, second = world.commit("a"), world.commit("a2")
+    for who, sha in (("s1", first), ("s2", second)):
+        world.event("a", "launched", who)
+        world.event("a", "ended", who, commit=sha)
+    passed = world.ran("a", second, ok=True)
+    world.merge(second)
+    assert world.see("a") == ("merged", "")
+    world.lead.supersede_open(_verify(world.db_url, world.project, "a", first), [passed], "reported again")
+    assert world.see("a") == ("merged", "")
+    with pytest.raises(ValidationFailed, match="another name"):
+        plan.add(world.lead, plan.parse("a: another goal"), world.repo)
+
+
+def test_work_whose_verdict_was_taken_back_is_not_finished(world: World) -> None:
+    sha = world.commit("a")
+    _verify(world.db_url, world.project, "a", sha)
+    with pytest.raises(ValidationFailed, match="another name"):
+        plan.add(world.lead, plan.parse("a: another goal"), world.repo)
+    [run] = world.lead.sql_internal("SELECT id FROM benchbook.experiments WHERE project_id = %s", (world.project,))
+    agent(world.db_url, world.project, "human", "human").decide(run["id"], "invalidated", "human", "wrong machine")
+    assert add(world.lead, "a: another goal") == ["changed"]
+
+
+@pytest.mark.parametrize("behind", [60, -60])
+def test_the_hooks_clock_need_not_agree_with_the_ledgers(world: World, behind: int) -> None:
+    """Order across sessions, and against a change of the card, is the ledger's; a clock a minute off changed it."""
+    import time
+
+    at = time.time_ns() - behind * 10**9
+    add(world.lead, "a: another goal")
+    sha = world.commit("a")
+    world.event("a", "launched", "lost", session="before", at=at + 100 * 10**9)  # its clock was ahead
+    world.event("a", "launched", "s2", session="now", at=at)
+    world.event("a", "ended", "s2", session="now", at=at + 1, commit=sha)
+    _verify(world.db_url, world.project, "a", sha)
+    assert world.see("a") == ("to merge", f"verified at {sha[:7]}")
+
+
+def test_a_reverify_is_of_the_last_try_and_no_choice_of_the_leads(world: World) -> None:
+    from benchbook.checks import reverify
+
+    first, second = world.commit("a"), world.commit("a2")
+    for who, sha in (("s1", first), ("s2", second)):
+        world.event("a", "launched", who)
+        world.event("a", "ended", who, commit=sha)
+    world.ran("a", second, ok=False)
+    claim = world.ran("a", first, ok=False)  # recorded last
+    [target] = reverify.targets(world.lead, pieces=["a"]).targets
+    assert target.commit == second
+    run = world.lead.record_experiment({"piece": "a", "checks": ["unit"]},
+                                       {"checks_passed": 1, "checks_total": 1}, run_status="ok", code_ref=first,
+                                       trace_ref={"source": "reverify"})
+    world.lead.link(run.id, "supports", claim)
+    assert world.see("a")[1].startswith(f"re-run of {second[:7]} failed")
+
+
 def test_a_change_of_paths_or_order_keeps_the_result(world: World) -> None:
     sha = world.commit("c")
     world.event("c", "launched")
@@ -912,6 +988,75 @@ def test_a_foreground_subagent_whose_transcript_comes_late(session: Session, rep
                                            ("needs you", "subagent ended without DONE"))
 
 
+@pytest.mark.parametrize("reported", [True, False])
+def test_the_command_the_plan_names_settles_the_piece(session: Session, reported: bool) -> None:
+    """`check verify` without --reported-by left a run that belonged to no report, so nothing changed."""
+    prompt = "piece: media-upload\nImplement it."
+    sha = piece(session.repo, "media-upload", {"impl.txt": "fixed\n"})
+    session.launch(prompt)
+    session.settle()
+    if reported:
+        assert add(session.lead, "media-upload: another goal") == ["changed"]
+    session.wrote(prompt)
+    session.stop(f"DONE {sha}" if reported else "I ran out of turns.")
+    session.settle()
+    state, note = session.see("media-upload")
+    assert state == "needs you"
+    if reported:
+        assert f"benchbook --agent lead check verify media-upload {sha[:7]}" in note
+    p = subprocess.run([sys.executable, "-m", "benchbook", "--project", session.lead.project_id, "--agent", "lead",
+                        "check", "verify", "media-upload", sha], cwd=session.repo, capture_output=True, text=True)
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert session.see("media-upload") == ("to merge", f"verified at {sha[:7]}")
+    assert session.see("next")[0] == "ready"
+
+
+def test_a_refused_follow_up_is_over_at_the_next_prompt(session: Session) -> None:
+    prompt = "piece: media-upload\nImplement it."
+    sha = piece(session.repo, "media-upload", {"impl.txt": "fixed\n"})
+    session.launch(prompt)
+    session.wrote(prompt)
+    session.stop(f"DONE {sha}")
+    session.settle()
+    session.call(prompt, "toolu_2")
+    session.settle()
+    assert session.see("media-upload")[0] == "running"
+    session.hook(session.data("user_prompt_submit.json"), "notes")
+    session.settle()
+    assert session.see("media-upload") == ("to merge", f"verified at {sha[:7]}")
+    session.hook(session.data("user_prompt_submit.json"), "notes")
+    assert session.queued() == []
+
+
+def test_a_held_report_outlives_its_session(session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    import time
+
+    sha = piece(session.repo, "branch-one", {"impl.txt": "fixed\n"})
+    session.call("piece: media-upload\nImplement it.")
+    session.stop(f"DONE {sha}")
+    start = session.data("session_start_startup.json", session_id="s-next")
+    session.hook(start, "session-start")
+    assert [e["event"] for e in session.queued()] == ["plan-event"]  # that session may still be at work
+    real = time.time_ns
+    monkeypatch.setattr(time, "time_ns", lambda: real() + 600 * 10**9)
+    session.hook(start, "session-start")
+    assert [e["data"]["piece"] for e in session.queued() if e["event"] == "verify-request"] == ["branch-one"]
+
+
+def test_a_held_report_stays_until_it_is_queued(session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    from benchbook.checks import verify_requests
+
+    sha = piece(session.repo, "branch-one", {"impl.txt": "fixed\n"})
+    session.call("piece: media-upload\nImplement it.")
+    session.stop(f"DONE {sha}")
+    with monkeypatch.context() as m:
+        m.setattr(verify_requests, "enqueue", lambda data: 1 / 0)
+        session.hook(session.data("user_prompt_submit.json"), "notes")
+    assert not [e for e in session.queued() if e["event"] == "verify-request"]
+    session.hook(session.data("user_prompt_submit.json"), "notes")
+    assert [e["data"]["piece"] for e in session.queued() if e["event"] == "verify-request"] == ["branch-one"]
+
+
 def test_a_report_held_for_a_call_is_not_lost(session: Session) -> None:
     """A subagent of no piece ends, its transcript late too, while a planned call that was refused looks open."""
     sha = piece(session.repo, "branch-one", {"impl.txt": "fixed\n"})
@@ -922,7 +1067,8 @@ def test_a_report_held_for_a_call_is_not_lost(session: Session) -> None:
     session.hook(session.data("user_prompt_submit.json"), "notes")  # the turn is over: no call is open any more
     assert [e["data"]["piece"] for e in session.queued() if e["event"] == "verify-request"] == ["branch-one"]
     session.hook(session.data("user_prompt_submit.json"), "notes")
-    assert len(session.queued()) == 2
+    assert sorted(e["data"].get("kind", e["event"]) for e in session.queued()) == [
+        "launching", "unanswered", "verify-request"]
 
 
 def test_a_retried_entry_keeps_its_place(session: Session, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -97,6 +97,9 @@ def main(event: str, harness: str | None = None) -> None:
             text = session_notes.deliver(data.get("session_id")) if lead else ""
         elif event == "session-start":
             text = session_start(data, harness)
+            from . import plan_events
+
+            plan_events.release_left()
         elif event == "pre-compact":
             text = pre_compact(data)
         elif event == "agent-start":

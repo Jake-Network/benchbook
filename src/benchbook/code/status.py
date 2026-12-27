@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import os
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -117,7 +118,7 @@ FROM pieces
 # (metrics.worktree_dirty) tested something other than the commit and is left out. The state counts are window
 # functions over the same rows, so the cards above the list are of the same snapshot and count past the LIMIT.
 # Mismatches come first.
-PIECES = PIECE_STATES + """
+_PIECES = """
 SELECT p.piece, p.state, l.commit, l.id AS completion, l.author AS reported_by, l.created_at AS reported_at,
        r.id AS run, r.author AS run_by, r.created_at AS run_at, r.run_status, r.metrics,
        count(*) FILTER (WHERE p.state = 'verified') OVER () AS n_verified,
@@ -140,6 +141,8 @@ ORDER BY array_position(ARRAY['rerun_mismatch', 'rerun_base', 'rerun_environment
          l.created_at DESC, p.piece
 LIMIT %(n)s
 """
+PIECES = PIECE_STATES + _PIECES
+CHOSEN_PIECES = CHOSEN_STATES + _PIECES
 # The commit each undecided piece is counted at (rerun_undecided, reported_only): status counts those HEAD has apart.
 UNDECIDED_COMMITS = PIECE_STATES + """
 SELECT p.piece, l.commit, s.status, s.n_support, s.n_refute FROM pieces p JOIN latest l USING (piece)
@@ -208,12 +211,14 @@ def run_line(run_status: str | None, metrics: Any) -> str:
             + (f" ({f['note']})" if f["note"] else "") + (f": {f['signature']}" if f["signature"] else ""))
 
 
-def pieces(lg: Ledger, limit: int = 200) -> list[dict[str, Any]]:
+def pieces(lg: Ledger, limit: int = 200, commits: Mapping[str, str] | None = None) -> list[dict[str, Any]]:
     """The pieces benchbook status counts, each with its state, latest report and latest check run of that report's
     commit (verdict and failure signature); every row carries the counts of all pieces by state (n_<state>) and
-    their total."""
+    their total. commits: only these pieces, each at this commit instead of its latest report's."""
+    chosen = {} if commits is None else {"names": list(commits), "commits": list(commits.values())}
     with lg._conn() as conn:
-        rows: list[dict[str, Any]] = conn.execute(PIECES, {**status_params(conn, lg.project_id), "n": limit}).fetchall()
+        rows: list[dict[str, Any]] = conn.execute(PIECES if commits is None else CHOSEN_PIECES, {
+            **status_params(conn, lg.project_id), **chosen, "n": limit}).fetchall()
     for r in rows:
         r.update(label=STATE_LABELS[r["state"]], **run_fields(r["run_status"], r["metrics"]))
     return rows

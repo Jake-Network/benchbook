@@ -412,7 +412,8 @@ def verify(lg: Ledger, piece: str, commit: str, *, repo: Path, base: str | None 
     and recording, when the run was interrupted. trace_ref is stored on the attempt as given (a CI run's URL, say);
     decide=False records without deciding, even with lead authority. claim: the completion claim the run is evidence
     for (what `pr pieces --claims` found); it must be about this piece at this commit, and its reporter is the
-    implementer (reported_by, when also given, must name the same agent).
+    implementer (reported_by, when also given, must name the same agent). Without either, the run of a piece of the
+    lead's plan is evidence for its report of the commit, or for a new one by "unknown".
 
     retry: when every declared check ran and one failed (no environment failure, no weakened test), record that run
     without a discarded approach and run them all once more in a fresh worktree (_retry). The hook's automatic re-run
@@ -440,6 +441,10 @@ def verify(lg: Ledger, piece: str, commit: str, *, repo: Path, base: str | None 
     repo = toplevel(repo)
     sha = resolve_commit(repo, commit)
     given = None
+    if claim is None and reported_by is None and not only:
+        from ..code.plan import report_for
+
+        claim, reported_by = report_for(lg, piece, sha)  # the plan reads a piece's reports, not runs beside them
     if claim is not None:
         given = given_claim(lg, claim, piece, sha, reported_by)
         reported_by = given[1]

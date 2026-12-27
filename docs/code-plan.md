@@ -36,7 +36,7 @@ benchbook --agent lead plan cancel sum-column -m "not needed"
   work another name.
 - **A result counts for the requirements it was begun under.** When the goal or the requirements change while a
   subagent works or its re-run waits, what it reports reads `needs you` and opens no later piece. Launch the piece
-  again, or `check verify` the commit if it does what the card asks now. A change of `paths` or `after` keeps it.
+  again, or verify the commit yourself if it does what the card asks now. A change of `paths` or `after` keeps it.
 - **`cancel`** refuses a piece that another one still comes after. `benchbook task cancel` refuses every piece of the
   plan and names this command.
 
@@ -84,8 +84,11 @@ blocked    invoice     t:e8d2465c  after tax-rules, discounts
 - **A piece can start once what it comes after is verified,** merged or not. While one is not merged the note says
   `merge <name> first, or branch from it`.
 - **Merges are read from the checkout the command runs in.** Outside one, the first line says that merges are not known.
-- **What the lead does itself** counts: `check verify <piece> <commit>` replaces a subagent that ended without
-  `DONE`, gave a wrong sha, was stopped or was never allowed to start. It can also go back to an earlier try's commit.
+- **What the lead verifies itself** counts: `benchbook --agent lead check verify <piece> <commit>` replaces a subagent
+  that ended without `DONE`, gave a wrong sha, was stopped or was never allowed to start. It can also go back to an
+  earlier try's commit. For a planned piece the run goes to the piece's report of that commit, or to a new one; it needs
+  no `--reported-by`. `check reverify` re-runs the last try's commit.
+- **A call that was refused** reads `running` until the lead's next prompt, then the piece is what it was before.
 - **A second launch** is counted in the note (`attempt 2`).
 - **A session that was cut off** leaves its subagents without an end. The next session sees `started 12m ago in another
   session` and what to do about it. In a terminal, which has no session id, the session that launched last counts as the

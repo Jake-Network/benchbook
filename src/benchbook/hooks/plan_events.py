@@ -13,10 +13,13 @@ launch names the same call.
 SubagentStop can come before the subagent's transcript is on disk. Only the PostToolUse of its call then says whose it
 was, so while the call of a planned piece is open such a report is put aside (_hold), and its end and its re-run are
 queued under the piece's name when the call returns. What is still aside when no such call is open is queued as it is
-(release).
+(release), and what a session left behind at the start of a later one (release_left).
+
+A refused or interrupted call has no hook of its own. The lead gets no new prompt while a call is open, so a prompt says
+that the calls still noted were never answered (`unanswered`).
 
 The hook only queues; the spool's processor finds the card (plan.record_event), so no hook waits for the ledger. An
-entry that fails is tried again after later ones, so each says when its hook ran (`at`, _now): the plan goes by that."""
+entry that fails is tried again after later ones, so each says when its hook ran (`at`, now): the plan goes by that."""
 from __future__ import annotations
 
 import json
@@ -27,9 +30,11 @@ from typing import Any
 from . import session_notes
 
 EVENT = "plan-event"
-LAUNCHING, LAUNCHED, RESUMED, ENDED = "launching", "launched", "resumed", "ended"
+LAUNCHING, LAUNCHED, RESUMED, ENDED, UNANSWERED = "launching", "launched", "resumed", "ended", "unanswered"
 FIRST_ROWS = 20  # of a transcript, within which its prompt is
 CLOCK = "clock"  # in the session's notes folder: the last `at`
+LEFT = 5 * 60 * 10**9  # ns a report may be aside before another session takes it: its own call returns in seconds
+GIVEN_UP = 24 * 3600 * 10**9  # ns after which one that cannot be queued is dropped
 
 
 def prompt_piece(prompt: object) -> str | None:
@@ -127,7 +132,7 @@ def _held(notes: Path, agent: str) -> Path:
     return notes / f"held-{agent}.json"
 
 
-def _now(notes: Path) -> int:
+def now(notes: Path) -> int:
     """The time in ns, always later than the last one this session was given: a wall clock can step back."""
     import time
 
@@ -140,9 +145,9 @@ def _now(notes: Path) -> int:
             last = int(clock.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             last = 0
-        now = max(time.time_ns(), last + 1)
-        session_notes.write_note(clock, str(now))
-    return now
+        at = max(time.time_ns(), last + 1)
+        session_notes.write_note(clock, str(at))
+    return at
 
 
 def _hold(data: dict[str, Any]) -> bool:
@@ -155,7 +160,7 @@ def _hold(data: dict[str, Any]) -> bool:
         return False
     from .spooler import _lock
 
-    at = _now(notes)
+    at = now(notes)
     with _lock(notes, blocking=True):  # release removes the call and reads what is aside under the same lock
         if not any(notes.glob("calling-*")):
             return False
@@ -163,19 +168,17 @@ def _hold(data: dict[str, Any]) -> bool:
     return True
 
 
-def _take(path: Path) -> tuple[dict[str, Any], int] | None:
-    """A report put aside and when it came; None when another hook has taken it."""
+def _aside(path: Path) -> tuple[dict[str, Any], int] | None:
+    """A report put aside and when it came; None when it is gone or cannot be read."""
     try:
         kept = json.loads(path.read_text(encoding="utf-8"))
-        path.unlink()
-        return kept["data"], int(kept["at"])
+        return dict(kept["data"]), int(kept["at"])
     except (OSError, ValueError, KeyError, TypeError):
         return None
 
 
-def _take_returned(data: dict[str, Any]) -> int | None:
-    """When the subagent whose call has just returned ended, if its end was put aside. The return says all it did, so it
-    is not kept."""
+def _of_returned(data: dict[str, Any]) -> Path | None:
+    """What was put aside of the subagent whose call has returned. The return says all it did, so it is not queued."""
     from .citations import agent_of, extract_text
 
     notes = session_notes.notes_dir(data.get("session_id"))
@@ -183,21 +186,28 @@ def _take_returned(data: dict[str, Any]) -> int | None:
     if notes is None or not aside:
         return None
     if (agent := agent_of(data)) is not None:
-        kept = _take(_held(notes, agent))
-        return kept[1] if kept is not None else None
-    for path in aside:  # a result without its agent's id: by what it says
-        try:
-            same = extract_text(json.loads(path.read_text(encoding="utf-8"))["data"]) == extract_text(data)
-        except (OSError, ValueError, KeyError, TypeError):
-            continue
-        if same and (kept := _take(path)) is not None:
-            return kept[1]
-    return None
+        path = _held(notes, agent)
+        return path if path in aside else None
+    said = extract_text(data)  # a result without its agent's id: by what it says
+    return next((p for p in aside if (kept := _aside(p)) is not None and extract_text(kept[0]) == said), None)
+
+
+def _completed(data: dict[str, Any]) -> bool:
+    response = data.get("tool_response")
+    return _is_call(data) and isinstance(response, dict) and response.get("status") == "completed"
+
+
+def _failed(what: str) -> None:
+    import traceback
+
+    from .spooler import log
+
+    log(f"{what}: {traceback.format_exc()}")
 
 
 def release(data: dict[str, Any]) -> None:
-    """A call has returned, or the lead has a new prompt and none is open: queue what was put aside for want of its
-    piece, once no call of a planned one is open."""
+    """A call has returned and its hook has queued what it says, or the lead has a new prompt, so that none is open.
+    Queue what was put aside for want of its piece, once no call of a planned piece is open."""
     try:
         notes = session_notes.notes_dir(data.get("session_id"))
         if notes is None or data.get("agent_id") or not any(notes.glob("calling-*")) and not any(
@@ -205,22 +215,82 @@ def release(data: dict[str, Any]) -> None:
             return
         from .spooler import _lock
 
+        returned = _of_returned(data) if _completed(data) else None
         with _lock(notes, blocking=True):
-            for path in [_calling(notes, data.get("tool_use_id"))] if _is_call(data) else notes.glob("calling-*"):
-                path.unlink(missing_ok=True)
+            if _is_call(data):
+                _calling(notes, data.get("tool_use_id")).unlink(missing_ok=True)
+            else:
+                for path in notes.glob("calling-*"):
+                    _unanswered(data, path)
+            if returned is not None:
+                returned.unlink(missing_ok=True)
             aside = [] if any(notes.glob("calling-*")) else sorted(notes.glob("held-*.json"))
-        for path in aside:
-            if (kept := _take(path)) is not None:
-                from ..checks.verify_requests import enqueue
+        _queue_aside(notes, aside)
+    except Exception:  # noqa: BLE001
+        _failed("reports put aside not queued")
 
+
+def release_left() -> None:
+    """Queue what sessions that are gone put aside. No hook of theirs will."""
+    import time
+
+    from .. import config
+
+    try:
+        for path in sorted((config.state_dir() / "notes").glob("*/held-*.json")):
+            if (kept := _aside(path)) is not None and time.time_ns() - kept[1] > LEFT:
+                _queue_aside(path.parent, [path])
+    except Exception:  # noqa: BLE001
+        _failed("reports a session left aside not queued")
+
+
+def _queue_aside(notes: Path, aside: list[Path]) -> None:
+    """Each is removed only when it is queued: a hook stopped halfway leaves the rest to the next one. One hook at a
+    time, by a lock of its own, since enqueue takes the folder's."""
+    if not aside:
+        return
+    import time
+
+    from ..checks.verify_requests import enqueue
+    from .spooler import VERIFY, _lock
+
+    with _lock(notes, blocking=False, lane=VERIFY) as got:
+        for path in aside if got else ():
+            if (kept := _aside(path)) is None:
+                continue
+            try:
                 record(kept[0], at=kept[1])
                 enqueue(kept[0])
-    except Exception:  # noqa: BLE001
-        import traceback
+            except Exception:  # noqa: BLE001
+                _failed(f"{path.name} not queued")
+                if time.time_ns() - kept[1] < GIVEN_UP:
+                    continue
+            path.unlink(missing_ok=True)
 
-        from .spooler import log
 
-        log("reports put aside not queued: " + traceback.format_exc())
+def _unanswered(data: dict[str, Any], path: Path) -> None:
+    """Queue that the call noted at PATH was never answered."""
+    from .boundary import where
+
+    try:
+        call = json.loads(path.read_text(encoding="utf-8"))
+        entry = {"kind": UNANSWERED, "piece": call["piece"], "call": call["call"], "session": data.get("session_id")}
+    except (OSError, ValueError, KeyError, TypeError):
+        path.unlink(missing_ok=True)
+        return
+    if (w := where(data)) is not None:
+        _queue(w.project, [entry])
+    path.unlink(missing_ok=True)
+
+
+def _queue(project: str, entries: list[dict[str, Any]]) -> None:
+    from . import spooler
+
+    spool = spooler._spool_dir()
+    spool.mkdir(parents=True, exist_ok=True, mode=0o700)
+    for e in entries:
+        spooler._write_spool(spool, {"event": EVENT, "project": project, "accepted": True, "data": e})
+    spooler.start_processor(spool)
 
 
 def record(data: dict[str, Any], at: int | None = None) -> bool:
@@ -231,12 +301,9 @@ def record(data: dict[str, Any], at: int | None = None) -> bool:
         # nothing else is imported before the piece is known: most subagents have none
         if (found := _event(data)) is None:
             return False
-        completed = found[0] == LAUNCHED and data["tool_response"].get("status") == "completed"
-        ended_at = _take_returned(data) if completed else None
         if (piece := launched_piece(found[1])) is None:
             return found[0] == ENDED and at is None and _hold(data)
         kind, about = found
-        from . import spooler
         from .boundary import where
         from .citations import agent_of, extract_text
 
@@ -252,10 +319,11 @@ def record(data: dict[str, Any], at: int | None = None) -> bool:
         if isinstance(call, str):
             entry["call"] = call
         entries = [entry]
-        if completed and (agent is None or not _ended(notes, agent).exists()):  # its SubagentStop could not say whose
-            entries = [{**entry, "kind": ENDED, "at": ended_at or _now(notes)}, entry]
+        if _completed(data) and (agent is None or not _ended(notes, agent).exists()):  # nothing said whose end it was
+            kept = _aside(path) if (path := _of_returned(data)) is not None else None
+            entries = [{**entry, "kind": ENDED, "at": kept[1] if kept is not None else now(notes)}, entry]
         for e in entries:
-            e.setdefault("at", at or _now(notes))
+            e.setdefault("at", at or now(notes))
             if e["kind"] == ENDED:
                 from ..checks.verify_requests import reported_ref  # as the re-run reads it: `DONE`, `commit:`, one sha
 
@@ -263,16 +331,8 @@ def record(data: dict[str, Any], at: int | None = None) -> bool:
                 if agent is not None:
                     session_notes.write_note(_ended(notes, agent), "")
         if kind == LAUNCHING:
-            session_notes.write_note(_calling(notes, call), piece)
-        spool = spooler._spool_dir()
-        spool.mkdir(parents=True, exist_ok=True, mode=0o700)
-        for e in entries:
-            spooler._write_spool(spool, {"event": EVENT, "project": w.project, "accepted": True, "data": e})
-        spooler.start_processor(spool)
+            session_notes.write_note(_calling(notes, call), json.dumps({"piece": piece, "call": call}))
+        _queue(w.project, entries)
     except Exception:  # noqa: BLE001
-        import traceback
-
-        from .spooler import log
-
-        log("plan event not queued: " + traceback.format_exc())
+        _failed("plan event not queued")
     return False
