@@ -371,6 +371,10 @@ def process_file(path: Path) -> str:
 
             spool = path.parent.parent if path.parent.name == "dead" else path.parent
             result = verify_request(data, spooled["project"], _entry_receipt(path, spooled), spool)
+        elif event == "plan-event":  # a planned piece's subagent started or ended (hooks/plan_events.py)
+            from ..code.plan import record_event
+
+            result = record_event(data, spooled["project"], _entry_receipt(path, spooled))
         else:
             heading = spooled.get("out_of_scope_heading")
             from_env = spooled.get("project_from_env")  # absent from entries queued before 0.1.2

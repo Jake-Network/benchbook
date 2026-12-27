@@ -16,7 +16,7 @@ from ..code.findings import DONE_LINE as _DONE
 from ..code.pr import TRAILER
 from ..errors import BenchbookError
 from ..hooks import boundary as boundary_hooks
-from ..hooks import citations, merge_gate, session_notes, spooler
+from ..hooks import citations, merge_gate, plan_events, session_notes, spooler
 from ..hooks import subagent as hooks
 from .run import APPROACH, PIECE
 
@@ -41,13 +41,17 @@ def reported_ref(report: str) -> str | None:
     return None
 
 
-def reported_piece(repo: Path, commit: str, report: str) -> str | None:
+def reported_piece(repo: Path, commit: str, report: str, launched: str | None = None) -> str | None:
+    """The piece a report is about: the commit's trailer, the report's `piece:` line, the piece its subagent was
+    launched for (plan_events.launched_piece), else the one branch at the commit. The launch comes before the branch: a
+    worktree's branch has a name of its own, and the plan's card and the re-run would be two pieces."""
     git = boundary_hooks._git
     trailers = git(repo, "show", "-s", f"--format=%(trailers:key={TRAILER},valueonly)", commit)
     pieces = footer_pieces(report)
+    given = [launched] if launched else []
     branches = git(repo, "for-each-ref", "--points-at", commit, "--format=%(refname:lstrip=2)", "refs/heads") \
-        if not trailers and not pieces else ""
-    for values in (trailers.splitlines(), pieces, branches.splitlines()):
+        if not trailers and not pieces and not given else ""
+    for values in (trailers.splitlines(), pieces, given, branches.splitlines()):
         names = set(values)
         if names:
             name = next(iter(names))
@@ -68,7 +72,7 @@ def _approach(value: Any) -> str | None:
     return value if isinstance(value, str) and APPROACH.fullmatch(value) and value.isprintable() else None
 
 
-def reported_target(repo: Path, report: str) -> tuple[str, str] | None:
+def reported_target(repo: Path, report: str, launched: str | None = None) -> tuple[str, str] | None:
     """(commit, piece) a report names in repo: its commit (reported_ref) resolved to a full sha, and the piece
     (reported_piece). The automatic re-run and the out-of-scope findings of the same report both use it, so the
     findings are tagged with the piece the re-run verifies (PR #4 issue 3)."""
@@ -76,7 +80,7 @@ def reported_target(repo: Path, report: str) -> tuple[str, str] | None:
     if ref is None:
         return None
     commit = boundary_hooks._git(repo, "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}")
-    if not _SHA.fullmatch(commit) or (piece := reported_piece(repo, commit, report)) is None:
+    if not _SHA.fullmatch(commit) or (piece := reported_piece(repo, commit, report, launched)) is None:
         return None
     return commit, piece
 
@@ -99,7 +103,9 @@ def enqueue(data: dict[str, Any]) -> str:
     if reported_ref(report) is None or session_notes.notes_dir(session) is None:
         return ""
     where = boundary_hooks.where(data)
-    if where is None or where.repo is None or (target := reported_target(where.repo, report)) is None:
+    if where is None or where.repo is None:
+        return ""
+    if (target := reported_target(where.repo, report, plan_events.launched_piece(data))) is None:
         return ""
     commit, piece = target
     reporter = hooks._agent_type(data) or "unknown"

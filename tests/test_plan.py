@@ -14,8 +14,10 @@ import pytest
 from benchbook import Ledger
 from benchbook.code import plan
 from benchbook.errors import BenchbookError, PermissionDenied, ValidationFailed
+from benchbook.hooks import plan_events, spooler
 from benchbook.packs import load_pack
-from tests.conftest import make_project
+from tests.conftest import CONFIG, make_project, make_repo, piece
+from tests.test_boundary_hooks import context, env, fixture, run  # noqa: F401 - env is a fixture
 from tests.test_code_brief import _verify, attempt, git
 from tests.writer import token_ledger
 
@@ -288,6 +290,21 @@ def test_an_end_recorded_before_its_start_still_ends_it(world: World) -> None:
     assert world.see("a") == ("needs you", "subagent ended without DONE")
 
 
+def test_an_end_without_a_launch_is_not_the_leads(world: World) -> None:
+    """A subagent's own subagent may have the piece's name in its prompt; the lead's hooks saw no launch of it."""
+    world.event("a", "ended", "nested", commit=None)
+    assert world.see("a") == ("ready", "")
+
+
+def test_a_resumed_subagent_runs_again(world: World) -> None:
+    world.event("a", "launched", minutes=300)
+    world.event("a", "ended", minutes=290, commit=None)
+    world.event("a", "resumed")
+    assert world.see("a") == ("running", "0m")  # the same try, so no second attempt
+    world.event("a", "ended", commit="a" * 40)
+    assert world.see("a")[0] == "checking"
+
+
 def test_a_subagent_that_never_ends_needs_the_lead(world: World) -> None:
     world.event("a", "launched", minutes=121)
     assert world.see("a") == ("needs you", "subagent has not ended for 2h")
@@ -360,12 +377,14 @@ def test_a_follow_up_of_a_merged_piece_shows_again(world: World) -> None:
     sha, more = world.commit("a"), world.commit("a2")
     _verify(world.db_url, world.project, "a", sha)
     world.merge(sha)
+    world.event("a", "launched")
     world.event("a", "ended", commit=more)
     assert world.see("a")[0] == "checking"
 
 
 def test_a_retracted_report_needs_the_lead(world: World) -> None:
     sha = world.commit("a")
+    world.event("a", "launched")
     world.event("a", "ended", commit=sha)
     agent(world.db_url, world.project, "human", "human").decide(world.report("a", sha), "retracted", "human", "wrong")
     assert world.see("a") == ("needs you", "its report was retracted")
@@ -412,6 +431,7 @@ def test_the_plan_agrees_with_status(world: World) -> None:
 def test_the_listing(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     sha = world.commit("c")
     _verify(world.db_url, world.project, "c", sha)
+    world.event("a", "launched")
     world.event("a", "ended", commit=None)
     text = plan.render(plan.board(world.lead, world.repo)).splitlines()
     assert text[0] == "plan: 3 open, 1 needs you"
@@ -431,3 +451,202 @@ def test_the_listing(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_an_empty_plan_says_how_to_start_one(db_url: str, code: str) -> None:
     assert plan.render(plan.board(agent(db_url, code), None)).startswith("plan: empty (benchbook plan add")
+
+
+# ------------------------------------------------------------------------------------- starts and ends, from the hooks
+
+AGENT = "ae785e1382aca2ff8"  # the subagent of the background fixtures
+
+
+class Session:
+    """One Claude Code session of a lead, as the inputs its hooks get (tests/fixtures/hooks, recorded from 2.1.358)."""
+
+    def __init__(self, lead: Ledger, repo: Path, root: Path, capsys: pytest.CaptureFixture[str],
+                 monkeypatch: pytest.MonkeyPatch) -> None:
+        self.lead, self.repo, self.capsys, self.monkeypatch = lead, repo, capsys, monkeypatch
+        self.transcript = root / "transcripts" / "s-plan.jsonl"
+        self.of_agent = root / "transcripts" / "s-plan" / "subagents" / f"agent-{AGENT}.jsonl"
+        self.of_agent.parent.mkdir(parents=True)
+
+    def data(self, name: str, **changes: Any) -> dict[str, Any]:
+        return {**fixture(name, self.repo), "session_id": "s-plan", "transcript_path": str(self.transcript), **changes}
+
+    def wrote(self, prompt: str) -> None:
+        rows = [{"type": "attachment"}, {"type": "user", "message": {"role": "user", "content": prompt}},
+                {"type": "user", "message": {"role": "user", "content": "piece: other"}}]
+        self.of_agent.write_text("".join(json.dumps(r) + "\n" for r in rows))
+
+    def hook(self, data: dict[str, Any], event: str = "agent-result") -> str:
+        return run(event, data, self.capsys, self.monkeypatch)
+
+    def launch(self, prompt: str, **changes: Any) -> str:
+        data = self.data("post_tool_use_agent_async.json", **changes)
+        data["tool_input"]["prompt"] = data["tool_response"]["prompt"] = prompt
+        return self.hook(data)
+
+    def stop(self, report: str, **changes: Any) -> str:
+        return self.hook(self.data("subagent_stop_background.json", last_assistant_message=report,
+                                   agent_transcript_path=str(self.of_agent), **changes))
+
+    def queued(self) -> list[dict[str, Any]]:
+        return [json.loads(p.read_text()) for p in spooler._spool_dir().glob("*.json")]
+
+    def settle(self) -> None:
+        summary = spooler.replay_now(spooler._spool_dir())
+        assert summary.ok, summary
+
+    def see(self, name: str) -> tuple[str, str]:
+        i = next(i for i in plan.board(self.lead, self.repo).items if i.piece == name)
+        return i.state, i.note
+
+
+@pytest.fixture
+def session(db_url: str, code: str, env: Path, capsys: pytest.CaptureFixture[str],  # noqa: F811
+            monkeypatch: pytest.MonkeyPatch) -> Session:
+    monkeypatch.setattr(spooler, "start_processor", lambda *args: None)
+    repo = make_repo(env / "repo", CONFIG.replace('project = "ignored"', f'project = "{code}"'))
+    lead = agent(db_url, code)
+    add(lead, "media-upload: goal\nnext: goal | after: media-upload")
+    return Session(lead, repo, env, capsys, monkeypatch)
+
+
+def test_a_background_subagent_runs_and_ends(session: Session) -> None:
+    prompt = "Implement the upload.\npiece: media-upload\nReport DONE <sha>. secret detail"
+    session.launch(prompt)
+    [entry] = session.queued()
+    assert entry["event"] == plan_events.EVENT and "secret" not in json.dumps(entry)
+    assert entry["data"] == {"kind": "launched", "piece": "media-upload", "agent": AGENT}
+    session.settle()
+    assert session.see("media-upload") == ("running", "0m")
+    session.wrote(prompt)
+    session.stop("I need to know which bucket to use.")
+    session.settle()
+    assert session.see("media-upload") == ("needs you", "subagent ended without DONE")
+
+
+def test_a_resumed_subagent_is_seen_again(session: Session) -> None:
+    prompt = "piece: media-upload\nImplement it."
+    session.launch(prompt)
+    session.wrote(prompt)
+    session.stop("Which bucket?")
+    session.settle()
+    message = session.data("post_tool_use_send_message.json")
+    message["tool_response"]["resumedAgentId"] = AGENT
+    session.hook(message, "notes")  # the hook that runs for every tool but Bash and Agent
+    session.settle()
+    assert session.see("media-upload") == ("running", "0m")
+    del message["tool_response"]["resumedAgentId"]  # sent to one that is still running
+    session.hook(message, "notes")
+    assert session.queued() == []
+
+
+def test_a_foreground_subagent_ends_before_its_launch_is_known(session: Session) -> None:
+    """2.1.358: SubagentStop, then PostToolUse with the result. The launch must not leave it running."""
+    prompt = "piece: media-upload\nImplement it."
+    session.wrote(prompt)
+    session.stop("I stopped.")
+    session.settle()
+    assert session.see("media-upload")[0] == "ready"  # nothing says yet that the lead launched it
+    data = session.data("post_tool_use_agent.json")
+    data["tool_input"]["prompt"], data["tool_response"]["agentId"] = prompt, AGENT
+    data["tool_response"]["content"][0]["text"] = "I stopped."
+    session.hook(data)
+    session.settle()
+    assert session.see("media-upload") == ("needs you", "subagent ended without DONE")
+
+
+@pytest.mark.parametrize("how", ["background", "foreground", "late transcript"])
+def test_the_re_run_is_the_launched_pieces(session: Session, how: str) -> None:
+    """The worktree's branch has a name of its own: without the launch, the re-run would be of another piece than the
+    card, and in the foreground the two events of one report would each verify a different one."""
+    sha = piece(session.repo, "worktree-agent-1", {"impl.txt": "fixed\n"})
+    prompt, report = "piece: media-upload\nImplement it.", f"Implemented.\nDONE {sha}"
+    if how != "foreground":
+        session.launch(prompt)
+    if how != "late transcript":
+        session.wrote(prompt)
+    session.stop(report)
+    if how == "foreground":
+        data = session.data("post_tool_use_agent.json")
+        data["tool_input"]["prompt"], data["tool_response"]["agentId"] = prompt, AGENT
+        data["tool_response"]["content"][0]["text"] = report
+        session.hook(data)
+    entries = session.queued()
+    assert sorted((e["event"], e["data"].get("kind"), e["data"]["piece"]) for e in entries) == [
+        ("plan-event", "ended", "media-upload"), ("plan-event", "launched", "media-upload"),
+        ("verify-request", None, "media-upload")]
+    session.settle()
+    assert session.see("media-upload") == ("to merge", f"verified at {sha[:7]}")
+    assert session.see("next") == ("ready", "merge media-upload first, or branch from it")
+
+
+def test_the_reports_own_piece_comes_before_the_launchs(session: Session) -> None:
+    from benchbook.checks.verify_requests import reported_piece
+
+    sha = piece(session.repo, "branch-name", {"impl.txt": "fixed\n"})
+    assert reported_piece(session.repo, sha, f"piece: named\nDONE {sha}", "launched") == "named"
+    assert reported_piece(session.repo, sha, f"DONE {sha}", "launched") == "launched"
+    assert reported_piece(session.repo, sha, f"DONE {sha}") == "branch-name"
+
+
+@pytest.mark.parametrize("prompt", ["Look into the failure.", "Report with `piece: media-upload` in it.",
+                                    "piece: media-upload\npiece: next\nDo both."])
+def test_a_subagent_of_no_one_piece_queues_nothing(session: Session, prompt: str) -> None:
+    session.launch(prompt)
+    session.wrote(prompt)
+    session.stop("Nothing found.")
+    assert not spooler._spool_dir().exists() or session.queued() == []
+
+
+def test_a_subagents_own_launch_and_a_compaction_queue_nothing(session: Session) -> None:
+    session.launch("piece: media-upload\nHelp me.", agent_id="a-worker", agent_type="general-purpose")
+    session.wrote("piece: media-upload\nImplement it.")
+    session.stop("<summary>...</summary>", agent_type="")
+    assert not spooler._spool_dir().exists() or session.queued() == []
+
+
+def test_an_unplanned_piece_leaves_no_event_and_an_entry_counts_once(session: Session, db_url: str) -> None:
+    session.launch("piece: unplanned\nImplement it.")
+    session.settle()
+    session.launch("piece: media-upload\nImplement it.")
+    [entry] = session.queued()
+    session.settle()
+    spooler._write_spool(spooler._spool_dir(), entry)  # recorded, then the processor died before removing it
+    session.settle()
+    rows = session.lead.sql_internal("SELECT event FROM benchbook.task_events WHERE project_id = %s"
+                                     " AND event = 'launched'", (session.lead.project_id,))
+    assert len(rows) == 1
+
+
+def test_a_plan_event_that_fails_does_not_stop_the_re_run(session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    sha = piece(session.repo, "media-upload", {"impl.txt": "fixed\n"})
+    session.wrote("piece: media-upload\nImplement it.")
+
+    def broken(*args: Any) -> Any:
+        raise RuntimeError("injected")
+
+    monkeypatch.setattr(plan_events, "_event", broken)
+    session.stop(f"DONE {sha}")
+    assert [e["event"] for e in session.queued()] == ["verify-request"]
+
+
+def test_a_finding_is_the_launched_pieces(session: Session) -> None:
+    """The re-run and the findings of one report are of one piece (PR #4 issue 3)."""
+    from benchbook.hooks.subagent import _reported_piece
+
+    sha = piece(session.repo, "worktree-agent-1", {"impl.txt": "fixed\n"})
+    session.wrote("piece: media-upload\nImplement it.")
+    data = session.data("subagent_stop_background.json", agent_transcript_path=str(session.of_agent))
+    assert _reported_piece(session.repo, f"DONE {sha}", data) == "media-upload"
+
+
+def test_a_launch_without_a_piece_imports_nothing_for_the_plan(tmp_path: Path) -> None:
+    """Every Agent call pays for the hook. The 50 ms test times it; this one holds on a loaded machine too."""
+    data = json.dumps(fixture("post_tool_use_agent_async.json", tmp_path))
+    script = ("import io, sys\nfrom benchbook.hooks import boundary\n"
+              f"sys.stdin = io.StringIO({data!r})\nboundary.main('agent-result')\n"
+              "print(*[m for m in sys.modules if m.startswith('benchbook.')])")
+    p = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, cwd=tmp_path, timeout=60)
+    assert p.returncode == 0, p.stderr
+    loaded = {m.removeprefix("benchbook.") for m in p.stdout.split()}
+    assert not loaded & {"hooks.citations", "hooks.spooler", "code.findings", "checks.run", "code.plan"}, loaded

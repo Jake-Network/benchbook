@@ -26,12 +26,14 @@ from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from uuid import UUID
 
 import psycopg
 
 from ..core import globs
 from ..core.ids import short
 from ..errors import BenchbookError, ValidationFailed
+from ..hooks.plan_events import ENDED, LAUNCHED, RESUMED  # task_events of a card; detail: agent, and commit (ended)
 from .pieces import PIECE_LEASE, check_name
 from .status import PIECE_STATES, status_params
 
@@ -215,6 +217,31 @@ def cancel(lg: Ledger, names: Sequence[str], reason: str = "") -> list[Task]:
         return [lg._cancel_task(conn, current[n].id, reason or "cancelled in the plan") for n in names]
 
 
+def record_event(data: dict[str, Any], project: str, receipt: UUID) -> str:
+    """A queued start or end (hooks/plan_events.py) as an event of the piece's card. Skipped without a card: a prompt
+    may name a piece nobody planned."""
+    from .. import config
+    from ..core.ledger import Ledger
+    from ..hooks import spooler
+
+    kind, piece, agent, commit = data["kind"], data["piece"], data["agent"], data.get("commit")
+    if kind not in (LAUNCHED, RESUMED, ENDED) or not isinstance(piece, str) or not isinstance(agent, str):
+        raise ValueError("invalid plan event")
+    lg = Ledger.open(project=project, agent=config.default_agent("hook"), role="harness")
+    if lg.token is not None:
+        spooler.remember_writer(project, lg.agent)
+    with lg._intent_transaction() as conn:
+        card = open_cards(conn, project).get(piece)
+        if card is None:
+            return "skipped:not in the plan"
+        if conn.execute("SELECT 1 FROM benchbook.task_events e JOIN benchbook.tasks t ON t.id = e.task_id"
+                        " WHERE t.project_id = %s AND e.detail ->> 'receipt' = %s", (project, str(receipt))).fetchone():
+            return "skipped:already recorded"  # the entry was not removed after it was recorded
+        lg._event(conn, card.id, kind, {"agent": agent, "receipt": str(receipt),
+                                        **({"commit": commit} if kind == ENDED else {})})
+    return f"recorded:{kind}"
+
+
 def show(lg: Ledger, piece: str, repo: Path | None = None) -> dict[str, Any]:
     """One card in full, with its state."""
     from ..core.results import snapshot
@@ -245,12 +272,11 @@ MERGED, CANCELLED = "merged", "cancelled"
 STATES = (NEEDS_YOU, TO_MERGE, RUNNING, CHECKING, READY, BLOCKED, MERGED, CANCELLED)  # the order they are listed in
 OVERDUE = timedelta(seconds=PIECE_LEASE)  # a subagent without an end for this long is the lead's to look at
 RERUN_WAIT = timedelta(minutes=30)  # a report without a re-run result for this long, too (an initial guess)
-LAUNCHED, ENDED = "launched", "ended"  # task_events of a card; detail: agent (the subagent's id), commit (ended)
 
 EVENTS = """
 SELECT t.spec ->> 'piece' AS piece, e.event, e.detail, e.created_at
 FROM benchbook.task_events e JOIN benchbook.tasks t ON t.id = e.task_id
-WHERE t.project_id = %(project)s AND 'plan' = ANY(t.tags) AND e.event IN ('launched', 'ended')
+WHERE t.project_id = %(project)s AND 'plan' = ANY(t.tags) AND e.event IN ('launched', 'resumed', 'ended')
   AND t.spec ->> 'piece' = ANY(%(names)s::text[])
 ORDER BY e.id
 """
@@ -302,16 +328,38 @@ class Board:
 class _Facts:
     """What the ledger has about one piece."""
 
-    launches: list[tuple[str, datetime]] = field(default_factory=list)
-    ends: list[tuple[str, str | None, datetime]] = field(default_factory=list)
+    events: list[tuple[str, str, str | None, datetime]] = field(default_factory=list)  # event, agent, commit, when
     report: dict[str, Any] | None = None
     commits: list[str] = field(default_factory=list)
+
+    @property
+    def subagents(self) -> list[str]:
+        """The lead's own, in the order they were launched. A subagent's subagent may end with the piece's name in its
+        prompt too, but the lead's hooks saw no launch of it."""
+        return list(dict.fromkeys(who for event, who, _, _ in self.events if event != ENDED))
+
+    @property
+    def ends(self) -> list[tuple[str | None, datetime]]:
+        own = self.subagents
+        return [(commit, at) for event, who, commit, at in self.events if event == ENDED and who in own]
+
+    @property
+    def running(self) -> list[tuple[str, datetime]]:
+        """The subagents without an end since they last went on. A launch can be recorded after the end (a foreground
+        subagent), so only a resume starts one that has ended."""
+        since: dict[str, datetime | None] = {}
+        for event, who, _, at in self.events:
+            if event == ENDED:
+                since[who] = None
+            elif event == RESUMED or who not in since:
+                since[who] = at
+        return [(who, start) for who in self.subagents if (start := since[who]) is not None]
 
     @property
     def unreported(self) -> str | None:
         """The commit the last subagent to end gave as done, while no completion of the piece names it: its re-run has
         not recorded it yet, so the older report's result says nothing about it."""
-        ref = self.ends[-1][1] if self.ends else None
+        ref = self.ends[-1][0] if self.ends else None
         return ref if ref and not any(c.startswith(ref) for c in self.commits) else None
 
 
@@ -334,11 +382,8 @@ def board(lg: Ledger, repo: Path | None, *, conn: Any = None, patches: Patches |
     params = {**status_params(conn, lg.project_id), "names": list(tasks)}
     facts = {name: _Facts() for name in tasks}
     for r in conn.execute(EVENTS, params):
-        who = str(r["detail"].get("agent"))
-        if r["event"] == LAUNCHED:
-            facts[r["piece"]].launches.append((who, r["created_at"]))
-        else:
-            facts[r["piece"]].ends.append((who, r["detail"].get("commit"), r["created_at"]))
+        d = r["detail"]
+        facts[r["piece"]].events.append((r["event"], str(d.get("agent")), d.get("commit"), r["created_at"]))
     for r in conn.execute(REPORTS, params):
         facts[r["piece"]].report = r
     for r in conn.execute(REPORTED_COMMITS, params):
@@ -374,9 +419,8 @@ def board(lg: Ledger, repo: Path | None, *, conn: Any = None, patches: Patches |
     for name, task in tasks.items():
         f = facts[name]
         state, note = _state(f, now, name in passed, attempts.get(name, []), partial(waiting, name))
-        times = [task.created_at, *(t for _, t in f.launches), *(t for _, _, t in f.ends),
-                 *([f.report["reported_at"]] if f.report else [])]
-        tries = len({who for who, _ in f.launches})
+        times = [task.created_at, *(at for *_, at in f.events), *([f.report["reported_at"]] if f.report else [])]
+        tries = len(f.subagents)
         if tries > 1 and state in (NEEDS_YOU, RUNNING, CHECKING):
             note += f", attempt {tries}"
         items.append(Item(name, task.short_id, cards[name].goal, state, note, tries,
@@ -390,20 +434,19 @@ def _state(f: _Facts, now: datetime, merged: bool, attempts: list[dict[str, Any]
     """(state, note) of one piece: the first rule that holds."""
     from ..packs.code.brief import clip, rerun_reason
 
-    ended = {who for who, _, _ in f.ends}
-    alive = [t for who, t in f.launches if who not in ended]
-    if alive and now - alive[-1] < OVERDUE:
-        return RUNNING, _for(now - alive[-1])
+    alive = f.running
+    if alive and now - alive[-1][1] < OVERDUE:
+        return RUNNING, _for(now - alive[-1][1])
     if f.unreported:
-        waited = now - f.ends[-1][2]
+        waited = now - f.ends[-1][1]
         if waited < RERUN_WAIT:
             return CHECKING, f"re-run of {f.unreported[:7]}, {_for(waited)}"
         return NEEDS_YOU, f"no re-run result of {f.unreported[:7]} for {_for(waited)} (benchbook status)"
     if merged:
         return MERGED, ""
-    if f.launches and f.launches[-1][0] not in ended:
-        return NEEDS_YOU, f"subagent has not ended for {_for(now - f.launches[-1][1])}"
-    if f.ends and not f.ends[-1][1]:
+    if alive and alive[-1][0] == f.subagents[-1]:
+        return NEEDS_YOU, f"subagent has not ended for {_for(now - alive[-1][1])}"
+    if f.ends and not f.ends[-1][0]:
         return NEEDS_YOU, "subagent ended without DONE"
     r = f.report
     if r is None:

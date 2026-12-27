@@ -366,7 +366,7 @@ def _capture_findings(lg: Any, event: str, text: str, heading: str, data: dict[s
         return  # no section, or nothing in it: no transcript read, no writes
     _, receipts, edited = scan_transcript(data, fired_at)
     cwd = data.get("cwd")
-    piece = _run_piece(lg, receipts) or _reported_piece(find_repo(Path(cwd)) if cwd else None, text)
+    piece = _run_piece(lg, receipts) or _reported_piece(find_repo(Path(cwd)) if cwd else None, text, data)
     names = False
     if scope is not None:
         found, names = scope.locate(found)
@@ -380,12 +380,13 @@ def _capture_findings(lg: Any, event: str, text: str, heading: str, data: dict[s
     spooler.log(f"{event}: out-of-scope findings: {r.findings} ({r.new} new) {' '.join(r.claims)}")
 
 
-def _reported_piece(repo: Path | None, text: str) -> str | None:
+def _reported_piece(repo: Path | None, text: str, data: dict[str, Any]) -> str | None:
     """The piece the report's own commit names (verify_requests.reported_target), for a subagent that recorded no
     attempt: the same piece the automatic re-run of this report verifies."""
     from ..checks.verify_requests import reported_target
+    from .plan_events import launched_piece
 
-    target = reported_target(repo, text) if repo is not None else None
+    target = reported_target(repo, text, launched_piece(data)) if repo is not None else None
     return target[1] if target is not None else None
 
 
