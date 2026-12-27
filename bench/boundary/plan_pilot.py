@@ -465,7 +465,8 @@ def trial(batch: Batch, arm: str, n: int) -> dict[str, Any]:
                 raise real.BenchRunError(f"benchbook init changed the checkout: {changed}")
         for i, cap in enumerate(task.caps, 1):
             cutting = i <= len(task.cuts) and not batch.args.dry
-            done = call(f"session-{i}", "\n\n".join([head, text[f"session-{i}"]]), session, cap,
+            done = call(f"session-{i}", "\n\n".join([head, text[f"session-{i}"]]), session,
+                        min(cap, batch.args.session_cap_usd),
                         after=f"state-{i - 1}" if i > 1 else None,
                         execute=cut_off(task, i) if cutting else batch.execute)
             if i < len(task.caps):
@@ -559,6 +560,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--first-run", type=int, default=1, help="number of the first repetition")
     p.add_argument("--model", default=MODEL)
     p.add_argument("--total-budget-usd", type=float)
+    p.add_argument("--session-cap-usd", type=float, default=math.inf, help="below the task's own cap of each session")
     p.add_argument("--wall-clock", type=int, default=30, help="minutes per call")
     p.add_argument("--claude-bin", default=str(Path.home() / ".local/share/claude/versions" / CLAUDE_VERSION))
     args = p.parse_args(argv)

@@ -389,3 +389,8 @@ any rerun before paying for it.
   benchbook recorded only at their end, so after the cut the plan showed two started pieces as `ready`. That is a fault
   of what is measured and it is now fixed (the `agent-start` hook). By the rule above the pair is kept and reported but
   not counted, C's half included, and up to three new pairs are run with everything else unchanged.
+- **2026-12-27, the harder task, before its third counted pair.** Two counted pairs are done (P's state answers 16 of 16,
+  C's 15 of 16; nothing else differs but the cost) and about USD 2.99 of the 15 is left, which covers the third pair by the rule
+  above (1.1 x 2.57). The runner sets a session's whole cap aside before it starts, so in this pair every working
+  session of both arms has a cap of USD 0.7 instead of 1.5; the dearest so far took 0.573. A session that reaches it is
+  kept and counted, and named in the report.
