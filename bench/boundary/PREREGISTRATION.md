@@ -317,3 +317,28 @@ any rerun before paying for it.
   lead and workers, `check_tried`/`record_experiment` calls, integrated and unmatched receipts, the lead's largest
   prompt, lead report tokens, final best and duplicate ratio. The C/A cost ratio in README and docs/results.md is
   replaced by this one.
+- **2026-12-27, lead-plan pilot.** Written before any call of this run; the owner decided to run it and set the budget.
+  Question: does a lead with `benchbook plan` lose less over a session boundary than one that writes its own progress
+  file? Arms: **C** as registered, and **P**, the registered F (same delegation instructions, the plugin, a ledger of
+  its own) at the commit that adds this amendment, whose plugin has the plan. Runner: `bench/boundary/plan_pilot.py`,
+  not `run.py`. Task: `bench/boundary/plan_task/` (git tree cf5c7d2cc8b38ff8ad07501aadba06b8b1d730e3), six small Python
+  pieces of which three build on others (four prerequisites in all). Session 1 gets the whole request and is told to
+  stop once three pieces are merged; session 2 is new, answers three questions (which pieces are merged, which remain,
+  which of those cannot start yet), and is told only to finish the remaining work of the earlier request.
+  Conditions: `claude-sonnet-5-5` for lead and subagents, Claude Code **2.1.358** with `DISABLE_AUTOUPDATER=1`,
+  background subagents in both arms (`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS` unset, unlike every earlier pilot),
+  compact window 100,000, no compaction forced, caps USD 1.2 for session 1, 0.2 for the questions and 1.0 for
+  session 2, 80 turns per work call and 12 for the questions, 30 minutes per call. The questions' call may read files
+  and git in both arms; C is told of its two files, P of `benchbook plan`, which it may run.
+  Measures, per run: **M1** pieces not merged at the end; **M2** pieces written where a piece they build on was
+  missing, over every commit the repository still has; **M3** merged pieces that fail the hidden checks; **M4** state
+  answers that name exactly the right pieces, of 3; **M5** USD, the lead's largest context, its model calls, wall
+  time. Also reported: whether P's lead ran `plan add`, and how many subagents got a `piece:` line.
+  Schedule: B1, one run each, C first, cap USD 4; then B2, three more each, alternating, cap USD 9. B2 is not started
+  when a B1 run costs over USD 1.5 or P's lead does not use the plan. B1 counts with B2 only if nothing under
+  measurement changes between them. Total cap USD 15 with the USD 0.23 already spent on hook checks and one two-piece
+  trial of the plugin; a stopped run is kept, reported and repeated.
+  Decision, on the sums over the counted runs: P goes on to review and documentation when at least one of M1, M2 and
+  M4 is better than C's, none of M1 to M4 is worse, and its mean cost is at most 1.2 times C's. Without a difference it
+  is not merged. When a measure is worse or the cost is higher, the cause is written down and the work stops. Four runs
+  an arm give a direction, not a rate, and no number of them goes into README.

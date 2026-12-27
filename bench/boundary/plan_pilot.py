@@ -199,7 +199,8 @@ def environment(arm: str, target: Path, args: argparse.Namespace) -> dict[str, s
     env = compile_env({"P": "F"}.get(arm, arm), target, args)
     kept = ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "CLAUDE_CODE_SUBAGENT_MODEL")
     # not the settings of a Claude Code session this may be started from; and background subagents, unlike run.py
-    return {k: v for k, v in env.items() if k in kept or not k.startswith(("CLAUDE_CODE_", "CLAUDECODE"))}
+    outer = ("CLAUDE_CODE_", "CLAUDECODE", "CLAUDE_EFFORT", "CLAUDE_PID")
+    return {k: v for k, v in env.items() if k in kept or not k.startswith(outer)}
 
 
 def checkout(work: Path) -> str:
@@ -207,8 +208,11 @@ def checkout(work: Path) -> str:
     shutil.copytree(TASK / "base", work)
     (work / ".benchbook").mkdir()
     (work / ".benchbook" / "config.toml").write_text(
-        f'[checks.unit]\ncmd = "{sys.executable} -m pytest -q -p no:cacheprovider tests --junitxml={{junit}}"\n'
-        f'junit = true\ntimeout = 120\n\n[guard]\npaths = ["tests/**"]\nbase = "boundary-base"\n', encoding="utf-8")
+        # as `benchbook init` completes it, or arm P would start from a changed file
+        'project = "boundary"\n[checks.unit]\n'
+        f'cmd = "{sys.executable} -m pytest -q -p no:cacheprovider tests --junitxml={{junit}}"\n'
+        f'junit = true\ntimeout = 120\n\n[guard]\npaths = ["tests/**"]\nbase = "boundary-base"\n'
+        '\n[report]\nout_of_scope_heading = "Out of scope"\nagents = ["*"]\n', encoding="utf-8")
     (work / ".gitignore").write_text("__pycache__/\n.benchbook/*\n!.benchbook/config.toml\n.claude/\n",
                                      encoding="utf-8")
     git(work, "init", "-q", "-b", BRANCH)
@@ -264,6 +268,8 @@ def trial(batch: Batch, arm: str, n: int) -> dict[str, Any]:
         if ledger:
             subprocess.run([sys.executable, "-m", "benchbook", "init", "--project", "boundary", "--pack", "code",
                             "--yes"], cwd=work, env=env, check=True, capture_output=True, timeout=600)
+            if changed := git(work, "status", "--porcelain").stdout:
+                raise real.BenchRunError(f"benchbook init changed the checkout: {changed}")
         call("session-1", "\n\n".join([head, text["request"], text["session-1"]]), str(uuid4()))
         row["boundary"] = state(work)
         second = str(uuid4())
