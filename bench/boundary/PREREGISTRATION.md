@@ -372,3 +372,10 @@ any rerun before paying for it.
   Schedule: pairs of C and P, alternating, up to three; a pair starts only when what is left of the owner's USD 15
   covers 1.1 times the dearest pair so far. The first pair counts unless something under measurement changes after it.
   Decision by the same rule as above.
+- **2026-12-27, the harder task, after its first try.** The first try stopped in C's session 1 (USD 0.26, kept and not
+  counted): a session cut off in the middle of the lead's turn writes no receipt. It also showed two conditions to
+  change, for both arms' sake, before any run is counted. C's lead gave six pieces to one subagent, so every prompt of
+  the task now says one piece to a subagent (git tree 9f97cb1c1ffc7bc570f20aea054391ba724daf62). And C's checkout had
+  benchbook's `config.toml`, so its lead spent calls on a benchbook project that was not there; on this task C goes
+  without the file. The cost of a cut session is worked out from the usage of each message in its transcripts, at prices
+  that reproduce two receipts exactly; the message under way at the cut is missing from it, in both arms.

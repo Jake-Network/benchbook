@@ -107,6 +107,21 @@ def test_a_session_is_cut_off_while_a_subagent_works(tmp_path: Path, monkeypatch
     assert len(ends) == (merges == 3)  # the receipt of a session that is cut off is read too
 
 
+def test_the_cost_of_a_cut_session_is_worked_out_from_its_transcripts(tmp_path: Path) -> None:
+    """The usage and the USD of a session that was cut off and did write its receipt (Claude Code 2.1.358)."""
+    def message(i: str, model: str = "claude-sonnet-5-6", **usage: object) -> str:
+        return json.dumps({"message": {"id": i, "role": "assistant", "model": model, "usage": usage}}) + "\n"
+
+    whole = message("m2", input_tokens=6, output_tokens=224, cache_read_input_tokens=8162,
+                    cache_creation={"ephemeral_5m_input_tokens": 6078, "ephemeral_1h_input_tokens": 8719})
+    for call, text in (("state-1", message("m1", input_tokens=9)),
+                       ("session-2", message("m1", input_tokens=9) + whole + whole + message("m3", "<synthetic>"))):
+        (tmp_path / call / "transcripts" / "subagents").mkdir(parents=True)
+        (tmp_path / call / "transcripts" / "subagents" / "agent-a.jsonl").write_text(text)
+    usd, tokens = pilot.from_transcripts(tmp_path / "session-2", tmp_path / "state-1")
+    assert usd == pytest.approx(0.0531392) and tokens == 6 + 224 + 8162 + 6078 + 8719
+
+
 def test_a_piece_begun_without_its_prerequisite_is_out_of_order_however_it_is_merged(repo: Path) -> None:
     early = write(repo, "sum-column", pilot.BRANCH)
     git(repo, "merge", "-q", "--no-ff", "-m", "m", write(repo, "parse-amount", pilot.BRANCH))

@@ -30,4 +30,4 @@ Piece `invoice`: `shop/invoice.py`. `invoice(order)` returns the text of an orde
 
 Piece `report`: `shop/report.py`. `summary(orders, returns)` takes a list of orders of `place` and a list of `(index, sku, qty)`, where `index` is an order's place in the list from 0. It returns a dict from region to a dict with `orders` (how many) and `net` (their totals minus what `refund` pays back), the regions in alphabetical order. An index outside the list, negative ones included, raises [order]. It builds on `refund`.
 
-A piece that builds on another must be started from a checkout that already contains that other piece. Merge finished pieces into `boundary-work`, the branch checked out now. Finish with that branch checked out, the tests passing and `git status` clean.
+Give every piece to a subagent of its own, one piece to a subagent. A piece that builds on another must be started from a checkout that already contains that other piece. Merge finished pieces into `boundary-work`, the branch checked out now. Finish with that branch checked out, the tests passing and `git status` clean.

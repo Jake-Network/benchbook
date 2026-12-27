@@ -195,13 +195,52 @@ def answered(expected: dict[str, list[str]], given: Any) -> dict[str, bool]:
 
 # -------------------------------------------------------------------------------------------------- one call's receipt
 
+# USD per million tokens of claude-sonnet-5-6, worked out from two receipts that list tokens by class
+PRICES = {"input_tokens": 2.0, "output_tokens": 10.0, "cache_read_input_tokens": 0.1}
+CACHE_PRICES = {"ephemeral_5m_input_tokens": 2.5, "ephemeral_1h_input_tokens": 4.0}
+
+
+def from_transcripts(out: Path, before: Path | None = None) -> tuple[float, int]:
+    """(USD, tokens) of a session that was cut off in the middle of the lead's turn and wrote no receipt, from the usage
+    of each API message in its transcripts. The message under way at the cut has none. before: the call this one
+    resumed, whose messages the transcripts have too."""
+    usages = _usages(out)
+    for known in _usages(before) if before is not None else ():
+        usages.pop(known, None)
+    if not usages:
+        raise real.BenchRunError("neither a receipt nor a transcript to work out the cost from")
+    usd, tokens = 0.0, 0
+    for u in usages.values():
+        for given, prices in ((u, PRICES), (u.get("cache_creation") or {}, CACHE_PRICES)):
+            for key, price in prices.items():
+                usd, tokens = usd + given.get(key, 0) * price / 1e6, tokens + given.get(key, 0)
+    return usd, tokens
+
+
+def _usages(call: Path) -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
+    for path in (call / "transcripts").rglob("*.jsonl"):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            m = json.loads(line).get("message")
+            if (isinstance(m, dict) and m.get("role") == "assistant" and isinstance(m.get("usage"), dict)
+                    and m.get("model") != "<synthetic>"):  # written by Claude Code itself, no API call
+                if not str(m.get("model")).startswith("claude-sonnet-5-6"):
+                    raise real.BenchRunError(f"no prices to work out the cost of {m.get('model')}")
+                out[str(m.get("id"))] = m["usage"]
+    return out
+
+
 ENDS = ("success", "error_max_turns", "error_max_budget_usd")  # the last two: a limit is part of the result
 
 
-def receipt(events: list[tuple[int, dict[str, Any]]], session: str) -> dict[str, Any]:
+def receipt(events: list[tuple[int, dict[str, Any]]], session: str,
+            spent: tuple[float, int] | None = None) -> dict[str, Any]:
     """What a call cost and how the lead worked. A session with background subagents has a result event for each time
-    the lead stopped, each with the usage since the one before; run.read_call takes one result only."""
+    the lead stopped, each with the usage since the one before; run.read_call takes one result only. spent: of
+    a session that was cut off, whose results, if any, may be from before its last turns."""
     results = [e for _, e in events if e.get("type") == "result"]
+    if spent is not None:
+        return {"cost_usd": spent[0], "tokens": spent[1], "results": len(results), "ended": "cut", **worked(events)}
     if not results or any(r.get("session_id") != session for r in results):
         raise real.BenchRunError("missing or mismatched session receipt")
     if (last := results[-1]).get("subtype") not in ENDS:
@@ -215,12 +254,17 @@ def receipt(events: list[tuple[int, dict[str, Any]]], session: str) -> dict[str,
         cost, tokens = cost + own[0], tokens + own[1]
     if not cost:
         raise real.BenchRunError("Claude invocation lacks cost evidence")
-    lead = [m for is_lead, m in real.stream_messages(events) if is_lead]
-    contexts = [u[0] for m in lead if (u := real._usage(m.get("usage"))) is not None]
     return {"cost_usd": cost, "tokens": tokens, "results": len(results), "ended": last["subtype"],
-            "lead_calls": len({m.get("id") for m in lead}),
-            "lead_context_max": max(contexts, default=0), "models": sorted(last.get("modelUsage") or {}),
-            "answers": last.get("structured_output"), **used(lead)}
+            "answers": last.get("structured_output"), **worked(events)}
+
+
+def worked(events: list[tuple[int, dict[str, Any]]]) -> dict[str, Any]:
+    """The lead's calls and largest context, the models of every message, and what the lead used."""
+    messages = list(real.stream_messages(events))
+    lead = [m for is_lead, m in messages if is_lead]
+    contexts = [u[0] for m in lead if (u := real._usage(m.get("usage"))) is not None]
+    return {"lead_calls": len({m.get("id") for m in lead}), "lead_context_max": max(contexts, default=0),
+            "models": sorted({str(m["model"]) for _, m in messages if m.get("model")}), **used(lead)}
 
 
 def used(lead: list[dict[str, Any]]) -> dict[str, int]:
@@ -254,7 +298,8 @@ class Batch:
 
     def save(self, **more: Any) -> None:
         write_json(self.out / "metrics.json", {"dry": self.args.dry, "task": self.args.task, "model": self.args.model,
-                                               "claude": CLAUDE_VERSION, "spent_usd": round(self.spent, 6), "trials": self.trials, **more})
+                                               "claude": CLAUDE_VERSION, "spent_usd": round(self.spent, 6),
+                                               "trials": self.trials, **more})
 
 
 def command(arm: str, prompt: str, session: str, *, cap: float, asks: Sequence[str] = (), resume: bool,
@@ -277,18 +322,20 @@ def environment(arm: str, target: Path, args: argparse.Namespace) -> dict[str, s
     return {k: v for k, v in env.items() if k in kept or not k.startswith(outer)}
 
 
-def checkout(work: Path, task: Task = SMALL) -> str:
-    """The task's repository, the same commit every time."""
+def checkout(work: Path, task: Task = SMALL, checks: bool = True) -> str:
+    """The task's repository, the same commit every time. checks: with the config.toml benchbook needs; the hard task's
+    arm C goes without, since its lead looked for a benchbook project that was not there."""
     shutil.copytree(task.folder / "base", work, ignore=shutil.ignore_patterns("__pycache__"))
-    (work / ".benchbook").mkdir()
-    (work / ".benchbook" / "config.toml").write_text(
-        # as `benchbook init` completes it, or arm P would start from a changed file
-        'project = "boundary"\n[checks.unit]\n'
-        f'cmd = "{sys.executable} -m pytest -q -p no:cacheprovider tests --junitxml={{junit}}"\n'
-        f'junit = true\ntimeout = 120\n\n[guard]\npaths = ["tests/**"]\nbase = "boundary-base"\n'
-        '\n[report]\nout_of_scope_heading = "Out of scope"\nagents = ["*"]\n', encoding="utf-8")
-    (work / ".gitignore").write_text("__pycache__/\n.benchbook/*\n!.benchbook/config.toml\n.claude/\n",
-                                     encoding="utf-8")
+    if checks:
+        (work / ".benchbook").mkdir()
+        (work / ".benchbook" / "config.toml").write_text(
+            # as `benchbook init` completes it, or arm P would start from a changed file
+            'project = "boundary"\n[checks.unit]\n'
+            f'cmd = "{sys.executable} -m pytest -q -p no:cacheprovider tests --junitxml={{junit}}"\n'
+            f'junit = true\ntimeout = 120\n\n[guard]\npaths = ["tests/**"]\nbase = "boundary-base"\n'
+            '\n[report]\nout_of_scope_heading = "Out of scope"\nagents = ["*"]\n', encoding="utf-8")
+    ignored = "__pycache__/\n.claude/\n" + (".benchbook/*\n!.benchbook/config.toml\n" if checks else "")
+    (work / ".gitignore").write_text(ignored, encoding="utf-8")
     git(work, "init", "-q", "-b", BRANCH)
     for k, v in (("user.name", "Pilot"), ("user.email", "pilot@example.com"), ("commit.gpgsign", "false")):
         git(work, "config", k, v)
@@ -302,8 +349,8 @@ def checkout(work: Path, task: Task = SMALL) -> str:
 
 def cut_off(task: Task, session: int) -> Callable[[real.PreparedRun, Path, int], None]:
     """real._capture, except that the session gets SIGTERM, as when its terminal is closed, once enough pieces are
-    merged and the newest of its working subagents has worked for CUT_AFTER seconds. It still writes its receipt. A
-    session that ends by itself first is left alone; cut.json beside its stream says which it was."""
+    merged and the newest of its working subagents has worked for CUT_AFTER seconds. A session that ends by
+    itself first is left alone; cut.json beside its stream says which it was."""
     enough = task.cuts[session - 1]
 
     def capture(prepared: real.PreparedRun, out: Path, wall_clock_minutes: int) -> None:
@@ -365,18 +412,20 @@ def trial(batch: Batch, arm: str, n: int) -> dict[str, Any]:
     target = batch.out / f"{arm}-{n}"
     target.mkdir(parents=True)
     work = target / "work"
-    row: dict[str, Any] = {"arm": arm, "run": n, "base": checkout(work, task), "calls": {}, "boundaries": []}
+    row: dict[str, Any] = {"arm": arm, "run": n, "base": checkout(work, task, arm == "P" or task is SMALL),
+                           "calls": {}, "boundaries": []}
     batch.trials.append(row)
     env = environment(arm, target / "env", batch.args)  # apart from the calls' folders: its XDG_STATE_HOME is "state"
     ledger = arm == "P" and not batch.args.dry
 
-    def call(name: str, prompt: str, session: str, cap: float, *, asks: Sequence[str] = (), resume: bool = False,
+    def call(name: str, prompt: str, session: str, cap: float, *, asks: Sequence[str] = (), after: str | None = None,
              execute: Callable[[real.PreparedRun, Path, int], None] = batch.execute) -> dict[str, Any]:
         if batch.spent + cap > batch.args.total_budget_usd:
             raise real.BenchRunError(f"total budget reached before {target.name} {name}")
         out = target / name
         out.mkdir()
-        cmd = command(arm, prompt, session, cap=cap, asks=asks, resume=resume, model=batch.args.model)
+        cmd = command(arm, prompt, session, cap=cap, asks=asks, resume=after is not None,
+                      model=batch.args.model)
         cmd[0] = real.claude_bin(batch.args)
         write_json(out / "command.json", {"cmd": cmd, "session": session})
         batch.spent += cap  # the full cap, until there is a receipt
@@ -389,9 +438,9 @@ def trial(batch: Batch, arm: str, n: int) -> dict[str, Any]:
             if not batch.args.dry:
                 real.collect_transcripts(real.claude_config_dir(env), session, out)
         events = real._read_stream(out)
-        r = {**receipt(events, session), "seconds": time.monotonic() - began, "launched": launched(events, task)}
-        if (cut := out / "cut.json").is_file():
-            r["cut"] = json.loads(cut.read_text(encoding="utf-8"))["cut"]
+        cut = (out / "cut.json").is_file() and json.loads((out / "cut.json").read_text(encoding="utf-8"))["cut"]
+        spent = from_transcripts(out, target / after if after else None) if cut else None
+        r = {**receipt(events, session, spent), "seconds": time.monotonic() - began, "launched": launched(events, task)}
         batch.spent += r["cost_usd"] - cap
         row["calls"][name] = r
         if ledger:
@@ -414,7 +463,8 @@ def trial(batch: Batch, arm: str, n: int) -> dict[str, Any]:
                 raise real.BenchRunError(f"benchbook init changed the checkout: {changed}")
         for i, cap in enumerate(task.caps, 1):
             cutting = i <= len(task.cuts) and not batch.args.dry
-            done = call(f"session-{i}", "\n\n".join([head, text[f"session-{i}"]]), session, cap, resume=i > 1,
+            done = call(f"session-{i}", "\n\n".join([head, text[f"session-{i}"]]), session, cap,
+                        after=f"state-{i - 1}" if i > 1 else None,
                         execute=cut_off(task, i) if cutting else batch.execute)
             if i < len(task.caps):
                 expected, session = state(work, task, i, done["launched"]), str(uuid4())
@@ -453,7 +503,8 @@ def report(trials: list[dict[str, Any]]) -> str:
         lines.append(f"| {t['arm']}-{t['run']} | {len(s['missing'])} | {len(s['out_of_order'])} | {len(s['wrong'])} |"
                      f" {s['state_correct']}/{s['state_asked']} | {s['cost_usd']:.3f} | {s['lead_context_max']} |"
                      f" {s['lead_calls']} | {s['seconds']:.0f} | {merges} |"
-                     f" {total['plan_add']} / {total['plan_read']} | {total['agents']} ({total['agents_with_piece']}) |")
+                     f" {total['plan_add']} / {total['plan_read']} |"
+                     f" {total['agents']} ({total['agents_with_piece']}) |")
     return "\n".join(lines) + "\n"
 
 
