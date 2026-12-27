@@ -342,3 +342,13 @@ any rerun before paying for it.
   M4 is better than C's, none of M1 to M4 is worse, and its mean cost is at most 1.2 times C's. Without a difference it
   is not merged. When a measure is worse or the cost is higher, the cause is written down and the work stops. Four runs
   an arm give a direction, not a rate, and no number of them goes into README.
+- **2026-12-27, lead-plan pilot, after B1.** Written after B1 and before any call of B2. B1's first try stopped after
+  C's session 1 on a fault of the runner (USD 0.21, fixed); its second try completed: C missed nothing, wrote nothing
+  out of order, merged nothing wrong and answered 3/3 for USD 0.53; P the same for USD 0.40, except that **all three
+  pieces of its session 2 fail the hidden checks (M3 = 3)**. P's lead had written cards with a file and a function name
+  and "tests pass", so session 2 made up the signatures; it looked the cards up with `benchbook get`, which showed
+  their titles only. P is changed for that: the lead guide asks for all the request asks of a piece, and the plan, the
+  brief and `benchbook get` name `benchbook plan show`. C, the task, the runner and every other condition stay.
+  So B1 does not count with B2 (above), and the decision is taken on B2 alone: three runs an arm, at the commit that
+  adds this paragraph, alternating C and P, cap USD 9. The change was made after seeing P fail on this same task, so a
+  good B2 shows that the fault is gone, and is weaker evidence for another task.
