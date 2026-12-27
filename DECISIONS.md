@@ -334,6 +334,22 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   strings kept admitting cases: a spelling cannot tell which repository a file is in.
 - **A report's findings take the piece its commit names,** as the re-run does.
 
+### The lead's plan
+
+- **A card is a task tagged `plan`,** with no attempts so that `next_task` never hands it out, and without the `piece`
+  tags, which mean a piece someone started. It needs no table, status or migration (docs/code-plan.md).
+- **A card's state is worked out, never set.** It comes from the subagents' starts and ends, the re-runs and HEAD, by
+  the rules `status` and the brief use, so the three cannot disagree. A state the lead keeps by hand is one more thing
+  a cut session leaves wrong.
+- **A piece is found by its name, and a changed card is replaced:** a task's title and spec do not change, and what
+  happened to the piece stays with the name.
+- **A start is recorded before the subagent runs** (PreToolUse), since a foreground subagent's PostToolUse comes only at
+  its end and a session cut off before that left no trace of it.
+- **`after` waits for a verification or a merge,** not for a report: work built on an unchecked piece is what the re-run
+  exists to prevent.
+- **Shipped for its cost, not for fewer mistakes.** Against progress files the leads made as few mistakes with the plan
+  as without it and spent less in both pilots (docs/results.md, "Coding work"), so the README claims no gain.
+
 ### The implementer's own runs
 
 - **check run records through the spool, never inline:** ledger imports do not fit its time budget, and a database

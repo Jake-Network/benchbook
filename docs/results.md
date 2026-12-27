@@ -147,6 +147,24 @@ A trial that stopped. Details: pilots
 [1](../bench/results/2026-11-25-boundary-pilot/README.md), [2](../bench/results/2026-11-25-boundary-pilot-2/README.md),
 [3](../bench/results/2026-11-25-boundary-pilot-3/README.md), [4](../bench/results/2026-11-25-boundary-pilot-4/README.md).
 
+**A plan in the ledger against progress files (two pilots, 2026-12-27).** A lead split a request into pieces for
+subagents, and later sessions had to finish it. One arm (P) kept the pieces with `benchbook plan`, the other (C) in
+progress files; three counted runs per arm in each pilot, Claude Code 2.1.358.
+
+| | model | pieces missing or out of order | wrong merges | state answers | USD per run | seconds per run |
+|---|---|---|---|---|---|---|
+| six pieces, two sessions: C | `claude-sonnet-5-5` | 0 | 2 | 9 of 9 | 0.486 | 204 |
+| six pieces, two sessions: P | `claude-sonnet-5-5` | 0 | 0 | 9 of 9 | 0.428 | 189 |
+| twelve pieces, two sessions cut off: C | `claude-sonnet-5-6` | 0 | 0 | 23 of 24 | 1.338 | 264 |
+| twelve pieces, two sessions cut off: P | `claude-sonnet-5-6` | 0 | 0 | 24 of 24 | 1.107 | 287 |
+
+**No difference in quality is shown.** The two wrong merges come from an ambiguous sentence in the task. The harder
+pilot passes its registered rule by one state answer; with the complete pair left out after a fix to the plan, both arms
+have 31 of 32. P cost 12% and 17% less, a direction and not a rate at three runs an arm, and that excluded pair cost the
+same. The plan was changed after each pilot's first runs showed a fault in it, on the same task. Details:
+[the first](../bench/results/2026-12-27-lead-plan-pilot/README.md),
+[the harder one](../bench/results/2026-12-27-lead-plan-hard-pilot/README.md).
+
 ## Field record: best observed and verified in a SciFact swarm
 
 One real use, recomputed from its ledger export: a 14-worker retrieval swarm on BEIR SciFact (benchbook 0.1.2,

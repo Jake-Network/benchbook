@@ -27,7 +27,8 @@ benchbook brief --tags mod:media,file:src/app/modules/media/
 benchbook brief --here                               # what this branch changed: file:<dir>/ tags and piece:<branch>
 ```
 
-It shows, in this order:
+A project with a [plan](code-plan.md) has its open pieces first, what needs the lead at the top, whatever the scope; a
+worker's brief leaves them out. Then it shows, in this order:
 
 1. **Last verified commit per piece**, with how it was checked (`checked: re-run`, `checked: person`, ...;
    pack.toml `[brief.labels]`).

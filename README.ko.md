@@ -64,6 +64,9 @@ benchbook이 있으면 어느 릴리스를 쓰는지가 상관없어진다. DONE
 
 - **subagent**는 보고 끝에 `DONE <sha>`를 쓴다. 커밋이 local branch 둘 이상에 있으면 `piece: <이름>` 줄을 더한다.
 - **리드**는 판정이 오면 읽고, 재실행이 실패한 커밋은 merge하지 않는다.
+- **조각이 여럿이면** 리드가 `benchbook plan add`로 한 번 적어 둔다. 그 뒤로는 `benchbook plan`이 시작할 수 있는 조각,
+  리드가 봐야 할 조각, merge할 수 있는 조각을 알려 준다. 새 세션에서도 같다
+  ([계획](https://github.com/Jake-Network/benchbook/blob/main/docs/code-plan.md), 영어).
 - **찾아볼 때:** `benchbook status`(무엇이 검증됐는지, 열린 발견, hook 상태), `benchbook brief --here`(이 브랜치에서
   subagent들이 한 일, token 예산 안에서), `benchbook get <id>`(레코드 하나를 최대 400 token으로), `benchbook sql
   "SELECT ..."`(읽기 전용).

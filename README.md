@@ -68,6 +68,9 @@ two setup commands, the contract is:
 - **Subagents** end their report with `DONE <sha>`. Add a `piece: <name>` line when the commit is on more than one
   local branch.
 - **The lead** reads the verdict when it arrives and does not merge a commit whose re-run failed.
+- **With several pieces,** the lead writes them down once with `benchbook plan add`; `benchbook plan` then says which
+  can start, need it or can be merged, in a new session too
+  ([the plan](https://github.com/Jake-Network/benchbook/blob/main/docs/code-plan.md)).
 - **To look things up:** `benchbook status` (what was verified, open findings, hook health), `benchbook brief --here`
   (what the subagents did on this branch, in a token budget), `benchbook get <id>` (one record in at most 400
   tokens), `benchbook sql "SELECT ..."` (read-only).
