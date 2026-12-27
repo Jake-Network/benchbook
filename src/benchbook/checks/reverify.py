@@ -163,6 +163,7 @@ def targets(lg: Ledger, states: Sequence[str] | None = None, pieces: Sequence[st
 def run(lg: Ledger, repo: Path, chosen: Sequence[Target], *, invalidate: bool = False) -> Iterator[Result]:
     """Phase one: re-run each target's commit, recorded without a decision; stop after a piece whose [verify] prepare
     failed."""
+    from ..code.plan import report_for
     from ..core.ledger import DECIDERS
     from .verify import verify
 
@@ -170,8 +171,12 @@ def run(lg: Ledger, repo: Path, chosen: Sequence[Target], *, invalidate: bool = 
         raise PermissionDenied(f"--invalidate-environment invalidates runs and decides: agent '{lg.agent}' has role "
                                f"{lg.role}; only orchestrator or human may (benchbook --agent lead check reverify)")
     for t in chosen:
+        claim: str | None = str(t.completion)
+        reporter = None
+        if lg.role in DECIDERS and lg.claim_status(t.completion) == "superseded":  # by an earlier try's late verdict
+            claim, reporter = report_for(lg, t.piece, t.commit)  # one that can still be decided
         try:
-            v, rec = verify(lg, t.piece, t.commit, repo=repo, claim=str(t.completion), decide=False,
+            v, rec = verify(lg, t.piece, t.commit, repo=repo, claim=claim, reported_by=reporter, decide=False,
                             trace_ref={"source": "reverify"})
         except BenchbookError as refused:  # this piece only: its commit is gone, the runner reported it, ...
             yield Result(t, None, None, error=str(refused))

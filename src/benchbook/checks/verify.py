@@ -96,6 +96,9 @@ class Report:
     mentions: list[str] = field(default_factory=list)
 
 
+UNREPORTED = "unreported"  # the reporter of a commit a lead verified though no one had given it as done
+
+
 @dataclass
 class Verification:
     piece: str
@@ -412,8 +415,8 @@ def verify(lg: Ledger, piece: str, commit: str, *, repo: Path, base: str | None 
     and recording, when the run was interrupted. trace_ref is stored on the attempt as given (a CI run's URL, say);
     decide=False records without deciding, even with lead authority. claim: the completion claim the run is evidence
     for (what `pr pieces --claims` found); it must be about this piece at this commit, and its reporter is the
-    implementer (reported_by, when also given, must name the same agent). Without either, the run of a piece of the
-    lead's plan is evidence for its report of the commit, or for a new one by "unknown".
+    implementer (reported_by, when also given, must name the same agent). Without either, a run with which a
+    lead decides about a planned piece is evidence for the piece's report of the commit, or for a new one (UNREPORTED).
 
     retry: when every declared check ran and one failed (no environment failure, no weakened test), record that run
     without a discarded approach and run them all once more in a fresh worktree (_retry). The hook's automatic re-run
@@ -441,10 +444,12 @@ def verify(lg: Ledger, piece: str, commit: str, *, repo: Path, base: str | None 
     repo = toplevel(repo)
     sha = resolve_commit(repo, commit)
     given = None
-    if claim is None and reported_by is None and not only:
+    if claim is None and reported_by is None and not only and decide:
         from ..code.plan import report_for
+        from ..core.ledger import DECIDERS
 
-        claim, reported_by = report_for(lg, piece, sha)  # the plan reads a piece's reports, not runs beside them
+        if lg.role in DECIDERS:  # anyone else's run, CI's or a subagent's, is no word of the lead's
+            claim, reported_by = report_for(lg, piece, sha)  # the plan reads a piece's reports, not runs beside them
     if claim is not None:
         given = given_claim(lg, claim, piece, sha, reported_by)
         reported_by = given[1]
@@ -754,8 +759,8 @@ def _record(lg: Ledger, v: Verification, reported_by: str | None, report: Report
     claim: tuple[UUID, bool] | None = None
     if given is not None:
         claim = (given, True)
-    elif reported_by is not None:
-        claim = _completion_claim(lg, v, reported_by, report)
+    elif reported_by is not None and (reported_by != UNREPORTED or v.run_status == "ok"):
+        claim = _completion_claim(lg, v, reported_by, report)  # a commit nobody reported has one once it was judged
     r = lg.record_experiment(v.config(), v.metrics(), run_status=v.run_status, code_ref=v.commit, notes=v.notes(),
                              duration_ms=v.duration_ms, trace_ref=trace_ref, _receipt_id=receipt_id)
     if r.id is None:  # only a pack with dedup_mode "refuse" can get here

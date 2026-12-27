@@ -23,6 +23,7 @@ from __future__ import annotations
 import os
 import re
 import textwrap
+import time
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -331,8 +332,10 @@ def record_event(data: dict[str, Any], project: str, receipt: UUID) -> str:
             return "skipped:already recorded"  # the entry was not removed after it was recorded
         more: dict[str, Any] = {key: data[key] for key in ("agent", "session", "call")
                                 if isinstance(data.get(key), str)}
-        if isinstance(data.get("at"), int):
-            more["at"] = data["at"]
+        if isinstance(at := data.get("at"), int):
+            more["at"] = at
+            if (waited := time.time_ns() - at) > LATE:
+                more["late"] = waited
         lg._event(conn, card.id, kind, {"receipt": str(receipt), **more,
                                         **({"commit": commit} if kind == ENDED else {})})
     return f"recorded:{kind}"
@@ -375,6 +378,7 @@ MERGED, CANCELLED = "merged", "cancelled"
 STATES = (NEEDS_YOU, TO_MERGE, RUNNING, CHECKING, READY, BLOCKED, MERGED, CANCELLED)  # the order they are listed in
 IN_FULL = "(a piece's requirements: benchbook plan show NAME)"  # for the lead that is about to hand one on
 CREATED = "created"  # the event of every task; a card's says since when the piece asks what it asks
+LATE = 2 * 60 * 10**9  # ns an event may wait before it says so (`late`); less may be a clock that steps
 STARTS = (LAUNCHING, LAUNCHED, RESUMED)
 CALL = "call:"  # stands before the id of an Agent call whose subagent is not known
 OVERDUE = timedelta(seconds=PIECE_LEASE)  # a subagent without an end for this long is the lead's to look at
@@ -394,6 +398,7 @@ ORDER BY e.id
 REPORTS = """
 SELECT c.payload ->> 'piece' AS piece, c.payload ->> 'commit' AS commit, c.id, c.author, w.role AS author_role,
        c.payload ->> 'reported_by' AS reported_by, c.created_at, s.status = 'superseded' AS superseded,
+       c.tags @> ARRAY['piece:' || (c.payload ->> 'piece'), 'commit:' || (c.payload ->> 'commit')] AS tagged,
        CASE WHEN s.status = 'superseded' THEN 'proposed' ELSE s.status END AS status, s.evidence_invalidated,
        s.decided_at, s.n_support, s.n_refute, coalesce((
          SELECT jsonb_agg(jsonb_build_object(
@@ -584,13 +589,17 @@ class _Facts:
 def _in_order(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     """The events in the order they happened, each with `when`, by the ledger's clock.
 
-    The ledger's order is right except for a hook's entry that had to be tried again and was recorded after later ones.
-    The hooks' own time (`at`) tells that within a session, where it only goes forward (plan_events.now), and nowhere
-    else: another session, or the ledger, may have another clock. So an event happened no later than whatever its
-    session recorded with a later `at`."""
-    place: dict[int, tuple[int, datetime]] = {r["id"]: (r["id"], r["created_at"]) for r in rows}
+    The ledger's order is right except for a hook's entry that was recorded late, after an outage or a failed try. Two
+    things tell that, neither by comparing two clocks: how long the entry waited, by its own clock (`late`), and the
+    order of a session's own events, whose time (`at`) only goes forward (plan_events.now). So an event happened no
+    later than whatever its session recorded with a later `at`."""
+    place: dict[int, tuple[int, datetime]] = {}
     sessions: dict[str, list[dict[str, Any]]] = {}
     for r in rows:
+        place[r["id"]] = r["id"], r["created_at"]
+        if isinstance(late := r["detail"].get("late"), int):
+            then = r["created_at"] - timedelta(microseconds=late // 1000)
+            place[r["id"]] = min((x["id"] for x in rows if x["created_at"] >= then), default=r["id"]), then
         if isinstance(r["detail"].get("at"), int) and r["detail"].get("session"):
             sessions.setdefault(str(r["detail"]["session"]), []).append(r)
     for own in sessions.values():
@@ -598,7 +607,8 @@ def _in_order(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
         for r in sorted(own, key=lambda r: r["detail"]["at"], reverse=True):
             place[r["id"]] = first = min(place[r["id"]], first or place[r["id"]])
     rows = [{**r, "when": place[r["id"]][1]} for r in rows]
-    return sorted(rows, key=lambda r: (place[r["id"]][0], r["detail"].get("at") or 0, r["id"]))
+    # one that was moved up comes before the event it was moved up to
+    return sorted(rows, key=lambda r: (place[r["id"]][0], r["id"] == place[r["id"]][0], r["detail"].get("at") or 0))
 
 
 def _who(row: dict[str, Any]) -> str:
@@ -680,12 +690,16 @@ class _Head:
     repo: Path
     patches: Patches
     history: Sequence[str]
+    known: dict[str, bool] = field(default_factory=dict)
 
     def has(self, commit: str) -> bool:
         """The commit, its patches (a cherry-pick), or its files as they were (a squash)."""
         from ..packs.code.brief import merge_mark
 
-        return commit in self.history or bool(merge_mark(self.repo, commit, self.patches)) or self._same_files(commit)
+        if commit not in self.known:
+            self.known[commit] = commit in self.history or bool(
+                merge_mark(self.repo, commit, self.patches)) or self._same_files(commit)
+        return self.known[commit]
 
     def _same_files(self, commit: str) -> bool:
         """Whether HEAD has every file the commit's branch changed as the commit has it: a squash, which leaves neither
@@ -729,8 +743,9 @@ def chosen(lg: Ledger) -> dict[str, str]:
 
 
 def report_for(lg: Ledger, piece: str, commit: str) -> tuple[str | None, str | None]:
-    """(claim, reporter) a verification of COMMIT is evidence for when its caller names neither: a planned piece's
-    report of it, else a new one by "unknown", since nobody said who wrote it. (None, None) for any other piece."""
+    """(claim, reporter) a lead's verification of COMMIT is evidence for when it names neither: a planned piece's report
+    of it that can be decided, else a new one (UNREPORTED). (None, None) for any other piece."""
+    from ..checks.verify import UNREPORTED
     from ..core.ledger import reporter_of
 
     with lg._conn() as conn:
@@ -738,9 +753,9 @@ def report_for(lg: Ledger, piece: str, commit: str) -> tuple[str | None, str | N
             return None, None
         for r in reversed(_reports(conn, lg.project_id, [piece])):
             who = reporter_of(r.row["author"], r.row["author_role"], r.row["reported_by"])
-            if r.commit == commit and r.live and not r.row["superseded"] and who != lg.agent:
+            if r.commit == commit and r.live and r.row["tagged"] and not r.row["superseded"] and who != lg.agent:
                 return str(r.row["id"]), None
-    return None, "unknown"
+    return None, UNREPORTED
 
 
 def board(lg: Ledger, repo: Path | None, *, conn: Any = None, patches: Patches | None = None,
@@ -779,11 +794,12 @@ def board(lg: Ledger, repo: Path | None, *, conn: Any = None, patches: Patches |
     if repo is not None and history:
         head = _Head(repo, patches or NewPatches(repo), history)
         rule = MergedPasses(repo, head.patches, history) if undecided else None
-        for name, f in facts.items():
-            if name in judged and head.has(chosen[name]):
-                in_head.add(name)
-            if name in in_head and choices[name].current or any(
-                    r.live and (f.changed is None or r.made > f.changed) and head.has(r.commit) for r in f.reports):
+        in_head = {name for name in judged if head.has(chosen[name])}
+        landed = {name for name in in_head if choices[name].current}
+        # a follow-up takes nothing back that a later piece builds on; asked last, since each may take several git calls
+        for name in {a for c in cards.values() for a in c.after} & facts.keys() - landed:
+            f = facts[name]
+            if any(r.live and (f.changed is None or r.made > f.changed) and head.has(r.commit) for r in f.reports):
                 landed.add(name)
         for name, r in judged.items():
             if r["state"] == "verified" and name in in_head or rule is not None and rule(r, attempts.get(name, [])):

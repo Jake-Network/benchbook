@@ -99,7 +99,7 @@ def main(event: str, harness: str | None = None) -> None:
             text = session_start(data, harness)
             from . import plan_events
 
-            plan_events.release_left()
+            plan_events.release_left(data)
         elif event == "pre-compact":
             text = pre_compact(data)
         elif event == "agent-start":

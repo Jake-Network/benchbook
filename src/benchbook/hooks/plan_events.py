@@ -152,19 +152,23 @@ def now(notes: Path) -> int:
 
 def _hold(data: dict[str, Any]) -> bool:
     """Put a subagent's end aside when nothing says yet which piece it was for and it may be that of an open call."""
+    from .boundary import where
     from .citations import _AGENT_ID, _agent_transcripts
 
     notes, agent = session_notes.notes_dir(data.get("session_id")), data.get("agent_id")
     if notes is None or not isinstance(agent, str) or not _AGENT_ID.fullmatch(agent) or not any(
             notes.glob("calling-*")) or any(_first_message(p) is not None for p in _agent_transcripts(data)):
         return False
-    from .spooler import _lock
+    from .spooler import _lock, _spool_dir
 
+    if (w := where(data)) is None:
+        return False
     at = now(notes)
     with _lock(notes, blocking=True):  # release removes the call and reads what is aside under the same lock
         if not any(notes.glob("calling-*")):
             return False
-        session_notes.write_note(_held(notes, agent), json.dumps({"at": at, "data": data}))
+        session_notes.write_note(_held(notes, agent), json.dumps({
+            "at": at, "data": data, "project": w.project, "spool": str(_spool_dir())}))
     return True
 
 
@@ -175,6 +179,12 @@ def _aside(path: Path) -> tuple[dict[str, Any], int] | None:
         return dict(kept["data"]), int(kept["at"])
     except (OSError, ValueError, KeyError, TypeError):
         return None
+
+
+def _bound_to(path: Path) -> tuple[Any, Any]:
+    """The project and the spool of the session that put a report aside."""
+    kept = json.loads(path.read_text(encoding="utf-8"))
+    return kept.get("project"), kept.get("spool")
 
 
 def _of_returned(data: dict[str, Any]) -> Path | None:
@@ -230,15 +240,25 @@ def release(data: dict[str, Any]) -> None:
         _failed("reports put aside not queued")
 
 
-def release_left() -> None:
-    """Queue what sessions that are gone put aside. No hook of theirs will."""
+def release_left(data: dict[str, Any]) -> None:
+    """Queue what sessions that are gone put aside: no hook of theirs will. Only this project's, for the ledger this
+    session writes to."""
     import time
 
     from .. import config
 
     try:
-        for path in sorted((config.state_dir() / "notes").glob("*/held-*.json")):
-            if (kept := _aside(path)) is not None and time.time_ns() - kept[1] > LEFT:
+        aside = sorted((config.state_dir() / "notes").glob("*/held-*.json"))
+        if not aside:
+            return
+        from .boundary import where
+        from .spooler import _spool_dir
+
+        if (w := where(data)) is None:
+            return
+        for path in aside:
+            if ((kept := _aside(path)) is not None and time.time_ns() - kept[1] > LEFT
+                    and _bound_to(path) == (w.project, str(_spool_dir()))):
                 _queue_aside(path.parent, [path])
     except Exception:  # noqa: BLE001
         _failed("reports a session left aside not queued")

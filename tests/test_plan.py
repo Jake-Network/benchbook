@@ -581,6 +581,105 @@ def test_a_reverify_is_of_the_last_try_and_no_choice_of_the_leads(world: World) 
     assert world.see("a")[1].startswith(f"re-run of {second[:7]} failed")
 
 
+def _check(world: World, commit: str, *, who: str = "lead", role: str = "orchestrator", ok: bool = True,
+           **options: Any) -> Any:
+    """check verify through its function, with one declared check that passes or whose [verify] prepare fails."""
+    from benchbook.checks import verify
+
+    config = '[checks.unit]\ncmd = "true"\n[guard]\nbase = "main"\n' + (
+        "" if ok else '[verify]\nprepare = "false"\n')
+    (world.repo / ".benchbook").mkdir(exist_ok=True)
+    (world.repo / ".benchbook" / "config.toml").write_text(config)
+    git(world.repo, "add", "-A", "-f")
+    git(world.repo, "commit", "-qm", "checks", "--allow-empty")
+    git(world.repo, "checkout", "-qB", f"checked-{commit[:7]}", commit)
+    git(world.repo, "merge", "-q", "-m", "with checks", "main")
+    sha = git(world.repo, "rev-parse", "HEAD")
+    git(world.repo, "checkout", "-q", "main")
+    return sha, verify.verify(agent(world.db_url, world.project, who, role), "a", sha, repo=world.repo, base="main",
+                              **options)
+
+
+@pytest.mark.parametrize(("who", "role", "options"), [("ci", "harness", {}), ("impl-a", "worker", {}),
+                                                      ("lead", "orchestrator", {"decide": False})])
+def test_only_the_leads_verification_is_its_word(world: World, who: str, role: str, options: dict[str, Any]) -> None:
+    world.event("a", "launched")
+    _, (_, rec) = _check(world, world.commit("a"), who=who, role=role, **options)
+    assert rec.claim_id is None and world.see("a") == ("running", "0m")
+
+
+def test_a_verification_that_judged_nothing_changes_nothing(world: World) -> None:
+    first = world.commit("a")
+    world.event("a", "launched")
+    world.event("a", "ended", commit=first)
+    _verify(world.db_url, world.project, "a", first)
+    _, (v, rec) = _check(world, world.commit("a2"), ok=False)
+    assert v.environment and rec.claim_id is None
+    assert world.see("a") == ("to merge", f"verified at {first[:7]}") and world.see("b")[0] == "ready"
+
+
+def test_a_report_without_tags_can_be_verified(world: World) -> None:
+    sha, _ = _check(world, world.commit("a"), who="ci", role="harness")
+    world.event("a", "launched")
+    world.event("a", "ended", commit=sha)
+    world.report("a", sha)  # its payload names the piece, its tags do not
+    _, (_, rec) = _check(world, sha)
+    assert rec.claim_id is not None
+
+
+def test_a_reverify_decides_a_superseded_last_try(world: World) -> None:
+    from benchbook.checks import reverify
+
+    first = world.commit("a")
+    world.event("a", "launched", "s1")
+    world.event("a", "ended", "s1", commit=first)
+    second, _ = _check(world, world.commit("a2"), who="ci", role="harness")
+    world.event("a", "launched", "s2")
+    world.event("a", "ended", "s2", commit=second)
+    old = world.impl.propose_claim("completion", f"a done at {second}", payload={"piece": "a", "commit": second},
+                                   tags=["piece:a", f"commit:{second}"]).id
+    world.lead.supersede_open(_verify(world.db_url, world.project, "a", first), [old], "reported again")
+    sel = reverify.targets(world.lead, pieces=["a"])
+    [result] = list(reverify.run(world.lead, world.repo, sel.targets, invalidate=True))
+    assert result.passed and result.rec is not None and result.rec.claim_id != old
+    assert result.rec.claim_id is not None and world.lead.claim_status(result.rec.claim_id) == "proposed"
+
+
+def test_an_end_recorded_after_an_outage_keeps_its_time(world: World) -> None:
+    sha = world.commit("a")
+    world.event("a", "launched", minutes=30)
+    _verify(world.db_url, world.project, "a", sha)  # by the lead, after the end that is not recorded yet
+    [claim] = world.lead.sql_internal("SELECT id FROM benchbook.claims WHERE project_id = %s AND kind = 'completion'",
+                                      (world.project,))
+    own = attempt(world.lead, "a", status="ok", sha=sha)
+    world.lead.link(own.experiment_id, "supports", claim["id"])
+    world.event("a", "ended", commit=None, session="s", at=1, late=10 * 60 * 10**9)
+    assert world.see("a") == ("to merge", f"verified at {sha[:7]}")
+
+
+def test_a_start_recorded_after_a_change_it_came_before(world: World) -> None:
+    sha = world.commit("a")
+    add(world.lead, "a: another goal")
+    world.event("a", "launched", session="s", at=1, late=10 * 60 * 10**9)
+    world.event("a", "ended", session="s", at=2, commit=sha)
+    _verify(world.db_url, world.project, "a", sha)
+    assert "before the card changed" in world.see("a")[1]
+
+
+def test_head_is_asked_once_a_commit_and_only_where_it_matters(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[str] = []
+    same = plan._Head._same_files
+    monkeypatch.setattr(plan._Head, "_same_files", lambda self, commit: asked.append(commit) or same(self, commit))
+    old = {}
+    for name in ("a", "c"):
+        for n in range(3):
+            world.ran(name, sha := world.commit(f"{name}{n}"))
+            old[sha] = name
+        world.event(name, "launched")
+    world.see("a")
+    assert len(asked) == len(set(asked)) == 3 and {old[c] for c in asked} == {"a"}  # nothing comes after c
+
+
 def test_a_change_of_paths_or_order_keeps_the_result(world: World) -> None:
     sha = world.commit("c")
     world.event("c", "launched")
@@ -1040,6 +1139,31 @@ def test_a_held_report_outlives_its_session(session: Session, monkeypatch: pytes
     real = time.time_ns
     monkeypatch.setattr(time, "time_ns", lambda: real() + 600 * 10**9)
     session.hook(start, "session-start")
+    assert [e["data"]["piece"] for e in session.queued() if e["event"] == "verify-request"] == ["branch-one"]
+
+
+@pytest.mark.parametrize("other", ["project", "ledger", "nowhere"])
+def test_a_session_takes_only_what_its_own_project_left(session: Session, monkeypatch: pytest.MonkeyPatch,
+                                                        tmp_path: Path, other: str) -> None:
+    import time
+
+    sha = piece(session.repo, "branch-one", {"impl.txt": "fixed\n"})
+    session.call("piece: media-upload\nImplement it.")
+    session.stop(f"DONE {sha}")
+    real = time.time_ns
+    monkeypatch.setattr(time, "time_ns", lambda: real() + 600 * 10**9)
+    start = session.data("session_start_startup.json", session_id="s-next")
+    with monkeypatch.context() as m:
+        if other == "project":
+            m.setenv("BENCHBOOK_PROJECT", "another")
+        elif other == "ledger":
+            m.setattr(spooler, "_spool_dir", lambda: tmp_path / "another")
+        else:
+            start["cwd"] = str(tmp_path)
+        session.hook(start, "session-start")
+    assert not (tmp_path / "another").exists()
+    assert not [e for e in session.queued() if e["event"] == "verify-request"]
+    session.hook(session.data("session_start_startup.json", session_id="s-next"), "session-start")
     assert [e["data"]["piece"] for e in session.queued() if e["event"] == "verify-request"] == ["branch-one"]
 
 

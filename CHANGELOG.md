@@ -9,7 +9,7 @@
   session after one that was cut off. The brief opens with it, and a verification says which pieces it lets start.
 - With `piece: <name>` in a subagent's prompt, its report counts for that piece when neither the commit nor the report
   names one. The hook plugin is 0.2.14: update it to have the starts of planned pieces recorded.
-- `check verify` of a planned piece counts for it without `--reported-by`, and `check reverify` re-runs the commit the
+- A lead's `check verify` of a planned piece counts for it without `--reported-by`, and `check reverify` re-runs the commit the
   plan judges.
 
 ## 0.5.0 - 2026-12-20

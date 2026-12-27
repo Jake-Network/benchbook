@@ -352,11 +352,12 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
   order of events in which an earlier try's result stood for a later one: a late verdict, a retraction, an old session's
   subagent. With the commit chosen before any verdict is read, the order results come in does not matter.
 - **Events are ordered by the ledger, and by the hooks' clock only within a session.** A spool entry that is tried again
-  is recorded after later ones, so each says when its hook ran. That time is made to go forward within a session, but
-  another session or the ledger may have another clock: sorting everything by it put a cut session's subagent after the
-  one that replaced it.
-- **What the plan tells the lead to run must move the piece.** The plan reads reports, so `check verify` of a planned
-  piece links its run to one without being told whose, and `check reverify` takes the commit the plan judges.
+  is recorded after later ones, so each says when its hook ran, and how long it waited when that was long. That time is
+  made to go forward within a session, but another session or the ledger may have another clock: sorting everything by
+  it put a cut session's subagent after the one that replaced it.
+- **What the plan tells the lead to run must move the piece.** The plan reads reports, so a lead's `check verify` of
+  a planned piece links its run to one without being told whose, and `check reverify` takes the commit the plan judges.
+  Another role's run stays beside the reports: CI's or a subagent's is not the lead's word.
 - **A report that cannot say its piece waits for the call that can.** SubagentStop may come before the transcript is
   written; re-running it under its branch's name first and correcting that later gave one report two pieces.
 - **A start is recorded before the subagent runs** (PreToolUse), since a foreground subagent's PostToolUse comes only at
