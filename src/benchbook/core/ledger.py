@@ -50,6 +50,8 @@ RUN_STATUSES = ("ok", "error", "timeout", "invalid")
 RELATIONS = ("supports", "refutes", "derived_from", "depends_on", "supersedes", "replicates", "cites")
 ORACLES = ("metric", "rerun", "pytest", "lean", "human", "llm_judge", "none", "environment")
 NON_LLM_ORACLES = ("metric", "rerun", "pytest", "lean", "human")
+CARD_TAG = "plan-card"  # a piece of the lead's plan (code/plan.py), which alone makes, changes and cancels them
+_CARD_ONLY = f"{CARD_TAG} marks the pieces of the lead's plan (benchbook plan add)"
 CLAIM_STATUSES = ("supported", "refuted", "inconclusive", "verified", "superseded", "retracted")
 # §6.1: transitions the SDK accepts without force=True
 TRANSITIONS: dict[str, set[str]] = {
@@ -484,6 +486,8 @@ class Ledger:
             tags = t.get("tags", [])
             if not isinstance(tags, list) or not all(isinstance(x, str) for x in tags):
                 problems.append(f"tasks[{i}].tags: must be a list of strings")
+            elif CARD_TAG in tags:
+                problems.append(f"tasks[{i}].tags: {_CARD_ONLY}")
         if problems:
             raise ValidationFailed(problems)
         ids: list[UUID] = []
@@ -706,6 +710,8 @@ class Ledger:
         if lease_seconds <= 0:
             raise BenchbookError("lease_seconds must be positive")
         tg = list(dict.fromkeys(["intent", *(tags or [])]))
+        if CARD_TAG in tg:
+            raise ValidationFailed([f"tags: {_CARD_ONLY}"])
         self._check_exclusive(conn, spec, exclusive, None)
         self._check_paths(conn, spec, exclusive_paths, None)
         row = conn.execute(
@@ -895,9 +901,14 @@ class Ledger:
         tid = self._rid(task_id, "task")
         assert tid is not None
         with self._intent_transaction() as conn:
+            card = conn.execute("SELECT spec ->> 'piece' AS piece FROM benchbook.tasks WHERE project_id=%s AND id=%s"
+                                " AND %s = ANY(tags)", (self.project_id, tid, CARD_TAG)).fetchone()
+            if card is not None:  # a piece that comes after it would wait for good
+                raise BenchbookError(f"{short('task', tid)} is a piece of the plan: benchbook plan cancel "
+                                     f"{card['piece']}")
             return self._cancel_task(conn, tid, reason)
 
-    def _cancel_task(self, conn: psycopg.Connection[Any], task_id: UUID, reason: str) -> Task:
+    def _cancel_task(self, conn: psycopg.Connection[Any], task_id: UUID, reason: str, **detail: Any) -> Task:
         self._require_decider()
         row = conn.execute(
             "UPDATE benchbook.tasks SET status='cancelled', lease_expires_at=NULL, updated_at=clock_timestamp()"
@@ -906,7 +917,7 @@ class Ledger:
         ).fetchone()
         if row is None:
             raise BenchbookError(f"{short('task', task_id)} is not open or claimed")
-        self._event(conn, task_id, "cancelled", {"reason": reason})
+        self._event(conn, task_id, "cancelled", {"reason": reason, **detail})
         return Task(**row)
 
     def get_task(self, task_id: str | UUID) -> Task:

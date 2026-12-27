@@ -334,7 +334,8 @@ def process(data: dict[str, Any], project: str, receipt: UUID, spool: Path) -> s
         return "skipped:the report came again with its start"
     ran = _cached_run(lg, shared, piece, commit) or _cached_run(lg, transient, piece, commit) or receipt
     run, record = checks.verify(lg, piece, commit, repo=Path(data["repo"]), reported_by=reporter,
-                                trace_ref={"source": "agent-result", "report_sha256": data["report_sha256"]},
+                                trace_ref={"source": "agent-result", "report_sha256": data["report_sha256"],
+                                           **({"started_at": started.isoformat()} if started is not None else {})},
                                 receipt_id=ran, retry=True, started_at=started, decide=started is not None,
                                 approach=approach)
     notes.mkdir(parents=True, exist_ok=True, mode=0o700)

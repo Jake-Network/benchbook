@@ -336,16 +336,25 @@ bench/results/. Pn is a product principle, §n a section of the spec, Tnn a boun
 
 ### The lead's plan
 
-- **A card is a task tagged `plan`,** with no attempts so that `next_task` never hands it out, and without the `piece`
-  tags, which mean a piece someone started. It needs no table, status or migration (docs/code-plan.md).
+- **A card is a task tagged `plan-card`,** with no attempts so that `next_task` never hands it out, and without the
+  `piece` tags, which mean a piece someone started. It needs no table, status or migration (docs/code-plan.md). The tag
+  is reserved and only the plan cancels a card: a plain word is a tag others use for tasks of their own, and a card
+  cancelled as a task left the ones after it waiting for good.
 - **A card's state is worked out, never set.** It comes from the subagents' starts and ends, the re-runs and HEAD, by
   the rules `status` and the brief use, so the three cannot disagree. A state the lead keeps by hand is one more thing
   a cut session leaves wrong.
 - **A piece is found by its name, and a changed card is replaced:** a task's title and spec do not change, and what
-  happened to the piece stays with the name. New work under a finished name is therefore refused: it would count as done.
-- **The lead's own verification comes before a subagent's record.** Hooks do not see a refused call or a stopped
-  subagent, so a commit the lead verified itself since then decides the piece. One rule (`by_hand`) does this for every
-  state: an exception for one of them left the others stuck.
+  happened to the piece stays with the name. New work under a finished name is therefore refused: it would count as
+  done. What was begun before the goal or requirements changed does not count for the new ones either.
+- **First which commit speaks for a piece, then its verdict** (`_choose`, then `status`'s rules at that commit): the one
+  its last subagent gave as done, or one the lead verified itself since, because hooks do not see a refused call or a
+  stopped subagent. Taking the newest report and adding exceptions by time came first, and each review found another
+  order of events in which an earlier try's result stood for a later one: a late verdict, a retraction, an old session's
+  subagent. With the commit chosen before any verdict is read, the order results come in does not matter.
+- **Events are ordered by when their hook ran,** not by when they were recorded: a spool entry that is tried again comes
+  after later ones. The time only goes forward within a session, since a wall clock can step back.
+- **A report that cannot say its piece waits for the call that can.** SubagentStop may come before the transcript is
+  written; re-running it under its branch's name first and correcting that later gave one report two pieces.
 - **A start is recorded before the subagent runs** (PreToolUse), since a foreground subagent's PostToolUse comes only at
   its end and a session cut off before that left no trace of it.
 - **`after` waits for a verification or a merge,** not for a report: work built on an unchecked piece is what the re-run

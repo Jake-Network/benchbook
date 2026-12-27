@@ -1,7 +1,8 @@
 """The lead's plan: the pieces it will hand to subagents, written once with `benchbook plan add`.
 
-A card is a task tagged `plan` with spec {"piece", "detail", "paths", "after"}; its title is the goal. It adds no table
-and no status. Two choices keep it apart from other tasks:
+A card is a task tagged CARD_TAG with spec {"piece", "detail", "paths", "after"}; its title is the goal. It adds no
+table and no status. IS_CARD is the one test for a card, in every query, and the tag is reserved (Ledger.create_tasks).
+Two choices keep it apart from other tasks:
 
 - max_attempts is 0, so next_task and v_open_tasks, which take tasks with attempts left, never hand a card to a worker.
 - It does not carry the tags `piece` or `piece:<name>`: those find the tasks of `piece start` (path occupancy, the
@@ -11,20 +12,20 @@ and no status. Two choices keep it apart from other tasks:
 cards may name each other in any order. A changed card is cancelled and added again in one transaction, because a task's
 title and spec do not change (guard_task); what happened to a piece is found by its name, so nothing is lost.
 
-A card's state is not stored. board() works it out from the subagents' starts and ends (task_events `launched` and
-`ended`, paired by subagent id: a wall clock that steps would pair them wrongly), the completions and their re-runs
-(status.PIECE_STATES, as `benchbook status` counts them) and whether HEAD has the commit (the code brief's merge_mark
-and MergedPasses). Those rules are called, not copied: status, the brief and the plan must not disagree about a
-piece."""
+A card's state is not stored. board() works it out in two steps. _choose picks the one commit that speaks for the piece:
+the one its last try gave as done, or one the lead verified itself since. Then that commit's reports and re-runs are
+judged by the rules of `benchbook status` (status.CHOSEN_STATES) and looked up in HEAD by the code brief's (merge_mark,
+MergedPasses). So the verdict of an earlier try, however late it comes, never stands for a later one, and a verdict of
+before the card's requirements changed never for the new ones.
+"""
 from __future__ import annotations
 
 import os
 import re
 import textwrap
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
-from functools import partial
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
@@ -33,19 +34,21 @@ import psycopg
 
 from ..core import globs
 from ..core.ids import short
+from ..core.ledger import CARD_TAG, DECIDERS
 from ..errors import BenchbookError, ValidationFailed
 
-# events of a card; detail: agent (not launching), session, call (launching, launched), commit (ended)
+# events of a card; detail: agent (not launching), session, call (all but resumed), commit (ended), at (when it was, ns)
 from ..hooks.plan_events import ENDED, LAUNCHED, LAUNCHING, RESUMED
 from .pieces import PIECE_LEASE, check_name
-from .status import PIECE_STATES, status_params
+from .status import CHOSEN_STATES, status_params
 
 if TYPE_CHECKING:
     from ..core.ledger import Ledger
     from ..core.models import Task
     from ..packs.code.brief import Patches
 
-PLAN_TAG = "plan"
+PLAN_TAG = CARD_TAG
+IS_CARD = f"('{CARD_TAG}' = ANY(t.tags) AND t.max_attempts = 0 AND jsonb_typeof(t.spec -> 'piece') = 'string')"
 REPLACED = "replaced by plan add"
 MAX_GOAL = 300
 MAX_DETAIL = 8000
@@ -178,9 +181,10 @@ def open_cards(conn: psycopg.Connection[Any], project: str) -> dict[str, Task]:
 
     rows = conn.execute(
         "SELECT t.*, (SELECT min(e.id) FROM benchbook.tasks o JOIN benchbook.task_events e ON e.task_id = o.id"
-        " WHERE o.project_id = t.project_id AND %(tag)s = ANY(o.tags) AND o.spec ->> 'piece' = t.spec ->> 'piece')"
-        " AS first FROM benchbook.tasks t WHERE t.project_id = %(p)s AND t.status = 'open' AND %(tag)s = ANY(t.tags)"
-        " AND t.spec ? 'piece' ORDER BY first, t.id", {"p": project, "tag": PLAN_TAG}).fetchall()
+        f" WHERE o.project_id = t.project_id AND {IS_CARD.replace('t.', 'o.')}"
+        " AND o.spec ->> 'piece' = t.spec ->> 'piece') AS first"
+        f" FROM benchbook.tasks t WHERE t.project_id = %s AND t.status = 'open' AND {IS_CARD} ORDER BY first, t.id",
+        (project,)).fetchall()
     out: dict[str, Task] = {}
     for r in rows:
         r.pop("first")
@@ -188,16 +192,57 @@ def open_cards(conn: psycopg.Connection[Any], project: str) -> dict[str, Task]:
     return out
 
 
-def _last_cards(conn: psycopg.Connection[Any], project: str, names: Sequence[str]) -> dict[str, Card]:
-    """The newest card of each name, a cancelled one too."""
+def _versions(conn: psycopg.Connection[Any], project: str,
+              names: Sequence[str]) -> dict[str, list[tuple[Card, datetime]]]:
+    """Every card each name has had, cancelled ones too, oldest first, with when it was written."""
     from ..core.models import Task
 
-    rows = conn.execute(
-        "SELECT DISTINCT ON (t.spec ->> 'piece') t.* FROM benchbook.tasks t"
-        " JOIN benchbook.task_events e ON e.task_id = t.id AND e.event = 'created'"
-        " WHERE t.project_id = %s AND %s = ANY(t.tags) AND t.spec ->> 'piece' = ANY(%s::text[])"
-        " ORDER BY t.spec ->> 'piece', e.id DESC", (project, PLAN_TAG, list(names))).fetchall()
-    return {str(r["spec"]["piece"]): Card.of(Task(**r)) for r in rows}
+    out: dict[str, list[tuple[Card, datetime]]] = {}
+    for r in conn.execute(
+            "SELECT t.*, e.created_at AS written FROM benchbook.tasks t"
+            " JOIN benchbook.task_events e ON e.task_id = t.id AND e.event = 'created'"
+            f" WHERE t.project_id = %s AND {IS_CARD} AND t.spec ->> 'piece' = ANY(%s::text[]) ORDER BY e.id",
+            (project, list(names))):
+        at = r.pop("written")
+        out.setdefault(str(r["spec"]["piece"]), []).append((Card.of(Task(**r)), at))
+    return out
+
+
+def _asks(c: Card) -> tuple[str, str]:
+    """What the work is: paths and after say where and when."""
+    return c.goal, c.detail
+
+
+def _changed_at(versions: Sequence[tuple[Card, datetime]]) -> datetime | None:
+    """When the piece began to ask what it asks now; None when it never asked anything else."""
+    at = None
+    for (before, _), (card, written) in zip(versions, versions[1:], strict=False):
+        if _asks(before) != _asks(card):
+            at = written
+    return at
+
+
+def _finished(lg: Ledger, conn: Any, names: Sequence[str], repo: Path | None) -> dict[str, str]:
+    """How the work of NAMES was finished, of those that ever had some that stands: read from the reports, since a later
+    try hides it from the piece's state."""
+    from ..packs.code.brief import RERUN_ATTEMPTS, MergedPasses, merged_commits
+    from ..packs.code.brief import Patches as NewPatches
+
+    reports = [r for r in _reports(conn, lg.project_id, names) if r.live]
+    history = merged_commits(repo) if repo is not None and reports else []
+    head = _Head(repo, NewPatches(repo), history) if repo is not None and history else None
+    rule = MergedPasses(head.repo, head.patches, history) if head is not None else None
+    attempts: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    if rule is not None:
+        for a in conn.execute(RERUN_ATTEMPTS, (lg.project_id, [r.piece for r in reports], [r.commit for r in reports])):
+            attempts.setdefault((a["piece"], a["commit"]), []).append(a["metrics"] or {})
+    out: dict[str, str] = {}
+    for r in reports:
+        if r.row["status"] == "verified":
+            out[r.piece] = "merged" if head is not None and head.has(r.commit) else f"verified at {r.commit[:7]}"
+        elif rule is not None and rule(r.row, attempts.get((r.piece, r.commit), [])):
+            out[r.piece] = "merged"
+    return out
 
 
 def add(lg: Ledger, cards: Sequence[Card], repo: Path | None = None) -> list[Added]:
@@ -209,9 +254,11 @@ def add(lg: Ledger, cards: Sequence[Card], repo: Path | None = None) -> list[Add
     _require_code(lg)
     lg._require_decider()
     with lg._intent_transaction() as conn:
-        last = _last_cards(conn, lg.project_id, [c.piece for c in cards])
-        new_work = {c.piece for c in cards if (old_card := last.get(c.piece)) is None
-                    or (old_card.goal, old_card.detail) != (c.goal, c.detail)}
+        versions = _versions(conn, lg.project_id, [c.piece for c in cards])
+        new_work = [c.piece for c in cards if c.piece not in versions or _asks(versions[c.piece][-1][0]) != _asks(c)]
+        if done := _finished(lg, conn, new_work, repo) if new_work else {}:
+            raise ValidationFailed([f"{name}: already {how}, and what is added under its name would count as done; "
+                                    "give the new work another name" for name, how in done.items()])
         current = open_cards(conn, lg.project_id)
         plan = {name: Card.of(t) for name, t in current.items()} | {c.piece: c for c in cards}
         _check_order(plan, [c.piece for c in cards])
@@ -222,14 +269,9 @@ def add(lg: Ledger, cards: Sequence[Card], repo: Path | None = None) -> list[Add
                 out.append(Added(c.piece, old.short_id, "unchanged"))
                 continue
             if old is not None:
-                lg._cancel_task(conn, old.id, REPLACED)
+                lg._cancel_task(conn, old.id, REPLACED, replaced=True)
             tid = lg._create_task(conn, {"title": c.goal, "spec": c.spec(), "tags": [PLAN_TAG], "max_attempts": 0})
             out.append(Added(c.piece, short("task", tid), "added" if old is None else "changed"))
-        done = [i for i in board(lg, repo, conn=conn).items if i.piece in new_work and i.state in (MERGED, TO_MERGE)] \
-            if new_work else []
-        if done:
-            raise ValidationFailed([f"{i.piece}: already {i.note or i.state}, and what is added under its name would "
-                                    "count as done; give the new work another name" for i in done])
         return out
 
 
@@ -255,8 +297,8 @@ def record_event(data: dict[str, Any], project: str, receipt: UUID) -> str:
     from ..core.ledger import Ledger
     from ..hooks import spooler
 
-    kind, piece, agent, commit = data["kind"], data["piece"], data.get("agent"), data.get("commit")
-    who = data.get("call") if kind == LAUNCHING else agent
+    kind, piece, commit = data["kind"], data["piece"], data.get("commit")
+    who = data.get("call") if kind == LAUNCHING else data.get("agent") or data.get("call")
     if kind not in (LAUNCHING, LAUNCHED, RESUMED, ENDED) or not isinstance(piece, str) or not isinstance(who, str):
         raise ValueError("invalid plan event")
     lg = Ledger.open(project=project, agent=config.default_agent("hook"), role="harness")
@@ -269,7 +311,10 @@ def record_event(data: dict[str, Any], project: str, receipt: UUID) -> str:
         if conn.execute("SELECT 1 FROM benchbook.task_events e JOIN benchbook.tasks t ON t.id = e.task_id"
                         " WHERE t.project_id = %s AND e.detail ->> 'receipt' = %s", (project, str(receipt))).fetchone():
             return "skipped:already recorded"  # the entry was not removed after it was recorded
-        more = {key: data[key] for key in ("agent", "session", "call") if isinstance(data.get(key), str)}
+        more: dict[str, Any] = {key: data[key] for key in ("agent", "session", "call")
+                                if isinstance(data.get(key), str)}
+        if isinstance(data.get("at"), int):
+            more["at"] = data["at"]
         lg._event(conn, card.id, kind, {"receipt": str(receipt), **more,
                                         **({"commit": commit} if kind == ENDED else {})})
     return f"recorded:{kind}"
@@ -315,27 +360,35 @@ CALL = "call:"  # stands before the id of an Agent call whose subagent is not kn
 OVERDUE = timedelta(seconds=PIECE_LEASE)  # a subagent without an end for this long is the lead's to look at
 RERUN_WAIT = timedelta(minutes=30)  # a report without a re-run result for this long, too (an initial guess)
 
-EVENTS = """
+EVENTS = f"""
 SELECT t.spec ->> 'piece' AS piece, e.event, e.detail, e.created_at
 FROM benchbook.task_events e JOIN benchbook.tasks t ON t.id = e.task_id
-WHERE t.project_id = %(project)s AND 'plan' = ANY(t.tags) AND e.event IN ('launching', 'launched', 'resumed', 'ended')
+WHERE t.project_id = %(project)s AND {IS_CARD} AND e.event IN ('launching', 'launched', 'resumed', 'ended')
   AND t.spec ->> 'piece' = ANY(%(names)s::text[])
 ORDER BY e.id
 """
-# Each piece at the commit and in the state benchbook status counts it.
-REPORTS = PIECE_STATES + """
+# Every report of the pieces, retracted ones too, with the check runs that are its evidence: whether the lead made them
+# (check verify) or the hook's automatic re-run did, and when that one's subagent had started.
+REPORTS = """
+SELECT c.payload ->> 'piece' AS piece, c.payload ->> 'commit' AS commit, c.created_at, s.status, s.decided_at,
+       s.n_support, s.n_refute, coalesce((
+         SELECT jsonb_agg(jsonb_build_object(
+                  'at', l.created_at, 'by_hook', coalesce(e.trace_ref ->> 'source', '') = 'agent-result',
+                  'lead', coalesce(a.role = ANY(%(leads)s::text[]), false), 'started', e.trace_ref ->> 'started_at'))
+         FROM benchbook.links l JOIN benchbook.experiments e ON e.project_id = l.project_id AND e.id = l.src_id
+         LEFT JOIN benchbook.agents a ON a.project_id = e.project_id AND a.id = e.author
+         WHERE l.project_id = c.project_id AND l.dst_id = c.id AND l.src_type = 'experiment'
+           AND l.relation IN ('supports', 'refutes')), '[]') AS runs
+FROM benchbook.claims c JOIN benchbook.v_claim_status s ON s.project_id = c.project_id AND s.id = c.id
+WHERE c.project_id = %(project)s AND c.kind = 'completion' AND c.payload ->> 'commit' IS NOT NULL
+  AND c.payload ->> 'piece' = ANY(%(names)s::text[])
+ORDER BY c.created_at, c.id
+"""
+# The chosen commit of each piece, in the state benchbook status would count it in.
+JUDGED = CHOSEN_STATES + """
 SELECT p.piece, p.state, l.commit, l.created_at AS reported_at, s.status, s.n_support, s.n_refute, f.metrics
 FROM pieces p JOIN latest l USING (piece) LEFT JOIN refuted f USING (piece)
 JOIN benchbook.v_claim_status s ON s.project_id = %(project)s AND s.id = l.id
-WHERE p.piece = ANY(%(names)s::text[])
-"""
-# Every commit reported for a piece, whatever became of the report: a `DONE` of one of them is no longer waiting for its
-# re-run to record it.
-REPORTED_COMMITS = """
-SELECT payload ->> 'piece' AS piece, array_agg(DISTINCT payload ->> 'commit') AS commits FROM benchbook.claims
-WHERE project_id = %(project)s AND kind = 'completion' AND payload ->> 'commit' IS NOT NULL
-  AND payload ->> 'piece' = ANY(%(names)s::text[])
-GROUP BY 1
 """
 
 
@@ -366,74 +419,230 @@ class Board:
         return [i for i in self.items if i.state not in (MERGED, CANCELLED)]
 
 
+@dataclass(frozen=True)
+class _Report:
+    """One completion of a piece."""
+
+    piece: str
+    commit: str
+    row: dict[str, Any]
+    runs: list[dict[str, Any]]
+
+    @property
+    def live(self) -> bool:
+        return bool(self.row["status"] != "retracted")
+
+    @property
+    def made(self) -> datetime:
+        """When the work was reported: for one only the hook recorded, when its subagent had started, which is what
+        tells an earlier try's from a later one's."""
+        starts = [_time(r["started"]) for r in self.runs if r["by_hook"]]
+        created: datetime = self.row["created_at"]
+        return min([created, *(t for t in starts if t is not None)])
+
+    def by_lead(self) -> list[datetime]:
+        """When the lead itself re-ran the checks of this commit."""
+        return [t for r in self.runs if r["lead"] and not r["by_hook"] and (t := _time(r["at"])) is not None]
+
+    def times(self) -> list[datetime]:
+        every = [self.row["created_at"], self.row["decided_at"], *(_time(r["at"]) for r in self.runs)]
+        return [t for t in every if t is not None]
+
+
+def _time(v: Any) -> datetime | None:
+    try:
+        t = datetime.fromisoformat(v) if isinstance(v, str) else None
+    except ValueError:
+        return None
+    return t if t is None or t.tzinfo else t.replace(tzinfo=UTC)
+
+
+def _reports(conn: Any, project: str, names: Sequence[str]) -> list[_Report]:
+    return [_Report(r["piece"], r["commit"], r, r["runs"]) for r in conn.execute(
+        REPORTS, {"project": project, "names": list(names), "leads": list(DECIDERS)})]
+
+
+@dataclass
+class _Try:
+    """A subagent at work on a piece, from a launch or a resume to its end. One that goes on after its end is a new
+    one of the same subagent."""
+
+    who: str
+    session: str | None
+    start: datetime
+    end: datetime | None = None
+    commit: str | None = None  # what it gave as done
+
+
 @dataclass
 class _Facts:
     """What the ledger has about one piece."""
 
-    events: list[tuple[str, str, str | None, datetime]] = field(default_factory=list)  # event, agent, commit, when
-    sessions: dict[str, str] = field(default_factory=dict)  # agent: the session that launched or last resumed it
-    report: dict[str, Any] | None = None
-    commits: list[str] = field(default_factory=list)
+    tries: list[_Try] = field(default_factory=list)  # in the order they began
+    unknown: list[_Try] = field(default_factory=list)  # ends of subagents whose launch by the lead no hook saw
+    seen: list[datetime] = field(default_factory=list)
+    reports: list[_Report] = field(default_factory=list)
+    changed: datetime | None = None  # when the card began to ask what it asks now (_changed_at)
 
-    @classmethod
-    def of(cls, rows: Sequence[dict[str, Any]]) -> _Facts:
-        """rows: the piece's EVENTS. A call (`launching`) goes by its subagent's id once the launch has named it. One
-        that never was is a session cut off, or a call that was refused or interrupted: it stands for a subagent only
-        while nothing was started for the piece after it."""
-        ran = {d["call"]: str(d["agent"]) for r in rows if r["event"] == LAUNCHED and (d := r["detail"]).get("call")}
+    def read(self, rows: Sequence[dict[str, Any]]) -> None:
+        """rows: the piece's EVENTS. They are taken in the order the hooks ran (`at`), not the order they were recorded:
+        an entry that had to be tried again is recorded after later ones.
+
+        A call (`launching`) goes by its subagent's id once the launch has named it. One that never was is a session cut
+        off, or a call that was refused or interrupted: it stands for a subagent only while nothing was started for the
+        piece after it. A foreground subagent's end comes before the PostToolUse that names its launch, so a launch
+        starts nothing that has ended."""
+        rows = sorted(rows, key=_at)
+        ran = {d["call"]: _who(r) for r in rows if r["event"] == LAUNCHED and (d := r["detail"]).get("call")}
         starts = [i for i, r in enumerate(rows) if r["event"] != ENDED]
-        f = cls()
+        own = {_who(r) for r in rows if r["event"] in (LAUNCHED, RESUMED)}
+        open_: dict[str, _Try] = {}
+        met: set[str] = set()
         for i, r in enumerate(rows):
-            d = r["detail"]
-            who = str(d.get("agent"))
+            d, who, when = r["detail"], _who(r), min(_at(r), r["created_at"])  # the clock may have been ahead
+            self.seen.append(when)
             if r["event"] == LAUNCHING:
-                if d["call"] not in ran and i != starts[-1]:
+                if d.get("call") not in ran and i != starts[-1]:
                     continue
-                who = ran.get(d["call"], CALL + d["call"])
-            f.events.append((r["event"], who, d.get("commit"), r["created_at"]))
-            if d.get("session"):
-                f.sessions[who] = str(d["session"])
-        return f
+                who = ran.get(d.get("call"), who)
+                own.add(who)
+            if r["event"] == ENDED:
+                t = open_.pop(who, None)
+                if t is None:
+                    t = _Try(who, d.get("session"), when)
+                    (self.tries if who in own else self.unknown).append(t)
+                t.end, t.commit = when, d.get("commit")
+            elif who not in open_ and (r["event"] == RESUMED or who not in met):
+                open_[who] = t = _Try(who, d.get("session"), when)
+                self.tries.append(t)
+            met.add(who)
 
     @property
-    def subagents(self) -> list[str]:
-        """The lead's own, in the order they were launched. A subagent's subagent may end with the piece's name in its
-        prompt too, but the lead's hooks saw no launch of it."""
-        return list(dict.fromkeys(who for event, who, _, _ in self.events if event != ENDED))
+    def subagents(self) -> int:
+        """How many the lead launched. A subagent's subagent may end with the piece's name in its prompt too, but the
+        lead's hooks saw no launch of it."""
+        return len({t.who for t in self.tries})
 
-    @property
-    def ends(self) -> list[tuple[str | None, datetime]]:
-        own = self.subagents
-        return [(commit, at) for event, who, commit, at in self.events if event == ENDED and who in own]
+    def given(self, commit: str) -> bool:
+        """Whether a subagent gave this commit as done."""
+        return any(t.commit and commit.startswith(t.commit) for t in (*self.tries, *self.unknown))
 
-    @property
-    def running(self) -> list[tuple[str, datetime]]:
-        """The subagents without an end since they last went on. A launch can be recorded after the end (a foreground
-        subagent), so only a resume starts one that has ended."""
-        since: dict[str, datetime | None] = {}
-        for event, who, _, at in self.events:
-            if event == ENDED:
-                since[who] = None
-            elif event == RESUMED or who not in since:
-                since[who] = at
-        return [(who, start) for who in self.subagents if (start := since[who]) is not None]
+    def by_lead(self, since: datetime | None) -> tuple[_Report, datetime] | None:
+        """The report that is the lead's own word of after SINCE, and when it was: a commit it re-ran the checks of
+        itself, or one that no subagent gave as done. It says more than a subagent that ended without a commit, or never
+        ended: no hook sees a call refused or a subagent stopped. The automatic re-run of what a subagent gave is not
+        that, however late it comes."""
+        found = [(r, t) for r in self.reports if r.live
+                 for t in (*r.by_lead(), *([] if self.given(r.commit) else [r.made]))
+                 if since is None or t > since]
+        return max(found, key=lambda x: x[1], default=None)
 
-    def by_hand(self, since: datetime) -> bool:
-        """Whether the piece's report is the lead's own work of after SINCE: a commit no subagent gave as done, which it
-        verified itself. It then says more than a subagent that ended without one, or never ended. A re-run of an
-        earlier subagent's commit is not that: it can be recorded when the next one has already started."""
-        r = self.report
-        return r is not None and r["reported_at"] > since and not any(
-            commit and str(r["commit"]).startswith(commit) for event, _, commit, _ in self.events if event == ENDED)
+    def left_by(self, t: _Try) -> _Try | None:
+        """What the subagent of a launch that was cut off gave as done. Its end was recorded under an id that only the
+        end of the call would have tied to the launch."""
+        ends = [u for u in self.unknown if u.commit and u.session == t.session and u.start >= t.start]
+        return ends[-1] if ends and t.who.startswith(CALL) else None
 
-    @property
-    def unreported(self) -> str | None:
-        """The commit the last subagent to end gave as done, while no completion of the piece names it: its re-run has
-        not recorded it yet, so the older report's result says nothing about it."""
-        ref, at = self.ends[-1] if self.ends else (None, None)
-        if ref is None or at is None or any(c.startswith(ref) for c in self.commits) or self.by_hand(at):
-            return None
-        return ref
+
+def _at(row: dict[str, Any]) -> datetime:
+    """When the hook of this event ran; when it was recorded, for one that does not say."""
+    at, recorded = row["detail"].get("at"), row["created_at"]
+    assert isinstance(recorded, datetime)
+    try:
+        return datetime.fromtimestamp(at / 1e9, UTC) if isinstance(at, int) else recorded
+    except (OverflowError, OSError, ValueError):
+        return recorded
+
+
+def _who(row: dict[str, Any]) -> str:
+    d = row["detail"]
+    return str(d["agent"]) if d.get("agent") else CALL + str(d.get("call"))
+
+
+@dataclass(frozen=True)
+class _Choice:
+    """What speaks for a piece: a commit, or a state no commit decides."""
+
+    state: str = ""
+    note: str = ""
+    commit: str = ""
+    current: bool = True  # the work was begun for what the card asks now
+
+
+def _choose(f: _Facts, now: datetime, here: str | None) -> _Choice:
+    """here: the session at work."""
+    last = f.tries[-1] if f.tries else None
+
+    # A session that was cut off took its subagents with it and left no end. The next one cannot tell that from a
+    # session still open beside it, so it is told whose the subagent is instead of being left to wait for it.
+    def elsewhere(t: _Try) -> bool:
+        return bool(here and t.session and t.session != here)
+
+    working = [t for t in f.tries if t.end is None and not elsewhere(t) and now - t.start < OVERDUE]
+    if working and f.by_lead(working[-1].start) is None:
+        t = working[-1]
+        # its session may be asking (after a refusal), or the subagent itself through `plan show`
+        open_call = "; launch it again if the Agent call was refused or interrupted"
+        return _Choice(RUNNING, _for(now - t.start) + (open_call if t.who.startswith(CALL) else ""))
+
+    if last is None:  # reported without a launch the hooks saw: the newest report, a retracted one too
+        every = [(r, t) for r in f.reports for t in ([r.made, *r.by_lead()] if r.live else [r.made])
+                 if f.changed is None or t > f.changed]
+        if not every:
+            return _Choice()
+        return _reported(f, max(every, key=lambda x: x[1])[0].commit, True, None, now)
+    if (own := f.by_lead(last.end or last.start)) is not None:
+        return _Choice(commit=own[0].commit, current=f.changed is None or own[1] > f.changed)
+    current = f.changed is None or last.start > f.changed
+    if last.end is None:
+        if (left := f.left_by(last)) is None:
+            if elsewhere(last):
+                return _Choice(NEEDS_YOU, f"started {_for(now - last.start)} ago in another session. If that is gone: "
+                                          "launch it again, or benchbook check verify a commit it left (git worktree "
+                                          "list)")
+            return _Choice(NEEDS_YOU, f"subagent has not ended for {_for(now - last.start)}")
+        last = left
+    if not last.commit:
+        return _Choice(NEEDS_YOU, "subagent ended without DONE")
+    return _reported(f, last.commit, current, last.end, now)
+
+
+def _reported(f: _Facts, ref: str, current: bool, ended: datetime | None, now: datetime) -> _Choice:
+    """The choice of a commit that was given as done at ENDED, by what became of its reports."""
+    reports = [r for r in f.reports if r.commit.startswith(ref)]
+    if live := [r for r in reports if r.live]:
+        return _Choice(commit=live[-1].commit, current=current)
+    if reports:
+        return _Choice(NEEDS_YOU, "its report was retracted: launch it again, or benchbook check verify the commit "
+                                  "that holds")
+    waited = now - (ended or now)  # its re-run has not recorded it yet
+    if waited < RERUN_WAIT:
+        return _Choice(CHECKING, f"re-run of {ref[:7]}, {_for(waited)}")
+    return _Choice(NEEDS_YOU, f"no re-run result of {ref[:7]} for {_for(waited)} (benchbook status)")
+
+
+@dataclass
+class _Head:
+    """What the checkout's HEAD has. history: merged_commits."""
+
+    repo: Path
+    patches: Patches
+    history: Sequence[str]
+
+    def has(self, commit: str) -> bool:
+        """The commit, its patches (a cherry-pick), or its files as they were (a squash)."""
+        from ..packs.code.brief import merge_mark
+
+        return commit in self.history or bool(merge_mark(self.repo, commit, self.patches)) or self._same_files(commit)
+
+    def _same_files(self, commit: str) -> bool:
+        """Whether HEAD has every file the commit's branch changed as the commit has it: a squash, which leaves neither
+        the commit nor its patches. Once a later commit changes one of them this no longer holds (docs/code-plan.md)."""
+        run = self.patches._run
+        base = run("merge-base", "HEAD", commit)
+        changed = run("diff", "--name-only", "--no-renames", "-z", base.strip(), commit) if base else None
+        files = [f":(literal){name}" for name in (changed or "").split("\0") if name]
+        return bool(files) and run("diff", "--name-only", "--no-renames", commit, "HEAD", "--", *files) == ""
 
 
 def board(lg: Ledger, repo: Path | None, *, conn: Any = None, patches: Patches | None = None,
@@ -441,7 +650,7 @@ def board(lg: Ledger, repo: Path | None, *, conn: Any = None, patches: Patches |
     """The plan as the ledger and the checkout at REPO have it now. everything: cancelled cards too. conn: a transaction
     to read in; patches, history (merged_commits): the brief's, which shares its git calls and their time budget."""
     from ..core.results import snapshot
-    from ..packs.code.brief import RERUN_ATTEMPTS, MergedPasses, merge_mark, merged_commits
+    from ..packs.code.brief import RERUN_ATTEMPTS, MergedPasses, merged_commits
     from ..packs.code.brief import Patches as NewPatches
 
     if conn is None:
@@ -452,114 +661,90 @@ def board(lg: Ledger, repo: Path | None, *, conn: Any = None, patches: Patches |
     if not tasks:
         return Board(cancelled, repo is not None)
     cards = {name: Card.of(t) for name, t in tasks.items()}
-    params = {**status_params(conn, lg.project_id), "names": list(tasks)}
-    events: dict[str, list[dict[str, Any]]] = {name: [] for name in tasks}
-    latest: str | None = None
-    for r in conn.execute(EVENTS, params):
+    names = list(tasks)
+    facts = {name: _Facts(changed=_changed_at(v)) for name, v in _versions(conn, lg.project_id, names).items()}
+    events: dict[str, list[dict[str, Any]]] = {name: [] for name in names}
+    starts = []
+    for r in conn.execute(EVENTS, {"project": lg.project_id, "names": names}):
         events[r["piece"]].append(r)
         if r["event"] != ENDED and r["detail"].get("session"):
-            latest = str(r["detail"]["session"])
-    facts = {name: _Facts.of(rows) for name, rows in events.items()}
+            starts.append((_at(r), str(r["detail"]["session"])))
+    for name, rows in events.items():
+        facts[name].read(rows)
+    for report in _reports(conn, lg.project_id, names):
+        facts[report.piece].reports.append(report)
     # The session asking, in the hooks' environment and the Bash tool's (2.1.358). A person's terminal has none: there
     # the one that last started a subagent is the one at work.
-    here = os.environ.get("CLAUDE_CODE_SESSION_ID") or latest
-    for r in conn.execute(REPORTS, params):
-        facts[r["piece"]].report = r
-    for r in conn.execute(REPORTED_COMMITS, params):
-        facts[r["piece"]].commits = r["commits"]
+    here = os.environ.get("CLAUDE_CODE_SESSION_ID") or max(starts, default=(None, None))[1]
     now: datetime = conn.execute("SELECT now() AS t").fetchone()["t"]
 
-    reports = {name: f.report for name, f in facts.items() if f.report is not None}
+    choices = {name: _choose(f, now, here) for name, f in facts.items()}
+    chosen = {name: c.commit for name, c in choices.items() if c.commit}
+    params = {**status_params(conn, lg.project_id), "names": list(chosen), "commits": list(chosen.values())}
+    judged = {r["piece"]: r for r in conn.execute(JUDGED, params)} if chosen else {}
     attempts: dict[str, list[dict[str, Any]]] = {}
-    in_head: set[str] = set()  # pieces whose reported commit HEAD has
-    passed: set[str] = set()  # of those, the ones with nothing left to decide
-    if undecided := [n for n, r in reports.items() if r["state"] == "rerun_undecided"]:
-        for a in conn.execute(RERUN_ATTEMPTS, (lg.project_id, undecided, [reports[n]["commit"] for n in undecided])):
-            if reports[a["piece"]]["commit"] == a["commit"]:
+    if undecided := [n for n, r in judged.items() if r["state"] == "rerun_undecided"]:
+        for a in conn.execute(RERUN_ATTEMPTS, (lg.project_id, undecided, [chosen[n] for n in undecided])):
+            if chosen[a["piece"]] == a["commit"]:
                 attempts.setdefault(a["piece"], []).append(a["metrics"] or {})
+
+    reported = any(f.reports for f in facts.values())
     if history is None:
-        history = merged_commits(repo) if repo is not None and reports else []
+        history = merged_commits(repo) if repo is not None and reported else []
+    in_head: set[str] = set()  # pieces whose chosen commit HEAD has
+    landed: set[str] = set()  # pieces of which HEAD has a commit made for what the card asks now
+    passed: set[str] = set()  # pieces whose chosen commit is merged with nothing left to decide
     if repo is not None and history:
-        patches = patches or NewPatches(repo)
-        rule = MergedPasses(repo, patches, history) if undecided else None
-        for name, r in reports.items():
-            if r["commit"] in history or merge_mark(repo, r["commit"], patches) or _same_files(patches, r["commit"]):
+        head = _Head(repo, patches or NewPatches(repo), history)
+        rule = MergedPasses(repo, head.patches, history) if undecided else None
+        for name, f in facts.items():
+            if name in judged and head.has(chosen[name]):
                 in_head.add(name)
+            if name in in_head and choices[name].current or any(
+                    r.live and r.commit in history and (f.changed is None or r.made > f.changed) for r in f.reports):
+                landed.add(name)
+        for name, r in judged.items():
             if r["state"] == "verified" and name in in_head or rule is not None and rule(r, attempts.get(name, [])):
                 passed.add(name)
 
     # What a later piece waits for: a merge without a verdict counts too, or a lead that merges first would block it.
-    met = in_head | {n for n, r in reports.items() if r["state"] == "verified"}
-
-    def waiting(name: str) -> tuple[list[str], list[str]]:
-        after = cards[name].after
-        return [a for a in after if a not in met], [a for a in after if a in met and a not in in_head]
+    met = landed | {n for n, r in judged.items() if r["state"] == "verified" and choices[n].current}
 
     items = []
     for name, task in tasks.items():
-        f = facts[name]
-        state, note = _state(f, now, here, name in passed, attempts.get(name, []), partial(waiting, name))
-        times = [task.created_at, *(at for *_, at in f.events), *([f.report["reported_at"]] if f.report else [])]
-        tries = len(f.subagents)
-        if tries > 1 and state in (NEEDS_YOU, RUNNING, CHECKING):
-            note += f", attempt {tries}"
-        items.append(Item(name, task.short_id, cards[name].goal, state, note, tries,
-                          f.report["commit"] if f.report else None, max(times)))
+        f, c = facts[name], choices[name]
+        if c.state:
+            state, note = c.state, c.note
+        elif not c.commit:
+            missing = [a for a in cards[name].after if a not in met]
+            unmerged = [a for a in cards[name].after if a in met and a not in landed]
+            state, note = (BLOCKED, "after " + ", ".join(missing)) if missing else (
+                READY, f"merge {', '.join(unmerged)} first, or branch from it" if unmerged else "")
+        else:
+            state, note = _verdict(judged[name], now, name in passed, c.current, attempts.get(name, []))
+        if f.subagents > 1 and state in (NEEDS_YOU, RUNNING, CHECKING):
+            note += f", attempt {f.subagents}"
+        live = [r.commit for r in f.reports if r.live]
+        items.append(Item(name, task.short_id, cards[name].goal, state, note, f.subagents,
+                          c.commit or (live[-1] if live else None),
+                          max([task.created_at, *f.seen, *(t for r in f.reports for t in r.times())])))
     items.sort(key=lambda i: STATES.index(i.state))  # stable: within a state, the plan's order
-    return Board(items + cancelled, bool(history) if reports else repo is not None)
+    return Board(items + cancelled, bool(history) if reported else repo is not None)
 
 
-def _same_files(patches: Patches, commit: str) -> bool:
-    """Whether HEAD has every file the commit's branch changed as the commit has it: a squash, which leaves neither the
-    commit nor its patches. Once a later commit changes one of them this no longer holds (docs/code-plan.md)."""
-    base = patches._run("merge-base", "HEAD", commit)
-    changed = patches._run("diff", "--name-only", "--no-renames", "-z", base.strip(), commit) if base else None
-    files = [f":(literal){name}" for name in (changed or "").split("\0") if name]
-    return bool(files) and patches._run("diff", "--name-only", "--no-renames", commit, "HEAD", "--", *files) == ""
-
-
-def _state(f: _Facts, now: datetime, here: str | None, merged: bool, attempts: list[dict[str, Any]],
-           waiting: Callable[[], tuple[list[str], list[str]]]) -> tuple[str, str]:
-    """(state, note) of one piece: the first rule that holds. here: the session at work."""
+def _verdict(r: dict[str, Any], now: datetime, merged: bool, current: bool,
+             attempts: list[dict[str, Any]]) -> tuple[str, str]:
+    """(state, note) of a piece by its chosen commit's reports. merged: into HEAD, with nothing left to decide."""
     from ..packs.code.brief import clip, rerun_reason
 
-    alive = f.running
-    # A session that was cut off took its subagents with it and left no end. The next one cannot tell that from a
-    # session still open beside it, so it is told whose the subagent is instead of being left to wait for it.
-    elsewhere = bool(alive and here and f.sessions.get(alive[-1][0], here) != here)
-    r = f.report
-    # Its start is behind the piece: the lead did the work itself, or a commit the gone session's subagent left has been
-    # reported since, by its hook too.
-    settled = bool(alive) and r is not None and (
-        f.by_hand(alive[-1][1]) or elsewhere and r["reported_at"] > alive[-1][1])
-    if alive and not elsewhere and not settled and now - alive[-1][1] < OVERDUE:
-        # its session may be asking (after a refusal), or the subagent itself through `plan show`
-        open_call = "; launch it again if the Agent call was refused or interrupted"
-        return RUNNING, _for(now - alive[-1][1]) + (open_call if alive[-1][0].startswith(CALL) else "")
-    if f.unreported:
-        waited = now - f.ends[-1][1]
-        if waited < RERUN_WAIT:
-            return CHECKING, f"re-run of {f.unreported[:7]}, {_for(waited)}"
-        return NEEDS_YOU, f"no re-run result of {f.unreported[:7]} for {_for(waited)} (benchbook status)"
-    if merged:
-        return MERGED, ""
-    if alive and alive[-1][0] == f.subagents[-1] and not settled:
-        if elsewhere:
-            return NEEDS_YOU, (f"started {_for(now - alive[-1][1])} ago in another session. If that is gone: launch it "
-                               "again, or benchbook check verify a commit it left (git worktree list)")
-        return NEEDS_YOU, f"subagent has not ended for {_for(now - alive[-1][1])}"
-    if f.ends and not f.ends[-1][0] and not settled and not f.by_hand(f.ends[-1][1]):
-        return NEEDS_YOU, "subagent ended without DONE"
-    if r is None:
-        if f.ends:  # its commit was reported, and no report of it stands
-            return NEEDS_YOU, "its report was retracted"
-        missing, unmerged = waiting()
-        if missing:
-            return BLOCKED, "after " + ", ".join(missing)
-        return READY, f"merge {', '.join(unmerged)} first, or branch from it" if unmerged else ""
     at = str(r["commit"])[:7]
-    if r["state"] == "verified":
-        return TO_MERGE, f"verified at {at}"
+    if merged and current:
+        return MERGED, ""
+    if r["state"] == "verified" or merged:
+        if current:
+            return TO_MERGE, f"verified at {at}"
+        return NEEDS_YOU, (f"{at} passed, but was begun before the card changed: launch it again, or benchbook check "
+                           "verify it if it does what the card asks now")
     if r["state"] == "reported_only":
         waited = now - r["reported_at"]
         if waited < RERUN_WAIT:
@@ -588,8 +773,8 @@ def _cancelled(conn: Any, project: str, tasks: dict[str, Task]) -> list[Item]:
         "SELECT DISTINCT ON (t.spec ->> 'piece') t.spec ->> 'piece' AS piece, t.id, t.title,"
         " e.detail ->> 'reason' AS why, e.created_at"
         " FROM benchbook.tasks t JOIN benchbook.task_events e ON e.task_id = t.id AND e.event = 'cancelled'"
-        " WHERE t.project_id = %s AND 'plan' = ANY(t.tags) AND e.detail ->> 'reason' IS DISTINCT FROM %s"
-        " ORDER BY t.spec ->> 'piece', e.id DESC", (project, REPLACED)).fetchall()
+        f" WHERE t.project_id = %s AND {IS_CARD} AND NOT e.detail ? 'replaced'"
+        " ORDER BY t.spec ->> 'piece', e.id DESC", (project,)).fetchall()
     return [Item(r["piece"], short("task", r["id"]), r["title"], CANCELLED, r["why"] or "", active_at=r["created_at"])
             for r in rows if r["piece"] not in tasks]
 

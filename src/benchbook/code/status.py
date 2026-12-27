@@ -16,16 +16,17 @@ RECORDING_STOPPED = "benchbook: recording stopped: "
 # Verification and disagreements are read from the ledger. A failed rerun leaves a refutation before a decision.
 # PIECE_STATES is shared by the counts (benchbook status, the statusline) and the viewer's list of pieces, so the two
 # cannot disagree about a piece.
-PIECE_STATES = """
+_PIECE_STATES = """
 WITH reports AS (
   SELECT c.id, c.payload ->> 'piece' AS piece, c.payload ->> 'commit' AS commit, c.author,
-         s.created_at, s.status, s.last_oracle, s.n_support, s.n_refute, s.evidence_invalidated
+         s.created_at, {status} AS status, s.last_oracle, s.n_support, s.n_refute, s.evidence_invalidated
   FROM benchbook.claims c JOIN benchbook.v_claim_status s ON s.project_id = c.project_id AND s.id = c.id
   WHERE c.project_id = %(project)s AND c.kind = 'completion'
-    AND s.status NOT IN ('retracted', 'superseded')
+    AND s.status <> ALL ({left_out})
     AND c.payload ->> 'piece' IS NOT NULL AND c.payload ->> 'commit' IS NOT NULL
 ), latest AS (
-  SELECT DISTINCT ON (piece) piece, commit, id, author, created_at FROM reports ORDER BY piece, created_at DESC, id DESC
+  SELECT DISTINCT ON (piece) piece, commit, id, author, created_at FROM reports {chosen}
+  ORDER BY piece, created_at DESC, id DESC
 ), judged AS (
   SELECT r.piece,
          CASE WHEN bool_or(r.status = 'refuted' OR (r.status = 'inconclusive' AND r.last_oracle = 'rerun')
@@ -67,6 +68,20 @@ WITH reports AS (
            ELSE j.state END AS state
   FROM judged j LEFT JOIN refuted f USING (piece)
 )"""
+
+
+def _states(status: str, left_out: str, chosen: str = "") -> str:
+    # not str.format: the SQL has braces of its own
+    return _PIECE_STATES.replace("{status}", status).replace("{left_out}", left_out).replace("{chosen}", chosen)
+
+
+PIECE_STATES = _states("s.status", "ARRAY['retracted', 'superseded']")
+# The same rules for the commit of each piece that the caller names (names, commits: arrays of one length), not its
+# newest report: the lead's plan knows which one the last try gave. A superseded report counts as it stood, since a
+# later verdict of an earlier try supersedes it too.
+CHOSEN_STATES = _states("CASE WHEN s.status = 'superseded' THEN 'proposed' ELSE s.status END", "ARRAY['retracted']",
+                        "JOIN unnest(%(names)s::text[], %(commits)s::text[]) AS chosen(piece, commit)"
+                        " USING (piece, commit)")
 # The failure signatures of discarded approaches, project-wide, with the brief's filter (packs/code/brief.py
 # DISCARDED): status_params groups them as the brief does.
 DISCARDED_SIGNATURES = """

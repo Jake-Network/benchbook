@@ -87,10 +87,13 @@ def main(event: str, harness: str | None = None) -> None:
         # Read before any note moves: an answer that cannot be built after the move would lose the notes.
         ran = data.get("hook_event_name") if isinstance(data.get("hook_event_name"), str) else None
         if event == "notes":
-            if data.get("tool_name") == "SendMessage":  # a subagent that had ended may go on
+            if data.get("tool_name") == "SendMessage" or ran == "UserPromptSubmit":
                 from . import plan_events
 
-                plan_events.record(data)
+                if ran == "UserPromptSubmit":
+                    plan_events.release(data)
+                else:  # a subagent that had ended may go on
+                    plan_events.record(data)
             text = session_notes.deliver(data.get("session_id")) if lead else ""
         elif event == "session-start":
             text = session_start(data, harness)
@@ -103,12 +106,14 @@ def main(event: str, harness: str | None = None) -> None:
         elif event == "agent-result":
             from . import plan_events
 
-            plan_events.record(data)
+            aside = plan_events.record(data)
             response = data.get("tool_response")
-            if not (isinstance(response, dict) and response.get("status") == "async_launched"):
+            if not aside and not (isinstance(response, dict) and response.get("status") == "async_launched"):
                 from ..checks.verify_requests import enqueue  # not for a launch: it has no report, and the import costs
 
                 text = enqueue(data)
+            if data.get("hook_event_name") != "SubagentStop":
+                plan_events.release(data)
             if data.get("hook_event_name") == "SubagentStop":
                 return  # SubagentStop has no context for the lead; pending notes wait for a hook that has
         if event in ("session-start", "agent-result") and lead:

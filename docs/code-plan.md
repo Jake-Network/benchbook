@@ -32,8 +32,13 @@ benchbook --agent lead plan cancel sum-column -m "not needed"
 - **Changing a piece** is `plan add` with the same name: one that differs is replaced, one that does not is left
   alone. Nothing is written when any line is refused.
 - **A finished name is not used again.** What happened to a piece is found by its name, so a new goal or new
-  requirements for a verified or merged piece are refused: give that work another name.
-- **`cancel`** refuses a piece that another one still comes after.
+  requirements are refused for a piece that was ever verified or merged, also while a follow-up of it runs: give that
+  work another name.
+- **A result counts for the requirements it was begun under.** When the goal or the requirements change while a
+  subagent works or its re-run waits, what it reports reads `needs you` and opens no later piece. Launch the piece
+  again, or `check verify` the commit if it does what the card asks now. A change of `paths` or `after` keeps it.
+- **`cancel`** refuses a piece that another one still comes after. `benchbook task cancel` refuses every piece of the
+  plan and names this command.
 
 Only an orchestrator or a human writes the plan; every role can read it.
 
@@ -53,6 +58,9 @@ the piece's name. The other harnesses record no starts, so the same holds there.
 
 ## The states
 
+A piece's state is that of its last try: the commit the subagent launched or resumed last gave as done, or one the lead
+verified itself since. The verdict of an earlier try, however late it comes, does not stand for a later one.
+
 ```
 plan: 4 open, 1 needs you, 2 merged
 needs you  tax-rules   t:5b1e77a0  subagent ended without DONE
@@ -64,7 +72,7 @@ blocked    invoice     t:e8d2465c  after tax-rules, discounts
 
 | state | when |
 | --- | --- |
-| `needs you` | its re-run failed, is not decided or gave no result for 30 minutes; its subagent ended without `DONE`, has not ended for 2 hours, or was started in another session and never ended |
+| `needs you` | its re-run failed, is not decided or gave no result for 30 minutes; its report was retracted, or was begun before the card changed; its subagent ended without `DONE`, has not ended for 2 hours, or was started in another session and never ended |
 | `to merge` | its reported commit is verified and not in HEAD |
 | `running` | a subagent of this session was launched for it and has not ended |
 | `checking` | its commit is reported and the re-run has no result yet |
@@ -76,8 +84,8 @@ blocked    invoice     t:e8d2465c  after tax-rules, discounts
 - **A piece can start once what it comes after is verified,** merged or not. While one is not merged the note says
   `merge <name> first, or branch from it`.
 - **Merges are read from the checkout the command runs in.** Outside one, the first line says that merges are not known.
-- **What the lead does itself** counts: `check verify <piece> <commit>` of a commit no subagent reported replaces a
-  subagent that ended without `DONE`, gave a wrong sha, was stopped or was never allowed to start.
+- **What the lead does itself** counts: `check verify <piece> <commit>` replaces a subagent that ended without
+  `DONE`, gave a wrong sha, was stopped or was never allowed to start. It can also go back to an earlier try's commit.
 - **A second launch** is counted in the note (`attempt 2`).
 - **A session that was cut off** leaves its subagents without an end. The next session sees `started 12m ago in another
   session` and what to do about it. In a terminal, which has no session id, the session that launched last counts as the
@@ -98,4 +106,4 @@ blocked    invoice     t:e8d2465c  after tax-rules, discounts
 - A squash is recognised while the piece's files are as it left them, and a cherry-pick or squash with changes of its
   own is not. Such a piece reads `to merge` although it is in. Take it out with `plan cancel`, after adding the pieces
   that come after it again without it.
-- A card is a task tagged `plan`; `next_task` never hands one to a worker.
+- A card is a task tagged `plan-card`, which no other task may carry; `next_task` never hands one to a worker.

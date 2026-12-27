@@ -745,7 +745,7 @@ def plan_section(lg: Ledger, conn: Any, repo: Path | None, patches: Patches | No
     older, merged = len(b.open) - len(fresh), b.count(MERGED)
     if not b.open and (quiet or not merged):
         return None
-    s = Section("Plan ({shown} of {total} open" + (f", {merged} merged" if merged else "") + ")",
+    s = Section(f"Plan ({{shown}} of {len(b.open)} open" + (f", {merged} merged" if merged else "") + ")",
                 [f"- {i.state}: {clip(i.piece, 60)} ({i.task}) {clip(i.note or i.goal, 160)}" for i in fresh[:limit]],
                 total=len(fresh), hint="benchbook plan")
     if any(i.state in (READY, BLOCKED) for i in fresh[:limit]):

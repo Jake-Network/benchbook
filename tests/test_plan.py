@@ -463,6 +463,152 @@ def test_new_work_under_a_finished_name_is_refused(world: World, merged: bool) -
     assert [x.change for x in plan.add(world.lead, plan.parse("a: goal of a"), world.repo)] == ["added"]
 
 
+# External review of PR #85: a piece's state is that of its last try, for what the card asks now.
+
+@pytest.mark.parametrize("text", ["a: another goal", "a: goal of a\n  and refunds"])
+@pytest.mark.parametrize("hidden_by", ["running", "checking", "ended"])
+def test_finished_work_is_found_behind_a_later_try(world: World, text: str, hidden_by: str) -> None:
+    """1: `running` hid the verdict from the check for new work, which then took it when the try had ended."""
+    _verify(world.db_url, world.project, "a", sha := world.commit("a"))
+    world.merge(sha)
+    world.event("a", "launched")
+    if hidden_by != "running":
+        world.event("a", "ended", commit=None if hidden_by == "ended" else "e" * 40)
+    with pytest.raises(ValidationFailed, match="another name"):
+        plan.add(world.lead, plan.parse(text), world.repo)
+    assert plan.show(world.lead, "a")["goal"] == "goal of a"
+
+
+@pytest.mark.parametrize("text", ["a: another goal", "a: goal of a\n  and refunds"])
+@pytest.mark.parametrize("known", [True, False])
+def test_a_result_of_before_the_card_changed_is_not_the_new_works(world: World, text: str, known: bool) -> None:
+    """1: the re-run under way when the requirements change is of the old ones. known: the subagent's start and end."""
+    sha = world.commit("a")
+    if known:
+        world.event("a", "launched")
+        world.event("a", "ended", commit=sha)
+    claim = world.report("a", sha)
+    assert world.see("a")[0] == "checking"
+    assert add(world.lead, text) == ["changed"]
+    run = attempt(world.rerun, "a", status="ok", sha=sha)
+    world.rerun.link(run.experiment_id, "supports", claim)
+    human = agent(world.db_url, world.project, "human", "human")
+    for status in ("supported", "verified"):
+        human.decide(claim, status, "human", "re-run passed", [run.experiment_id])
+    state, note = world.see("a")
+    assert (state, "before the card changed" in note) == (("needs you", True) if known else ("ready", False))
+    assert world.see("b") == ("blocked", "after a")
+    world.merge(sha)
+    assert world.see("a")[0] == state and world.see("b")[0] == "blocked"
+    own = attempt(world.lead, "a", status="ok", sha=sha)  # the lead checks it against the card as it is now
+    world.lead.link(own.experiment_id, "supports", claim)
+    assert world.see("a") == ("merged", "") and world.see("b") == ("ready", "")
+
+
+def test_a_change_of_paths_or_order_keeps_the_result(world: World) -> None:
+    sha = world.commit("c")
+    world.event("c", "launched")
+    world.event("c", "ended", commit=sha)
+    _verify(world.db_url, world.project, "c", sha)
+    assert add(world.lead, "c: goal of c | paths: c.py | after: a") == ["changed"]
+    assert world.see("c") == ("to merge", f"verified at {sha[:7]}")
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_a_retracted_newest_report_does_not_bring_the_last_one_back(world: World, known: bool) -> None:
+    """2: the follow-up's report was retracted and the piece read `merged` again."""
+    first, second = world.commit("a"), world.commit("a2")
+    _verify(world.db_url, world.project, "a", first)
+    world.merge(first)
+    if known:
+        world.event("a", "launched")
+        world.event("a", "ended", commit=second)
+    claim = world.report("a", second)
+    assert world.see("a")[0] == "checking"
+    agent(world.db_url, world.project, "human", "human").decide(claim, "retracted", "human", "wrong")
+    state, note = world.see("a")
+    assert state == "needs you" and note.startswith("its report was retracted")
+    assert world.see("b") == ("ready", "")  # what it builds on is in HEAD all the same
+
+
+def test_a_late_verdict_of_an_earlier_try_does_not_replace_the_last_ones(world: World) -> None:
+    """2: the second try had failed, the first one's re-run came in after it, and the piece read `to merge`."""
+    first, second = world.commit("a"), world.commit("a2")
+    for who, sha in (("s1", first), ("s2", second)):
+        world.event("a", "launched", who)
+        world.event("a", "ended", who, commit=sha)
+    world.ran("a", second, ok=False)
+    _verify(world.db_url, world.project, "a", first)
+    state, note = world.see("a")
+    assert state == "needs you" and note.startswith(f"re-run of {second[:7]} failed")
+    assert world.see("b") == ("blocked", "after a")
+    [claim] = world.lead.sql_internal("SELECT id FROM benchbook.claims WHERE project_id = %s"
+                                      " AND payload ->> 'commit' = %s", (world.project, first))
+    own = attempt(world.lead, "a", status="ok", sha=first)  # unless the lead goes back to it
+    world.lead.link(own.experiment_id, "supports", claim["id"])
+    assert world.see("a") == ("to merge", f"verified at {first[:7]}")
+
+
+def test_a_verdict_the_ledger_has_superseded_is_still_the_last_tries(world: World) -> None:
+    first, second = world.commit("a"), world.commit("a2")
+    for who, sha in (("s1", first), ("s2", second)):
+        world.event("a", "launched", who)
+        world.event("a", "ended", who, commit=sha)
+    failed = world.ran("a", second, ok=False)
+    world.lead.supersede_open(_verify(world.db_url, world.project, "a", first), [failed], "reported again")
+    assert world.see("a")[1].startswith(f"re-run of {second[:7]} failed")
+
+
+def test_an_earlier_sessions_lost_subagent_does_not_hide_the_last_tries_end(
+        world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """7: what settled the lost one settled the last one's end too."""
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "now")
+    sha = world.commit("a")
+    world.event("a", "launched", "lost", minutes=60, session="before")
+    world.event("a", "launched", "s2", minutes=30, session="now")
+    world.event("a", "ended", "s2", minutes=20, commit=sha)
+    _verify(world.db_url, world.project, "a", sha)
+    assert world.see("a") == ("to merge", f"verified at {sha[:7]}")
+    world.event("a", "resumed", "s2", session="now")
+    world.event("a", "ended", "s2", commit=None, session="now")
+    assert world.see("a") == ("needs you", "subagent ended without DONE, attempt 2")
+
+
+@pytest.mark.parametrize("cancel", ["ledger", "cli"])
+def test_a_card_is_cancelled_only_in_the_plan(world: World, cancel: str) -> None:
+    """3: `task cancel` took a card out that another still came after, which then waited for good."""
+    task = plan.show(world.lead, "a")["task"]
+    if cancel == "ledger":
+        with pytest.raises(BenchbookError, match="benchbook plan cancel a"):
+            world.lead.cancel_task(task, "x")
+    else:
+        rc, out = cli(world.project, "task", "cancel", task)
+        assert rc == 1 and "benchbook plan cancel a" in json.dumps(out)
+    assert names(world.lead) == ["a", "b", "c"]
+
+
+def test_a_task_that_happens_to_be_tagged_plan_is_no_card(world: World) -> None:
+    """4: such a task was listed as a card, and a cancelled one without a piece broke `plan --all`."""
+    ids = world.lead.create_tasks([{"title": "Misc", "tags": ["plan"], "spec": {"piece": "misc"}},
+                                   {"title": "Plain", "tags": ["plan"]}])
+    assert names(world.lead) == ["a", "b", "c"]
+    for i in ids:
+        world.lead.cancel_task(i, "not now")
+    b = plan.board(world.lead, world.repo, everything=True)
+    assert [i.piece for i in b.items] == ["a", "c", "b"] and "misc" not in plan.render(b, everything=True)
+    for made in (lambda: world.lead.create_tasks([{"title": "x", "tags": [plan.PLAN_TAG], "spec": {"piece": "x"}}]),
+                 lambda: world.lead.create_intent("x", {"piece": "x"}, [plan.PLAN_TAG])):
+        with pytest.raises(ValidationFailed, match="benchbook plan add"):
+            made()
+
+
+def test_a_reason_does_not_hide_a_cancelled_card(world: World) -> None:
+    add(world.lead, "c: another goal")
+    plan.cancel(world.lead, ["c"], "replaced by plan add")
+    items = plan.board(world.lead, world.repo, everything=True).items
+    assert [(i.piece, i.goal) for i in items if i.state == "cancelled"] == [("c", "another goal")]
+
+
 def test_a_follow_up_of_a_merged_piece_shows_again(world: World) -> None:
     sha, more = world.commit("a"), world.commit("a2")
     _verify(world.db_url, world.project, "a", sha)
@@ -477,7 +623,7 @@ def test_a_retracted_report_needs_the_lead(world: World) -> None:
     world.event("a", "launched")
     world.event("a", "ended", commit=sha)
     agent(world.db_url, world.project, "human", "human").decide(world.report("a", sha), "retracted", "human", "wrong")
-    assert world.see("a") == ("needs you", "its report was retracted")
+    assert world.see("a")[1].startswith("its report was retracted: launch it again")
 
 
 def test_what_opens_a_later_piece(world: World) -> None:
@@ -653,6 +799,7 @@ def test_a_background_subagent_runs_and_ends(session: Session) -> None:
     session.launch(prompt)
     [entry] = session.queued()
     assert entry["event"] == plan_events.EVENT and "secret" not in json.dumps(entry)
+    assert isinstance(entry["data"].pop("at"), int)
     assert entry["data"] == {"kind": "launched", "piece": "media-upload", "agent": AGENT, "session": "s-plan",
                              "call": "toolu_01FxzGLp9zqU42GTDHvTeRU9"}
     session.settle()
@@ -699,6 +846,7 @@ def test_a_foreground_subagent_of_a_session_cut_off_was_started(session: Session
     prompt = "piece: media-upload\nImplement it."
     assert session.call(prompt) == ""
     [entry] = session.queued()
+    assert isinstance(entry["data"].pop("at"), int)
     assert entry["data"] == {"kind": "launching", "piece": "media-upload", "agent": None, "session": "s-plan",
                              "call": "toolu_1"}
     session.settle()
@@ -738,6 +886,75 @@ def test_a_refused_call_does_not_hold_the_piece(session: Session) -> None:
     assert session.see("media-upload") == ("needs you", "subagent ended without DONE")
     session.call(prompt, "toolu_3", agent_id="a-worker", agent_type="general-purpose")  # a subagent's own
     assert session.queued() == []
+
+
+@pytest.mark.parametrize("report", ["DONE", "I stopped."])
+@pytest.mark.parametrize("agent_id", [True, False])
+def test_a_foreground_subagent_whose_transcript_comes_late(session: Session, report: str, agent_id: bool) -> None:
+    """External review of PR #85, 5: SubagentStop could not read the piece, so the report was re-run under its branch's
+    name and again under the piece's, and nothing recorded the end."""
+    sha = piece(session.repo, "branch-one", {"impl.txt": "fixed\n"})
+    prompt, text = "piece: media-upload\nImplement it.", f"DONE {sha}" if report == "DONE" else report
+    session.call(prompt)
+    session.stop(text)  # no transcript yet
+    session.wrote(prompt)
+    data = session.data("post_tool_use_agent.json", tool_use_id="toolu_1")
+    data["tool_input"]["prompt"], data["tool_response"]["agentId"] = prompt, AGENT
+    data["tool_response"]["content"][0]["text"] = text
+    if not agent_id:  # undocumented: the call's own id has to do
+        del data["tool_response"]["agentId"]
+    session.hook(data)
+    assert {e["data"]["piece"] for e in session.queued()} == {"media-upload"}
+    kinds = [e["data"].get("kind") for e in session.queued() if e["event"] == "plan-event"]
+    assert "ended" in kinds
+    session.settle()
+    assert session.see("media-upload") == (("to merge", f"verified at {sha[:7]}") if report == "DONE" else
+                                           ("needs you", "subagent ended without DONE"))
+
+
+def test_a_report_held_for_a_call_is_not_lost(session: Session) -> None:
+    """A subagent of no piece ends, its transcript late too, while a planned call that was refused looks open."""
+    sha = piece(session.repo, "branch-one", {"impl.txt": "fixed\n"})
+    session.call("piece: media-upload\nImplement it.")
+    session.stop(f"DONE {sha}")
+    assert [e["event"] for e in session.queued()] == ["plan-event"]
+    session.wrote("Look at the upload.")
+    session.hook(session.data("user_prompt_submit.json"), "notes")  # the turn is over: no call is open any more
+    assert [e["data"]["piece"] for e in session.queued() if e["event"] == "verify-request"] == ["branch-one"]
+    session.hook(session.data("user_prompt_submit.json"), "notes")
+    assert len(session.queued()) == 2
+
+
+def test_a_retried_entry_keeps_its_place(session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    """External review of PR #85, 6: an end that was recorded after the resume it came before ended that too."""
+    prompt = "piece: media-upload\nImplement it."
+    session.launch(prompt)
+    session.settle()
+    session.wrote(prompt)
+    session.stop("Which bucket?")
+    [held] = spooler._spool_dir().glob("*.json")
+    kept = held.read_text()
+    held.unlink()  # the ledger was away for this one
+    message = session.data("post_tool_use_send_message.json")
+    message["tool_response"]["resumedAgentId"] = AGENT
+    session.hook(message, "notes")
+    session.settle()
+    held.write_text(kept)
+    session.settle()
+    assert session.see("media-upload") == ("running", "0m")
+
+
+def test_a_clock_that_steps_back_keeps_the_order(session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    import time
+
+    real = time.time_ns
+    prompt = "piece: media-upload\nImplement it."
+    session.launch(prompt)
+    session.wrote(prompt)
+    monkeypatch.setattr(time, "time_ns", lambda: real() - 54 * 10**9)
+    session.stop("Which bucket?")
+    session.settle()
+    assert session.see("media-upload") == ("needs you", "subagent ended without DONE")
 
 
 @pytest.mark.parametrize("how", ["background", "foreground", "late transcript"])
@@ -893,6 +1110,24 @@ def test_a_quiet_plan_is_counted_and_a_long_one_is_not(world: World) -> None:
     world.event("a", "launched")  # the plan goes on: what nobody started is still its work, c is an old matter
     assert [line.split(" (t:")[0] for line in _plan_lines(world.lead.brief(repo=world.repo))] == [
         "- running: a", "- blocked: b", plan.IN_FULL, "(1 older than 3 days: benchbook plan)"]
+
+
+def test_a_verdict_of_now_makes_an_old_plan_current(world: World) -> None:
+    """External review of PR #85, 8: only the report's age counted, and the title said 0 of 0 open."""
+    days = 4 * 24 * 60
+    sha = world.commit("a")
+    claim = world.report("a", sha)
+    world.age("tasks", f"project_id = '{world.project}'", days)
+    world.age("claims", f"project_id = '{world.project}'", days)
+    assert "## Plan (0 of 3 open)" in world.lead.brief(repo=world.repo)
+    run = attempt(world.rerun, "a", status="ok", sha=sha)
+    human = agent(world.db_url, world.project, "human", "human")
+    for status in ("supported", "verified"):
+        human.decide(claim, status, "human", "re-run passed", [run.experiment_id])
+    brief = world.lead.brief(repo=world.repo)
+    assert "## Plan (3 of 3 open)" in brief
+    assert [line.split(" (t:")[0] for line in _plan_lines(brief)] == ["- to merge: a", "- ready: b", "- ready: c",
+                                                                          plan.IN_FULL]
 
 
 def test_a_finished_plan_says_so_for_a_while(world: World) -> None:
